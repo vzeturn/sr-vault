@@ -262,6 +262,124 @@ dto!(
     }
 );
 
+tags!(
+    /// `NotCompared`: complete, but the last record was not compared with a copy outside this server.
+    ChainState {
+        Complete,
+        Damaged,
+        NotCompared
+    }
+);
+dto!(
+    /// GET /audit/verify
+    pub struct ChainReport {
+        state: ChainState,
+        checked: u64,
+        first_bad_seq: Option<u64>,
+        last_checkpoint: Option<TimeMs>,
+        /// Last time the chain was compared with the outside copy.
+        compared_at: Option<TimeMs>,
+    }
+);
+
+dto!(
+    /// GET and POST /init/confirm and /rekey/confirm: how many of the new shares were entered back.
+    /// POST takes an `UnsealRequest`. Until `done` the vault answers other calls with "shares_unconfirmed"
+    /// after a setup, and keeps the old shares valid after a replacement.
+    pub struct ShareCheck {
+        needed: u8,
+        given: u8,
+        done: bool,
+    }
+);
+dto!(
+    /// POST /rekey: new recovery shares. The answer is `InitResult`.
+    pub struct RekeyRequest {
+        shares: u8,
+        threshold: u8,
+    }
+);
+
+tags!(
+    /// What an edit would make weaker. Each one needs a second person.
+    Weakening {
+        ApprovalOff,
+        ReasonOff,
+        SensitivityDown,
+        LeavesProtectedFolder
+    }
+);
+dto!(
+    /// GET /changes: an edit that waits for a second person. PUT /secrets/{id} answers
+    /// "second_person_required" to such an edit.
+    pub struct ChangeRequest {
+        id: Id,
+        secret_id: Id,
+        secret_name: String,
+        /// The name after the change.
+        new_name: String,
+        new_sensitivity: Sensitivity,
+        weakens: Vec<Weakening>,
+        requester: String,
+        reason: String,
+        state: ApprovalState,
+        created_at: TimeMs,
+        decided_by: Option<String>,
+    }
+);
+dto!(
+    /// POST /changes/{id}/decide
+    pub struct ChangeDecision {
+        approve: bool,
+        note: Option<String>,
+    }
+);
+
+tags!(
+    /// Who said that two accounts belong to one person.
+    LinkSource {
+        Claim,
+        Administrator
+    }
+);
+dto!(
+    /// One way in of a person.
+    pub struct Identity {
+        id: Id,
+        method: AuthMethod,
+        account: String,
+        last_used: Option<TimeMs>,
+        /// None: not linked to another account.
+        linked: Option<LinkSource>,
+    }
+);
+dto!(
+    /// GET /people: everybody who has signed in, with the accounts that belong together.
+    pub struct Person {
+        id: Id,
+        display: String,
+        identities: Vec<Identity>,
+    }
+);
+dto!(
+    /// POST /people/link
+    pub struct LinkInput {
+        saml: Id,
+        ldap: Id,
+    }
+);
+dto!(
+    /// POST /people/unlink. Only for links made by an administrator.
+    pub struct UnlinkInput {
+        identity: Id,
+    }
+);
+
+secret_dto! {
+    /// POST /changes. New values are not accepted here: `change.values` must be None.
+    ChangeInput { secret_id: Id, reason: String, change: SecretInput }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

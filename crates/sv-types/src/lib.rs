@@ -28,8 +28,18 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($v:ident),* $(,)? }) => {
     #[serde(rename_all = "snake_case")] pub enum $n { $($v),* }
 }; }
 
-mod admin;
-pub use admin::*;
+/// `BackupInfo` is not exported here: the core has a type of the same name.
+pub mod admin;
+pub use admin::{
+    AppSecret, ApprovalDecision, ApprovalInput, Brand, BrandAsset, BrandColours, BrandFonts,
+    BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest, CsrAnswer,
+    CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder, GrantInput, Identity,
+    InitRequest, InitResult, LinkInput, LinkSource, LocalAccount, LocalAccountInput,
+    MachineCreated, MachineInput, MachineSignIn, MachineToken, NetworkChange, NetworkConfirm,
+    NetworkState, NtpSettings, Person, RekeyRequest, RotationTargetInput, SessionSettings,
+    ShareCheck, StepUpRequest, TestResult, TlsImport, TotpEnrolRequest, TotpEnrolment, UnlinkInput,
+    UnsealRequest, UpdateInfo, Weakening,
+};
 
 tags!(SecretKind {
     Login,
