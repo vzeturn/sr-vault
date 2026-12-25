@@ -1,9 +1,12 @@
-//! Measures reveals with a durable audit record for each: `cargo run --release --example reveal_rate -- DIR`.
+//! Measures reveals and writes of new values, each with a durable audit record: `cargo run --release --example reveal_rate -- DIR`.
 //! DIR must be on the disk that is to be measured (a new vault file is made there and removed).
 #![allow(clippy::print_stdout, clippy::unwrap_used)]
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Barrier},
+    sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 use sv_core::*;
@@ -18,36 +21,43 @@ fn percentile(sorted: &[Duration], p: usize) -> Duration {
 fn main() {
     let dir = std::env::args().nth(1).unwrap_or_else(|| ".".into());
     let file = std::path::Path::new(&dir).join(format!("bench-{}.db", std::process::id()));
-    let vault = Arc::new(Vault::open(&file, Options::default()).unwrap());
+    let vault = Vault::open(&file, Options::default()).unwrap();
     let sys = Context::system("bench");
-    vault.init(&sys, ShareOptions::default()).unwrap();
-    let ids = Arc::new(fill(&vault, &sys));
-    println!("rounds {ROUNDS} per row, {} secrets", ids.len());
-    println!("callers | reveals/s median (slowest round) | latency median | p95 | p99");
-    for callers in [1usize, 16, 64, 256] {
-        let each = if callers == 1 {
-            100
-        } else {
-            2000 / callers + 10
-        };
-        let mut rates = Vec::new();
-        let mut times = Vec::new();
-        for _ in 0..ROUNDS {
-            let (took, mut t) = round(&vault, &ids, callers, each);
-            rates.push((callers * each) as f64 / took.as_secs_f64());
-            times.append(&mut t);
-        }
-        rates.sort_by(f64::total_cmp);
-        times.sort();
-        println!(
-            "{callers:>7} | {:.0} ({:.0}) | {:.2?} | {:.2?} | {:.2?}",
-            rates[ROUNDS / 2],
-            rates[0],
-            percentile(&times, 50),
-            percentile(&times, 95),
-            percentile(&times, 99),
-        );
+    let shares = vault.init(&sys, ShareOptions::default()).unwrap();
+    for s in &shares[..3] {
+        vault.confirm_share(&sys, s.expose(), None).unwrap();
     }
+    let ids = fill(&vault, &sys);
+    println!("rounds {ROUNDS} per row, {} secrets", ids.len());
+    table("reveals/s", |callers| {
+        let each = match callers {
+            1 => 100,
+            n => 2000 / n + 10,
+        };
+        round(callers, each, |c, n| {
+            let id = &ids[(c * 31 + n) % ids.len()];
+            vault.reveal(&ann(), id, &ask()).unwrap();
+        })
+    });
+    // Evenly over all secrets, because one keeps at most 100 versions of a day.
+    let next = AtomicUsize::new(0);
+    table("writes/s", |callers| {
+        let each = match callers {
+            1 => 20,
+            16 => 10,
+            64 => 10,
+            _ => 4,
+        };
+        round(callers, each, |_, _| {
+            let id = &ids[next.fetch_add(1, Ordering::Relaxed) % ids.len()];
+            let value = uuid::Uuid::new_v4().to_string();
+            let new = NewVersion {
+                values: SecretValues::new(BTreeMap::from([("password".to_owned(), value)])),
+                ..NewVersion::default()
+            };
+            vault.put_version(&sys, id, new, None).unwrap();
+        })
+    });
     let start = Instant::now();
     let check = vault.audit_verify(&sys, None).unwrap();
     println!(
@@ -60,6 +70,9 @@ fn main() {
         "file: {} MiB",
         std::fs::metadata(&file).unwrap().len() >> 20
     );
+    let counted = vault.audit_counts(&sys, 0).unwrap();
+    // One call looks at 200,000 records and says so.
+    assert_eq!(counted.complete, check.checked < 200_000);
     drop(vault);
     std::fs::remove_file(&file).unwrap();
 }
@@ -96,45 +109,72 @@ fn fill(vault: &Vault, sys: &Context) -> Vec<String> {
         .collect()
 }
 
-fn round(
-    vault: &Arc<Vault>,
-    ids: &Arc<Vec<String>>,
-    callers: usize,
-    each: usize,
-) -> (Duration, Vec<Duration>) {
-    let gate = Arc::new(Barrier::new(callers + 1));
-    let threads: Vec<_> = (0..callers)
-        .map(|c| {
-            let (vault, ids, gate) = (vault.clone(), ids.clone(), gate.clone());
-            std::thread::spawn(move || {
-                let ctx = Context {
-                    actor: Actor::user("ann", "Ann", AuthMethod::Ldap),
-                    source_ip: Some("10.0.0.9".into()),
-                    session_id: Some("s-1".into()),
-                    request_id: "bench".into(),
-                };
-                let ask = RevealRequest {
-                    fields: Vec::new(),
-                    reason: None,
-                    version: None,
-                };
+fn ann() -> Context {
+    Context {
+        actor: Actor::user("ann", "Ann", AuthMethod::Ldap),
+        source_ip: Some("10.0.0.9".into()),
+        session_id: Some("s-1".into()),
+        request_id: "bench".into(),
+    }
+}
+fn ask() -> RevealRequest {
+    RevealRequest {
+        fields: Vec::new(),
+        reason: None,
+        version: None,
+    }
+}
+
+type Round = (f64, Vec<Duration>);
+
+/// One row for 1, 16, 64 and 256 callers at once.
+fn table(what: &str, one: impl Fn(usize) -> Round) {
+    println!("callers | {what} median (slowest round) | latency median | p95 | p99");
+    for callers in [1usize, 16, 64, 256] {
+        let mut rates = Vec::new();
+        let mut times = Vec::new();
+        for _ in 0..ROUNDS {
+            let (rate, mut t) = one(callers);
+            rates.push(rate);
+            times.append(&mut t);
+        }
+        rates.sort_by(f64::total_cmp);
+        times.sort();
+        println!(
+            "{callers:>7} | {:.0} ({:.0}) | {:.2?} | {:.2?} | {:.2?}",
+            rates[ROUNDS / 2],
+            rates[0],
+            percentile(&times, 50),
+            percentile(&times, 95),
+            percentile(&times, 99),
+        );
+    }
+}
+
+/// Operations per second and the time of each.
+fn round(callers: usize, each: usize, work: impl Fn(usize, usize) + Sync) -> Round {
+    let gate = Barrier::new(callers + 1);
+    std::thread::scope(|s| {
+        let (gate, work) = (&gate, &work);
+        let one = |c: usize| {
+            s.spawn(move || {
                 gate.wait();
-                (0..each)
-                    .map(|n| {
-                        let start = Instant::now();
-                        let id = &ids[(c * 31 + n) % ids.len()];
-                        vault.reveal(&ctx, id, &ask).unwrap();
-                        start.elapsed()
-                    })
-                    .collect::<Vec<_>>()
+                let timed = |n: usize| {
+                    let start = Instant::now();
+                    work(c, n);
+                    start.elapsed()
+                };
+                (0..each).map(timed).collect::<Vec<_>>()
             })
-        })
-        .collect();
-    gate.wait();
-    let start = Instant::now();
-    let times = threads
-        .into_iter()
-        .flat_map(|t| t.join().unwrap())
-        .collect();
-    (start.elapsed(), times)
+        };
+        let threads: Vec<_> = (0..callers).map(one).collect();
+        gate.wait();
+        let start = Instant::now();
+        let times = threads.into_iter().flat_map(|t| t.join().unwrap());
+        let times: Vec<Duration> = times.collect();
+        (
+            (callers * each) as f64 / start.elapsed().as_secs_f64(),
+            times,
+        )
+    })
 }
