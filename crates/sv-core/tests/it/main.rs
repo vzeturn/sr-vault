@@ -10,6 +10,7 @@ mod props;
 mod review_audit;
 mod review_disk;
 mod review_failure;
+mod review_full;
 mod review_protection;
 mod review_shares;
 mod review_state;

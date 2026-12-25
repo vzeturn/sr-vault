@@ -3,7 +3,7 @@
 //! number of boxes under one subkey is not limited by the 96-bit nonce of AES-GCM.
 use crate::error::{Error, Result};
 use aws_lc_rs::{
-    aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
+    aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, Tag, UnboundKey},
     constant_time, hkdf, hmac,
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -113,17 +113,27 @@ pub fn seal_box(key: &Key, epoch: u32, place: Place<'_>, plain: &[u8]) -> Result
     let mut random = [0u8; SALT + NONCE_LEN];
     aws_lc_rs::rand::fill(&mut random)?;
     out.extend(random);
-    out.extend(plain);
     let mut nonce = [0; NONCE_LEN];
     nonce.copy_from_slice(&random[SALT..]);
-    let one = key.derive(&random[..SALT], b"sv/v1/box")?;
-    let tag = one.aead()?.seal_in_place_separate_tag(
-        Nonce::assume_unique_for_key(nonce),
-        Aad::from(place.aad()),
-        &mut out[HEAD..],
-    )?;
-    out.extend(tag.as_ref());
+    let one = key.derive(&random[..SALT], b"sv/v1/box")?.aead()?;
+    add_encrypted(&mut out, plain, |text| {
+        let nonce = Nonce::assume_unique_for_key(nonce);
+        Ok(one.seal_in_place_separate_tag(nonce, Aad::from(place.aad()), text)?)
+    })?;
     Ok(out)
+}
+/// Copies the plain text to the end of `out` and encrypts it there. When that fails, nothing of it stays in
+/// the memory. `out` must have room for the text and its tag, so that it never moves.
+fn add_encrypted(
+    out: &mut Vec<u8>,
+    plain: &[u8],
+    encrypt: impl FnOnce(&mut [u8]) -> Result<Tag>,
+) -> Result<()> {
+    let start = out.len();
+    out.extend(plain);
+    let tag = encrypt(&mut out[start..]).inspect_err(|_| out.zeroize())?;
+    out.extend(tag.as_ref());
+    Ok(())
 }
 
 /// The key epoch written in a box, or None when it is not a box.
@@ -317,4 +327,22 @@ pub(crate) fn unhex(text: &str) -> Result<Vec<u8>> {
     data_encoding::HEXLOWER
         .decode(text.as_bytes())
         .map_err(|_| Error::Integrity)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_failed_encryption_leaves_no_plain_text() {
+        let mut out = Vec::with_capacity(100);
+        out.extend(b"head");
+        let failed = add_encrypted(&mut out, b"plain text", |text| {
+            assert_eq!(text, b"plain text");
+            Err(Error::Crypto)
+        });
+        assert_eq!(failed, Err(Error::Crypto));
+        assert!(out.is_empty(), "wiped");
+    }
 }

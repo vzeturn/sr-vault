@@ -122,7 +122,12 @@ Written before the fixes. The number is the finding. The review showed the wrong
 | M1 | (A) Many stages or fields: all are in the record, AWS stages first; repeated stages and more than 20 changes refused; a cut record says so | review_audit |
 | M2 | (A) Tail, head and checkpoints put back together: the answer says "not compared", and differs with the outside copy | review_audit |
 | M3 | (A) Old shares with an old seal row or an old backup header do not open today's file | review_shares |
-| M4 | Disk fills up: changes stop first, then the reserve is given up, then nothing but unseal, seal, export and prune works; opening writes nothing; misses of one caller are merged. Also on a real small file system | review_disk (the last by hand: ignored test, SV_SMALL_DISK), review_audit (misses) |
+| M4 | Disk fills up: changes stop first, then nothing but unseal, seal, export and prune works, with the room of the reserve; opening writes nothing; misses of one caller are merged. Also on a real small file system | review_disk (the last by hand: ignored test, SV_SMALL_DISK), review_audit (misses) |
+| M4a | "No space" at write number n and all after it, for every n, with and without a cache: the first answer is DiskFull, the later ones Storage or Sealed; no key is left; no reveal without its durable record; the file opens again and its chain is whole | review_full |
+| M4b | (A) Something else goes on filling the disk: regular work and refusals do not give the reserve up, seal() still gets its record | review_full, review_disk (by hand) |
+| M4c | The reserve cannot be removed: refused before anything is counted or written, tried again at the next write | review_full |
+| M4d | No reserve and no room: nothing is written and nothing fails; seal() wipes the keys and answers DiskFull; opened again on the full disk it is sealed and whole | review_full |
+| M4e | An encryption that fails leaves no plain text in the buffer | crypto unit |
 | M5 | (A) Damaged head or audit key row: opens in the marked recovery state, chain rebuilt, recorded, nothing trusted before the shares accept it | review_state |
 | M6 | (A) Manage plus reveal cannot switch protection off alone, by no way (switches, sensitivity, move); approval works once and only for the same change; one person only: refused with explanation; shares on the console work | review_protection |
 | M7 | (A) Only one request or approval per person and secret at a time; taking one back leaves none | review_protection |

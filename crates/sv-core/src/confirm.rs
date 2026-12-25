@@ -69,7 +69,7 @@ impl Vault {
     /// (`Context::system`), with enough recovery shares. Look at grants and protection afterwards.
     pub fn accept_state(&self, ctx: &Context, shares: &[&str]) -> Result<SealStatus> {
         let (ctx, shares) = (ctx.clone(), own(shares));
-        self.writer.alone(move |e| {
+        self.writer.alone_urgent(move |e| {
             let config = rd(&e.shared.config).clone();
             let config = config.ok_or(Error::NotInitialised)?;
             if ctx.actor.kind != ActorKind::System {

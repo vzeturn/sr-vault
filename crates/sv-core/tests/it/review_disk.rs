@@ -56,7 +56,7 @@ fn changes_stop_first_then_everything_but_the_way_out() {
     rig.pass(8 * DAY);
     free.store(MIB / 8, Ordering::SeqCst);
     assert_eq!(rig.read(&id).err(), Some(Error::DiskFull));
-    assert!(!reserve.exists(), "given up");
+    assert!(reserve.exists(), "a refusal does not cost it");
     assert_eq!(rig.v().status().space, Space::Full);
     // Refused before anything is written, so nothing is lost and nothing fails.
     let seq = rig.v().audit_head().unwrap().seq;
@@ -65,6 +65,7 @@ fn changes_stop_first_then_everything_but_the_way_out() {
     }
     assert!(rig.v().audit_head().unwrap().seq <= seq + 1);
     way_out(rig.v(), &rig.shares, old);
+    assert!(!reserve.exists(), "given up");
     rig.reopen();
     assert_eq!(rig.read(&id).err(), Some(Error::DiskFull));
 
@@ -245,19 +246,25 @@ fn a_really_full_disk() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-/// Something else on the machine takes the rest, to the last block.
+/// Something else on the machine takes the rest, to the last block, and goes on trying for longer than the
+/// vault looks at the free space: it also gets every block that is given back in this time.
 fn take_all(filler: &Path) {
     use std::io::Write;
-    // On a full disk even this may be refused.
-    let open = std::fs::File::options()
-        .append(true)
-        .create(true)
-        .open(filler);
-    let Ok(mut f) = open else { return };
-    for size in [1 << 20, 4096, 512, 1] {
-        while f.write_all(&vec![7; size]).is_ok() {}
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while std::time::Instant::now() < end {
+        // On a full disk even this may be refused.
+        let open = std::fs::File::options()
+            .append(true)
+            .create(true)
+            .open(filler);
+        if let Ok(mut f) = open {
+            for size in [1 << 20, 4096, 512, 1] {
+                while f.write_all(&vec![7; size]).is_ok() {}
+            }
+            let _ = f.sync_all();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let _ = f.sync_all();
 }
 fn fill_up(dir: &Path, closed: bool) {
     let (now, time) = clock();
@@ -296,10 +303,11 @@ fn fill_up(dir: &Path, closed: bool) {
     } else {
         take_all(&filler);
         let got = v.reveal(&user("ann"), &id, &ask(None)).map(|_| ());
-        assert!(matches!(got, Ok(()) | Err(Error::DiskFull)), "{got:?}");
+        assert_eq!(got, Err(Error::DiskFull));
+        assert!(reserve.exists(), "nobody took it");
     }
-    assert!(!reserve.exists(), "given up");
     way_out(&v, &shares, old);
+    assert!(!reserve.exists(), "given up");
     drop(v);
 
     // Something takes the reserve that was given up too: now anything may be refused, nothing may be lost.
@@ -308,9 +316,16 @@ fn fill_up(dir: &Path, closed: bool) {
         for s in &shares[..3] {
             let _ = v.unseal_share(&sys(), s.expose());
         }
+        let was_open = !v.status().sealed;
         let _ = v.reveal(&user("ann"), &id, &ask(None));
-        v.seal(&sys()).unwrap();
+        // Recorded when the last blocks were enough for it. Otherwise it says why not; the keys go anyway.
+        match v.seal(&sys()) {
+            Ok(()) => assert!(was_open),
+            Err(Error::Sealed) => assert!(!was_open),
+            Err(e) => assert!(matches!(e, Error::DiskFull | Error::Storage), "{e}"),
+        }
         assert!(v.status().sealed);
+        assert!(v.session_key().is_err());
     }
     std::fs::remove_file(&filler).unwrap();
     let v = open().unwrap();

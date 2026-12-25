@@ -267,7 +267,17 @@ pub(crate) fn place(t: T, key: &[u8]) -> Place<'_> {
 }
 
 type Finish = Box<dyn FnOnce(Option<Error>) + Send>;
-type Work = Box<dyn FnOnce(Result<&mut Tx<'_>>) -> (Option<Error>, Finish) + Send>;
+type Run = Box<dyn FnOnce(Result<&mut Tx<'_>>) -> (Option<Error>, Finish) + Send>;
+pub(crate) struct Work {
+    /// Runs on a full disk too.
+    urgent: bool,
+    run: Run,
+}
+impl Work {
+    fn refuse(self, why: Error) -> Finish {
+        (self.run)(Err(why)).1
+    }
+}
 type Alone = Box<dyn FnOnce(&mut Engine) + Send>;
 pub(crate) enum Job {
     /// May share a commit with others.
@@ -283,13 +293,8 @@ fn wrap<R: Send + 'static>(
     f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
 ) -> (Work, Receiver<Result<R>>) {
     let (tx, rx) = sync_channel(1);
-    let work: Work = Box::new(move |t| {
-        let result = t.and_then(|t| {
-            if !urgent && *rd(&t.shared.space) == Space::Full {
-                return Err(Error::DiskFull);
-            }
-            f(t)
-        });
+    let run: Run = Box::new(move |t| {
+        let result = t.and_then(f);
         let error = result.as_ref().err().copied();
         let finish: Finish = Box::new(move |failure| {
             // The caller may be gone; then the result is dropped and wiped.
@@ -301,7 +306,25 @@ fn wrap<R: Send + 'static>(
         });
         (error, finish)
     });
-    (work, rx)
+    (Work { urgent, run }, rx)
+}
+
+/// What a commit may do on a full disk.
+#[derive(Clone, Copy, PartialEq)]
+enum Need {
+    /// Can wait: only with the room that is there, never with the reserve.
+    Later,
+    /// Gives up the reserve, and is refused when that does not help.
+    Now,
+    /// The record of a seal: the keys go after it anyway, so it is tried also without room.
+    Last,
+}
+
+fn log_all(tx: &mut Tx<'_>, events: Vec<(Context, AuditEvent)>) -> Result<()> {
+    for (ctx, event) in events {
+        tx.log(&ctx, event);
+    }
+    Ok(())
 }
 
 pub(crate) struct Engine {
@@ -327,16 +350,41 @@ impl Engine {
         self.wipe();
     }
 
-    fn batch(&mut self, jobs: Vec<Work>) {
+    /// Before every write. An error means that nothing was written and nothing is lost.
+    pub fn make_room(&mut self) -> Result<()> {
+        self.room_for(Need::Now)
+    }
+    fn room_for(&mut self, need: Need) -> Result<()> {
+        self.look_at_space();
+        match self.full() && !self.room.make_room(need != Need::Later) && need != Need::Last {
+            true => Err(Error::DiskFull),
+            false => Ok(()),
+        }
+    }
+    fn full(&self) -> bool {
+        *rd(&self.shared.space) == Space::Full
+    }
+
+    fn batch(&mut self, mut jobs: Vec<Work>, need: Need) {
         let mut finishes = Vec::with_capacity(jobs.len());
         self.look_at_space();
+        // Without keys nothing is written, and `commit` says so.
+        if self.full() && self.chain.is_some() {
+            // Refused before anything is written, and the reserve stays for the work that frees space.
+            let (urgent, others): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|j| j.urgent);
+            finishes.extend(others.into_iter().map(|j| j.refuse(Error::DiskFull)));
+            jobs = urgent;
+            if !jobs.is_empty() && self.room_for(need).is_err() {
+                finishes.extend(jobs.drain(..).map(|j| j.refuse(Error::DiskFull)));
+            }
+        }
         let done = border(|| self.commit(jobs, &mut finishes, false));
         let failed = self.shared.failed.load(Ordering::Acquire);
         if done.is_err() || (failed && self.chain.is_some()) {
             // Also when somebody else gave up on this thread while it waited for the disk.
             self.fail();
         }
-        let failure = done.err().map(|_| Error::Storage);
+        let failure = done.err().map(Error::of_storage);
         for f in finishes {
             f(failure);
         }
@@ -354,10 +402,13 @@ impl Engine {
             (Ok(r), Some(c), Some(s)) => (r, c.clone(), s),
             (r, ..) => {
                 let e = r.err().unwrap_or(Error::Sealed);
-                finishes.extend(jobs.into_iter().map(|j| j(Err(e)).1));
+                finishes.extend(jobs.into_iter().map(|j| j.refuse(e)));
                 return Ok(());
             }
         };
+        if jobs.is_empty() && !checkpoint {
+            return Ok(());
+        }
         let (now, seen) = (shared.now(), shared.seen());
         let mut cache = rd(&shared.cache).clone();
         let mut kv = KvChanges::new();
@@ -381,7 +432,7 @@ impl Engine {
                 events: Vec::new(),
                 base_seq: chain.seq,
             };
-            let (error, finish) = job(Ok(&mut tx));
+            let (error, finish) = (job.run)(Ok(&mut tx));
             finishes.push(finish);
             let Tx {
                 cache: new_cache,
@@ -403,8 +454,9 @@ impl Engine {
                         state.put(&txn, t, &key, value.as_deref())?;
                     }
                 }
-                // The pages under this request cannot be read: nothing here is safe to go on with.
-                Some(Error::Storage) => return Err(Error::Storage),
+                // The pages under this request cannot be read or written: nothing here is safe to go on
+                // with. A refusal for want of room was made before, so `DiskFull` comes from the disk.
+                Some(e @ (Error::Storage | Error::DiskFull)) => return Err(e),
                 Some(_) => {}
             }
             for (ctx, event) in &events {
@@ -434,11 +486,12 @@ impl Engine {
     }
 
     /// One transaction of key work. Chain and state tree are changed in place, so an error half way
-    /// ends in the failed state: what can be refused must be refused before.
+    /// ends in the failed state: what can be refused must be refused before. Want of room is refused here.
     pub fn transact<R>(
         &mut self,
         f: impl FnOnce(&mut Self, &WriteTransaction) -> Result<R>,
     ) -> Result<R> {
+        self.make_room()?;
         let shared = self.shared.clone();
         let done = border(|| {
             let txn = shared.db.begin_write()?;
@@ -449,13 +502,13 @@ impl Engine {
         if done.is_err() {
             self.fail();
         }
-        done.map_err(|_| Error::Storage)
+        done.map_err(Error::of_storage)
     }
 
     /// Reads for key work. Only a fault of the storage ends in the failed state.
     pub fn reading<R>(&mut self, f: impl FnOnce(&redb::ReadTransaction) -> Result<R>) -> Result<R> {
         let done = border(|| f(&store::begin_read(&self.shared.db)?));
-        if matches!(done, Err(Error::Storage)) {
+        if matches!(done, Err(Error::Storage | Error::DiskFull)) {
             self.fail();
         }
         done
@@ -466,13 +519,30 @@ impl Engine {
         &mut self,
         f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
+        self.run_with(Need::Now, f)
+    }
+    fn run_with<R: Send + 'static>(
+        &mut self,
+        need: Need,
+        f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
         let (work, answer) = wrap(true, None, f);
-        self.batch(vec![work]);
+        self.batch(vec![work], need);
         answer.recv().map_err(|_| Error::Storage)?
     }
 
-    /// Writes a checkpoint now.
+    /// The record of a seal, with everything that waits for a record, in one commit. The caller wipes the
+    /// keys whatever comes back.
+    pub fn last_record(&mut self, ctx: Context, event: AuditEvent) -> Result<()> {
+        self.look_at_space();
+        let mut events = self.waiting(true);
+        events.push((ctx, event));
+        self.run_with(Need::Last, |tx| log_all(tx, events))
+    }
+
+    /// Writes a checkpoint now. It never costs the reserve.
     pub fn checkpoint(&mut self) -> Result<()> {
+        self.room_for(Need::Later)?;
         let done = border(|| self.commit(Vec::new(), &mut Vec::new(), true));
         if done.is_err() {
             self.fail();
@@ -489,19 +559,25 @@ impl Engine {
 
     /// Records merged refusals and a change of the free space, and signs what waited long enough.
     fn tick(&mut self) {
-        self.look_at_space();
-        if self.chain.is_none() || self.shared.failed.load(Ordering::Acquire) {
+        let room = self.room_for(Need::Later);
+        if self.chain.is_none() || self.shared.failed.load(Ordering::Acquire) || room.is_err() {
+            // Nothing here is lost when it waits for room.
             return;
         }
-        self.write_waiting(false);
+        let events = self.waiting(false);
+        if !events.is_empty() {
+            // A failure is kept in `failed` and shown by every later call.
+            let _ = self.run_with(Need::Later, |tx| log_all(tx, events));
+        }
         let now = self.shared.now();
         let due = |c: &Chain| c.checkpoint_due(now, &self.shared.options);
         if self.chain.as_ref().is_some_and(due) {
-            // A failure is kept in `failed` and shown by every later call.
+            // As above.
             let _ = self.checkpoint();
         }
     }
-    pub fn write_waiting(&mut self, all: bool) {
+    /// Merged refusals and a change of the free space, for one commit.
+    fn waiting(&mut self, all: bool) -> Vec<(Context, AuditEvent)> {
         let now = self.shared.now();
         let mut events = lock(&self.shared.counters).merged(now, all);
         let space = *rd(&self.shared.space);
@@ -515,15 +591,7 @@ impl Engine {
                 AuditEvent::new("store.space", outcome).detail("space", format!("{space:?}"));
             events.push((Context::system("store"), event));
         }
-        if !events.is_empty() {
-            // As above.
-            let _ = self.run_now(move |tx| {
-                for (ctx, event) in events {
-                    tx.log(&ctx, event);
-                }
-                Ok(())
-            });
-        }
+        events
     }
 
     fn run(mut self, jobs: Receiver<Job>) {
@@ -567,7 +635,7 @@ impl Engine {
                             Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
                         }
                     }
-                    self.batch(batch);
+                    self.batch(batch, Need::Now);
                 }
             }
         }
@@ -639,8 +707,21 @@ impl Writer {
         let waiting = Waiting::take(&shared.waiting, size, shared.options.queue_bytes)?;
         self.send(false, Some(waiting), f)
     }
-    /// Waits for a place in the queue.
+    /// Waits for a place in the queue. Refused on a full disk, before anything is written.
     pub fn alone<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Engine) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.alone_urgent(move |e| {
+            e.look_at_space();
+            match e.full() {
+                true => Err(Error::DiskFull),
+                false => f(e),
+            }
+        })
+    }
+    /// For the way out of a full disk. Whatever it writes must ask for room first.
+    pub fn alone_urgent<R: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Engine) -> Result<R> + Send + 'static,
     ) -> Result<R> {

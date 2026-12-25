@@ -87,8 +87,9 @@ impl Writer<'_> {
     }
     fn flush(&mut self, last: bool) -> Result<()> {
         chunk_nonce_limit(self.index)?;
-        let mut data = std::mem::take(&mut *self.buf);
-        seal_chunk(&self.key, self.index, last, &self.aad, &mut data)?;
+        // Encrypted in the buffer that is wiped, and taken out only after that worked.
+        seal_chunk(&self.key, self.index, last, &self.aad, &mut self.buf)?;
+        let data = std::mem::take(&mut *self.buf);
         self.raw(&[u8::from(last)])?;
         self.raw(&(data.len() as u32).to_be_bytes())?;
         self.raw(&data)?;

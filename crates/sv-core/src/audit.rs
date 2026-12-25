@@ -558,6 +558,7 @@ impl Engine {
     /// Keeps an event while there are no keys. Many of one kind are merged, because everybody on the
     /// network can cause them and must not push out the others.
     pub fn spool(&mut self, ctx: &Context, event: AuditEvent) -> Result<()> {
+        self.make_room()?;
         let kind = (event.action.clone(), event.outcome);
         let (n, merged) = self.spooled.0.entry(kind).or_default();
         *n += 1;
@@ -592,11 +593,11 @@ impl Engine {
             }
             Ok(txn.commit()?)
         };
-        if border(write).is_err() {
+        let done = border(write);
+        if done.is_err() {
             self.fail();
-            return Err(Error::Storage);
         }
-        Ok(())
+        done.map_err(Error::of_storage)
     }
 }
 

@@ -108,7 +108,8 @@ impl Vault {
     pub fn unseal_share(&self, ctx: &Context, share: &str) -> Result<SealStatus> {
         let share = RawShare::parse(share);
         let c = ctx.clone();
-        self.writer.alone(move |e| e.unseal_share(&c, share))?;
+        self.writer
+            .alone_urgent(move |e| e.unseal_share(&c, share))?;
         Ok(self.status_for(Some(ctx)))
     }
 
@@ -129,10 +130,11 @@ impl Vault {
         };
         let roots: Result<Vec<_>> = config.roots.iter().map(open).collect();
         let ctx = ctx.clone();
-        self.writer.alone(move |e| {
+        self.writer.alone_urgent(move |e| {
             if e.chain.is_some() {
                 return Err(Error::AlreadyUnsealed);
             }
+            e.make_room()?;
             // Data that does not open means that the machine gave back a wrong key.
             let done = roots.and_then(|r| e.unlock(&ctx, r, false));
             let done = done.map_err(|e| match e {
@@ -149,17 +151,17 @@ impl Vault {
         })
     }
 
-    /// Wipes the keys, whatever else is broken: also when the audit record cannot be written or the disk
-    /// does not answer for 10 seconds (then an error is returned and the vault must be opened again).
+    /// Wipes the keys, whatever else is broken: also when the audit record cannot be written (`DiskFull` when
+    /// the disk has no room for it, otherwise `Storage`) or the disk does not answer for 10 seconds
+    /// (`Storage`). After these errors the keys are gone and the vault must be opened again.
     /// Not checked against roles: use `authorize` first for people.
     pub fn seal(&self, ctx: &Context) -> Result<()> {
         let ctx = ctx.clone();
         let done = self.writer.alone_within(SEAL_WAIT, move |e| {
-            e.write_waiting(true);
             let event = AuditEvent::new("vault.seal", sv_types::Outcome::Success);
-            let logged = e.run_now(move |tx| Ok(tx.log(&ctx, event)));
+            let logged = e.last_record(ctx, event);
             e.wipe();
-            logged.map(|_| ())
+            logged
         });
         done.unwrap_or_else(|| {
             self.shared.fail();
@@ -242,6 +244,8 @@ impl Engine {
         if self.chain.is_some() {
             return Err(Error::AlreadyUnsealed);
         }
+        // Before the share is counted, so that it can be given again.
+        self.make_room()?;
         let now = shared.now();
         let add = || {
             let all = lock(&shared.unsealing).add(ctx, now, &config, share?)?;

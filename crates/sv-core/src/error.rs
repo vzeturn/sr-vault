@@ -47,7 +47,8 @@ pub enum Error {
     /// Changes are switched off (disk almost full). Reveals and audit still work.
     #[error("changes are switched off")]
     ReadOnly,
-    /// The disk refused a write or read. The vault answers nothing more until it is opened again.
+    /// The disk refused a write or read, or did not answer in time. The vault answers nothing more until it is
+    /// opened again.
     #[error("storage failure")]
     Storage,
     /// Stored data was changed, moved or damaged.
@@ -71,7 +72,9 @@ pub enum Error {
     #[error("too many refused attempts, try again later")]
     Limited,
     /// Almost no space left. Seal, unseal, export and prune still work; nothing else is recorded, so
-    /// nothing else is answered.
+    /// nothing else is answered. Mostly it comes before anything is written, and nothing is lost. When the
+    /// disk refused a write in the middle, `SealStatus::failed` is set too and the vault must be opened
+    /// again; every later call then answers `Storage`.
     #[error("the disk is full")]
     DiskFull,
 }
@@ -113,12 +116,28 @@ impl Error {
     }
 }
 
+impl Error {
+    /// What a caller hears when the storage failed: no room, or anything else.
+    pub(crate) fn of_storage(self) -> Self {
+        match self {
+            Error::DiskFull => Error::DiskFull,
+            _ => Error::Storage,
+        }
+    }
+}
+
 macro_rules! storage_errors { ($($t:ty),* $(,)?) => { $(
     impl From<$t> for Error {
         fn from(e: $t) -> Self {
-            // redb and I/O errors name pages and files, never record content.
+            use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+            // redb errors name pages and files, never record content.
             tracing::error!(error = %e, "storage failure");
-            Error::Storage
+            match redb::Error::from(e) {
+                redb::Error::Io(e) if matches!(e.kind(), StorageFull | QuotaExceeded) => {
+                    Error::DiskFull
+                }
+                _ => Error::Storage,
+            }
         }
     }
 )* } }
@@ -130,8 +149,16 @@ storage_errors!(
     redb::StorageError,
     redb::CommitError,
     redb::SetDurabilityError,
-    std::io::Error,
 );
+
+/// Files beside the database, and the target of a backup or export: when that one is full, the disk of the
+/// vault is not.
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        tracing::error!(error = %e, "storage failure");
+        Error::Storage
+    }
+}
 
 impl From<aws_lc_rs::error::Unspecified> for Error {
     fn from(_: aws_lc_rs::error::Unspecified) -> Self {

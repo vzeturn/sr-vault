@@ -493,8 +493,8 @@ pub struct Options {
     pub max_spool: u64,
     /// Values waiting for the disk, in bytes; above it callers get `Busy`.
     pub queue_bytes: usize,
-    /// Size of the reserve file beside the database. It is given up when the disk gets full, so that
-    /// audit, unseal, export and prune still work. Below this much free space changes are refused.
+    /// Size of the reserve file beside the database. It is given up when the disk is full and
+    /// seal, unseal, export or prune must write. Below this much free space changes are refused.
     /// 0 switches the watch off.
     pub reserve_bytes: u64,
     /// Asked before every commit. None: the file system of the database file.

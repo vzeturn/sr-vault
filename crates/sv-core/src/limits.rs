@@ -167,8 +167,12 @@ impl LongJob<'_> {
     }
 }
 
+/// The file system may need this long to give back the room of a removed file.
+const GIVEN_BACK: Duration = Duration::from_secs(3);
+
 /// Watches the free space. The reserve file holds real blocks; giving it up makes room for the audit
-/// records of the last work and for the next unseal, export and prune.
+/// records of the last work and for the next unseal, export and prune. It is given up only right before
+/// a write that needs it: room that is only free can be taken by anything else on the machine.
 pub(crate) struct Room {
     size: u64,
     free: Option<FreeSpace>,
@@ -203,32 +207,49 @@ impl Room {
     }
     /// Before the database is opened: a full disk gets its reserve back. Writes nothing.
     pub fn before_open(&mut self) {
-        if self.size > 0 && self.free() < self.size / 4 {
+        self.make_room(true);
+    }
+    /// Before a write: is there room for it? On a full disk only with the reserve (`spend`) or with what is
+    /// left after it.
+    pub fn make_room(&mut self, spend: bool) -> bool {
+        if self.size == 0 || self.free() >= self.size / 4 {
+            return true;
+        }
+        if spend {
             self.give_up();
         }
+        self.free() >= self.size / 16
     }
     fn free(&self) -> u64 {
         self.free.as_ref().map_or(u64::MAX, |f| f())
     }
     fn give_up(&mut self) {
-        let Some(file) = self.reserve.as_ref().filter(|_| self.there) else {
+        // Also a half written one takes room.
+        let Some(file) = self.reserve.as_ref().filter(|f| f.exists()) else {
+            self.there &= self.reserve.is_none();
             return;
         };
-        match std::fs::remove_file(file) {
-            Ok(()) => tracing::error!("the disk is full: the reserve is used now"),
-            Err(e) => tracing::error!(error = %e, "the reserve file cannot be removed"),
+        if let Err(e) = std::fs::remove_file(file) {
+            // It still holds its room, so the next write that needs it tries again.
+            tracing::error!(error = %e, "the reserve file cannot be removed");
+            return;
         }
         self.there = false;
+        tracing::error!("the disk is full: the reserve is used now");
+        // Some file systems give blocks back only after the removal is durable, or a little later.
+        // The failure is logged where it is made; the free space decides.
+        let _ = crate::store::sync_dir(file);
+        let start = Instant::now();
+        while self.free() < self.size / 4 && start.elapsed() < GIVEN_BACK {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
+    /// Measures only. Writes a new reserve when there is much room again.
     pub fn look(&mut self) -> Space {
         if self.size == 0 {
             return Space::Enough;
         }
         let mut free = self.free();
-        if free < self.size / 4 && self.there && self.reserve.is_some() {
-            self.give_up();
-            free = self.free();
-        }
         let again = self
             .tried
             .is_none_or(|t| t.elapsed() > Duration::from_secs(60));
