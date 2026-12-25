@@ -194,6 +194,7 @@ main > section { margin-bottom: var(--s6); }
 .first, .from-here { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s5); padding: var(--s4); background: var(--surface); }
 .first { border-left: 4px solid var(--primary); }
 .first h2, .first p { flex: 1 1 100%; }
+.first a { padding: 2px 0; }
 .from-here p { flex: 1 1 260px; color: var(--text-2); }
 .progress { display: grid; gap: var(--s2); margin-bottom: var(--s5); padding: var(--s4); background: var(--surface); }
 .progress progress { width: 100%; height: 8px; accent-color: var(--ink); }
@@ -267,8 +268,8 @@ main > section { margin-bottom: var(--s6); }
   /* The opened secret takes the place of the list, so nothing behind it can be reached. */
   .split.with-panel .list { display: none; }
   .panel { position: static; max-height: none; }
-  .tabs { display: flex; overflow-x: auto; background: var(--surface); }
-  .tabs a { border-left: 0; border-bottom: 3px solid transparent; white-space: nowrap; }
+  /* All of them in sight: nobody looks for a settings page beside the window. */
+  .tabs { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); background: var(--surface); }
   .gate { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .gate aside { gap: var(--s2); padding: var(--s4) var(--s5); border-right: 0; border-bottom: 6px solid var(--nav-mark); }
   .gate aside h2 { font-size: var(--fs-l); }
@@ -278,6 +279,7 @@ main > section { margin-bottom: var(--s6); }
   .gate aside .brand { margin: 0 0 0 -16px; }
 }
 @media (max-width: 760px) {
+  td.nowrap, td .tag { white-space: normal; }
   .result, .alone .result { grid-template-columns: minmax(0, 1fr); }
   .alone { padding: var(--s4); }
   .wrong-codes { grid-template-columns: minmax(0, 1fr); }
