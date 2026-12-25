@@ -468,17 +468,35 @@ fn servers(c: &Controller) {
 
 /// P12: the link and every later Microsoft sign-in against the real directory.
 async fn microsoft_sign_ins(c: &Controller) {
-    use microsoft::{ANN, BOB, MAIN, World, ip, settings, why};
+    use microsoft::{ANN, BOB, MAIN, World, settings, why};
     use sv_auth::Clock;
     use sv_auth::signin::OidcOutcome;
     let now = SystemClock.now_ms();
     let directory = |d: LdapDirectory| -> Option<Arc<dyn PasswordDirectory>> { Some(Arc::new(d)) };
     let (w, _) = World::ready(directory(c.directory(|_| {})), now).await;
     let person = Secret::from(c.person.as_str());
+    let tool = |args: &[&str]| c.run(&[&["samba-tool"], args].concat());
+    // P18: the name at Microsoft is held against the principal name and the mail address.
+    let needs_administrator = async |name: &str| {
+        w.rename(ANN, name);
+        let ticket = w.ticket(ANN).await;
+        let first = w.begin(&ticket, "frank", &person, 1).await.unwrap();
+        first.link.unwrap().needs_administrator
+    };
+    assert!(needs_administrator("alice@vault.test").await);
+    assert!(needs_administrator("f.example@mail.test").await);
+    tool(&[
+        "user",
+        "rename",
+        "frank",
+        "--mail-address=f.example@mail.test",
+    ]);
+    assert!(!needs_administrator("F.Example@mail.test").await);
+    assert!(!needs_administrator("Frank@Vault.test").await);
     let ticket = w.ticket(ANN).await;
     let link = |name: &'static str, password: Secret, from: u8| {
-        let (s, t) = (&w.s, ticket.expose());
-        async move { s.oidc_link(t, name, &password, ip(from)).await }
+        let (w, t) = (&w, &ticket);
+        async move { w.begin(t, name, &password, from).await }
     };
     let r = link("frank", Secret::new(password()), 1).await;
     assert_eq!(why(r), Some(Refusal::BadCredentials));
@@ -496,12 +514,9 @@ async fn microsoft_sign_ins(c: &Controller) {
     assert_eq!(first.groups, [group("vault-other")]);
     assert!(first.person.starts_with("ldap:vault.test|"));
     let ticket = w.ticket(BOB).await;
-    let r =
-        w.s.oidc_link(ticket.expose(), "frank", &person, ip(5))
-            .await;
+    let r = w.begin(&ticket, "frank", &person, 5).await;
     assert_eq!(why(r), Some(Refusal::PersonConflict));
     // Groups of now, nested ones too, and another name for the same account.
-    let tool = |args: &[&str]| c.run(&[&["samba-tool"], args].concat());
     tool(&["group", "addmembers", "vault-inner", "frank"]);
     tool(&["user", "rename", "frank", "--samaccountname=francis"]);
     let later = w.session(&MAIN, ANN).await.session.principal;

@@ -2,6 +2,7 @@
 use super::*;
 use serde_json::json;
 use sv_auth::oidc::OidcSettings;
+use sv_auth::session::LinkResult;
 use sv_auth::signin::{FirstFactor, OidcOutcome, Realm};
 use sv_auth::store::{Store, Table};
 use sv_auth::totp::code_for_tests;
@@ -31,14 +32,16 @@ async fn p1_the_first_sign_in_opens_only_the_link() {
         ticket,
         principal,
         return_path,
+        set_cookie,
     } = done
     else {
         panic!("signed in without a link")
     };
     assert_eq!(
         (return_path.as_str(), principal.login.as_str()),
-        ("/audit", "ann@example.test")
+        ("/audit", "ann@corp.test")
     );
+    assert!(set_cookie.expose().contains(&round.browser));
     assert!(principal.groups.is_empty());
     // The ticket opens no other door.
     let t = ticket.expose();
@@ -50,9 +53,18 @@ async fn p1_the_first_sign_in_opens_only_the_link() {
         why(w.s.sessions().check(t, true)),
         Some(Refusal::SessionInvalid)
     );
-    let first = w.s.oidc_link(t, "ann", &d.password, ip(1)).await.unwrap();
+    let ticket = Ticket {
+        secret: ticket.clone(),
+        browser: round.browser,
+    };
+    let first = w.begin(&ticket, "ann", &d.password, 1).await.unwrap();
+    let shown = first.link.as_ref().unwrap();
+    assert_eq!(shown.microsoft.id, principal.id);
+    assert!(!shown.needs_administrator);
     // The link comes with a session of the directory account: both factors were given.
-    let new = w.second(&first).unwrap().session;
+    let new = w.second(&first).unwrap();
+    assert_eq!(new.link, Some(LinkResult::Made));
+    let new = new.session;
     assert_eq!(
         (new.principal.id.as_str(), new.principal.microsoft),
         (ANN_AD, None)
@@ -76,7 +88,7 @@ async fn p1_the_first_sign_in_opens_only_the_link() {
         by: Some(ANN_AD.into()),
     }));
     // Used once.
-    assert_eq!(why(w.s.oidc_link(t, "ann", &d.password, ip(1)).await), no);
+    assert_eq!(why(w.begin(&ticket, "ann", &d.password, 1).await), no);
 }
 
 #[tokio::test]
@@ -87,8 +99,8 @@ async fn p2_the_link_needs_the_password() {
     let wrong = random_token().unwrap();
     let ticket = w.ticket(ANN).await;
     let link = |name: &'static str, password: Secret, from: u8| {
-        let (s, t) = (&w.s, ticket.expose());
-        async move { why(s.oidc_link(t, name, &password, ip(from)).await) }
+        let (w, t) = (&w, &ticket);
+        async move { why(w.begin(t, name, &password, from).await) }
     };
     assert_eq!(
         link("ann", wrong.clone(), 2).await,
@@ -105,9 +117,7 @@ async fn p2_the_link_needs_the_password() {
     // Down: nobody looked at the password, however often it is sent.
     d.down.store(true, Ordering::SeqCst);
     for _ in 0..10 {
-        let r =
-            w.s.oidc_link(ticket.expose(), "ann", &d.password, ip(3))
-                .await;
+        let r = w.begin(&ticket, "ann", &d.password, 3).await;
         assert!(matches!(r, Err(AuthError::Unavailable(_))));
     }
     d.down.store(false, Ordering::SeqCst);
@@ -129,7 +139,7 @@ async fn p2_the_link_needs_the_password() {
     // Guesses count for the account like those of the sign-in with a password.
     for _ in 0..4 {
         let t = w.ticket(ANN).await;
-        let r = w.s.oidc_link(t.expose(), "ann", &wrong, ip(7)).await;
+        let r = w.begin(&t, "ann", &wrong, 7).await;
         assert!(r.is_err());
     }
     let r =
@@ -141,10 +151,11 @@ async fn p2_the_link_needs_the_password() {
 #[tokio::test]
 async fn p3_one_microsoft_account_for_each_directory_account() {
     let (w, d) = linked().await;
+    // The names agree in all of this.
+    d.change("ann", |a| a.mail = Some("bob@corp.test".into()));
+    d.change("dora", |a| a.mail = Some("carl@corp.test".into()));
     let ticket = w.ticket(BOB).await;
-    let r =
-        w.s.oidc_link(ticket.expose(), "ann", &d.password, ip(1))
-            .await;
+    let r = w.begin(&ticket, "ann", &d.password, 1).await;
     let e = r.err().unwrap();
     assert_eq!(e.public_code(), "person_conflict");
     assert_eq!(w.s.people().list().unwrap().len(), 1);
@@ -152,24 +163,15 @@ async fn p3_one_microsoft_account_for_each_directory_account() {
     let bob = w.link(BOB, "bob", &d.password).await;
     assert_eq!(bob.session.principal.person, "ldap:corp.test|bob");
     // Two tickets of one Microsoft account, for two directory accounts.
-    const CARL: &str = "c0000000-0000-4000-8000-000000000003";
     let (one, two) = (w.ticket(CARL).await, w.ticket(CARL).await);
-    let carl =
-        w.s.oidc_link(one.expose(), "carl", &d.password, ip(1))
-            .await
-            .unwrap();
-    let dora =
-        w.s.oidc_link(two.expose(), "dora", &d.password, ip(1))
-            .await
-            .unwrap();
+    let carl = w.begin(&one, "carl", &d.password, 1).await.unwrap();
+    let dora = w.begin(&two, "dora", &d.password, 1).await.unwrap();
     let three = w.ticket(CARL).await;
     assert!(w.second(&carl).is_ok());
     // Everything else that was under way with this Microsoft account is over.
     let no = Some(Refusal::TicketInvalid);
     assert_eq!(why(w.second(&dora)), no);
-    let r =
-        w.s.oidc_link(three.expose(), "dora", &d.password, ip(1))
-            .await;
+    let r = w.begin(&three, "dora", &d.password, 1).await;
     assert_eq!(why(r), no);
     let person =
         w.s.people()
@@ -182,13 +184,14 @@ async fn p3_one_microsoft_account_for_each_directory_account() {
 #[tokio::test]
 async fn p3_of_two_at_once_at_most_one_gets_the_account() {
     let d = Directory::new();
+    d.change("ann", |a| a.mail = Some("bob@corp.test".into()));
     for at_once in (0..30).map(|n| n > 0) {
         let (w, _) = World::ready(Some(d.clone()), T0).await;
         let (_, secret) = w.with_password(Realm::Directory, "ann", &d.password).await;
         let mut firsts = Vec::new();
         for oid in [ANN, BOB] {
             let ticket = w.ticket(oid).await;
-            let first = w.s.oidc_link(ticket.expose(), "ann", &d.password, ip(1));
+            let first = w.begin(&ticket, "ann", &d.password, 1);
             firsts.push(first.await.unwrap());
         }
         // Two codes that are good at the same time.
@@ -231,7 +234,7 @@ async fn p13_the_link_needs_both_factors() {
     let (w, _) = World::ready(Some(d.clone()), T0).await;
     let begin = async || {
         let ticket = w.ticket(ANN).await;
-        let first = w.s.oidc_link(ticket.expose(), "ann", &d.password, ip(1));
+        let first = w.begin(&ticket, "ann", &d.password, 1);
         first.await.unwrap()
     };
     // Still not linked: the next Microsoft sign-in asks for the link again.
@@ -247,7 +250,11 @@ async fn p13_the_link_needs_both_factors() {
     let no = Some(Refusal::TicketInvalid);
     assert_eq!(why(w.s.second_factor(t, "123456", ip(1))), no);
     assert_eq!(why(w.s.enrol_confirm(t, "123456", ip(1))), no);
-    assert_eq!(why(w.s.oidc_link(t, "ann", &d.password, ip(1)).await), no);
+    let again = Ticket {
+        secret: first.ticket.clone(),
+        browser: w.start().browser,
+    };
+    assert_eq!(why(w.begin(&again, "ann", &d.password, 1).await), no);
     let invented = random_token().unwrap();
     let r = w.s.enrol_begin(t, invented.expose(), ip(1));
     assert_eq!(why(r), Some(Refusal::EnrolmentNotAllowed));
@@ -264,7 +271,7 @@ async fn p13_the_link_needs_both_factors() {
     // With a factor: password and a wrong code.
     let bob = async || {
         let ticket = w.ticket(BOB).await;
-        let first = w.s.oidc_link(ticket.expose(), "bob", &d.password, ip(1));
+        let first = w.begin(&ticket, "bob", &d.password, 1);
         first.await.unwrap()
     };
     w.with_password(Realm::Directory, "bob", &d.password).await;
@@ -291,11 +298,8 @@ async fn p14_changes_between_the_factors() {
     w.accept(&root, &[&NEXT]);
     w.with_password(Realm::Directory, "ann", &d.password).await;
     let begin = async |signer: &Signer| {
-        let done = w.come_as(signer, ANN, |_| {}).await.unwrap();
-        let OidcOutcome::LinkNeeded { ticket, .. } = done else {
-            panic!("linked")
-        };
-        let first = w.s.oidc_link(ticket.expose(), "ann", &d.password, ip(1));
+        let ticket = w.ticket_on(signer, ANN).await;
+        let first = w.begin(&ticket, "ann", &d.password, 1);
         first.await.unwrap()
     };
     // The Microsoft sign-in is switched off.
@@ -313,8 +317,7 @@ async fn p14_changes_between_the_factors() {
     w.clock.advance(30_000);
     // The key of the Microsoft sign-in is removed. The other one stays.
     let (on_main, on_next) = (begin(&MAIN).await, begin(&NEXT).await);
-    let main = w.fingerprint(&MAIN);
-    assert!(w.s.oidc_remove_key(root.token.expose(), &main).unwrap());
+    assert!(w.remove(&root, &MAIN).unwrap());
     let gone = Some(Refusal::TicketInvalid);
     assert_eq!(why(w.second(&on_main)), gone);
     // The phone is lost.
@@ -340,13 +343,11 @@ async fn p16_changes_while_the_link_is_made() {
         let (w, root) = World::ready(Some(d.clone()), T0).await;
         w.with_password(Realm::Directory, "ann", &d.password).await;
         let ticket = w.ticket(ANN).await;
-        let first = w.s.oidc_link(ticket.expose(), "ann", &d.password, ip(1));
+        let first = w.begin(&ticket, "ann", &d.password, 1);
         let first = first.await.unwrap();
         // Another thread of the same server.
         let now = w.clock.now_ms();
-        let other = World::on(w.store.clone(), Some(d.clone()), now, &settings());
-        other.make_admin(&root);
-        let main = w.fingerprint(&MAIN);
+        let other = w.twin(Some(d.clone()));
         let expected = match change {
             Change::OtherLink => Refusal::PersonConflict,
             Change::Factor | Change::Key => Refusal::TicketInvalid,
@@ -355,10 +356,7 @@ async fn p16_changes_while_the_link_is_made() {
         let expected_before = !matches!(change, Change::Factor);
         let run = move || match change {
             Change::Factor => assert!(other.s.reset_factor(ANN_AD).unwrap()),
-            Change::Key => {
-                let admin = root.token.expose();
-                assert!(other.s.oidc_remove_key(admin, &main).unwrap());
-            }
+            Change::Key => assert!(other.remove(&root, &MAIN).unwrap()),
             Change::OtherLink => {
                 let (store, table) = (&other.store, Table::PersonLink);
                 let link = store.get(table, &microsoft(ANN), now).unwrap().unwrap();
@@ -393,13 +391,9 @@ async fn p17_changes_while_the_directory_answers() {
         who.id = "ldap:corp.test|bob".into();
     }));
     assert!(matches!(w.come(ANN).await, Err(AuthError::Internal(_))));
-    let now = w.clock.now_ms();
-    let other = World::on(w.store.clone(), None, now, &settings());
-    other.make_admin(&root);
-    let main = w.fingerprint(&MAIN);
+    let other = w.twin(None);
     *d.meanwhile.lock().unwrap() = Some(Box::new(move |_| {
-        let admin = root.token.expose();
-        assert!(other.s.oidc_remove_key(admin, &main).unwrap());
+        assert!(other.remove(&root, &MAIN).unwrap());
     }));
     assert_eq!(why(w.come(ANN).await), Some(Refusal::TicketInvalid));
 }
@@ -410,7 +404,7 @@ async fn p17_no_link_on_a_key_that_is_gone() {
     let d = Directory::new();
     let (w, _) = World::ready(Some(d.clone()), T0).await;
     let ticket = w.ticket(ANN).await;
-    let first = w.s.oidc_link(ticket.expose(), "ann", &d.password, ip(1));
+    let first = w.begin(&ticket, "ann", &d.password, 1);
     let first = first.await.unwrap();
     let now = w.clock.now_ms();
     for (id, _) in w.store.list(Table::OidcKeys, now).unwrap() {

@@ -1,7 +1,7 @@
 //! The round trip to Microsoft and back: O1 to O3, O10 to O14, P11.
 use super::*;
 use std::collections::HashMap;
-use sv_auth::oidc::{MICROSOFT, OidcService, OidcSettings, explain};
+use sv_auth::oidc::{AccountChoice, MICROSOFT, OidcService, OidcSettings, OidcStart, explain};
 use sv_auth::signin::OidcOutcome;
 
 fn refused(change: impl FnOnce(&mut OidcSettings)) -> bool {
@@ -11,6 +11,10 @@ fn refused(change: impl FnOnce(&mut OidcSettings)) -> bool {
     let (store, clock) = (w.store.clone(), w.clock.clone());
     let r = OidcService::new(&s, store, clock, w.admins.clone(), w.alerts.clone());
     matches!(r, Err(AuthError::Config(_)))
+}
+
+fn begin(w: &World, account: AccountChoice) -> Result<OidcStart, AuthError> {
+    w.s.oidc_start(ip(1), None, None, account)
 }
 
 #[test]
@@ -40,12 +44,37 @@ fn o1_settings_are_checked() {
     ] {
         assert!(refused(|s| s.redirect_uri = bad.into()), "{bad}");
     }
+    let pair = |a: &str, b: &str| vec![[a.into(), b.into()]];
+    assert!(!refused(
+        |s| s.equal_suffixes = pair("corp.test", "example.test")
+    ));
+    assert!(refused(|s| s.equal_suffixes = pair("corp.test", "")));
+}
+
+/// P24. Whoever is signed in at Microsoft gets in without a question, unless the person wants to choose.
+#[test]
+fn p24_another_account_only_when_asked_for() {
+    let w = World::new(None, T0);
+    let query = |account| {
+        let start = begin(&w, account).unwrap();
+        let url = url::Url::parse(start.redirect_url.expose()).unwrap();
+        let all: HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(all.len(), url.query_pairs().count());
+        all
+    };
+    assert!(!query(AccountChoice::SignedIn).contains_key("prompt"));
+    assert!(!query(AccountChoice::default()).contains_key("prompt"));
+    let asked = query(AccountChoice::Ask);
+    assert_eq!(
+        (asked["prompt"].as_str(), asked.len()),
+        ("select_account", 10)
+    );
 }
 
 #[test]
 fn o2_the_browser_is_sent_to_the_own_tenant() {
     let w = World::new(None, T0);
-    let start = w.s.oidc_start(ip(1), None, None).unwrap();
+    let start = begin(&w, AccountChoice::SignedIn).unwrap();
     let url = url::Url::parse(start.redirect_url.expose()).unwrap();
     let place = format!("{MICROSOFT}/{TENANT}/oauth2/v2.0/authorize?");
     assert!(url.as_str().starts_with(&place));
@@ -114,7 +143,11 @@ async fn o10_an_answer_belongs_to_the_browser_that_asked() {
     for browser in ["", "x", theirs.browser.as_str()] {
         assert_eq!(why(w.s.oidc_exchange(&mine.state, browser)), other);
         assert_eq!(
-            why(w.s.oidc_finish(&mine.state, &token, browser).await),
+            why(w
+                .s
+                .oidc_finish(&mine.state, &token, browser)
+                .await
+                .map_err(|r| r.error)),
             other
         );
         let e = w.s.oidc_failed(&mine.state, browser, "access_denied", "");
@@ -124,7 +157,11 @@ async fn o10_an_answer_belongs_to_the_browser_that_asked() {
     for state in ["", "x", mine.nonce.as_str(), mine.browser.as_str()] {
         assert_eq!(why(w.s.oidc_exchange(state, &mine.browser)), unknown);
         assert_eq!(
-            why(w.s.oidc_finish(state, &token, &mine.browser).await),
+            why(w
+                .s
+                .oidc_finish(state, &token, &mine.browser)
+                .await
+                .map_err(|r| r.error)),
             unknown
         );
     }
@@ -274,11 +311,12 @@ async fn o13_errors_of_microsoft_in_our_own_words() {
 fn o14_starts_are_limited() {
     let w = World::new(None, T0);
     for _ in 0..1000 {
-        w.s.oidc_start(ip(1), None, None).unwrap();
+        begin(&w, AccountChoice::SignedIn).unwrap();
     }
-    let r = w.s.oidc_start(ip(1), None, None);
+    let r = begin(&w, AccountChoice::SignedIn);
     assert!(matches!(r, Err(AuthError::Throttled { .. })));
-    assert!(w.s.oidc_start(ip(2), None, None).is_ok());
+    let ask = AccountChoice::Ask;
+    assert!(w.s.oidc_start(ip(2), None, None, ask).is_ok());
 }
 
 /// P11, the part with OIDC alone; tests/saml/flow.rs has both together.
@@ -293,9 +331,14 @@ async fn p11_keys_can_be_prepared_while_it_is_off() {
     let root = w.root("root").await;
     assert_eq!(w.accept(&root, &[&MAIN]).len(), 1);
     let config = |r: Result<(), AuthError>| matches!(r, Err(AuthError::Config(_)));
-    assert!(config(w.s.oidc_start(ip(1), None, None).map(|_| ())));
+    assert!(config(begin(&w, AccountChoice::Ask).map(|_| ())));
     assert!(config(w.s.oidc_exchange("x", "x").map(|_| ())));
-    assert!(config(w.s.oidc_finish("x", "x", "x").await.map(|_| ())));
+    assert!(config(
+        w.s.oidc_finish("x", "x", "x")
+            .await
+            .map(|_| ())
+            .map_err(|r| r.error)
+    ));
     assert!(config(Err(w.s.oidc_failed("x", "x", "x", "x"))));
     let on = World::on(store, None, T0 + 60_000, &settings());
     assert!(on.come(ANN).await.is_ok());

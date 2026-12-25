@@ -1,12 +1,14 @@
 //! Microsoft sign-in from the token to a session (ADR 0001). The token says who the person is and nothing
 //! else: rights come from the directory at that moment, and step-up needs the TOTP of the vault.
 use super::{EnrolStart, FirstFactor, Realm, SignIn};
-use crate::crypto::Secret;
+use crate::alert::Alert;
+use crate::crypto::{Secret, same};
 use crate::error::{AuthError, Refusal};
-use crate::oidc::{KeyChanges, OidcExchange, OidcService, OidcStart, SigningKey};
-use crate::person::{LinkSource, PersonMatch};
+use crate::oidc::{AccountChoice, OidcExchange, OidcService, OidcSignIn, OidcStart};
+use crate::oidc::{hash_of_browser, set_cookie};
+use crate::person::LinkSource;
 use crate::principal::Principal;
-use crate::session::{NewSession, SessionKind};
+use crate::session::{LinkResult, NewSession};
 use crate::ticket::{Holder, Purpose};
 use std::net::IpAddr;
 
@@ -21,10 +23,42 @@ pub enum OidcOutcome {
     /// [`SignIn::oidc_link`]. The ticket opens nothing else.
     LinkNeeded {
         ticket: Secret,
-        /// Microsoft account, for the screen.
+        /// Value of the Set-Cookie header, to be sent with this answer: the ticket works only with the
+        /// cookie of this browser, and the one from the start could end before the ticket.
+        set_cookie: Secret,
+        /// Microsoft account. Show its name, `principal.microsoft.name` or else the display name, and offer
+        /// "use another account": [`SignIn::oidc_start`] with [`AccountChoice::Ask`].
         principal: Box<Principal>,
         return_path: String,
     },
+}
+
+/// A refused Microsoft sign-in or link.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct OidcRefused {
+    pub error: AuthError,
+    /// Identity of the Microsoft account, for the audit. None: nothing is proved about who it was.
+    pub identity: Option<String>,
+}
+
+impl<E: Into<AuthError>> From<E> for OidcRefused {
+    fn from(e: E) -> Self {
+        Self {
+            error: e.into(),
+            identity: None,
+        }
+    }
+}
+
+/// What the person has to see before the code is typed: the Microsoft account that is about to be linked
+/// to the directory account in [`FirstFactor::principal`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPreview {
+    pub microsoft: Principal,
+    /// The names differ or the one at Microsoft is missing. After the code nothing is linked yet: an
+    /// administrator has to confirm it.
+    pub needs_administrator: bool,
 }
 
 /// Was the password looked at? If not, the try must not cost anything.
@@ -43,12 +77,12 @@ impl SignIn {
     }
 
     /// The service in any state, for its keys.
-    fn oidc_service(&self) -> Result<&OidcService, AuthError> {
+    pub(super) fn oidc_service(&self) -> Result<&OidcService, AuthError> {
         let oidc = self.parts.oidc.as_deref();
         oidc.ok_or_else(|| AuthError::Config("Microsoft sign-in is not set up".into()))
     }
 
-    fn oidc(&self) -> Result<&OidcService, AuthError> {
+    pub(super) fn oidc(&self) -> Result<&OidcService, AuthError> {
         self.one_sso()?;
         let oidc = self.oidc_service()?;
         if oidc.is_enabled() {
@@ -58,13 +92,23 @@ impl SignIn {
         }
     }
 
-    /// True for everybody who did not come through Microsoft.
-    pub(super) fn key_still_accepted(&self, who: &Principal) -> Result<bool, AuthError> {
+    /// True for everybody who did not come through Microsoft, and for a Microsoft sign-in that would be
+    /// possible at this moment too.
+    pub(super) fn still_backed(&self, who: &Principal) -> Result<bool, AuthError> {
         match (&who.microsoft, &self.parts.oidc) {
             (None, _) => Ok(true),
-            (Some(m), Some(oidc)) => oidc.is_accepted(&m.key),
+            (Some(m), Some(oidc)) => oidc.backs(m),
             (Some(_), None) => Ok(false),
         }
+    }
+
+    /// Closes the sessions of a Microsoft sign-in that is switched off, belongs to another app registration
+    /// or rests on a key that is gone, and says how many. [`SignIn::new`] does it, so new settings close
+    /// them at once. If an instance with the old settings was still answering then, call this once more
+    /// when it is gone.
+    pub fn close_unbacked_sessions(&self) -> Result<usize, AuthError> {
+        let sessions = &self.parts.sessions;
+        sessions.close_where(|who| Ok(!self.still_backed(who)?))
     }
 
     /// See [`OidcService::start`].
@@ -73,8 +117,9 @@ impl SignIn {
         ip: IpAddr,
         browser: Option<&str>,
         return_path: Option<&str>,
+        account: AccountChoice,
     ) -> Result<OidcStart, AuthError> {
-        self.oidc()?.start(ip, browser, return_path)
+        self.oidc()?.start(ip, browser, return_path, account)
     }
 
     /// See [`OidcService::exchange`].
@@ -102,19 +147,28 @@ impl SignIn {
         state: &str,
         id_token: &str,
         browser: &str,
-    ) -> Result<OidcOutcome, AuthError> {
+    ) -> Result<OidcOutcome, OidcRefused> {
         let done = self.oidc()?.finish(state, id_token, browser)?;
+        // From here on it is proved who came, so the audit can name the person.
+        let identity = Some(done.principal.id.clone());
+        let outcome = self.admit(done, browser).await;
+        outcome.map_err(|error| OidcRefused { error, identity })
+    }
+
+    async fn admit(&self, done: OidcSignIn, browser: &str) -> Result<OidcOutcome, AuthError> {
         let (mut who, return_path) = (done.principal, done.return_path);
         let linked = self.take_rights(&mut who).await?;
-        let holder = Holder::new(who.clone());
+        let mut holder = Holder::new(who.clone());
         if linked {
             return Ok(OidcOutcome::SignedIn {
                 session: Box::new(self.open(holder, false, false)?),
                 return_path,
             });
         }
+        holder.browser_hash = Some(hash_of_browser(browser));
         Ok(OidcOutcome::LinkNeeded {
             ticket: self.parts.tickets.issue(&holder, Purpose::Link)?,
+            set_cookie: set_cookie(browser),
             principal: Box::new(who),
             return_path,
         })
@@ -145,16 +199,39 @@ impl SignIn {
     /// Begins to link the Microsoft account of a ticket to a directory account, for good. That is a whole
     /// directory sign-in, so a stolen password links nothing: after this first factor go on as after
     /// [`SignIn::password`], with [`SignIn::second_factor`], or with [`SignIn::enrol_begin`] and
-    /// [`SignIn::enrol_confirm`]. These make the link and open a session of the directory account.
-    /// Five tries; one that was not checked is given back.
+    /// [`SignIn::enrol_confirm`]. These open a session of the directory account and make the link, or leave
+    /// it to an administrator if the names differ; [`NewSession::link`] says which. Show both names of
+    /// [`FirstFactor::link`] before the code is typed.
+    ///
+    /// `browser`: value of the cookie [`crate::oidc::BROWSER_COOKIE`], or empty. Five tries; one that was
+    /// not checked, or came from another browser, does not count.
     pub async fn oidc_link(
+        &self,
+        ticket: &str,
+        browser: &str,
+        username: &str,
+        password: &Secret,
+        ip: IpAddr,
+    ) -> Result<FirstFactor, OidcRefused> {
+        self.oidc()?;
+        let held = self.parts.tickets.peek(ticket, Purpose::Link)?;
+        let own = held.browser_hash.as_deref().unwrap_or_default();
+        let identity = Some(held.principal.id);
+        let first = if same(hash_of_browser(browser).as_bytes(), own.as_bytes()) {
+            self.begin_link(ticket, username, password, ip).await
+        } else {
+            Err(Refusal::OidcBrowserMismatch.into())
+        };
+        first.map_err(|error| OidcRefused { error, identity })
+    }
+
+    async fn begin_link(
         &self,
         ticket: &str,
         username: &str,
         password: &Secret,
         ip: IpAddr,
     ) -> Result<FirstFactor, AuthError> {
-        self.oidc()?;
         let tickets = &self.parts.tickets;
         tickets.attempt(ticket, Purpose::Link)?;
         let checked = self.check_password(Realm::Directory, username, password, ip);
@@ -174,13 +251,77 @@ impl SignIn {
         if other.is_some() {
             return Err(Refusal::PersonConflict.into());
         }
+        let preview = LinkPreview {
+            needs_administrator: !self.may_link(&microsoft, &holder.principal)?,
+            microsoft: microsoft.clone(),
+        };
         holder.link = Some(microsoft);
-        self.first_factor(holder)
+        let mut first = self.first_factor(holder)?;
+        first.link = Some(preview);
+        Ok(first)
     }
 
-    /// Only for [`SignIn::complete`], after both factors. One Microsoft account for each directory
-    /// account: of two that come at once at most one stays. False: the link was there already.
-    pub(super) fn link_proved(&self, identity: &str, account: &str) -> Result<bool, AuthError> {
+    /// Without an administrator: the names agree, or the two are linked already.
+    fn may_link(&self, microsoft: &Principal, account: &Principal) -> Result<bool, AuthError> {
+        Ok(self.oidc()?.names_agree(microsoft, account)
+            || self.parts.people.person_of(&microsoft.id)? == account.id)
+    }
+
+    /// The end of [`SignIn::oidc_link`], after both factors of the directory account.
+    pub(super) fn complete_link(
+        &self,
+        holder: Holder,
+        microsoft: &Principal,
+    ) -> Result<NewSession, AuthError> {
+        let oidc = self.oidc()?;
+        if !self.still_valid(&holder, true)? {
+            return Err(Refusal::TicketInvalid.into());
+        }
+        let account = holder.principal.clone();
+        if self.may_link(microsoft, &account)? {
+            let is_new = self.link_proved(&microsoft.id, &account.id, &account.id)?;
+            let opened = self.open(holder, true, true);
+            if opened.is_err() && is_new {
+                self.undo_link(&microsoft.id)?;
+            }
+            return Ok(NewSession {
+                link: Some(LinkResult::Made),
+                ..opened?
+            });
+        }
+        let taken = self.parts.people.person_of(&microsoft.id)? != microsoft.id;
+        if taken {
+            return Err(Refusal::PersonConflict.into());
+        }
+        let ends_at = oidc.requests.put(microsoft, &account)?;
+        // After the request: what an administrator takes away in this moment ends one of the two, and then
+        // the other goes as well.
+        let opened = match self.open(holder, true, true) {
+            Ok(new) => new,
+            Err(e) => {
+                oidc.requests.take(&microsoft.id, &account.id)?;
+                return Err(e);
+            }
+        };
+        self.parts.alerts.raise(Alert::LinkRequested {
+            identity: microsoft.id.clone(),
+            person: account.id,
+            ends_at,
+        });
+        Ok(NewSession {
+            link: Some(LinkResult::Waiting { ends_at }),
+            ..opened
+        })
+    }
+
+    /// Only after both factors of the directory account. One Microsoft account for each directory account:
+    /// of two that come at once at most one stays. False: the link was there already.
+    pub(super) fn link_proved(
+        &self,
+        identity: &str,
+        account: &str,
+        by: &str,
+    ) -> Result<bool, AuthError> {
         self.oidc()?;
         let people = &self.parts.people;
         let taken = || AuthError::from(Refusal::PersonConflict);
@@ -188,13 +329,24 @@ impl SignIn {
         if people.microsoft_account_of(account, identity)?.is_some() {
             return Err(taken());
         }
-        self.link(identity, account, LinkSource::Password, Some(account))?;
+        self.link(identity, account, LinkSource::Password, Some(by))?;
         if people.microsoft_account_of(account, identity)?.is_some() {
-            people.unlink(identity)?;
-            self.end_all(identity)?;
+            self.undo_link(identity)?;
             return Err(taken());
         }
         Ok(is_new)
+    }
+
+    /// Something was taken away while the link was made. It must not stay, and the audit must not say that
+    /// it did.
+    pub(super) fn undo_link(&self, identity: &str) -> Result<(), AuthError> {
+        if self.parts.people.unlink(identity)? {
+            self.parts.alerts.raise(Alert::PersonsUnlinked {
+                identity: identity.to_owned(),
+                by: None,
+            });
+        }
+        self.end_all(identity)
     }
 
     /// First enrolment from a Microsoft session, with the one-time code of an administrator. Then go on
@@ -217,57 +369,5 @@ impl SignIn {
             self.parts.totp.redeem_enrol_code(key, admin_code)
         })?;
         self.enrol(&Holder::new(who))
-    }
-
-    // ----- Signing keys. Whether the person is an administrator is asked here.
-
-    /// Every signing key that is known, in any state.
-    pub fn oidc_keys(&self) -> Result<Vec<SigningKey>, AuthError> {
-        self.oidc_service()?.keys()
-    }
-
-    /// The key list that the browser of an administrator read at [`OidcService::keys_url`]. To be sent
-    /// once a day in the background; it keeps no session alive and needs no fresh step-up. But the TOTP of
-    /// the vault must have been given in this session: others can get Microsoft sign-ins through the
-    /// shared app registration, and whoever brings a key in can sign in as anybody.
-    pub fn oidc_report_keys(&self, admin_token: &str, list: &str) -> Result<KeyChanges, AuthError> {
-        let session = self.parts.sessions.check(admin_token, false)?;
-        if session.kind != SessionKind::Browser {
-            return Err(Refusal::NotAdministrator.into());
-        }
-        if !session.used_totp {
-            return Err(Refusal::VaultTotpRequired.into());
-        }
-        let people = &self.parts.people;
-        self.oidc_service()?
-            .report(&session.principal, list, &|a, b| {
-                Ok(people.same_or_unlinked_person(a, b)? == PersonMatch::Different)
-            })
-    }
-
-    /// Accepts keys that an administrator has seen and confirms, with a fresh TOTP code of the vault: at
-    /// the setup, for a reported key, or from a file. `list` is needed for keys that nobody has reported.
-    /// Returns the keys that were not accepted before.
-    pub fn oidc_accept_keys(
-        &self,
-        admin_token: &str,
-        fingerprints: &[String],
-        list: Option<&str>,
-    ) -> Result<Vec<SigningKey>, AuthError> {
-        let admin = self.admin_session(admin_token, &[])?;
-        if admin.totp_until.is_none() {
-            return Err(Refusal::VaultTotpRequired.into());
-        }
-        self.oidc_service()?
-            .accept(&admin.principal, fingerprints, list)
-    }
-
-    /// Removes a key at once, with a fresh step-up, and closes every session that rests on it. Reports do
-    /// not bring it back.
-    pub fn oidc_remove_key(&self, admin_token: &str, fingerprint: &str) -> Result<bool, AuthError> {
-        let admin = self.admin(admin_token, &[])?;
-        let removed = self.oidc_service()?.remove(&admin, fingerprint)?;
-        self.end_all(fingerprint)?;
-        Ok(removed)
     }
 }

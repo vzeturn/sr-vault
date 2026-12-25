@@ -3,7 +3,7 @@
 use crate::clock::Clock;
 use crate::crypto::sha256_hex;
 use crate::error::{AuthError, Refusal};
-use crate::store::{Store, Table, load, save_new, update};
+use crate::store::{Store, StoreError, Table, load, save_new, update};
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -134,9 +134,37 @@ pub enum KeyState {
     Removed,
 }
 
+/// Who reports. What this person may do is asked again whenever the report is to count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Reporter {
+    pub by: String,
+    #[serde(default)]
+    pub person: String,
+    /// Fingerprint of the key behind the session of the reporter, if it came through Microsoft.
+    #[serde(default)]
+    pub through: Option<String>,
+}
+
+impl Reporter {
+    fn answers_to(&self, key: &str) -> bool {
+        self.by == key || self.person == key || self.through.as_deref() == Some(key)
+    }
+}
+
+/// What a reporter is at this moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Administrator,
+    /// Nobody can say, for example because the directory is silent. The report stays and does not count.
+    Unknown,
+    /// Not an administrator any more. The report is dropped.
+    Gone(Refusal),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Report {
-    by: String,
+    #[serde(flatten)]
+    who: Reporter,
     at: i64,
 }
 
@@ -188,7 +216,7 @@ impl Record {
             state: self.state,
             since: self.since,
             by: self.by.clone(),
-            reported_by: self.reports.iter().map(|r| r.by.clone()).collect(),
+            reported_by: self.reports.iter().map(|r| r.who.by.clone()).collect(),
         }
     }
 
@@ -200,10 +228,10 @@ impl Record {
     }
 
     /// Notes a report, in place of an older one of the same administrator.
-    fn note(&mut self, by: &str, now: i64) {
-        self.reports.retain(|r| r.by != by);
+    fn note(&mut self, who: &Reporter, now: i64) {
+        self.reports.retain(|r| r.who.by != who.by);
         self.reports.push(Report {
-            by: by.to_owned(),
+            who: who.clone(),
             at: now,
         });
     }
@@ -212,12 +240,41 @@ impl Record {
 /// Says whether two identities are proved to be two people.
 pub(super) type TwoPeople<'a> = &'a dyn Fn(&str, &str) -> Result<bool, AuthError>;
 
-/// Two reporters who are two people, if there are any.
-fn pair(reports: &[Report], two: TwoPeople<'_>) -> Result<Option<Vec<String>>, AuthError> {
+/// What was found out about the reporters before the keys are changed.
+pub(super) struct Judged<'a> {
+    pub all: &'a [(Reporter, Standing)],
+    pub two: TwoPeople<'a>,
+    /// Fails if the session of the reporter was ended meanwhile.
+    pub alive: &'a dyn Fn() -> Result<(), AuthError>,
+}
+
+impl Judged<'_> {
+    fn standing(&self, who: &Reporter) -> Option<Standing> {
+        self.all.iter().find(|(r, _)| r == who).map(|(_, s)| *s)
+    }
+}
+
+/// Why the keys were not changed.
+enum Stop {
+    /// A report came in from somebody whose standing is not known yet.
+    NotJudged,
+    Failed(AuthError),
+}
+
+impl<E: Into<AuthError>> From<E> for Stop {
+    fn from(e: E) -> Self {
+        Self::Failed(e.into())
+    }
+}
+
+/// Two reporters who are administrators at this moment and two people, if there are any.
+fn pair(reports: &[Report], judged: &Judged<'_>) -> Result<Option<Vec<String>>, AuthError> {
+    let count = |r: &&Report| judged.standing(&r.who) == Some(Standing::Administrator);
+    let reports: Vec<_> = reports.iter().filter(count).map(|r| &r.who.by).collect();
     for (i, a) in reports.iter().enumerate() {
         for b in &reports[i + 1..] {
-            if two(&a.by, &b.by)? {
-                return Ok(Some(vec![a.by.clone(), b.by.clone()]));
+            if (judged.two)(a, b)? {
+                return Ok(Some(vec![(*a).clone(), (*b).clone()]));
             }
         }
     }
@@ -242,11 +299,41 @@ impl KeyStore {
     }
 
     /// All keys are one record, so whoever comes second sees what the first one did.
-    fn change<T>(&self, f: impl FnMut(&mut Set) -> Result<T, AuthError>) -> Result<T, AuthError> {
+    fn change<T, E: From<AuthError> + From<StoreError>>(
+        &self,
+        f: impl FnMut(&mut Set) -> Result<T, E>,
+    ) -> Result<T, E> {
         let (now, table) = (self.clock.now_ms(), Table::OidcKeys);
         // False: the record is there already.
         let _ = save_new(&*self.store, table, &self.id, &Set::default(), None, now)?;
-        update(&*self.store, table, &self.id, now, f)?.ok_or(AuthError::Internal("signing keys"))
+        let done = update(&*self.store, table, &self.id, now, f)?;
+        done.ok_or_else(|| AuthError::Internal("signing keys").into())
+    }
+
+    /// Everybody whose report is open, each once.
+    pub(super) fn reporters(&self) -> Result<Vec<Reporter>, AuthError> {
+        let mut all: Vec<Reporter> = Vec::new();
+        for report in self.read()?.keys.into_iter().flat_map(|r| r.reports) {
+            if !all.contains(&report.who) {
+                all.push(report.who);
+            }
+        }
+        Ok(all)
+    }
+
+    /// Drops the open reports that rest on an identity, a person or a signing key, for every app
+    /// registration. What two administrators brought about already stays.
+    pub(super) fn forget(&self, key: &str) -> Result<(), AuthError> {
+        let (now, table) = (self.clock.now_ms(), Table::OidcKeys);
+        for (id, _) in self.store.list(table, now)? {
+            update(&*self.store, table, &id, now, |set: &mut Set| {
+                for record in &mut set.keys {
+                    record.reports.retain(|r| !r.who.answers_to(key));
+                }
+                Ok::<_, AuthError>(())
+            })?;
+        }
+        Ok(())
     }
 
     pub(super) fn list(&self) -> Result<Vec<SigningKey>, AuthError> {
@@ -270,20 +357,26 @@ impl KeyStore {
     }
 
     /// What the browser of an administrator reads at Microsoft. A new key is accepted, and one that is
-    /// gone is removed, when two people reported it from sessions that do not rest on that very key.
-    /// `rests_on`: fingerprint of the key behind the session of the reporter.
+    /// gone is removed, when two people reported it from sessions that do not rest on that very key, and
+    /// both are administrators at this moment. None: `judged` lacks somebody, ask again.
     pub(super) fn report(
         &self,
-        by: &str,
-        rests_on: Option<&str>,
+        who: &Reporter,
         listed: &[Key],
-        two: TwoPeople<'_>,
-    ) -> Result<KeyChanges, AuthError> {
+        judged: &Judged<'_>,
+    ) -> Result<Option<KeyChanges>, AuthError> {
         let now = self.clock.now_ms();
-        self.change(|set| {
+        let (by, rests_on) = (who.by.as_str(), who.through.as_deref());
+        let done = self.change(|set| {
+            (judged.alive)()?;
             let mut changes = KeyChanges::default();
             for record in &mut set.keys {
                 record.reports.retain(|r| r.at + REPORT_TTL_MS > now);
+                for report in &record.reports {
+                    judged.standing(&report.who).ok_or(Stop::NotJudged)?;
+                }
+                let gone = |r: &Report| matches!(judged.standing(&r.who), Some(Standing::Gone(_)));
+                record.reports.retain(|r| !gone(r));
             }
             for key in listed {
                 if set.keys.iter().any(|r| r.key == *key) {
@@ -297,7 +390,7 @@ impl KeyStore {
                     reports: Vec::new(),
                 };
                 if rests_on != Some(key.fingerprint().as_str()) {
-                    record.note(by, now);
+                    record.note(who, now);
                 }
                 changes.reported.push(record.view());
                 set.keys.push(record);
@@ -308,18 +401,18 @@ impl KeyStore {
                 match (record.state, is_listed) {
                     // Seen by this administrator again, or not any more.
                     (KeyState::Accepted, true) | (KeyState::Reported, false) => {
-                        record.reports.retain(|r| r.by != by);
+                        record.reports.retain(|r| r.who.by != by);
                     }
                     (KeyState::Accepted, false) | (KeyState::Reported, true) if counts => {
-                        record.note(by, now);
-                        let Some(who) = pair(&record.reports, two)? else {
+                        record.note(who, now);
+                        let Some(both) = pair(&record.reports, judged)? else {
                             continue;
                         };
                         if is_listed {
-                            record.turn(KeyState::Accepted, who, now);
+                            record.turn(KeyState::Accepted, both, now);
                             changes.accepted.push(record.view());
                         } else {
-                            record.turn(KeyState::Removed, who, now);
+                            record.turn(KeyState::Removed, both, now);
                             changes.removed.push(record.view());
                         }
                     }
@@ -344,7 +437,12 @@ impl KeyStore {
                     .all(|a| a.fingerprint != k.fingerprint)
             });
             Ok(changes)
-        })
+        });
+        match done {
+            Ok(changes) => Ok(Some(changes)),
+            Err(Stop::NotJudged) => Ok(None),
+            Err(Stop::Failed(e)) => Err(e),
+        }
     }
 
     /// One administrator confirmed these keys. All of them must be known or in `listed`.

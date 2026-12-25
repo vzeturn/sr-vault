@@ -1,10 +1,13 @@
-//! Microsoft sign-in with an existing app registration: cases O1 to P11 of docs/tests/sv-auth.md.
+//! Microsoft sign-in with an existing app registration: cases O1 to P28 of docs/tests/sv-auth.md.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod fixture;
 mod flow;
 mod keys;
+mod keys_now;
 mod person;
+mod person_ends;
 mod token;
+mod waiting;
 
 use fixture::*;
 use std::collections::HashMap;
@@ -23,6 +26,7 @@ pub struct Account {
     pub groups: Vec<String>,
     /// Some: the directory does not let the account in.
     pub closed: Option<Refusal>,
+    pub mail: Option<String>,
 }
 
 /// Accounts by name, all with one password.
@@ -43,6 +47,7 @@ impl Directory {
             id: format!("ldap:corp.test|{n}"),
             groups: vec![format!("cn={n}-team,dc=corp,dc=test")],
             closed: None,
+            mail: None,
         };
         let names = ["ann", "bob", "carl", "dora"];
         Arc::new(Self {
@@ -67,13 +72,11 @@ impl Directory {
             return Err(why.into());
         }
         let login = format!("{name}@corp.test");
-        Ok(Principal::new(
-            a.id,
-            AuthMethod::Ldap,
-            login,
-            name,
-            a.groups,
-        ))
+        let who = Principal::new(a.id, AuthMethod::Ldap, login, name, a.groups);
+        Ok(Principal {
+            mail: a.mail,
+            ..who
+        })
     }
 }
 

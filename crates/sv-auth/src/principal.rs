@@ -7,6 +7,13 @@ use sv_types::{AuthMethod, SubjectKind};
 pub struct MicrosoftSignIn {
     /// Fingerprint of the signing key that this sign-in rests on.
     pub key: String,
+    /// Tenant and client of the app registration. Empty in records from before this field.
+    #[serde(default)]
+    pub registration: String,
+    /// Name at Microsoft ("preferred_username"), ASCII in lower case. Its owner may be able to change it,
+    /// so it proves nothing. None: missing, or not a plain ASCII name.
+    #[serde(default)]
+    pub name: Option<String>,
     /// App roles of the token. They belong to the shared app registration, not to the directory.
     pub app_roles: Vec<String>,
 }
@@ -26,6 +33,10 @@ pub struct Principal {
     /// given to somebody else, so nothing is decided with it.
     pub login: String,
     pub display: String,
+    /// Mail address in the directory, ASCII in lower case. Only to be compared with the name at Microsoft
+    /// before a link, and for the screen.
+    #[serde(default)]
+    pub mail: Option<String>,
     /// SAML group or role values, or lower-case LDAP group DNs, see [`Self::group_kind`].
     pub groups: Vec<String>,
     /// Some: signed in at Microsoft through OpenID Connect. `method` is then [`AuthMethod::Saml`], which
@@ -50,6 +61,7 @@ impl Principal {
             method,
             login,
             display,
+            mail: None,
             groups,
             microsoft: None,
         }

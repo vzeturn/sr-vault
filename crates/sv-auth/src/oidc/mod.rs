@@ -5,7 +5,9 @@
 //! verifier with [`OidcService::exchange`], redeems the code at Microsoft and posts the ID token, which
 //! [`OidcService::finish`] checks. The sign-in flow around it is in [`crate::signin`].
 mod keys;
+mod names;
 mod problem;
+mod requests;
 mod token;
 
 use crate::alert::{Alert, AlertSink};
@@ -17,8 +19,11 @@ use crate::principal::{MicrosoftSignIn, Principal, login_of};
 use crate::redirect::{REQUEST_TTL_MS, Starts, browser_value};
 use crate::store::{Store, Table, decode, load, save_new};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use keys::KeyStore;
+use keys::{Judged, KeyStore};
+use names::Suffixes;
+use requests::Requests;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use sv_types::AuthMethod;
@@ -26,7 +31,9 @@ use token::{Expected, Token};
 use uuid::Uuid;
 
 pub use keys::{KeyChanges, KeyState, REPORT_TTL_MS, SigningKey};
+pub(crate) use keys::{Reporter, Standing};
 pub use problem::explain;
+pub use requests::{LINK_REQUEST_TTL_MS, LinkRequest};
 pub use token::SKEW_MS;
 
 /// Name of the cookie that ties a request to the browser that made it.
@@ -36,8 +43,9 @@ pub const CALLBACK_PATH: &str = "/signin/microsoft";
 /// Only this address may be opened by the page [`CALLBACK_PATH`] (CSP connect-src).
 pub const MICROSOFT: &str = "https://login.microsoftonline.com";
 const MAX_RETURN_PATH: usize = 512;
-/// Anybody can cause this alert, so it comes seldom.
+/// Anybody can cause this alert, so it comes seldom for each key id, and for many ids at once.
 const UNKNOWN_KEY_ALERT_MS: i64 = 10 * 60_000;
+const MAX_UNKNOWN_KEYS: usize = 50;
 
 /// What an administrator enters. There is no secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,11 +58,38 @@ pub struct OidcSettings {
     pub client_id: String,
     /// `https://VAULT/signin/microsoft`, as entered in the app registration.
     pub redirect_uri: String,
+    /// Pairs of endings of names that count as equal when a Microsoft account is linked, for companies
+    /// that write "ann@corp.example" in the directory and "ann@example.com" at Microsoft.
+    #[serde(default)]
+    pub equal_suffixes: Vec<[String; 2]>,
+}
+
+/// Which Microsoft account signs in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AccountChoice {
+    /// Whoever is signed in at Microsoft already comes in without a question.
+    #[default]
+    SignedIn,
+    /// "Use another account": Microsoft shows the list of accounts.
+    Ask,
 }
 
 /// The policy of the server says who is an administrator. Asked for everything that touches the keys.
 pub trait Administrators: Send + Sync {
     fn is_administrator(&self, who: &Principal) -> bool;
+}
+
+/// Value of the Set-Cookie header. Lax is enough: the page of the vault makes every request that needs the
+/// cookie.
+pub(crate) fn set_cookie(browser: &str) -> Secret {
+    Secret::new(format!(
+        "{BROWSER_COOKIE}={browser}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
+        REQUEST_TTL_MS / 1000
+    ))
+}
+
+pub(crate) fn hash_of_browser(browser: &str) -> String {
+    sha256_hex(browser.as_bytes())
 }
 
 /// Where to send the browser, and the cookie it has to bring back.
@@ -67,15 +102,10 @@ pub struct OidcStart {
 }
 
 impl OidcStart {
-    /// Value of the Set-Cookie header, to be sent with the redirect. Lax is enough: the page of the vault
-    /// makes every request that needs the cookie.
+    /// Value of the Set-Cookie header, to be sent with the redirect.
     #[must_use]
     pub fn set_cookie(&self) -> Secret {
-        Secret::new(format!(
-            "{BROWSER_COOKIE}={}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
-            self.browser.expose(),
-            REQUEST_TTL_MS / 1000
-        ))
+        set_cookie(self.browser.expose())
     }
 }
 
@@ -113,13 +143,17 @@ pub struct OidcService {
     tenant: Uuid,
     client: Uuid,
     redirect_uri: String,
+    suffixes: Suffixes,
     keys: KeyStore,
+    /// Links that wait for an administrator.
+    pub(crate) requests: Requests,
     store: Arc<dyn Store>,
     clock: Arc<dyn Clock>,
     administrators: Arc<dyn Administrators>,
     alerts: Arc<dyn AlertSink>,
     starts: Starts,
-    unknown_key_told: Mutex<Option<i64>>,
+    /// Key ids that were told, and when. The empty id stands for "too many".
+    unknown_keys_told: Mutex<HashMap<String, i64>>,
 }
 
 fn issuer(tenant: &Uuid) -> String {
@@ -182,13 +216,15 @@ impl OidcService {
             tenant,
             client,
             redirect_uri: redirect_uri.to_owned(),
+            suffixes: Suffixes::new(&settings.equal_suffixes)?,
             keys: KeyStore::new(store.clone(), clock.clone(), format!("{tenant}|{client}")),
+            requests: Requests::new(store.clone(), clock.clone()),
             store,
             clock,
             administrators,
             alerts,
             starts: Starts::new(Table::OidcRequest),
-            unknown_key_told: Mutex::default(),
+            unknown_keys_told: Mutex::default(),
         })
     }
 
@@ -212,6 +248,7 @@ impl OidcService {
         ip: IpAddr,
         browser: Option<&str>,
         path: Option<&str>,
+        account: AccountChoice,
     ) -> Result<OidcStart, AuthError> {
         let now = self.clock.now_ms();
         self.starts.sign_in(&*self.store, ip, now)?;
@@ -221,7 +258,7 @@ impl OidcService {
         let request = Request {
             nonce_hash: sha256_hex(nonce.expose().as_bytes()),
             verifier,
-            browser_hash: sha256_hex(browser.expose().as_bytes()),
+            browser_hash: hash_of_browser(browser.expose()),
             started_at: now,
             return_path: return_path(path),
         };
@@ -246,6 +283,10 @@ impl OidcService {
             .append_pair("nonce", nonce.expose())
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
+        if account == AccountChoice::Ask {
+            url.query_pairs_mut()
+                .append_pair("prompt", "select_account");
+        }
         Ok(OidcStart {
             redirect_url: Secret::new(url.into()),
             browser,
@@ -262,7 +303,7 @@ impl OidcService {
         let key = sha256_hex(state.as_bytes());
         let request: Request = load(&*self.store, Table::OidcRequest, &key, now)?
             .ok_or(Refusal::OidcRequestUnknown)?;
-        let given = sha256_hex(browser.as_bytes());
+        let given = hash_of_browser(browser);
         if !same(given.as_bytes(), request.browser_hash.as_bytes()) {
             return Err(Refusal::OidcBrowserMismatch.into());
         }
@@ -333,8 +374,8 @@ impl OidcService {
             let clean = t.chars().filter(|c| !c.is_control());
             clean.take(256).collect()
         };
-        let login = claims.preferred_username.as_deref().and_then(login_of);
-        let login = login.unwrap_or_else(|| object_id.to_string());
+        let name = claims.preferred_username.as_deref().and_then(login_of);
+        let login = name.clone().unwrap_or_else(|| object_id.to_string());
         let display = claims.name.as_deref().map(shown);
         let display = display.filter(|d| !d.trim().is_empty());
         let mut principal = Principal::new(
@@ -346,6 +387,8 @@ impl OidcService {
         );
         principal.microsoft = Some(MicrosoftSignIn {
             key: key.fingerprint(),
+            registration: self.registration(),
+            name,
             app_roles: claims.app_roles()?,
         });
         Ok(OidcSignIn {
@@ -354,22 +397,57 @@ impl OidcService {
         })
     }
 
+    /// Each id is told by itself: made-up ones must not hide the new key of Microsoft.
     fn tell_unknown_key(&self, kid: &str, now: i64) {
         let mut told = self
-            .unknown_key_told
+            .unknown_keys_told
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if told.is_none_or(|t| t + UNKNOWN_KEY_ALERT_MS <= now) {
-            *told = Some(now);
-            self.alerts.raise(Alert::SigningKeyUnknown {
-                kid: kid.to_owned(),
-            });
+        told.retain(|_, at| *at + UNKNOWN_KEY_ALERT_MS > now);
+        if told.contains_key(kid) {
+            return;
         }
+        let alert = if told.len() < MAX_UNKNOWN_KEYS {
+            told.insert(kid.to_owned(), now);
+            Alert::SigningKeyUnknown {
+                kid: kid.to_owned(),
+            }
+        } else if told.insert(String::new(), now).is_none() {
+            Alert::SigningKeysUnknown
+        } else {
+            return;
+        };
+        drop(told);
+        self.alerts.raise(alert);
+    }
+
+    fn registration(&self) -> String {
+        format!("{}|{}", self.tenant, self.client)
+    }
+
+    /// May a sign-in through Microsoft of a while ago still count? Not if this way is switched off, belongs
+    /// to another app registration, or rests on a key that is gone.
+    pub(crate) fn backs(&self, sign_in: &MicrosoftSignIn) -> Result<bool, AuthError> {
+        Ok(self.enabled
+            && sign_in.registration == self.registration()
+            && self.keys.is_accepted(&sign_in.key)?)
+    }
+
+    /// Is the name at Microsoft the principal name or the mail address of the directory account? False if
+    /// there is no name.
+    pub(crate) fn names_agree(&self, microsoft: &Principal, account: &Principal) -> bool {
+        let name = microsoft.microsoft.as_ref().and_then(|m| m.name.as_deref());
+        name.is_some_and(|name| {
+            let own = [Some(account.login.as_str()), account.mail.as_deref()];
+            own.into_iter()
+                .flatten()
+                .any(|own| self.suffixes.same_name(name, own))
+        })
     }
 
     // ----- Signing keys. The sign-in flow checks the session; the role is checked here.
 
-    fn administrator(&self, who: &Principal) -> Result<(), AuthError> {
+    pub(crate) fn administrator(&self, who: &Principal) -> Result<(), AuthError> {
         if self.administrators.is_administrator(who) {
             Ok(())
         } else {
@@ -382,12 +460,18 @@ impl OidcService {
     }
 
     /// Every key that is known here, in any state.
-    pub fn keys(&self) -> Result<Vec<SigningKey>, AuthError> {
+    pub(crate) fn keys(&self, who: &Principal) -> Result<Vec<SigningKey>, AuthError> {
+        self.administrator(who)?;
         self.keys.list()
     }
 
     /// The usable keys of a key list, to be shown before an administrator confirms them.
-    pub fn read_keys(&self, list: &str) -> Result<Vec<SigningKey>, AuthError> {
+    pub(crate) fn read_keys(
+        &self,
+        who: &Principal,
+        list: &str,
+    ) -> Result<Vec<SigningKey>, AuthError> {
+        self.administrator(who)?;
         let known = self.keys.list()?;
         let now = self.clock.now_ms();
         let keys = keys::read_list(list, &self.tenant)?.into_iter().map(|k| {
@@ -405,26 +489,45 @@ impl OidcService {
         Ok(keys.collect())
     }
 
+    /// Everybody whose report of a key is open.
+    pub(crate) fn reporters(&self) -> Result<Vec<Reporter>, AuthError> {
+        self.keys.reporters()
+    }
+
+    /// Drops the open reports and the waiting links that rest on an identity, a person or a signing key.
+    pub(crate) fn forget(&self, key: &str) -> Result<(), AuthError> {
+        self.keys.forget(key)?;
+        self.requests.forget(key)
+    }
+
+    /// `judged`: what every reporter is at this moment, `who` included. None: somebody is missing there.
     pub(crate) fn report(
         &self,
-        who: &Principal,
+        who: &Reporter,
         list: &str,
+        judged: &[(Reporter, Standing)],
         two: &dyn Fn(&str, &str) -> Result<bool, AuthError>,
-    ) -> Result<KeyChanges, AuthError> {
-        self.administrator(who)?;
+        alive: &dyn Fn() -> Result<(), AuthError>,
+    ) -> Result<Option<KeyChanges>, AuthError> {
         let listed = keys::read_list(list, &self.tenant)?;
-        let rests_on = who.microsoft.as_ref().map(|m| m.key.as_str());
-        let changes = self.keys.report(&who.id, rests_on, &listed, two)?;
+        let judged = Judged {
+            all: judged,
+            two,
+            alive,
+        };
+        let Some(changes) = self.keys.report(who, &listed, &judged)? else {
+            return Ok(None);
+        };
         for k in &changes.reported {
             self.alerts.raise(Alert::SigningKeyReported {
                 kid: k.kid.clone(),
                 fingerprint: k.fingerprint.clone(),
-                by: who.id.clone(),
+                by: who.by.clone(),
             });
         }
         self.tell_accepted(&changes.accepted);
         self.tell_removed(&changes.removed);
-        Ok(changes)
+        Ok(Some(changes))
     }
 
     pub(crate) fn accept(

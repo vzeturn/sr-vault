@@ -3,43 +3,12 @@ use super::*;
 use serde_json::{Value, json};
 use sv_auth::machine::{MachineInput, Machines};
 use sv_auth::oidc::{KeyState, OidcSettings, REPORT_TTL_MS};
-use sv_auth::session::NewSession;
 use sv_auth::signin::Realm;
 
-const DAY: i64 = 24 * 60 * 60_000;
+pub const DAY: i64 = 24 * 60 * 60_000;
 
-fn both() -> String {
+pub fn both() -> String {
     list(&[&MAIN, &NEXT])
-}
-
-impl World {
-    fn report(&self, who: &NewSession, list: &str) -> sv_auth::oidc::KeyChanges {
-        self.s.oidc_report_keys(who.token.expose(), list).unwrap()
-    }
-
-    fn state(&self, key: &Signer) -> Option<KeyState> {
-        let wanted = self.fingerprint(key);
-        let all = self.s.oidc_keys().unwrap();
-        all.iter()
-            .find(|k| k.fingerprint == wanted)
-            .map(|k| k.state)
-    }
-
-    /// A directory account that is an administrator, signed in with password and code.
-    async fn admin(&self, d: &Directory, name: &str) -> NewSession {
-        let done = self
-            .with_password(Realm::Directory, name, &d.password)
-            .await;
-        self.make_admin(&done.0);
-        done.0
-    }
-
-    /// A Microsoft account that is an administrator, without a directory, and gave the code of the vault.
-    async fn microsoft_admin(&self, signer: &Signer, oid: &str) -> NewSession {
-        let session = self.session(signer, oid).await;
-        self.make_admin(&session);
-        self.with_totp(session).await
-    }
 }
 
 #[tokio::test]
@@ -64,9 +33,9 @@ async fn k1_only_usable_keys_are_taken_from_a_list() {
         &twins,
         &long,
     ] {
-        let r = w.s.oidc_report_keys(token, text);
+        let r = w.try_report(&root, text);
         assert_eq!(why(r), bad, "{}", &text[..text.len().min(80)]);
-        assert_eq!(why(w.s.oidc_accept_keys(token, &[], Some(text))), bad);
+        assert_eq!(why(w.try_accept(&root, &[], Some(text))), bad);
     }
     let weak = MAIN.pair.public_modulus_len() / 2;
     let modulus = |bytes: usize, last: u8| {
@@ -99,12 +68,12 @@ async fn k1_only_usable_keys_are_taken_from_a_list() {
         let mut key = MAIN.jwk();
         key[name] = value.clone();
         let alone = json!({ "keys": [key.clone()] }).to_string();
-        let r = w.service().read_keys(&alone);
+        let r = w.s.oidc_read_keys(token, &alone);
         assert_eq!(why(r), bad, "{name}={value}");
         // Beside a good key it is left out.
         let beside = json!({ "keys": [key, NEXT.jwk()] }).to_string();
         assert_eq!(
-            w.service().read_keys(&beside).unwrap().len(),
+            w.s.oidc_read_keys(token, &beside).unwrap().len(),
             1,
             "{name}={value}"
         );
@@ -114,7 +83,8 @@ async fn k1_only_usable_keys_are_taken_from_a_list() {
     for name in ["use", "issuer", "cloud_instance_name"] {
         key.as_object_mut().unwrap().remove(name);
     }
-    let r = w.service().read_keys(&json!({ "keys": [key] }).to_string());
+    let r =
+        w.s.oidc_read_keys(token, &json!({ "keys": [key] }).to_string());
     assert_eq!(r.unwrap()[0].fingerprint, w.fingerprint(&MAIN));
 }
 
@@ -146,61 +116,47 @@ async fn k2_a_key_opens_nothing_before_it_is_accepted() {
     let twin = Signer::new("main-key");
     let r = w.come_as(&twin, ANN, |_| {}).await;
     assert_eq!(why(r), Some(Refusal::OidcSignature));
-    let gone = w.fingerprint(&MAIN);
-    assert!(w.s.oidc_remove_key(root.token.expose(), &gone).unwrap());
+    assert!(w.remove(&root, &MAIN).unwrap());
     refused(w.come(ANN).await);
 }
 
 #[tokio::test]
-async fn k3_the_setup_needs_an_administrator_with_a_step_up() {
+async fn k3_the_setup_needs_an_administrator() {
     let w = World::new(None, T0);
     let root = w.root("root").await;
-    let token = root.token.expose();
     let (all, text) = (vec![w.fingerprint(&MAIN)], list(&[&MAIN]));
     // A fingerprint that nobody has seen; then nothing of the call counts.
     let more = [all.clone(), vec!["00".repeat(32)]].concat();
-    let r = w.s.oidc_accept_keys(token, &more, Some(&text));
-    assert_eq!(why(r), Some(Refusal::InvalidInput));
-    assert_eq!(
-        why(w.s.oidc_accept_keys(token, &all, None)),
-        Some(Refusal::InvalidInput)
-    );
-    assert!(w.s.oidc_keys().unwrap().is_empty());
+    let bad = Some(Refusal::InvalidInput);
+    assert_eq!(why(w.try_accept(&root, &more, Some(&text))), bad);
+    assert_eq!(why(w.try_accept(&root, &all, None)), bad);
+    assert!(w.keys().is_empty());
     // Only what was confirmed is accepted, not the whole list.
-    let done = w.s.oidc_accept_keys(token, &all, Some(&both())).unwrap();
+    let done = w.try_accept(&root, &all, Some(&both())).unwrap();
     assert_eq!(done.len(), 1);
     assert_eq!(w.state(&NEXT), None);
     assert_eq!(done[0].by, [root.session.principal.id.as_str()]);
     assert_eq!(w.alerts.count("signing_key_accepted"), 1);
-    assert!(
-        w.s.oidc_accept_keys(token, &all, Some(&text))
-            .unwrap()
-            .is_empty()
-    );
-    let next = [w.fingerprint(&NEXT)];
-    w.clock.advance(5 * 60_000);
-    let r = w.s.oidc_accept_keys(token, &next, Some(&both()));
-    assert_eq!(why(r), Some(Refusal::StepUpRequired));
+    let again = w.try_accept(&root, &all, Some(&text)).unwrap();
+    assert!(again.is_empty());
     // A break-glass account that the policy does not call an administrator.
     let eve = w.root("eve").await;
-    w.admins
-        .0
-        .lock()
-        .unwrap()
-        .remove(&eve.session.principal.person);
-    let token = eve.token.expose();
-    let no = Some(Refusal::NotAdministrator);
-    assert_eq!(why(w.s.oidc_accept_keys(token, &next, Some(&both()))), no);
-    assert_eq!(why(w.s.oidc_remove_key(token, &all[0])), no);
-    assert_eq!(why(w.s.oidc_report_keys(token, &both())), no);
+    let mut admins = w.admins.0.lock().unwrap();
+    admins.remove(&eve.session.principal.person);
+    drop(admins);
+    let (no, next) = (Some(Refusal::NotAdministrator), [w.fingerprint(&NEXT)]);
+    assert_eq!(why(w.try_accept(&eve, &next, Some(&both()))), no);
+    assert_eq!(why(w.remove(&eve, &MAIN)), no);
+    assert_eq!(why(w.try_report(&eve, &both())), no);
     assert_eq!(w.state(&NEXT), None);
+    assert_eq!(w.state(&MAIN), Some(KeyState::Accepted));
 }
 
 #[tokio::test]
 async fn k4_one_person_is_not_two_administrators() {
     let d = Directory::new();
     let (w, root) = World::ready(Some(d.clone()), T0).await;
-    let ann = w.admin(&d, "ann").await;
+    let ann = w.admin(&d.password, "ann").await;
     for _ in 0..3 {
         let changes = w.report(&ann, &both());
         assert!(changes.accepted.is_empty());
@@ -209,7 +165,7 @@ async fn k4_one_person_is_not_two_administrators() {
     assert_eq!(w.alerts.count("signing_key_reported"), 1);
     // An ordinary user.
     let (bob, _) = w.with_password(Realm::Directory, "bob", &d.password).await;
-    let r = w.s.oidc_report_keys(bob.token.expose(), &both());
+    let r = w.try_report(&bob, &both());
     assert_eq!(why(r), Some(Refusal::NotAdministrator));
     // Ann with her Microsoft account.
     let other_way = w.link(ANN, "ann", &d.password).await;
@@ -235,7 +191,7 @@ async fn k4_one_person_is_not_two_administrators() {
 #[tokio::test]
 async fn k4_a_machine_reports_nothing() {
     let (w, _) = World::ready(None, T0).await;
-    let r = w.s.oidc_report_keys("no-session", &both());
+    let r = at_once(w.s.oidc_report_keys("no-session", &both()));
     assert_eq!(why(r), Some(Refusal::SessionInvalid));
     let machines = Machines::new(w.store.clone(), w.clock.clone());
     let erp = MachineInput {
@@ -251,7 +207,7 @@ async fn k4_a_machine_reports_nothing() {
         .unwrap();
     let erp = w.s.sessions().open_machine(&who).unwrap();
     w.make_admin(&erp);
-    let r = w.s.oidc_report_keys(erp.token.expose(), &both());
+    let r = w.try_report(&erp, &both());
     assert_eq!(why(r), Some(Refusal::NotAdministrator));
     assert_eq!(w.state(&NEXT), None);
 }
@@ -269,7 +225,7 @@ async fn k10_a_report_needs_a_session_with_the_code_of_the_vault() {
     // Both have a factor and gave it at the link, but not in these sessions.
     for one in [&ann, &bob, &ann] {
         w.make_admin(one);
-        assert_eq!(why(w.s.oidc_report_keys(one.token.expose(), &both())), no);
+        assert_eq!(why(w.try_report(one, &both())), no);
     }
     assert_eq!(w.state(&NEXT), None, "not even noted");
     assert_eq!(w.alerts.count("signing_key_reported"), 0);
@@ -278,7 +234,7 @@ async fn k10_a_report_needs_a_session_with_the_code_of_the_vault() {
     // The other one still does not count, for a key or against one.
     let (more, less) = (both(), list(&[&NEXT]));
     for text in [&more, &less] {
-        assert_eq!(why(w.s.oidc_report_keys(bob.token.expose(), text)), no);
+        assert_eq!(why(w.try_report(&bob, text)), no);
     }
     assert_eq!(w.state(&NEXT), Some(KeyState::Reported));
     let r = w.come_as(&NEXT, ANN, |_| {}).await;
@@ -312,28 +268,27 @@ async fn k5_two_administrators_bring_a_new_key() {
     assert!(w.report(&bob, &both()).accepted.is_empty(), "nothing new");
 }
 
-/// Reports from sessions that rest on the very key do not count, neither do old ones.
+/// Reports from sessions that rest on the very key do not count.
 #[tokio::test]
 async fn k5_a_key_does_not_speak_for_itself() {
     let (w, root) = World::ready(None, T0).await;
     w.accept(&root, &[&NEXT]);
     let ann = w.microsoft_admin(&NEXT, ANN).await;
     let bob = w.microsoft_admin(&MAIN, BOB).await;
-    let carl = w
-        .microsoft_admin(&MAIN, "c0000000-0000-4000-8000-000000000003")
-        .await;
-    // The key goes away through reports; the sessions stay.
+    let carl = w.microsoft_admin(&MAIN, CARL).await;
+    // Three say that MAIN is gone, but the word of two of them rests on it.
+    for one in [&bob, &carl, &ann] {
+        assert!(w.report(one, &list(&[&NEXT])).removed.is_empty());
+    }
+    // Two say that NEXT is gone; ann rests on it, so her browser cannot bring it back.
     w.report(&bob, &list(&[&MAIN]));
     assert_eq!(w.report(&carl, &list(&[&MAIN])).removed.len(), 1);
     assert_eq!(w.state(&NEXT), None);
-    // It comes back.
-    assert_eq!(w.report(&ann, &both()).reported.len(), 1);
-    assert!(
-        w.report(&bob, &both()).accepted.is_empty(),
-        "bob and one that does not count"
+    assert_eq!(
+        why(w.try_report(&ann, &both())),
+        Some(Refusal::SessionInvalid)
     );
-    assert!(w.report(&ann, &both()).accepted.is_empty());
-    assert_eq!(w.state(&NEXT), Some(KeyState::Reported));
+    assert!(w.report(&bob, &both()).accepted.is_empty());
     assert_eq!(w.report(&carl, &both()).accepted.len(), 1);
 }
 
@@ -341,18 +296,17 @@ async fn k5_a_key_does_not_speak_for_itself() {
 async fn k5_old_reports_do_not_count() {
     let d = Directory::new();
     let (w, _) = World::ready(Some(d.clone()), T0).await;
-    let ann = w.admin(&d, "ann").await;
+    let ann = w.admin(&d.password, "ann").await;
     w.report(&ann, &both());
     w.clock.advance(REPORT_TTL_MS - DAY);
-    let bob = w.admin(&d, "bob").await;
-    w.clock.advance(0);
+    let bob = w.admin(&d.password, "bob").await;
     assert_eq!(w.state(&NEXT), Some(KeyState::Reported));
     assert_eq!(w.report(&bob, &both()).accepted.len(), 1, "six days");
     let third = Signer::new("third-key");
     let all = list(&[&MAIN, &NEXT, &third]);
     assert_eq!(w.report(&bob, &all).reported.len(), 1);
     w.clock.advance(REPORT_TTL_MS);
-    let carl = w.admin(&d, "carl").await;
+    let carl = w.admin(&d.password, "carl").await;
     assert!(w.report(&carl, &all).accepted.is_empty(), "seven days");
     assert_eq!(w.state(&third), Some(KeyState::Reported));
 }
@@ -382,7 +336,7 @@ async fn k6_two_administrators_let_a_key_go() {
     assert_eq!(w.alerts.count("signing_key_removed"), 1);
     assert_eq!(why(w.come(ANN).await), Some(Refusal::OidcKeyUnknown));
     // An empty list never says "all gone".
-    let r = w.s.oidc_report_keys(ann.token.expose(), "{\"keys\":[]}");
+    let r = w.try_report(&ann, "{\"keys\":[]}");
     assert_eq!(why(r), Some(Refusal::InvalidInput));
 }
 
@@ -394,26 +348,19 @@ async fn k7_one_administrator_removes_a_key_at_once() {
     let on_main = w.link(ANN, "ann", &d.password).await;
     let on_next = w.session(&NEXT, ANN).await;
     let ticket = w.ticket(BOB).await;
-    let main = w.fingerprint(&MAIN);
     let sessions = w.s.sessions();
-    // From a Microsoft session, without the code of the vault.
-    w.make_admin(&on_next);
-    let r = w.s.oidc_remove_key(on_next.token.expose(), &main);
-    assert_eq!(why(r), Some(Refusal::StepUpRequired));
-    assert!(w.s.oidc_remove_key(root.token.expose(), &main).unwrap());
-    assert!(!w.s.oidc_remove_key(root.token.expose(), &main).unwrap());
+    assert!(w.remove(&root, &MAIN).unwrap());
+    assert!(!w.remove(&root, &MAIN).unwrap());
     assert_eq!(w.alerts.count("signing_key_removed"), 1);
     assert!(sessions.check(on_main.token.expose(), true).is_err());
     assert!(sessions.check(on_next.token.expose(), true).is_ok());
     assert!(sessions.check(root.token.expose(), true).is_ok());
-    let r =
-        w.s.oidc_link(ticket.expose(), "bob", &d.password, ip(1))
-            .await;
+    let r = w.begin(&ticket, "bob", &d.password, 1).await;
     assert_eq!(why(r), Some(Refusal::TicketInvalid));
     assert_eq!(why(w.come(ANN).await), Some(Refusal::OidcKeyUnknown));
     // Microsoft still lists it, and the browsers of two administrators say so.
-    let carl = w.admin(&d, "carl").await;
-    let dora = w.admin(&d, "dora").await;
+    let carl = w.admin(&d.password, "carl").await;
+    let dora = w.admin(&d.password, "dora").await;
     for one in [&carl, &dora, &carl] {
         assert!(w.report(one, &both()).accepted.is_empty());
     }
@@ -434,10 +381,9 @@ async fn k8_nothing_is_lost_when_two_come_at_once() {
             a.join().unwrap() + b.join().unwrap()
         });
         assert_eq!(accepted, 1);
-        let main = w.fingerprint(&MAIN);
         std::thread::scope(|s| {
-            let gone = s.spawn(|| w.s.oidc_remove_key(root.token.expose(), &main));
-            let told = s.spawn(|| w.s.oidc_report_keys(ann.token.expose(), &both()));
+            let gone = s.spawn(|| w.remove(&root, &MAIN));
+            let told = s.spawn(|| w.try_report(&ann, &both()));
             assert!(gone.join().unwrap().unwrap());
             // Her session rests on the key, so it may be closed already.
             let _ = told.join().unwrap();
@@ -463,7 +409,7 @@ async fn k9_keys_belong_to_one_registration() {
         },
     ] {
         let new = World::on(w.store.clone(), None, T0, &changed);
-        assert!(new.s.oidc_keys().unwrap().is_empty());
+        assert!(new.keys().is_empty());
         assert_eq!(why(new.come(ANN).await), Some(Refusal::OidcKeyUnknown));
     }
     let same = World::on(w.store.clone(), None, T0 + 3_600_000, &settings());

@@ -7,13 +7,16 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+use std::pin::pin;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::task::{Context, Poll, Waker};
 use sv_auth::alert::{Alert, AlertSink};
 use sv_auth::clock::ManualClock;
-use sv_auth::crypto::random_token;
+use sv_auth::crypto::{random_token, sha256_hex};
 use sv_auth::ldap::PasswordDirectory;
 use sv_auth::local::{HashCost, LocalAccounts};
-use sv_auth::oidc::{Administrators, OidcService, OidcSettings, SigningKey};
+use sv_auth::oidc::{AccountChoice, Administrators, KeyChanges, KeyState};
+use sv_auth::oidc::{OidcService, OidcSettings, SigningKey};
 use sv_auth::person::People;
 use sv_auth::session::{NewSession, SessionPolicy, Sessions};
 use sv_auth::signin::{EnrolStart, FirstFactor, OidcOutcome, Realm, SignIn, SignInParts};
@@ -22,12 +25,15 @@ use sv_auth::throttle::{Throttle, ThrottleConfig};
 use sv_auth::ticket::Tickets;
 use sv_auth::totp::{TotpPolicy, TotpService, code_for_tests};
 use sv_auth::{AuthError, Clock, Principal, Refusal, Secret};
+use sv_types::AuthMethod;
 
 pub const T0: i64 = 1_800_000_000_000;
 pub const TENANT: &str = "11111111-2222-4333-8444-555555555555";
 pub const CLIENT: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 pub const ANN: &str = "a0000000-0000-4000-8000-000000000001";
 pub const BOB: &str = "b0000000-0000-4000-8000-000000000002";
+pub const CARL: &str = "c0000000-0000-4000-8000-000000000003";
+pub const DORA: &str = "d0000000-0000-4000-8000-000000000004";
 pub const PAGE: &str = "https://vault.example.test/signin/microsoft";
 
 /// Keys are slow to make, so one run shares them.
@@ -161,6 +167,12 @@ pub struct Round {
     pub browser: String,
 }
 
+/// A ticket for the link, with the cookie of the browser it was made for.
+pub struct Ticket {
+    pub secret: Secret,
+    pub browser: String,
+}
+
 pub struct World {
     pub s: SignIn,
     pub local: Arc<LocalAccounts>,
@@ -169,7 +181,9 @@ pub struct World {
     pub alerts: Arc<Alerts>,
     pub admins: Arc<Admins>,
     /// The TOTP apps of the people.
-    pub apps: Mutex<HashMap<String, Secret>>,
+    pub apps: Arc<Mutex<HashMap<String, Secret>>>,
+    /// The name of a Microsoft account, where it is not the usual one.
+    pub names: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 pub fn settings() -> OidcSettings {
@@ -178,6 +192,7 @@ pub fn settings() -> OidcSettings {
         tenant_id: TENANT.into(),
         client_id: CLIENT.into(),
         redirect_uri: PAGE.into(),
+        equal_suffixes: Vec::new(),
     }
 }
 
@@ -185,11 +200,38 @@ pub fn ip(n: u8) -> IpAddr {
     IpAddr::from([10, 0, 0, n])
 }
 
+/// Nothing in these tests really waits, so threads can call what is async too.
+pub fn at_once<T>(work: impl Future<Output = T>) -> T {
+    match pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(done) => done,
+        Poll::Pending => panic!("it waits"),
+    }
+}
+
 pub fn why<T>(r: Result<T, AuthError>) -> Option<Refusal> {
     r.err().and_then(|e| e.refusal())
 }
 
 impl World {
+    /// Name at Microsoft: that of the directory account, for the accounts of these tests.
+    fn name_of(&self, oid: &str) -> Value {
+        let own = self.names.lock().unwrap().get(oid).cloned();
+        own.unwrap_or_else(|| {
+            let all = [(ANN, "ann"), (BOB, "bob"), (CARL, "carl"), (DORA, "dora")];
+            let known = all.iter().find(|(o, _)| *o == oid);
+            known.map_or_else(|| json!(null), |(_, n)| format!("{n}@corp.test").into())
+        })
+    }
+
+    pub fn rename(&self, oid: &str, name: &str) {
+        let name = if name.is_empty() {
+            json!(null)
+        } else {
+            name.into()
+        };
+        self.names.lock().unwrap().insert(oid.to_owned(), name);
+    }
+
     pub fn new(directory: Option<Arc<dyn PasswordDirectory>>, now: i64) -> Self {
         let store = Arc::new(MemoryStore::default());
         Self::on(store, directory, now, &settings())
@@ -203,13 +245,32 @@ impl World {
         settings: &OidcSettings,
     ) -> Self {
         let clock = Arc::new(ManualClock::new(now));
+        let (admins, apps) = (Arc::default(), Arc::default());
+        Self::build(store, clock, directory, admins, apps, settings)
+    }
+
+    /// Another server beside this one: same records, time, people and settings.
+    pub fn twin(&self, directory: Option<Arc<dyn PasswordDirectory>>) -> Self {
+        let (admins, apps) = (self.admins.clone(), self.apps.clone());
+        let (store, clock) = (self.store.clone(), self.clock.clone());
+        Self::build(store, clock, directory, admins, apps, &settings())
+    }
+
+    fn build(
+        store: Arc<MemoryStore>,
+        clock: Arc<ManualClock>,
+        directory: Option<Arc<dyn PasswordDirectory>>,
+        admins: Arc<Admins>,
+        apps: Arc<Mutex<HashMap<String, Secret>>>,
+        settings: &OidcSettings,
+    ) -> Self {
         let cost = HashCost {
             memory_kib: 64,
             passes: 1,
             lanes: 1,
         };
         let local = Arc::new(LocalAccounts::new(store.clone(), clock.clone(), cost).unwrap());
-        let (alerts, admins) = (Arc::new(Alerts::default()), Arc::new(Admins::default()));
+        let alerts = Arc::new(Alerts::default());
         let oidc = OidcService::new(
             settings,
             store.clone(),
@@ -236,13 +297,14 @@ impl World {
             alerts: alerts.clone(),
         });
         Self {
-            s,
+            s: s.unwrap(),
             local,
             clock,
             store,
             alerts,
             admins,
-            apps: Mutex::default(),
+            apps,
+            names: Arc::default(),
         }
     }
 
@@ -251,7 +313,8 @@ impl World {
     }
 
     pub fn start_to(&self, browser: Option<&str>, path: Option<&str>) -> Round {
-        let start = self.s.oidc_start(ip(1), browser, path).unwrap();
+        let account = AccountChoice::SignedIn;
+        let start = self.s.oidc_start(ip(1), browser, path, account).unwrap();
         let url = url::Url::parse(start.redirect_url.expose()).unwrap();
         let get = |name: &str| {
             let mut pairs = url.query_pairs();
@@ -270,15 +333,14 @@ impl World {
         json!({
             "aud": CLIENT, "iss": format!("https://login.microsoftonline.com/{TENANT}/v2.0"),
             "iat": issued, "nbf": issued, "exp": issued + 3900,
-            "name": "Ann Example", "preferred_username": "ann@example.test",
+            "name": "Ann Example", "preferred_username": self.name_of(oid),
             "nonce": round.nonce, "oid": oid, "sub": "per-application", "tid": TENANT, "ver": "2.0",
         })
     }
 
     pub async fn finish(&self, round: &Round, token: &str) -> Result<OidcOutcome, AuthError> {
-        self.s
-            .oidc_finish(&round.state, token, &round.browser)
-            .await
+        let done = self.s.oidc_finish(&round.state, token, &round.browser);
+        done.await.map_err(|refused| refused.error)
     }
 
     /// The whole way with one change to the claims.
@@ -306,18 +368,46 @@ impl World {
         }
     }
 
-    pub async fn ticket(&self, oid: &str) -> Secret {
-        match self.come(oid).await.unwrap() {
-            OidcOutcome::LinkNeeded { ticket, .. } => ticket,
-            OidcOutcome::SignedIn { .. } => panic!("signed in without a link"),
+    pub async fn ticket(&self, oid: &str) -> Ticket {
+        self.ticket_on(&MAIN, oid).await
+    }
+
+    pub async fn ticket_on(&self, signer: &Signer, oid: &str) -> Ticket {
+        let round = self.start();
+        let token = signer.token(&self.claims(oid, &round));
+        let OidcOutcome::LinkNeeded { ticket, .. } = self.finish(&round, &token).await.unwrap()
+        else {
+            panic!("signed in without a link")
+        };
+        Ticket {
+            secret: ticket,
+            browser: round.browser,
         }
+    }
+
+    /// The first factor of the link, in the browser of the ticket.
+    pub async fn begin(
+        &self,
+        ticket: &Ticket,
+        name: &str,
+        password: &Secret,
+        from: u8,
+    ) -> Result<FirstFactor, AuthError> {
+        let (t, browser) = (ticket.secret.expose(), &ticket.browser);
+        let done = self.s.oidc_link(t, browser, name, password, ip(from));
+        done.await.map_err(|refused| refused.error)
+    }
+
+    /// Password and code for the link, whatever comes out of it.
+    pub async fn ask_link(&self, oid: &str, name: &str, password: &Secret) -> NewSession {
+        let ticket = self.ticket(oid).await;
+        let first = self.begin(&ticket, name, password, 1).await.unwrap();
+        self.second(&first).unwrap()
     }
 
     /// Links with password and code and signs in at Microsoft once more.
     pub async fn link(&self, oid: &str, name: &str, password: &Secret) -> NewSession {
-        let ticket = self.ticket(oid).await;
-        let first = self.s.oidc_link(ticket.expose(), name, password, ip(1));
-        self.second(&first.await.unwrap()).unwrap();
+        self.ask_link(oid, name, password).await;
         self.session(&MAIN, oid).await
     }
 
@@ -395,18 +485,80 @@ impl World {
         self.admins.0.lock().unwrap().insert(person);
     }
 
-    /// Setup: accepts all keys of the list with a fresh step-up.
+    /// A code of the app of this person.
+    pub fn code_for(&self, who: &NewSession) -> String {
+        self.code_of(who.session.principal.factor_key())
+    }
+
+    /// Setup: accepts all keys of the list.
     pub fn accept(&self, admin: &NewSession, keys: &[&Signer]) -> Vec<SigningKey> {
         let all: Vec<_> = keys.iter().map(|k| self.fingerprint(k)).collect();
-        let done = self
-            .s
-            .oidc_accept_keys(admin.token.expose(), &all, Some(&list(keys)));
-        done.unwrap()
+        self.try_accept(admin, &all, Some(&list(keys))).unwrap()
+    }
+
+    /// With a right code in the call.
+    pub fn try_accept(
+        &self,
+        admin: &NewSession,
+        all: &[String],
+        list: Option<&str>,
+    ) -> Result<Vec<SigningKey>, AuthError> {
+        let (code, token) = (self.code_for(admin), admin.token.expose());
+        at_once(self.s.oidc_accept_keys(token, &code, all, list, ip(1)))
+    }
+
+    /// With a right code in the call.
+    pub fn remove(&self, admin: &NewSession, key: &Signer) -> Result<bool, AuthError> {
+        let (code, print) = (self.code_for(admin), self.fingerprint(key));
+        self.s
+            .oidc_remove_key(admin.token.expose(), &code, &print, ip(1))
+    }
+
+    pub fn try_report(&self, who: &NewSession, list: &str) -> Result<KeyChanges, AuthError> {
+        at_once(self.s.oidc_report_keys(who.token.expose(), list))
+    }
+
+    pub fn report(&self, who: &NewSession, list: &str) -> KeyChanges {
+        self.try_report(who, list).unwrap()
+    }
+
+    /// Every key that is known, as an administrator sees it who does nothing else.
+    pub fn keys(&self) -> Vec<SigningKey> {
+        let id = "local:reader".to_owned();
+        self.admins.0.lock().unwrap().insert(id.clone());
+        let none = String::new;
+        let who = Principal::new(id, AuthMethod::BreakGlass, none(), none(), Vec::new());
+        let reader = self.s.sessions().open_browser(who, false).unwrap();
+        let all = self.s.oidc_keys(reader.token.expose()).unwrap();
+        self.s.sessions().close(reader.token.expose()).unwrap();
+        all
+    }
+
+    pub fn state(&self, key: &Signer) -> Option<KeyState> {
+        let (wanted, all) = (self.fingerprint(key), self.keys());
+        all.iter()
+            .find(|k| k.fingerprint == wanted)
+            .map(|k| k.state)
     }
 
     pub fn fingerprint(&self, key: &Signer) -> String {
-        let shown = self.service().read_keys(&list(&[key])).unwrap();
-        shown[0].fingerprint.clone()
+        let modulus = key.jwk()["n"].as_str().unwrap().to_owned();
+        sha256_hex(format!("{}\n{modulus}\nAQAB", key.kid).as_bytes())
+    }
+
+    /// A directory account that is an administrator, signed in with password and code.
+    pub async fn admin(&self, password: &Secret, name: &str) -> NewSession {
+        let done = self.with_password(Realm::Directory, name, password).await;
+        self.make_admin(&done.0);
+        done.0
+    }
+
+    /// A Microsoft account that is an administrator, without a directory, and gave the code of the vault.
+    /// The policy names the identity itself, so it can be looked up at any time.
+    pub async fn microsoft_admin(&self, signer: &Signer, oid: &str) -> NewSession {
+        let session = self.session(signer, oid).await;
+        self.make_admin(&session);
+        self.with_totp(session).await
     }
 
     /// Another service on the same records, for what the sign-in flow does not offer.

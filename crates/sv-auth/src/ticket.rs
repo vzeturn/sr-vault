@@ -40,6 +40,9 @@ pub struct Holder {
     /// Microsoft account that gets linked to `principal` once the second factor is good too.
     #[serde(default)]
     pub link: Option<Principal>,
+    /// For [`Purpose::Link`]: hash of the cookie of the browser that signed in at Microsoft.
+    #[serde(default)]
+    pub browser_hash: Option<String>,
 }
 
 impl Holder {
@@ -50,6 +53,7 @@ impl Holder {
             principal,
             generation: 0,
             link: None,
+            browser_hash: None,
         }
     }
 

@@ -6,10 +6,11 @@ use ldap3::ResultEntry;
 use std::collections::HashMap;
 use sv_types::AuthMethod;
 
-pub(super) const ACCOUNT_ATTRIBUTES: [&str; 7] = [
+pub(super) const ACCOUNT_ATTRIBUTES: [&str; 8] = [
     "objectGUID",
     "sAMAccountName",
     "userPrincipalName",
+    "mail",
     "displayName",
     "userAccountControl",
     "accountExpires",
@@ -78,6 +79,7 @@ pub(super) struct Account {
     /// Lasting id of the account: name, group and place in the tree can change.
     pub identity: String,
     login: String,
+    mail: Option<String>,
     display: String,
     control: i64,
     computed: i64,
@@ -137,6 +139,8 @@ impl Account {
                 d.chars().filter(|c| !c.is_control()).take(256).collect()
             }),
             login,
+            // A name for the comparison only, so an odd one is no reason to refuse the account.
+            mail: e.text("mail").as_deref().and_then(login_of),
             control,
             computed,
             expires,
@@ -166,13 +170,15 @@ impl Account {
     }
 
     pub(super) fn principal(self, groups: Vec<String>) -> Principal {
-        Principal::new(
+        let mail = self.mail;
+        let who = Principal::new(
             self.identity,
             AuthMethod::Ldap,
             self.login,
             self.display,
             groups,
-        )
+        );
+        Principal { mail, ..who }
     }
 }
 
@@ -229,7 +235,16 @@ mod tests {
         );
         assert_eq!(p.person, p.id);
         let a = read(&entry(&[("userPrincipalName", b"Ann@Corp.test")])).unwrap();
-        assert_eq!(a.principal(vec![]).login, "ann@corp.test");
+        let p = a.principal(vec![]);
+        assert_eq!((p.login.as_str(), p.mail), ("ann@corp.test", None));
+        for (mail, want) in [
+            ("Ann@Example.test", Some("ann@example.test")),
+            ("\u{212A}arl@example.test", None),
+            ("a b@example.test", None),
+        ] {
+            let a = read(&entry(&[("mail", mail.as_bytes())])).unwrap();
+            assert_eq!(a.principal(vec![]).mail.as_deref(), want, "{mail}");
+        }
     }
 
     #[test]

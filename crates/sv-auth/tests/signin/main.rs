@@ -135,7 +135,7 @@ fn world() -> World {
         alerts: alerts.clone(),
     });
     World {
-        s,
+        s: s.unwrap(),
         local,
         directory,
         clock,

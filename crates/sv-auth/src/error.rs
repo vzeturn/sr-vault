@@ -99,6 +99,8 @@ refusals! {
     PersonConflict => "person_conflict",
     LinkNotAllowed => "link_not_allowed",
     ApproverIsRequester => "approver_is_requester",
+    /// No such link waits for an administrator: over, refused, confirmed already or replaced by a newer one.
+    LinkRequestUnknown => "link_request_unknown",
     /// Two ways in without a link: nobody can say that these are two people.
     PersonsNotLinked => "persons_not_linked",
 }
@@ -146,6 +148,7 @@ impl AuthError {
                 | Refusal::VaultTotpRequired
                 | Refusal::PersonConflict
                 | Refusal::LinkNotAllowed
+                | Refusal::LinkRequestUnknown
                 | Refusal::ApproverIsRequester
                 | Refusal::PersonsNotLinked
                 | Refusal::NotAdministrator

@@ -221,7 +221,7 @@ async fn o4_a_good_token_signs_in() {
     assert_eq!(who.id, format!("oidc:{TENANT}|{ANN}"));
     assert_eq!(
         (who.login.as_str(), who.display.as_str()),
-        ("ann@example.test", "Ann Example")
+        ("ann@corp.test", "Ann Example")
     );
     assert_eq!(who.microsoft.as_ref().unwrap().key, w.fingerprint(&MAIN));
     assert!(session.session.step_up_until.is_none() && session.session.enrol_until.is_none());

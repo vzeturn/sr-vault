@@ -62,6 +62,9 @@ struct Record {
     /// Last TOTP code of the vault in this session.
     #[serde(default)]
     totp_at: Option<i64>,
+    /// Wrong codes in a row, see [`Sessions::count_code`].
+    #[serde(default)]
+    wrong_codes: u32,
     #[serde(default)]
     generation: u64,
 }
@@ -81,8 +84,6 @@ pub struct Session {
     /// The TOTP of the vault was given in this session, at the sign-in or later. A sign-in or step-up at
     /// an identity provider never counts.
     pub used_totp: bool,
-    /// Like `step_up_until`, but only for the TOTP of the vault.
-    pub totp_until: Option<i64>,
     /// State of the machine credentials at the sign-in, see [`crate::machine::Machines::check_session`].
     pub(crate) generation: u64,
 }
@@ -110,7 +111,23 @@ pub struct NewSession {
     /// Wrong second-factor codes since the last sign-in with a code. Show it to the person: codes that
     /// they did not type mean that somebody has the password. 0 for a sign-in without a code.
     pub wrong_codes: u32,
+    /// Some: this sign-in was to link a Microsoft account too, see [`crate::signin::SignIn::oidc_link`].
+    pub link: Option<LinkResult>,
 }
+
+/// What became of the link that a person asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkResult {
+    Made,
+    /// The names differ or the one at Microsoft is missing: nothing is linked until an administrator
+    /// confirms this pair. The request is over at `ends_at`.
+    Waiting {
+        ends_at: i64,
+    },
+}
+
+/// Wrong codes in a row after which a session through Microsoft is over.
+pub const SESSION_WRONG_CODES: u32 = 5;
 
 #[derive(Clone)]
 pub struct Sessions {
@@ -201,6 +218,7 @@ impl Sessions {
             fresh_at: fresh.then_some(now),
             enrol_at: None,
             totp_at: totp.then_some(now),
+            wrong_codes: 0,
             generation,
         };
         let key = key_of(token.expose());
@@ -219,6 +237,7 @@ impl Sessions {
             token,
             session,
             wrong_codes: 0,
+            link: None,
         })
     }
 
@@ -234,7 +253,6 @@ impl Sessions {
             step_up_until: until(r.fresh_at),
             enrol_until: until(r.enrol_at),
             used_totp: r.totp_at.is_some(),
-            totp_until: until(r.totp_at),
             generation: r.generation,
         }
     }
@@ -287,6 +305,24 @@ impl Sessions {
             r.fresh_at = Some(now);
             r.totp_at = Some(now);
         })
+    }
+
+    /// Notes how a code was that somebody typed in a session. After five wrong ones in a row the session
+    /// is over.
+    pub(crate) fn count_code(&self, handle: &SessionHandle, right: bool) -> Result<(), AuthError> {
+        let (key, now) = (handle.key(), self.clock.now_ms());
+        let count = update(&*self.store, Table::Session, key, now, |r: &mut Record| {
+            r.wrong_codes = if right {
+                0
+            } else {
+                r.wrong_codes.saturating_add(1)
+            };
+            Ok::<_, AuthError>(r.wrong_codes)
+        })?;
+        if count.is_some_and(|c| c >= SESSION_WRONG_CODES) {
+            self.store.take(Table::Session, key, now)?;
+        }
+        Ok(())
     }
 
     fn confirmed(
@@ -347,11 +383,18 @@ impl Sessions {
 
     /// Ends every session of an identity or person and says how many.
     pub fn close_all(&self, key: &str) -> Result<usize, AuthError> {
+        self.close_where(|p| Ok(p.answers_to(key)))
+    }
+
+    pub(crate) fn close_where(
+        &self,
+        over: impl Fn(&Principal) -> Result<bool, AuthError>,
+    ) -> Result<usize, AuthError> {
         let now = self.clock.now_ms();
         let mut closed = 0;
         for (id, raw) in self.store.list(Table::Session, now)? {
             let r: Record = decode(&raw)?;
-            if r.principal.answers_to(key) && self.store.take(Table::Session, &id, now)?.is_some() {
+            if over(&r.principal)? && self.store.take(Table::Session, &id, now)?.is_some() {
                 closed += 1;
             }
         }
@@ -464,16 +507,16 @@ mod tests {
         let h = s.handle(n.token.expose());
         let after = s.step_up(&h, &person("a"), Critical).unwrap();
         assert!(after.step_up_until.is_some());
-        assert!(!after.used_totp && after.totp_until.is_none());
+        assert!(!after.used_totp);
         assert!(s.step_up_totp(&h, &person("b")).is_err());
         assert!(!s.check(n.token.expose(), true).unwrap().used_totp);
         let after = s.step_up_totp(&h, &person("a")).unwrap();
-        assert!(after.used_totp && after.totp_until.is_some() && after.step_up_until.is_some());
+        assert!(after.used_totp && after.step_up_until.is_some());
         clock.advance(5 * MIN);
         let after = s.step_up(&h, &person("a"), Critical).unwrap();
-        assert!(after.used_totp && after.totp_until.is_none());
+        assert!(after.used_totp && after.step_up_until.is_none());
         let n = s.open_with_totp(person("a")).unwrap().session;
-        assert!(n.used_totp && n.totp_until.is_some() && n.step_up_until.is_some());
+        assert!(n.used_totp && n.step_up_until.is_some());
     }
 
     #[test]

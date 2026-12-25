@@ -17,8 +17,10 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use sv_types::AuthMethod;
 
+mod keys;
 mod microsoft;
-pub use microsoft::OidcOutcome;
+mod requests;
+pub use microsoft::{LinkPreview, OidcOutcome, OidcRefused};
 
 /// Which list of accounts the person chose. The answer never says that a name is on the other one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,8 @@ pub struct FirstFactor {
     /// False: the person has to enrol first, see [`SignIn::enrol_begin`].
     pub enrolled: bool,
     pub principal: Principal,
+    /// Some: a Microsoft account is to be linked, see [`SignIn::oidc_link`].
+    pub link: Option<LinkPreview>,
 }
 
 /// Secret to show once as text and QR code, and the ticket for [`SignIn::enrol_confirm`].
@@ -69,7 +73,8 @@ pub struct SignInParts {
     pub local: Arc<LocalAccounts>,
     pub saml: Option<Arc<SamlService>>,
     /// May be there while it is not enabled, so that its signing keys can be prepared. Once it is enabled,
-    /// `saml` must be None, or neither of the two signs anybody in.
+    /// `saml` must be None, or neither of the two signs anybody in. While it is missing here nobody drops
+    /// the open reports of a person whose access ends, so leave it in place when it is only switched off.
     pub oidc: Option<Arc<OidcService>>,
     pub people: People,
     pub tickets: Tickets,
@@ -112,9 +117,12 @@ fn was_checked(e: &AuthError) -> bool {
 }
 
 impl SignIn {
-    #[must_use]
-    pub fn new(parts: SignInParts) -> Self {
-        Self { parts }
+    /// Also closes the sessions through Microsoft that the settings do not allow any more, see
+    /// [`Self::close_unbacked_sessions`].
+    pub fn new(parts: SignInParts) -> Result<Self, AuthError> {
+        let new = Self { parts };
+        new.close_unbacked_sessions()?;
+        Ok(new)
     }
 
     /// Settles the attempts of one try: good, wrong, or not decided at all.
@@ -209,6 +217,7 @@ impl SignIn {
             ticket: p.tickets.issue(&holder, purpose)?,
             enrolled,
             principal: holder.principal,
+            link: None,
         })
     }
 
@@ -221,7 +230,14 @@ impl SignIn {
         check: impl FnOnce(&str) -> Result<T, AuthError>,
     ) -> Result<T, AuthError> {
         let key = who.factor_key();
-        let attempt = self.parts.throttle.begin(&format!("code:{key}"), ip)?;
+        // Counted apart, so nobody who gets a Microsoft session can keep the owner waiting at the sign-in
+        // with the password.
+        let way = if who.microsoft.is_some() {
+            "code-microsoft"
+        } else {
+            "code"
+        };
+        let attempt = self.parts.throttle.begin(&format!("{way}:{key}"), ip)?;
         self.settle([attempt], check(key))
     }
 
@@ -381,31 +397,21 @@ impl SignIn {
         Ok(
             (who.method != AuthMethod::BreakGlass || p.local.is_current(holder)?)
                 && p.people.person_of(&who.id)? == who.person
-                && self.key_still_accepted(who)?
+                && self.still_backed(who)?
                 && holder
                     .link
                     .as_ref()
-                    .map_or(Ok(true), |l| self.key_still_accepted(l))?
+                    .map_or(Ok(true), |l| self.still_backed(l))?
                 && (!needs_factor || p.totp.is_enrolled(who.factor_key())?),
         )
     }
 
     /// Both factors were given just now: makes the link that was asked for, if any, and opens the session.
     fn complete(&self, holder: Holder) -> Result<NewSession, AuthError> {
-        let Some(microsoft) = holder.link.clone() else {
-            return self.open(holder, true, true);
-        };
-        if !self.still_valid(&holder, true)? {
-            return Err(Refusal::TicketInvalid.into());
+        match holder.link.clone() {
+            Some(microsoft) => self.complete_link(holder, &microsoft),
+            None => self.open(holder, true, true),
         }
-        let is_new = self.link_proved(&microsoft.id, &holder.principal.id)?;
-        let opened = self.open(holder, true, true);
-        if opened.is_err() && is_new {
-            // Something was taken away in the meantime. The link must not stay.
-            self.parts.people.unlink(&microsoft.id)?;
-            self.end_all(&microsoft.id)?;
-        }
-        opened
     }
 
     /// Opens the session and looks once more. A change by an administrator ends the sessions that it
@@ -441,9 +447,36 @@ impl SignIn {
     ) -> Result<Session, AuthError> {
         let sessions = &self.parts.sessions;
         let session = sessions.check(token, false)?;
-        let (who, codes) = (&session.principal, codes.into());
-        self.guess_code(who, codes, ip, |key| self.parts.totp.verify(key, codes))?;
-        sessions.step_up_totp(&sessions.handle(token), who)
+        self.code_in_call(token, &session, codes.into(), ip)?;
+        sessions.step_up_totp(&sessions.handle(token), &session.principal)
+    }
+
+    /// Checks a TOTP code that was typed in an open session. Whoever has a Microsoft session has not shown
+    /// that they know the password, so there wrong codes are counted apart and the fifth in a row ends the
+    /// session.
+    fn code_in_call(
+        &self,
+        token: &str,
+        session: &Session,
+        codes: Codes<'_>,
+        ip: IpAddr,
+    ) -> Result<(), AuthError> {
+        let (who, totp) = (&session.principal, &self.parts.totp);
+        let sessions = &self.parts.sessions;
+        let microsoft = who.microsoft.is_some();
+        let done = self.guess_code(who, codes, ip, |key| {
+            if microsoft {
+                totp.verify_through_microsoft(key, codes)
+            } else {
+                totp.verify(key, codes)
+            }
+        });
+        if microsoft && done.as_ref().map_or_else(was_checked, |()| true) {
+            sessions.count_code(&sessions.handle(token), done.is_ok())?;
+        }
+        done?;
+        // It may have been ended while the caller asked the directory.
+        sessions.check(token, false).map(|_| ())
     }
 
     fn saml(&self) -> Result<&SamlService, AuthError> {
@@ -507,11 +540,23 @@ impl SignIn {
 
     // ----- What administrators do. The caller has checked the role.
 
-    /// Ends every ticket and session of an identity or person.
+    /// Ends every ticket and session of an identity or person, or of a signing key, and then drops the
+    /// reports of keys and the waiting links that came from there.
     fn end_all(&self, key: &str) -> Result<(), AuthError> {
         self.parts.tickets.revoke_all(key)?;
         self.parts.sessions.close_all(key)?;
-        Ok(())
+        match &self.parts.oidc {
+            Some(oidc) => oidc.forget(key),
+            None => Ok(()),
+        }
+    }
+
+    /// Ends everything that is open of a person: tickets, sessions, reports of signing keys and waiting
+    /// links. To be called when a role is taken away. The second factor stays.
+    pub fn withdraw(&self, identity: &str) -> Result<(), AuthError> {
+        let person = self.parts.people.person_of(identity)?;
+        self.end_all(identity)?;
+        self.end_all(&person)
     }
 
     fn link(
@@ -594,7 +639,7 @@ impl SignIn {
         }
         self.parts.alerts.raise(Alert::PersonsUnlinked {
             identity: identity.to_owned(),
-            by: admin.id,
+            by: Some(admin.id),
         });
         Ok(true)
     }
