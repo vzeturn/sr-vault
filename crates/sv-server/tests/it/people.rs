@@ -91,6 +91,9 @@ impl Person {
     pub async fn put(&self, path: &str, body: &Value) -> Reply {
         self.client.json(Method::PUT, path, body).await
     }
+    pub async fn upload(&self, path: &str, data: impl Into<hyper::body::Bytes>) -> Reply {
+        self.client.send(Method::PUT, path, data).await
+    }
     pub async fn delete(&self, path: &str) -> Reply {
         self.client.send(Method::DELETE, path, "").await
     }

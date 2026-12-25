@@ -510,13 +510,16 @@ dto!(
     }
 );
 dto!(
+    /// GET /dashboard. None: not known, or not for the caller. The page must say that and never show 0 instead.
     pub struct Dashboard {
+        /// For a person without a role: those that they may list. The same for `expiring` and `approvals_waiting`.
         secrets: u64,
-        machines: u64,
-        reveals_24h: u64,
-        denied_24h: u64,
-        rotations_due: u64,
-        rotations_failed: u64,
+        machines: Option<u64>,
+        reveals_24h: Option<u64>,
+        denied_24h: Option<u64>,
+        rotations_due: Option<u64>,
+        rotations_failed: Option<u64>,
+        /// Within 30 days.
         expiring: u64,
         approvals_waiting: u64,
         warnings: Vec<Warning>,

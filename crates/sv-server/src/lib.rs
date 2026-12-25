@@ -14,6 +14,7 @@ pub mod authstore;
 pub mod aws;
 pub mod back;
 pub mod background;
+pub mod brand;
 pub mod config;
 pub mod denials;
 pub mod dispatch;
@@ -27,6 +28,7 @@ pub mod server;
 pub mod settings;
 pub mod setup;
 pub mod state;
+pub mod syslog;
 pub mod tls;
 pub mod wipe;
 

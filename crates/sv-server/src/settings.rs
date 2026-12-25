@@ -10,6 +10,7 @@ pub const SAML: &str = "saml";
 pub const SSO: &str = "sso";
 pub const LDAP: &str = "ldap";
 pub const SESSION: &str = "session";
+pub const SYSLOG: &str = "syslog";
 
 pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
     match vault.kv_get(COLLECTION, name)? {
@@ -43,14 +44,17 @@ pub fn put<T: Serialize>(
     value: &T,
     event: AuditEvent,
 ) -> Result<(), Fail> {
+    vault.kv_write(ctx, vec![op(name, value)?], vec![event])?;
+    Ok(())
+}
+
+pub fn op<T: Serialize>(name: &str, value: &T) -> Result<KvOp, Fail> {
     let bytes = serde_json::to_vec(value).map_err(|_| Fail::internal())?;
-    let op = KvOp::Put {
+    Ok(KvOp::Put {
         collection: COLLECTION.into(),
         key: name.into(),
         value: SecretBytes::new(bytes),
         expires_at: None,
         expected: None,
-    };
-    vault.kv_write(ctx, vec![op], vec![event])?;
-    Ok(())
+    })
 }

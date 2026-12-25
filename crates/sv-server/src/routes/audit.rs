@@ -4,6 +4,7 @@ use crate::dispatch::{Req, ok, word};
 use crate::error::Fail;
 use crate::people;
 use crate::state::App;
+use crate::syslog;
 use crate::wipe::FileBody;
 use axum::body::Body;
 use axum::http::header;
@@ -11,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Seek, Write};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use sv_core::{AuditEvent, AuditFilter};
 use sv_types::{ChainReport, ChainState, Outcome, SystemRole};
 
@@ -69,8 +71,12 @@ fn query(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 /// "Not compared" is said clearly: without the copy of the syslog server an old copy of the whole file looks right.
 fn verify(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    let known = app.hooks.outside_copy.as_ref().and_then(|f| f(app));
+    let known = match &app.hooks.outside_copy {
+        Some(f) => f(app),
+        None => syslog::confirmed(app),
+    };
     let s = app.vault.audit_verify(&req.ctx, known.as_ref())?;
+    app.chain_damaged.store(!s.ok, Relaxed);
     ok(&ChainReport {
         state: match (s.ok, s.compared) {
             (false, _) => ChainState::Damaged,

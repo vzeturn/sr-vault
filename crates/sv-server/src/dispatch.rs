@@ -86,6 +86,11 @@ impl Req {
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, Fail> {
         serde_json::from_slice(&self.body).map_err(|_| Fail::invalid())
     }
+    /// The uploaded file of a route with [`super::routes::Body::Upload`].
+    pub fn file(&self) -> Result<&std::path::Path, Fail> {
+        let f = self.upload.as_ref().ok_or_else(Fail::invalid)?;
+        Ok(f.path())
+    }
     pub fn param(&self, name: &str) -> &str {
         let found = self.params.iter().find(|(k, _)| k == name);
         found.map_or("", |(_, v)| v)
@@ -320,10 +325,15 @@ fn finish(h: &mut HeaderMap, id: &str) {
             "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
         ),
     ];
+    let own = h.remove(header::CONTENT_SECURITY_POLICY);
     for (name, value) in FIXED {
         h.insert(name, HeaderValue::from_static(value));
     }
-    // Only the embedded files bring their own rule for caches.
+    // Only the files of the brand bring their own, stricter one.
+    if let Some(v) = own {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    // Only files of the page bring their own rule for caches.
     h.entry(header::CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
     if let Ok(v) = HeaderValue::from_str(id) {
@@ -511,12 +521,18 @@ async fn receive(
     Ok((out.into_inner(), permit))
 }
 
+/// A file of the server cannot be read or written.
+pub fn disk(e: std::io::Error) -> Fail {
+    tracing::error!(kind = %e.kind(), "a file cannot be used");
+    match e.kind() {
+        std::io::ErrorKind::StorageFull => Fail::disk_full(),
+        _ => Fail::internal(),
+    }
+}
+
 /// A large upload of a signed-in person goes to a file on the data partition. The file is removed at the end.
 async fn spool(app: &App, mut body: Body, max: u64) -> Result<tempfile::NamedTempFile, Fail> {
-    let broken = |e: std::io::Error| {
-        tracing::error!(kind = %e.kind(), "an upload cannot be stored");
-        Fail::internal()
-    };
+    let broken = disk;
     let mut file = tempfile::Builder::new()
         .prefix("upload-")
         .tempfile_in(&app.config.data_dir)

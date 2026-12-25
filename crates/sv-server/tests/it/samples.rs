@@ -79,6 +79,25 @@ pub struct World {
 /// The value in the secret erp/db.
 pub const VALUE: &str = "planted-value-4711";
 
+pub const LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z" fill="#112233"/></svg>"##;
+pub const LOGO_PATH: &str = "/api/v1/settings/brand/assets/logo-light";
+pub fn brand(accent: &str) -> Value {
+    json!({ "product_name": "Made Up", "organisation": "Made Up Ltd",
+        "colours": { "accent": accent, "ink": "#152b39", "action": "#0082c4" } })
+}
+
+/// Password of the account that looks people up in the directory.
+pub const BIND_PASSWORD: &str = "planted-bind-password";
+pub fn ldap() -> Value {
+    let ca = rcgen::generate_simple_self_signed(vec!["dc1.corp.example".into()]).unwrap();
+    json!({ "mode": "always", "urls": ["ldaps://127.0.0.1:1"], "start_tls": false, "ca_pem": ca.cert.pem(),
+        "bind_dn": "CN=svc,DC=corp,DC=example", "bind_password": BIND_PASSWORD, "base_dn": "DC=corp,DC=example",
+        "user_filter": "(sAMAccountName={user})", "group_base_dn": "" })
+}
+pub fn syslog(port: u16, ca: &str) -> Value {
+    json!({ "enabled": true, "host": "localhost", "port": port, "ca_pem": ca })
+}
+
 pub fn input(name: &str) -> Value {
     json!({ "name": name, "kind": "login", "sensitivity": "normal", "description": "", "tags": {},
         "expires_at": null, "require_reason": false, "require_approval": false,
@@ -185,6 +204,7 @@ impl World {
             VALUE.to_owned(),
             PASSWORD.to_owned(),
             DIRECTORY_PASSWORD.to_owned(),
+            BIND_PASSWORD.to_owned(),
             code.trim().to_owned(),
             token.to_owned(),
             c["secret_id"].as_str().unwrap().to_owned(),
@@ -250,7 +270,11 @@ impl World {
             "local-accounts" => &self.account,
             _ => "",
         };
-        route.replace("{id}", id).replace("{*name}", "erp/db")
+        route
+            .replace("{id}", id)
+            .replace("{*name}", "erp/db")
+            .replace("{*file}", "logo-light.svg")
+            .replace("{slot}", "logo-light")
     }
 
     /// The call of a route that has to succeed. It does everything that has to happen before.
@@ -260,11 +284,23 @@ impl World {
         let (who, status, body): (Client, u16, Value) = match (method.as_str(), &route[1..]) {
             (
                 "GET",
-                "api/v1/health" | "api/v1/status" | "api/v1/init/confirm" | "api/v1/auth/methods",
+                "api/v1/health"
+                | "api/v1/status"
+                | "api/v1/init/confirm"
+                | "api/v1/auth/methods"
+                | "api/v1/brand",
             ) => (nobody(), 200, Value::Null),
             ("POST", "api/v1/init" | "api/v1/init/confirm") => {
                 // On a server of its own, see table.rs.
                 return None;
+            }
+            ("GET", "brand/{*file}") => {
+                self.owner.upload(LOGO_PATH, LOGO).await.is(200);
+                (nobody(), 200, Value::Null)
+            }
+            ("PUT", "api/v1/settings/brand/assets/{slot}") => {
+                let c = self.owner.client.clone();
+                return Some(Call::new(c, method, self.path(route), LOGO.into(), 200));
             }
             ("POST", "api/v1/unseal") => {
                 self.owner.post("/api/v1/seal", &json!({})).await.is(200);
@@ -443,6 +479,21 @@ impl World {
                 (204, json!({ "identity": both["saml"] }))
             }
             ("POST", "audit/export") => (200, json!({})),
+            ("PUT", "settings/brand") => (200, brand("#112233")),
+            ("PUT", "settings/saml") | ("POST", "settings/saml/test") => {
+                (200, json!(self.idp.settings()))
+            }
+            ("PUT", "settings/sso") => (200, json!({ "auto_sign_in": false })),
+            ("PUT", "settings/ldap") | ("POST", "settings/ldap/test") => (200, ldap()),
+            ("PUT", "settings/session") => (
+                200,
+                json!({ "idle_minutes": 10, "absolute_hours": 8, "step_up_minutes": 5 }),
+            ),
+            ("PUT", "settings/syslog") | ("POST", "settings/syslog/test") => {
+                let ca = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+                (200, syslog(1, &ca.cert.pem()))
+            }
+            ("DELETE", "settings/brand" | "settings/brand/assets/{slot}") => (200, Value::Null),
             _ => return None,
         })
     }

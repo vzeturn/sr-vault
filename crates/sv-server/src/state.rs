@@ -6,7 +6,7 @@ use crate::error::Fail;
 use crate::limits::Limiter;
 use crate::tls::{TlsError, TlsState};
 use crate::{authstore::SplitStore, settings, setup};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use sv_auth::cidr::Cidr;
 use sv_auth::ldap::{LdapDirectory, PasswordDirectory};
@@ -30,8 +30,7 @@ use tokio::sync::Notify;
 /// Starts a rotation now: secret id, on behalf of the caller in the context. The caller's right is checked before.
 pub type RotateNow = dyn Fn(&Arc<App>, &Context, &str) -> Result<(), Fail> + Send + Sync;
 
-/// The last audit record that the syslog server has confirmed. Without it nobody can tell an old copy of the whole
-/// chain from the newest one.
+/// The last audit record that is known outside, for tests. Without it [`crate::syslog::confirmed`] is asked.
 pub type OutsideCopy = dyn Fn(&App) -> Option<sv_core::AuditAnchor> + Send + Sync;
 
 /// Parts that other modules or tests put in.
@@ -153,6 +152,11 @@ pub struct App {
     pub hooks: Hooks,
     /// Where people go after the identity provider.
     pub returns: Returns,
+    /// What the page looks like, also while the vault is sealed.
+    pub look: crate::brand::Shown,
+    pub forwarder: crate::syslog::Forwarder,
+    /// The last check of the audit chain found damage.
+    pub chain_damaged: AtomicBool,
     /// Requests since the start.
     pub requests: AtomicU64,
     /// The process cannot go on safely and must be started again.
@@ -162,6 +166,7 @@ pub struct App {
     life: Mutex<()>,
     /// Held while a break-glass account changes, so that two calls cannot remove the last owner together.
     accounts: Mutex<()>,
+    changes: Mutex<()>,
 }
 
 pub struct LifeGuard<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
@@ -190,6 +195,10 @@ impl App {
             denials: Denials::default(),
             hooks,
             returns: Returns::default(),
+            look: crate::brand::Shown::default(),
+            changes: Mutex::new(()),
+            forwarder: crate::syslog::Forwarder::default(),
+            chain_damaged: AtomicBool::new(false),
             requests: AtomicU64::new(0),
             restart: Notify::new(),
             auth: RwLock::new(None),
@@ -197,6 +206,7 @@ impl App {
             accounts: Mutex::new(()),
             config,
         };
+        crate::brand::load(&app);
         if let Some(auto) = &app.hooks.auto_unseal
             && app.vault.status().auto_unseal
             && let Err(e) = app
@@ -219,6 +229,11 @@ impl App {
 
     pub fn life(&self) -> LifeGuard<'_> {
         LifeGuard(self.life.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// One change of the settings at a time: each is read, changed and written.
+    pub fn changes(&self) -> LifeGuard<'_> {
+        LifeGuard(self.changes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub fn accounts(&self) -> LifeGuard<'_> {
@@ -246,7 +261,10 @@ impl App {
         }
         if self.auth().is_err() {
             match self.build_auth(None) {
-                Ok(a) => self.set_auth(Some(a)),
+                Ok(a) => {
+                    self.set_auth(Some(a));
+                    crate::brand::sync(self);
+                }
                 Err(f) => tracing::error!(code = f.code, "the sign-in services cannot start"),
             }
         }

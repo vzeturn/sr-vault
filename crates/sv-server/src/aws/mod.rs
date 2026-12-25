@@ -101,7 +101,7 @@ struct Call<'a> {
 struct AwsFail {
     status: StatusCode,
     kind: &'static str,
-    message: &'static str,
+    message: std::borrow::Cow<'static, str>,
     retry_after: Option<u32>,
 }
 
@@ -112,7 +112,7 @@ impl AwsFail {
         Self {
             status: StatusCode::BAD_REQUEST,
             kind,
-            message,
+            message: std::borrow::Cow::Borrowed(message),
             retry_after: None,
         }
     }
@@ -139,11 +139,11 @@ impl AwsFail {
             #[serde(rename = "__type")]
             kind: &'static str,
             #[serde(rename = "Message")]
-            message: &'static str,
+            message: &'a str,
         }
         let text = Text {
             kind: self.kind,
-            message: self.message,
+            message: &self.message,
         };
         let mut r = (self.status, reply(&text).unwrap_or_default()).into_response();
         let h = r.headers_mut();

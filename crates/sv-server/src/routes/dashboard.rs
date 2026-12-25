@@ -1,0 +1,264 @@
+//! The first page: what needs attention, and numbers. Only real ones: what is not known is null, never 0.
+use super::{Access, Route};
+use crate::dispatch::{Req, ok};
+use crate::error::Fail;
+use crate::state::App;
+use crate::syslog;
+use axum::response::Response;
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use sv_core::{AuditCounts, AuditFilter, Context, OutsideCopy, SecretFilter, Space};
+use sv_types::{ApprovalState, Dashboard, Outcome, Severity, SystemRole, Warning};
+
+pub static ROUTES: &[Route] = &[Route::get(
+    "/api/v1/dashboard",
+    Access::Person("everybody sees only the numbers of what they may see"),
+    dashboard,
+)];
+
+const DAY: i64 = 86_400_000;
+/// Behind by more than this, times in the audit are no longer good for a comparison with other systems.
+const CLOCK_BEHIND_MS: i64 = 60_000;
+
+fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let ctx = &req.ctx;
+    let roles = app.vault.roles(&ctx.actor)?;
+    let waiting = app.vault.list_approvals(ctx)?;
+    let mut out = Dashboard {
+        secrets: 0,
+        machines: None,
+        reveals_24h: None,
+        denied_24h: None,
+        // The rotation part will count these.
+        rotations_due: None,
+        rotations_failed: None,
+        expiring: 0,
+        approvals_waiting: waiting
+            .iter()
+            .filter(|a| a.state == ApprovalState::Waiting)
+            .count() as u64,
+        warnings: Vec::new(),
+        recent: Vec::new(),
+    };
+    if roles.is_empty() {
+        (out.secrets, out.expiring) = own_secrets(app, ctx)?;
+        return ok(&out);
+    }
+    let stats = app.vault.stats()?;
+    (out.secrets, out.expiring) = (stats.secrets, stats.expiring_30d);
+    out.machines = Some(app.auth()?.machines.list()?.len() as u64);
+    let counts = app.vault.audit_counts(ctx, app.now() - DAY)?;
+    if counts.complete {
+        out.reveals_24h = Some(count(&counts, |a, o| {
+            a == "secret.reveal" && o == Outcome::Success
+        }));
+        out.denied_24h = Some(count(&counts, |_, o| o == Outcome::Denied));
+    }
+    if roles
+        .iter()
+        .any(|r| matches!(r, SystemRole::Owner | SystemRole::Auditor))
+    {
+        let all = AuditFilter::default();
+        out.recent = app.vault.audit_query(ctx, &all, None, 10)?.items;
+    }
+    out.warnings = warnings(app, &counts)?;
+    ok(&out)
+}
+
+fn count(all: &AuditCounts, want: impl Fn(&str, Outcome) -> bool) -> u64 {
+    let hits = all.counts.iter().filter(|((a, o), _)| want(a, *o));
+    hits.map(|(_, n)| n).sum()
+}
+
+/// Secrets that the caller may list, and how many of them end within 30 days.
+fn own_secrets(app: &App, ctx: &Context) -> Result<(u64, u64), Fail> {
+    let (mut all, mut ending, mut cursor) = (0, 0, None);
+    let soon = app.now() + 30 * DAY;
+    loop {
+        let filter = SecretFilter::default();
+        let page = app
+            .vault
+            .list_secrets(ctx, &filter, cursor.as_deref(), 1000)?;
+        all += page.items.len() as u64;
+        let ends = page
+            .items
+            .iter()
+            .filter(|s| s.expires_at.is_some_and(|t| t <= soon));
+        ending += ends.count() as u64;
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok((all, ending));
+        }
+    }
+}
+
+pub fn warn(severity: Severity, code: &str, message: impl Into<String>) -> Warning {
+    Warning {
+        severity,
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+/// Everything that somebody has to do something about, found again at each call.
+fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
+    use Severity::{Critical, Warning as Normal};
+    let mut out = Vec::new();
+    let status = app.vault.status();
+    if status.recovery.is_some() {
+        out.push(warn(
+            Critical,
+            "recovery",
+            "The stored state cannot be proven. Secrets stay closed until an owner accepts it with the recovery shares.",
+        ));
+    }
+    if status.outside_copy == OutsideCopy::Differs || app.chain_damaged.load(Relaxed) {
+        out.push(warn(
+            Critical,
+            "chain_broken",
+            "The audit chain is damaged or is not the one that was forwarded.",
+        ));
+    }
+    if status.new_shares_waiting || !status.shares_confirmed {
+        out.push(warn(
+            Normal,
+            "shares_unconfirmed",
+            "New recovery shares were made and nobody has given them back yet.",
+        ));
+    }
+    storage(app, status.space, &mut out);
+    if status.clock_behind_ms > CLOCK_BEHIND_MS {
+        let s = status.clock_behind_ms / 1000;
+        out.push(warn(
+            Normal,
+            "clock_drift",
+            format!("The clock is {s} seconds behind the newest time in the vault."),
+        ));
+    }
+    match app.tls.info() {
+        Ok(cert) => {
+            // The internal CA renews its certificate 30 days before the end, so then something is wrong with it.
+            let limit = if cert.self_issued { 21 } else { 30 };
+            ending(
+                &mut out,
+                "tls_expiring",
+                "The certificate of this server",
+                cert.not_after - app.now(),
+                limit,
+            );
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "the server certificate cannot be read");
+            out.push(warn(
+                Critical,
+                "tls_expiring",
+                "The certificate of this server cannot be read.",
+            ));
+        }
+    }
+    if let Some(saml) = &app.auth()?.saml {
+        // A new certificate beside the old one is how a provider changes it: the newest counts.
+        if let Some(end) = saml.certificates().iter().map(|c| c.not_after).max() {
+            ending(
+                &mut out,
+                "saml_cert_expiring",
+                "The certificate of the identity provider",
+                end - app.now(),
+                60,
+            );
+        }
+    }
+    syslog::warnings(app, &mut out)?;
+    let alerts = [
+        "auth.wrong_passwords",
+        "auth.wrong_codes",
+        "auth.factor_blocked",
+    ];
+    let n = count(counts, |a, _| alerts.contains(&a));
+    if n > 0 {
+        out.push(warn(
+            Normal,
+            "sign_in_alert",
+            format!(
+                "{n} alerts about wrong passwords or codes in the last 24 hours. See the audit."
+            ),
+        ));
+    }
+    Ok(out)
+}
+
+fn ending(out: &mut Vec<Warning>, code: &str, what: &str, left: i64, limit: i64) {
+    if left > limit * DAY {
+        return;
+    }
+    let severity = if left > 7 * DAY {
+        Severity::Warning
+    } else {
+        Severity::Critical
+    };
+    let when = match left / DAY {
+        _ if left <= 0 => "has ended.".to_owned(),
+        0 => "ends within a day.".to_owned(),
+        d => format!("ends in {d} days."),
+    };
+    out.push(warn(severity, code, format!("{what} {when}")));
+}
+
+fn storage(app: &App, space: Space, out: &mut Vec<Warning>) {
+    if space != Space::Enough {
+        return out.push(warn(
+            Severity::Critical,
+            "disk_80",
+            "The disk is almost full. Changes are refused until there is room.",
+        ));
+    }
+    match used_percent(&app.config.data_dir) {
+        Ok(n) if n >= 80 => out.push(warn(
+            Severity::Warning,
+            "disk_80",
+            format!("{n} % of the disk are in use."),
+        )),
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!(kind = %e.kind(), "the free space cannot be read");
+            out.push(warn(
+                Severity::Warning,
+                "disk_unknown",
+                "The free space on the disk is not known.",
+            ));
+        }
+    }
+}
+
+/// Like `df`: what only the administrator of the system may use counts as used.
+fn used_percent(dir: &std::path::Path) -> std::io::Result<u64> {
+    let s = rustix::fs::statvfs(dir)?;
+    let used = s.f_blocks.saturating_sub(s.f_bfree);
+    let all = used + s.f_bavail;
+    Ok((used * 100).checked_div(all).unwrap_or(100))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn an_end_is_said_in_time_and_gets_worse() {
+        let said = |days: i64| {
+            let mut out = Vec::new();
+            ending(&mut out, "x", "It", days * DAY, 30);
+            out.pop().map(|w| (w.severity, w.message))
+        };
+        assert_eq!(said(31), None);
+        assert_eq!(said(20).unwrap().0, Severity::Warning);
+        assert_eq!(said(5).unwrap().0, Severity::Critical);
+        assert_eq!(said(-1).unwrap().1, "It has ended.");
+    }
+
+    #[test]
+    fn the_disk_is_measured() {
+        assert!(used_percent(&std::env::temp_dir()).unwrap() <= 100);
+        assert!(used_percent(std::path::Path::new("/no/such/folder")).is_err());
+    }
+}

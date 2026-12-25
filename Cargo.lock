@@ -2208,6 +2208,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "quick-xml",
  "rcgen",
  "redb",
  "rustix",

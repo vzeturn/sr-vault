@@ -171,7 +171,7 @@ pub fn batch_get(app: &Arc<App>, call: &Call) -> Done {
     struct Problem {
         secret_id: String,
         error_code: &'static str,
-        message: &'static str,
+        message: std::borrow::Cow<'static, str>,
     }
     #[derive(Serialize)]
     #[serde(rename_all = "PascalCase")]

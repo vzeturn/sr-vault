@@ -13,10 +13,13 @@ pub mod app;
 pub mod approvals;
 pub mod audit;
 pub mod auth;
+pub mod brand;
+pub mod dashboard;
 pub mod grants;
 pub mod machines;
 pub mod persons;
 pub mod secrets;
+pub mod settings;
 pub mod system;
 
 /// Who may call. The text says why nothing more is asked here; every other check is in the handler or in `sv-core`.
@@ -168,7 +171,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 11] {
+fn tables() -> [&'static [Route]; 14] {
     [
         system::ROUTES,
         auth::ROUTES,
@@ -180,6 +183,9 @@ fn tables() -> [&'static [Route]; 11] {
         accounts::ROUTES,
         persons::ROUTES,
         audit::ROUTES,
+        brand::ROUTES,
+        dashboard::ROUTES,
+        settings::ROUTES,
         crate::aws::ROUTES,
     ]
 }

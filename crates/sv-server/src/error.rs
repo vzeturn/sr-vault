@@ -3,13 +3,14 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use sv_auth::{AuthError, Refusal};
+use std::borrow::Cow;
 use sv_types::ApiError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fail {
     pub status: StatusCode,
     pub code: &'static str,
-    pub message: &'static str,
+    pub message: Cow<'static, str>,
     /// Seconds.
     pub retry_after: Option<u32>,
 }
@@ -60,13 +61,20 @@ impl Fail {
         Self {
             status,
             code,
-            message,
+            message: Cow::Borrowed(message),
             retry_after: None,
         }
     }
     #[must_use]
     pub const fn invalid_because(message: &'static str) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "invalid", message)
+    }
+    /// With a text made at run time: for administrators, about a setting, never with a value of it.
+    #[must_use]
+    pub fn invalid_text(message: String) -> Self {
+        let mut f = Self::invalid();
+        f.message = message.into();
+        f
     }
     #[must_use]
     pub const fn conflict_because(message: &'static str) -> Self {
@@ -99,7 +107,7 @@ impl Fail {
     pub fn answer(&self, request_id: &str) -> Response {
         let body = ApiError {
             code: self.code.to_owned(),
-            message: self.message.to_owned(),
+            message: self.message.clone().into_owned(),
             request_id: request_id.to_owned(),
         };
         let mut r = (self.status, axum::Json(body)).into_response();
