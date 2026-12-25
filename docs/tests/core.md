@@ -109,11 +109,11 @@ Written before the code. Attack cases are marked (A). "Where" names the test fil
 | C2 | Several operations at once are all or nothing, together with their audit records | collection |
 
 ## Cases from the independent security review
-Written before the fixes. The number is the finding. Every test fails on the version that was reviewed. Where = review_*.rs.
+Written before the fixes. The number is the finding. The review showed the wrong behaviour on the reviewed version; the tests here need the new API and expect the opposite. Where = review_*.rs.
 | # | Case | Where |
 |---|---|---|
 | H1 | (A) An old row put back (removed grant, protection switched off, old value, old setting, old automatic unseal), a row removed or added: not used, recorded with table and id; the other rows keep working. All proofs or the head changed: closed until accepted with shares | review_state |
-| H1 | (A) Same after a root key rotation, a restore and a power loss at every sync (state root always fits the rows) | review_state, crash |
+| H1 | (A) Same after a root key rotation, a restore and a power loss at every sync (state root always fits the rows) | review_state, rotation, backup |
 | H2 | (A) A token of another actor: same conflict for the right and for a wrong value, recorded; after 10 conflicts refused without looking | review_versions |
 | H3 | (A) 100 writes in a day never remove a version; labelled, younger than 24 h or belonging to a running rotation: kept, the write is refused and recorded; what is pruned is named in the record | review_versions |
 | H4 | The answer of init or rekey_shares is lost, before and after a restart: init again, old shares still open, new set can be made again; no secret before the confirmation | review_shares |
@@ -122,7 +122,7 @@ Written before the fixes. The number is the finding. Every test fails on the ver
 | M1 | (A) Many stages or fields: all are in the record, AWS stages first; repeated stages and more than 20 changes refused; a cut record says so | review_audit |
 | M2 | (A) Tail, head and checkpoints put back together: the answer says "not compared", and differs with the outside copy | review_audit |
 | M3 | (A) Old shares with an old seal row or an old backup header do not open today's file | review_shares |
-| M4 | Disk fills up: changes stop first, then the reserve is given up, then nothing but unseal, seal, export and prune works; opening writes nothing; misses of one caller are merged. Also on a real small file system | review_disk |
+| M4 | Disk fills up: changes stop first, then the reserve is given up, then nothing but unseal, seal, export and prune works; opening writes nothing; misses of one caller are merged. Also on a real small file system | review_disk (the last by hand: ignored test, SV_SMALL_DISK), review_audit (misses) |
 | M5 | (A) Damaged head or audit key row: opens in the marked recovery state, chain rebuilt, recorded, nothing trusted before the shares accept it | review_state |
 | M6 | (A) Manage plus reveal cannot switch protection off alone, by no way (switches, sensitivity, move); approval works once and only for the same change; one person only: refused with explanation; shares on the console work | review_protection |
 | M7 | (A) Only one request or approval per person and secret at a time; taking one back leaves none | review_protection |
@@ -133,7 +133,7 @@ Written before the fixes. The number is the finding. Every test fails on the ver
 | L3 | seal() of the async facade works while all places are taken | review_failure |
 | L4 | The signing key does not follow from the audit key or root key; archives carry the public keys | audit unit, review_audit |
 | L5 | More waiting bytes than allowed: Busy at once | review_disk |
-| L6 | audit_counts looks at a limited number of records and says when it was not all | review_audit |
+| L6 | audit_counts looks at a limited number of records and says when it was not all | examples/reveal_rate (needs more than 200,000 records) |
 | L7 | Two prunes at once: the base never goes back | review_audit |
 | L8 | New automatic unseal data that does not open again: refused before anything changes | review_shares |
 | L9 | (A) A forged share spoils only the set of its own session; the number of open sets is limited | review_shares |
