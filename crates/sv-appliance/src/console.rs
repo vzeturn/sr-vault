@@ -466,8 +466,8 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
     }
 }
 
-/// One round: state, choice, action. `set_lang` tells the screen the language of the installation.
-pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<Lang> {
+/// One round: state, choice, action, in the language of the installation.
+pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
     let s = status(b).ok();
     let l = s.as_ref().map_or(Lang::Vi, |s| {
         if s.language == "en" {
@@ -476,6 +476,7 @@ pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<Lang> {
             Lang::Vi
         }
     });
+    ui.language(l);
     let actions: &[Action] = match s.as_ref().map(|s| s.data) {
         None => &[A::Refresh],
         Some(DataState::Open) => &OPEN,
@@ -492,7 +493,7 @@ pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<Lang> {
     if let (Some(a), Ok(s)) = (actions.get(n), status(b)) {
         act(ui, b, l, &s, *a)?;
     }
-    Ok(l)
+    Ok(())
 }
 
 #[cfg(test)]

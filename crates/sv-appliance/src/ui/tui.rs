@@ -87,6 +87,9 @@ fn rows(lines: &[String], width: u16) -> u16 {
 }
 
 impl Ui for Tui {
+    fn language(&mut self, l: Lang) {
+        self.lang = l;
+    }
     fn menu(
         &mut self,
         title: &str,

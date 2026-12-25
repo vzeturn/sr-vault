@@ -39,7 +39,7 @@ pub fn console() -> ExitCode {
         }
         let mut ui = Tui::new(Lang::Vi)?;
         loop {
-            ui.lang = console::round(&mut ui, &mut b)?;
+            console::round(&mut ui, &mut b)?;
         }
     };
     end("sv-console", run())

@@ -26,6 +26,8 @@ impl Lang {
 }
 
 pub trait Ui {
+    /// Language of the fixed texts, such as the line with the keys.
+    fn language(&mut self, _: Lang) {}
     /// Shows `view` (made again now and then) and a list; gives the index of the choice.
     fn menu(
         &mut self,

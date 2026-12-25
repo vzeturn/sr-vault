@@ -173,7 +173,43 @@ impl Builder {
             R,
         ];
         a.extend(sources.iter().map(String::as_str));
-        c.quiet(&env, &a)?;
+        // The unpacked packages are the slowest step and change only with these inputs.
+        let key = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, a.join("\n").as_bytes());
+        let cached = format!(
+            "/target/base-{}.tar",
+            sv_appliance::secret::hex(&key.as_ref()[..8])
+        );
+        if c.succeeds(&["test", "-f", &cached]) {
+            c.run(&["mkdir", R])?;
+            c.run(&[
+                "tar",
+                "-x",
+                "--numeric-owner",
+                "--xattrs",
+                "--xattrs-include=*",
+                "-p",
+                "-f",
+                &cached,
+                "-C",
+                R,
+            ])?;
+        } else {
+            c.quiet(&env, &a)?;
+            let half = format!("{cached}.new");
+            c.run(&[
+                "tar",
+                "-c",
+                "--numeric-owner",
+                "--xattrs",
+                "--xattrs-include=*",
+                "-f",
+                &half,
+                "-C",
+                R,
+                ".",
+            ])?;
+            c.run(&["mv", &half, &cached])?;
+        }
 
         // Our files over it, all owned by root.
         let overlay = root().join("xtask/rootfs");
@@ -451,7 +487,8 @@ impl Builder {
                 "-comp",
                 "zstd",
                 "-Xcompression-level",
-                "19",
+                // Test images live only for some minutes.
+                if server == Server::Real { "19" } else { "3" },
                 "-b",
                 "256K",
                 "-processors",

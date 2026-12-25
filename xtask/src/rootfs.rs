@@ -82,10 +82,11 @@ pub const UNPACKED: &[(&str, &[(&str, &str)])] = &[
             "usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed",
         )],
     ),
+    // The only 16 line font family of Debian with all letters of Vietnamese and the frame lines.
     (
         "console-setup-linux",
         &[(
-            "usr/share/consolefonts/Vietnamese-Terminus16.psf.gz",
+            "usr/share/consolefonts/Vietnamese-Fixed16.psf.gz",
             "usr/lib/sv/console.psf.gz",
         )],
     ),

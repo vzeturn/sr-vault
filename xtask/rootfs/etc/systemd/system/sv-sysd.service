@@ -17,8 +17,8 @@ RuntimeDirectoryPreserve=yes
 UMask=0022
 CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_IPC_LOCK CAP_KILL CAP_SYS_RESOURCE
 NoNewPrivileges=yes
-ProtectSystem=strict
-ReadWritePaths=/run -/data
+# No ProtectSystem: the root file system is a read-only image anyway, and the bind mounts it needs would hide the data partition,
+# which is mounted only after this service has opened it.
 ProtectHome=yes
 PrivateTmp=yes
 ProtectClock=yes
