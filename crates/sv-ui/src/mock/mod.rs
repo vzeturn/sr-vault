@@ -1,8 +1,10 @@
 //! In-memory API with made-up data, for work on the screens and for screenshots. Never part of a release build.
-//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared in the address chooses the situation.
+//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared | auto | autosaml | onlysso | mslink | mskey in the address chooses the situation.
 mod answer;
+mod auth;
 mod data;
 mod extra;
+mod ready;
 mod second;
 
 use crate::api::{Answer, Fail, Verb};
@@ -11,6 +13,12 @@ use std::cell::RefCell;
 use zeroize::Zeroizing;
 
 thread_local! { static STORE: RefCell<Option<Store>> = const { RefCell::new(None) }; }
+
+/// Reads the situation before the page tidies its address.
+pub fn open() {
+    let now = crate::util::pc_now();
+    STORE.with(|s| *s.borrow_mut() = Some(Store::new(&scene(), now)));
+}
 
 fn scene() -> String {
     let search = web_sys::window()
@@ -100,6 +108,10 @@ mod tests {
         get::<FirewallSettings>(s, "/settings/firewall")?;
         get::<SyslogSettings>(s, "/settings/syslog")?;
         get::<NetworkState>(s, "/settings/network")?;
+        get::<MicrosoftSettings>(s, "/settings/microsoft")?;
+        get::<SsoSettings>(s, "/settings/sso")?;
+        get::<Page<MicrosoftKeyInfo>>(s, "/auth/microsoft/keys")?;
+        get::<Readiness>(s, "/readiness")?;
         get::<TlsInfo>(s, "/tls")?;
         let all: Page<SecretMeta> = get(s, "/secrets?limit=200")?;
         for m in all.items {
@@ -148,6 +160,48 @@ mod tests {
             reveal(&critical, Some("a long reason")),
             Err("step_up_required".into())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn after_many_wrong_codes_two_in_a_row_are_needed() -> Result<(), String> {
+        let s = &mut Store::new("signin", NOW);
+        let mut send = |code: &str, next: Option<&str>| {
+            let body = serde_json::json!({ "ticket": "t", "code": code, "next_code": next });
+            call::<Me>(s, Verb::Post, "/auth/totp", body).map(|m| m.wrong_codes)
+        };
+        assert_eq!(send("111111", None), Err("two_codes_needed".into()));
+        assert_eq!(send("111111", Some("000000")), Err("bad_code".into()));
+        assert_eq!(send("111111", Some("222222")), Ok(3));
+        assert_eq!(send("222222", None), Ok(0));
+        // The number is told once, not with every refresh.
+        assert_eq!(get::<Me>(s, "/auth/me")?.wrong_codes, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn one_run_at_a_time_and_a_changed_key_is_not_accepted() -> Result<(), String> {
+        let s = &mut Store::new("", NOW);
+        let all = serde_json::json!({ "checks": [], "targets": [] });
+        let run: ReadinessRun = call(s, Verb::Post, "/readiness/run", all.clone())?;
+        let second: Result<ReadinessRun, _> = call(s, Verb::Post, "/readiness/run", all);
+        assert_eq!(second.map(|r| r.id), Err("conflict".into()));
+        let same: ReadinessRun = get(s, &format!("/readiness/runs/{}", run.id))?;
+        assert_eq!(same.state, ReadinessRunState::Running);
+
+        let decide =
+            |fingerprint: &str| serde_json::json!({ "fingerprint": fingerprint, "accept": true });
+        let path = "/auth/microsoft/keys/made-up-key-3";
+        let no: Result<(), _> = call(s, Verb::Post, path, decide("x"));
+        assert_eq!(no, Err("step_up_required".into()));
+        call::<Me>(
+            s,
+            Verb::Post,
+            "/auth/step-up",
+            serde_json::json!({ "code": "123456" }),
+        )?;
+        let no: Result<(), _> = call(s, Verb::Post, path, decide("x"));
+        assert_eq!(no, Err("conflict".into()));
         Ok(())
     }
 

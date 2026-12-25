@@ -23,18 +23,31 @@ pub fn settings(now: i64) -> BTreeMap<String, Value> {
         (
             "saml",
             json!(SamlSettings {
-                enabled: true,
+                enabled: false,
                 label: "Microsoft".into(),
                 entity_id: "https://vault.corp.example/saml".into(),
                 acs_url: "https://vault.corp.example/api/v1/auth/saml/acs".into(),
-                idp_metadata_xml: "<EntityDescriptor entityID=\"https://sts.example/made-up/\"/>"
+                idp_metadata_xml: "<EntityDescriptor entityID=\"https://sts.windows.net/11111111-2222-4333-8444-555555555555/\"/>"
                     .into(),
                 group_attribute: "http://schemas.microsoft.com/ws/2008/06/identity/claims/role"
                     .into(),
                 object_guid_claim: String::new(),
                 idp_cert_expiry: vec![now + 41 * DAY],
+                step_up_tolerance_seconds: 30,
             }),
         ),
+        (
+            "microsoft",
+            json!(MicrosoftSettings {
+                enabled: true,
+                label: "Microsoft".into(),
+                tenant_id: super::auth::TENANT.into(),
+                client_id: super::auth::CLIENT.into(),
+                redirect_uri: "https://vault.corp.example/signin/microsoft".into(),
+                fetch_keys: false,
+            }),
+        ),
+        ("sso", json!(SsoSettings { auto_sign_in: true })),
         (
             "ldap",
             json!(LdapSettings {

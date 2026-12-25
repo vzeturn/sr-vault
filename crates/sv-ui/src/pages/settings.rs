@@ -129,6 +129,7 @@ fn saml() -> impl IntoView {
         );
         let expiry = x.idp_cert_expiry.clone();
         let guid = StoredValue::new(x.object_guid_claim.clone());
+        let tolerance = x.step_up_tolerance_seconds;
         let read = move || SamlSettings {
             enabled: on.get_untracked(),
             label: text(label),
@@ -137,6 +138,7 @@ fn saml() -> impl IntoView {
             idp_metadata_xml: text(xml),
             group_attribute: text(group),
             object_guid_claim: guid.get_value(),
+            step_up_tolerance_seconds: tolerance,
             idp_cert_expiry: vec![],
         };
         form(

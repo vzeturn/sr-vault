@@ -152,6 +152,7 @@ fn code_form(
                 let body = TotpAnswer {
                     ticket: ticket.clone(),
                     code: code.get_untracked().trim().to_owned(),
+                    next_code: None,
                 };
                 async move { api::post::<_, Me>("/auth/totp", &body).await }
             },

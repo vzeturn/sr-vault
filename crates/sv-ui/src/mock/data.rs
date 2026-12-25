@@ -27,6 +27,8 @@ pub struct Store {
     pub backups: Vec<BackupInfo>,
     pub brand: Brand,
     pub second: Second,
+    pub keys: Vec<MicrosoftKeyInfo>,
+    pub run: Option<ReadinessRun>,
     pub settings: BTreeMap<String, Value>,
     pub network: NetworkState,
     pub tls: TlsInfo,
@@ -294,6 +296,12 @@ impl Store {
                 staged_version: None,
             },
             seed: now.unsigned_abs() | 1,
+            keys: if empty {
+                vec![]
+            } else {
+                super::auth::keys(now)
+            },
+            run: None,
         };
         for (name, target, driver) in ROTATED {
             if let Some(m) = s.secrets.iter().find(|m| m.name == *name) {
@@ -319,7 +327,10 @@ impl Store {
         if scene == "confirm" && s.issue(5, 3).is_ok() {
             s.second.blocked = true;
         }
-        if !matches!(scene, "setup" | "sealed" | "signin") {
+        if !matches!(
+            scene,
+            "setup" | "sealed" | "signin" | "auto" | "onlysso" | "autosaml" | "mslink" | "mskey"
+        ) {
             s.sign_in(now, scene == "noperm");
         }
         s
@@ -339,6 +350,8 @@ impl Store {
             csrf: format!("{:016x}", self.number()),
             expires_at: now + 10 * MINUTE,
             step_up_until: None,
+            enrol_until: None,
+            wrong_codes: 0,
         });
     }
 
@@ -598,6 +611,7 @@ fn approvals(now: i64) -> Vec<Approval> {
         created_at: now - ago * MINUTE,
         release_until: until.map(|m| now + m * MINUTE),
         decided_by: by.map(|b| PEOPLE[b].1.into()),
+        change: None,
     };
     vec![
         one(

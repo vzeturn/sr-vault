@@ -304,12 +304,14 @@ fn palette() -> impl IntoView {
 /// Asks the identity provider for a fresh confirmation. The server hands out the address only for a POST with the
 /// CSRF token, so a link of a stranger cannot start it.
 fn at_provider(job: Job) {
-    #[derive(serde::Deserialize)]
-    struct Go {
-        url: String,
-    }
     job.run(
-        || async { api::post::<_, Go>("/auth/saml/step-up", &serde_json::json!({})).await },
+        || async {
+            let body = SamlStepUpRequest {
+                purpose: StepUpPurpose::Critical,
+                return_to: None,
+            };
+            api::post::<_, SamlStepUpStart>("/auth/saml/step-up", &body).await
+        },
         move |go| {
             if !browser::leave_for(&go.url) {
                 job.err.set(Some(api::Fail::new("sign_in_unavailable")));
@@ -329,6 +331,7 @@ fn step_up(again: Callback<()>) -> impl IntoView {
             move || {
                 let body = StepUpRequest {
                     code: code.get_untracked().trim().to_owned(),
+                    next_code: None,
                 };
                 async move { api::post::<_, Me>("/auth/step-up", &body).await }
             },

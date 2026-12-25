@@ -1,5 +1,5 @@
 //! The routes of the made-up API.
-use super::data::{DAY, HOUR, MINUTE, Store, hash};
+use super::data::{DAY, MINUTE, Store, hash};
 use crate::api::Verb::{self, Delete, Get, Post, Put};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -71,7 +71,7 @@ impl Store {
         }
     }
 
-    fn stepped_up(&self, now: i64) -> Result<(), (u16, &'static str)> {
+    pub fn stepped_up(&self, now: i64) -> Result<(), (u16, &'static str)> {
         let until = self.me.as_ref().and_then(|m| m.step_up_until);
         if until.is_some_and(|u| u > now) {
             Ok(())
@@ -160,6 +160,7 @@ impl Store {
                 ok(&self.status(now))
             }
             (_, ["auth", rest @ ..]) => self.auth(verb, rest, json, now),
+            (_, ["readiness", rest @ ..]) => self.readiness(verb, rest, json, now),
             (Get, ["dashboard"]) => ok(&self.dashboard()),
             (Get, ["folders"]) => ok(&self.folders()),
             (_, ["secrets", rest @ ..]) => self.secret_routes(verb, rest, query, json, now),
@@ -319,77 +320,6 @@ impl Store {
             machine,
             credentials,
         })
-    }
-
-    fn auth(&mut self, verb: Verb, parts: &[&str], json: &str, now: i64) -> Out {
-        match (verb, parts) {
-            (Get, ["methods"]) => ok(&AuthMethods {
-                saml: true,
-                ldap: true,
-                local: true,
-                sso_label: "Microsoft".into(),
-            }),
-            (Get, ["me"]) => {
-                let me = self.me.as_mut().ok_or((401, "unauthenticated"))?;
-                me.expires_at = now + 10 * MINUTE;
-                ok(me)
-            }
-            (Post, ["ldap" | "local"]) => {
-                let r: PasswordSignIn = body(json)?;
-                if r.password.len() < 4 {
-                    return Err((401, "bad_credentials"));
-                }
-                ok(&NextFactor {
-                    ticket: self.made_up(24),
-                    enrolled: r.username != "moi",
-                })
-            }
-            (Post, ["totp", "enrol"]) => {
-                let secret: String = (0..32)
-                    .map(|_| {
-                        char::from(
-                            b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-                                [(self.number() >> 20) as usize % 32],
-                        )
-                    })
-                    .collect();
-                let otpauth_uri = format!(
-                    "otpauth://totp/SR%20Vault:moi?secret={secret}&issuer=SR%20Vault&algorithm=SHA1&digits=6&period=30"
-                );
-                ok(&TotpEnrolment {
-                    ticket: self.made_up(24),
-                    secret_base32: secret,
-                    otpauth_uri,
-                })
-            }
-            (Post, ["totp"]) => {
-                if body::<TotpAnswer>(json)?.code == "000000" {
-                    return Err((401, "bad_code"));
-                }
-                self.sign_in(now, false);
-                ok(&self.me)
-            }
-            (Post, ["step-up"]) => {
-                if body::<StepUpRequest>(json)?.code == "000000" {
-                    return Err((400, "bad_code"));
-                }
-                let me = self.me.as_mut().ok_or((401, "unauthenticated"))?;
-                me.step_up_until = Some(now + 5 * MINUTE);
-                ok(me)
-            }
-            (Post, ["saml", "step-up"]) => {
-                ok(&serde_json::json!({"url": "https://idp.example.test/again"}))
-            }
-            (Post, ["logout"]) => {
-                self.me = None;
-                NONE
-            }
-            (Post, ["enrol-codes"]) => ok(&EnrolCode {
-                code: self.made_up(12),
-                expires_at: now + 24 * HOUR,
-            }),
-            _ => Err(MISSING),
-        }
     }
 
     fn dashboard(&self) -> Dashboard {
@@ -636,6 +566,7 @@ impl Store {
                     created_at: now,
                     release_until: None,
                     decided_by: None,
+                    change: None,
                 };
                 self.approvals.insert(0, new.clone());
                 ok(&new)
