@@ -228,7 +228,7 @@ fn backup() -> impl IntoView {
                         <td class="opt2">{b.created_by}</td>
                         <td class="nowrap num">{bytes(b.bytes)}</td>
                         <td class="opt mono breaks">{b.sha256}</td>
-                        <td><a href=format!("/api/v1/backups/{}/file", enc(&b.id)) download="">{t!(download)}</a></td>
+                        <td class="nowrap"><a href=format!("/api/v1/backups/{}/file", enc(&b.id)) download="">{t!(download)}</a></td>
                     </tr>
                 }.into_any()).collect();
                 let heads = vec![(k!(col_time), ""), (k!(col_who), "opt2"), (k!(col_size), "num"), (k!(sha256), "opt"), (k!(file), "")];

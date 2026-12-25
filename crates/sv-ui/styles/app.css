@@ -41,7 +41,7 @@ main > section { margin-bottom: var(--s6); }
 .warnings li:last-child { border: 0; }
 .warnings li a { margin-left: auto; white-space: nowrap; }
 .all-good { display: flex; gap: var(--s2); padding: var(--s3) var(--s4); background: var(--ok-soft); color: var(--ok-text); font-weight: 500; }
-.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: var(--s6); background: var(--surface); }
+.figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: var(--s6); background: var(--surface); }
 .figures > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: var(--s3) var(--s4); border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .figures > .alarm { box-shadow: inset 0 3px var(--primary); }
 .figures dd { font: 700 var(--fs-2xl)/1.2 var(--font-head); }
@@ -213,7 +213,9 @@ main > section { margin-bottom: var(--s6); }
   .brand-small .brand-slot { padding: 0 11px; color: var(--text); }
   .brand-small .brand-slot img { height: 22px; max-width: 110px; }
   .brand-small .brand-slot b { overflow: hidden; max-width: 34vw; font-size: var(--fs-m); text-overflow: ellipsis; white-space: nowrap; }
-  .brand-small small, .find span, .find kbd, .who { display: none; }
+  .brand-small small, .find kbd, .who { display: none; }
+  /* Still the name of the button for a screen reader. */
+  .find span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
   .find { width: 36px; padding: 0; justify-content: center; border: 0; }
   .topbar .end { gap: var(--s1); }
   .column > main { padding: var(--s4); }

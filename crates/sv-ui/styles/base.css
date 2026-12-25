@@ -60,7 +60,8 @@ form { display: grid; gap: var(--s4); }
 .field { display: grid; gap: var(--s1); align-content: start; min-width: 0; }
 label, legend, .stacked > span { font-weight: 600; font-size: var(--fs-s); }
 .optional { margin-left: var(--s2); color: var(--text-2); font-weight: 400; }
-input:not([type="checkbox"]):not([type="color"]):not([type="file"]), select, textarea { width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--r1); background: var(--surface); }
+/* :where keeps this rule as weak as a plain "input", so a class can change the padding, for example next to an icon. */
+input:where(:not([type="checkbox"], [type="color"], [type="file"])), select, textarea { width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--r1); background: var(--surface); font-weight: 400; }
 input.mono, textarea.mono { font-family: var(--mono); font-size: var(--fs-s); }
 textarea { resize: vertical; }
 input::placeholder { color: var(--text-2); opacity: 1; }
@@ -138,7 +139,7 @@ td a .path { color: var(--text); }
 .lock .icon { width: 14px; height: 14px; vertical-align: -2px; }
 .pager { display: flex; justify-content: flex-end; gap: var(--s2); padding: var(--s3) 0; }
 
-.code { position: relative; background: var(--code); color: var(--code-text); }
+.code { position: relative; min-width: 0; background: var(--code); color: var(--code-text); }
 .code pre { padding: var(--s4); padding-right: 110px; overflow-x: auto; font-size: var(--fs-s); line-height: 1.6; }
 .code .btn { position: absolute; top: var(--s2); right: var(--s2); }
 .facts { display: grid; grid-template-columns: minmax(110px, auto) 1fr; gap: 6px var(--s4); }

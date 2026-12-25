@@ -162,7 +162,7 @@ fn topbar(menu: RwSignal<bool>) -> impl IntoView {
                 {move || icon(if menu.get() { Icon::Close } else { Icon::Menu })}
             </button>
             <span class="brand-small">{move || brand_slot(crate::brand_page::is_dark())}</span>
-            <button type="button" class="find" aria-label=t!(search_open) aria-keyshortcuts="Control+K" on:click=|_| app().palette.set(true)>
+            <button type="button" class="find" aria-keyshortcuts="Control+K" on:click=|_| app().palette.set(true)>
                 {icon(Icon::Search)}<span>{t!(search_open)}</span><kbd aria-hidden="true">"Ctrl K"</kbd>
             </button>
             {move || app().clip_since.get().map(|since| {

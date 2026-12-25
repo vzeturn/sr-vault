@@ -89,6 +89,17 @@ fn every_token_in_use_exists() {
     }
 }
 
+/// "input:not([type=...])" is stronger than ".search input". It once took away the room for the icon.
+#[test]
+fn general_field_rules_give_way_to_classes() {
+    for line in BASE.lines().filter(|l| l.starts_with("input")) {
+        assert!(
+            !line.contains(":not(") || line.contains(":where(:not("),
+            "{line}"
+        );
+    }
+}
+
 #[test]
 fn text_has_no_shadow_and_is_not_slanted() {
     for css in [BASE, APP] {

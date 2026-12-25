@@ -6,6 +6,11 @@ dist = "dist"
 public_url = "/"
 locked = true
 
+# Fixed versions. wasm_bindgen has to be the one of Cargo.lock.
+[tools]
+wasm_bindgen = "0.2.131"
+wasm_opt = "version_134"
+
 [[hooks]]
 # Moves the start script that trunk writes into index.html to its own file, because the CSP allows no
 # inline script. Then checks the built files against the CSP and stops the build on a finding.
