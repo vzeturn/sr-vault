@@ -12,6 +12,7 @@ pub mod local;
 pub mod machine;
 pub mod principal;
 pub mod session;
+pub mod sigv4;
 pub mod store;
 pub mod throttle;
 pub mod ticket;
