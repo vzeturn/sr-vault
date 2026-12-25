@@ -1,0 +1,293 @@
+//! Request and answer bodies of the setup, sign-in, administration and system calls.
+//! Types that carry a password, share, code or token print no content with `Debug`.
+
+use crate::*;
+
+macro_rules! secret_dto { ($($(#[$m:meta])* $n:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? })*) => { $(
+    $(#[$m])* #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct $n { $($(#[$fm])* pub $f: $t),* }
+    impl std::fmt::Debug for $n {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(concat!(stringify!($n), "(redacted)")) }
+    }
+)* }; }
+
+secret_dto! {
+    /// POST /init
+    InitRequest { setup_code: String, shares: u8, threshold: u8, auto_unseal: bool, owner_username: String, owner_password: String }
+    /// Answer of POST /init. The shares are shown exactly once.
+    InitResult { shares: Vec<String> }
+    /// POST /unseal, one share per call. The answer is `Status`.
+    UnsealRequest { share: String }
+    /// POST /auth/totp/enrol. `enrol_code` is the one-time code from an admin; not needed with an active SAML session.
+    TotpEnrolRequest { ticket: String, enrol_code: Option<String> }
+    /// Answer of POST /auth/totp/enrol. Finish with POST /auth/totp and the new ticket.
+    TotpEnrolment { ticket: String, secret_base32: String, otpauth_uri: String }
+    /// POST /auth/step-up. The answer is a fresh `Me`.
+    StepUpRequest { code: String }
+    /// POST /auth/machine
+    MachineSignIn { role_id: String, secret_id: String }
+    /// Answer of POST /auth/machine
+    MachineToken { token: String, expires_in: u32 }
+    /// GET /app/secrets/{name}
+    AppSecret { name: String, version: u32, values: BTreeMap<String, String> }
+    /// Answer of POST /machines and POST /machines/{id}/credentials
+    MachineCreated { machine: Machine, credentials: MachineCredentials }
+    /// POST and PUT /local-accounts. An empty password on an edit keeps the stored one.
+    LocalAccountInput { username: String, display: String, roles: Vec<SystemRole>, password: Option<String>, enabled: bool }
+    /// POST /tls/import: PEM with an optional key, or a PFX file in base64 with its password.
+    TlsImport { certificate_pem: Option<String>, private_key_pem: Option<String>, pfx_base64: Option<String>, pfx_password: Option<String> }
+    /// Answer of PUT /settings/network. The token goes into the link to the new address.
+    NetworkChange { pending: NetworkPending, confirm_token: String }
+    /// POST /settings/network/confirm, sent from the new address. The token is the proof, so no session is needed there.
+    NetworkConfirm { token: String }
+    /// One-time code that lets a person enrol TOTP. Answer of POST /auth/enrol-codes.
+    EnrolCode { code: String, expires_at: TimeMs }
+}
+
+dto!(
+    /// Base colours of a brand pack as "#rrggbb". The UI derives all other tones from them and keeps text readable.
+    pub struct BrandColours {
+        /// The one accent, used for surfaces and markers.
+        accent: String,
+        /// Dark ground of the navigation and colour of the text.
+        ink: String,
+        /// Links and focus.
+        action: String,
+    }
+);
+dto!(
+    /// Which fonts the brand pack brings. A font that is missing falls back to the bundled one.
+    pub struct BrandFonts {
+        headline: bool,
+        subhead: bool,
+        body: bool,
+    }
+);
+dto!(
+    /// GET /brand, readable without a session. Files: /brand/{logo-light.svg, logo-dark.svg, favicon,
+    /// fonts/headline.woff2, fonts/subhead.woff2, fonts/body.woff2}.
+    pub struct Brand {
+        product_name: String,
+        organisation: String,
+        colours: BrandColours,
+        /// Version for light grounds.
+        has_logo_light: bool,
+        /// Version for dark grounds.
+        has_logo_dark: bool,
+        #[serde(default)]
+        has_favicon: bool,
+        fonts: BrandFonts,
+        /// Goes up with every change, so browsers fetch new files.
+        #[serde(default)]
+        revision: u64,
+    }
+);
+impl Default for Brand {
+    /// The neutral look of the product, without any trademark.
+    fn default() -> Self {
+        Brand {
+            product_name: "SR Vault".into(),
+            organisation: String::new(),
+            colours: BrandColours {
+                accent: "#fdb913".into(),
+                ink: "#152b39".into(),
+                action: "#0082c4".into(),
+            },
+            has_logo_light: false,
+            has_logo_dark: false,
+            has_favicon: false,
+            fonts: BrandFonts {
+                headline: false,
+                subhead: false,
+                body: false,
+            },
+            revision: 0,
+        }
+    }
+}
+dto!(
+    /// PUT /settings/brand. The answer is `Brand`. DELETE /settings/brand goes back to the default.
+    pub struct BrandInput {
+        product_name: String,
+        organisation: String,
+        colours: BrandColours,
+    }
+);
+tags!(
+    /// PUT (raw body) and DELETE /settings/brand/assets/{slot}. The answer is `Brand`.
+    BrandAsset {
+        LogoLight,
+        LogoDark,
+        Favicon,
+        FontHeadline,
+        FontSubhead,
+        FontBody
+    }
+);
+dto!(
+    /// GET /folders: folders the caller may list, with the number of secrets below each.
+    pub struct Folder {
+        path: String,
+        secrets: u64,
+    }
+);
+dto!(
+    /// POST /approvals
+    pub struct ApprovalInput {
+        secret_id: Id,
+        reason: String,
+    }
+);
+dto!(
+    /// POST /approvals/{id}/decide
+    pub struct ApprovalDecision {
+        approve: bool,
+        /// How long the value may be shown after approval.
+        minutes: u32,
+        note: Option<String>,
+    }
+);
+dto!(
+    /// POST and PUT /machines
+    pub struct MachineInput {
+        name: String,
+        allowed_cidrs: Vec<String>,
+        cert_fingerprints: Vec<String>,
+        token_ttl_secs: u32,
+        enabled: bool,
+    }
+);
+dto!(
+    /// POST and PUT /grants
+    pub struct GrantInput {
+        subject_kind: SubjectKind,
+        subject: String,
+        subject_display: String,
+        folder: String,
+        capabilities: Vec<Capability>,
+        system_role: Option<SystemRole>,
+        expires_at: Option<TimeMs>,
+    }
+);
+dto!(
+    /// POST and PUT /rotation-targets
+    pub struct RotationTargetInput {
+        name: String,
+        driver: RotationDriver,
+        host: String,
+        port: u16,
+        options: BTreeMap<String, String>,
+        admin_secret_id: Option<Id>,
+    }
+);
+dto!(
+    pub struct LocalAccount {
+        id: Id,
+        username: String,
+        display: String,
+        roles: Vec<SystemRole>,
+        enabled: bool,
+        totp_enrolled: bool,
+        last_used: Option<TimeMs>,
+    }
+);
+dto!(
+    /// POST /auth/enrol-codes: the user name the code is for.
+    pub struct EnrolCodeRequest {
+        username: String,
+    }
+);
+dto!(
+    pub struct SessionSettings {
+        idle_minutes: u16,
+        absolute_hours: u16,
+        step_up_minutes: u16,
+    }
+);
+dto!(
+    pub struct NtpSettings {
+        servers: Vec<String>,
+    }
+);
+dto!(
+    /// Empty lists mean "every address that can reach the server".
+    pub struct FirewallSettings {
+        ui_subnets: Vec<String>,
+        app_subnets: Vec<String>,
+        admin_subnets: Vec<String>,
+    }
+);
+dto!(
+    /// Answer of POST /settings/{saml,ldap,syslog}/test
+    pub struct TestResult {
+        ok: bool,
+        message: String,
+    }
+);
+dto!(
+    /// GET /settings/network
+    pub struct NetworkState {
+        current: NetworkSettings,
+        pending: Option<NetworkPending>,
+    }
+);
+dto!(
+    /// POST /tls/csr
+    pub struct CsrRequest {
+        common_name: String,
+        names: Vec<String>,
+    }
+);
+dto!(
+    pub struct CsrAnswer {
+        csr_pem: String,
+    }
+);
+dto!(
+    pub struct BackupInfo {
+        id: Id,
+        created_at: TimeMs,
+        bytes: u64,
+        sha256: String,
+        created_by: String,
+    }
+);
+dto!(
+    /// GET /update and the answer of POST /update
+    pub struct UpdateInfo {
+        current_version: String,
+        current_slot: String,
+        previous_version: Option<String>,
+        /// Written to the idle slot, used at the next start.
+        staged_version: Option<String>,
+    }
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_has_no_content() {
+        let mark = "made-up-value";
+        let text = [
+            format!("{:?}", UnsealRequest { share: mark.into() }),
+            format!(
+                "{:?}",
+                InitResult {
+                    shares: vec![mark.into()]
+                }
+            ),
+            format!("{:?}", StepUpRequest { code: mark.into() }),
+            format!(
+                "{:?}",
+                MachineSignIn {
+                    role_id: mark.into(),
+                    secret_id: mark.into()
+                }
+            ),
+            format!("{:?}", NetworkConfirm { token: mark.into() }),
+        ]
+        .join(" ");
+        assert!(!text.contains(mark), "{text}");
+    }
+}

@@ -28,6 +28,9 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($v:ident),* $(,)? }) => {
     #[serde(rename_all = "snake_case")] pub enum $n { $($v),* }
 }; }
 
+mod admin;
+pub use admin::*;
+
 tags!(SecretKind {
     Login,
     ServiceAccount,
