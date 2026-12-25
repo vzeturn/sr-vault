@@ -6,12 +6,15 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
+use sv_appliance::measure;
 use sv_appliance::secret::{SecretText, code};
+use sv_appliance::slots::ROOT_B;
 
 // Numbers of the console menu.
 const NETWORK: usize = 2;
 const CLIENTS: usize = 3;
 const UPDATE: usize = 6;
+const PREVIOUS: usize = 8;
 const RESTART: usize = 10;
 const POWER_OFF: usize = 11;
 
@@ -221,6 +224,10 @@ impl Test {
                 && !s.contains("could not be applied"),
             "no failed service, settings applied",
         )?;
+        self.check(
+            measure::complete(&self.host.luks_header()?),
+            "after the first start the TPM asks for the programs, Secure Boot and the files of the start",
+        )?;
 
         self.action(
             &mut vm,
@@ -248,6 +255,23 @@ impl Test {
         )?;
         let closed = [8022, 8080, 8111, 8355].iter().all(|p| !self.host.open(*p));
         self.check(closed, "nothing answers on ports 22, 80, 111 and 5355")?;
+
+        for (slot, version) in [("slot: a", 0), ("slot: b", 1)] {
+            let title = "Go back to the previous version";
+            self.action(&mut vm, PREVIOUS, Some(title), "OK")?;
+            vm.wait_off(120)?;
+            drop(vm);
+            let log = self.log(&format!("uefi-5-previous-{version}"));
+            vm = self.host.boot(kind, Media::default(), &log)?;
+            vm.expect("=== Console ===", 300)?;
+            // A closed data partition would show no address.
+            let s = vm.wait_state("https://10.0.2.50/", 60)?;
+            let wanted = format!("SR Vault {}", self.versions[version]);
+            self.check(
+                s.contains(slot) && s.contains(&wanted) && !s.contains("LOCKED"),
+                "the previous version starts and the TPM opens the data for it",
+            )?;
+        }
 
         self.change_address(&mut vm, "10.0.2.3/24")?;
         let answer = vm.expect("Enter> ", 60)?;
@@ -368,11 +392,13 @@ impl Test {
         vm.wait_off(120)?;
         drop(vm);
 
+        self.changed_disk()?;
+
         // Another TPM is what a copied disk meets.
         self.host.new_tpm()?;
         let mut vm = self
             .host
-            .boot(kind, Media::default(), &self.log("uefi-9-other-tpm"))?;
+            .boot(kind, Media::default(), &self.log("uefi-13-other-tpm"))?;
         // The language is one of the settings on the closed partition: the console speaks Vietnamese until it is open.
         vm.expect("KHÓA", 400)?;
         vm.expect("#> ", 30)?;
@@ -389,7 +415,68 @@ impl Test {
             !s.contains("LOCKED") && !s.contains("KHÓA"),
             "the recovery key opens it",
         )?;
+        vm.power_cut()?;
+        self.opens_by_itself("uefi-14-new-tpm", "from then on the other TPM opens it")
+    }
+
+    fn opens_by_itself(&self, log: &str, what: &str) -> Res<()> {
+        let mut vm = self
+            .host
+            .boot(Kind::Uefi, Media::default(), &self.log(log))?;
+        vm.expect("=== Console ===", 300)?;
+        let s = vm.wait_state("https://10.0.2.50/", 60)?;
+        self.check(!s.contains("LOCKED") && !s.contains("KHÓA"), what)?;
         vm.power_cut()
+    }
+
+    /// Attack: somebody changes the disk of the switched-off machine and starts it with its own TPM. Slot b is the current one.
+    fn changed_disk(&self) -> Res<()> {
+        const CONFIG: &str = "EFI/debian/grub.cfg";
+        const INITRD: &str = "sv/b/initrd.img";
+        let h = &self.host;
+        let locked = |log: &str, what: &str| -> Res<()> {
+            let mut vm = h.boot(Kind::Uefi, Media::default(), &self.log(log))?;
+            vm.expect("KHÓA", 400)?;
+            vm.expect("#> ", 30)?;
+            self.ok(what);
+            vm.power_cut()
+        };
+
+        // One word that changes nothing: what is refused is the difference, not a word that somebody thought of.
+        h.esp_get(CONFIG, "/vm/grub.cfg")?;
+        h.c.run(&["cp", "/vm/grub.cfg", "/vm/changed"])?;
+        h.c.run(&["sed", "-i", "s/ quiet / quiet sv.test=1 /", "/vm/changed"])?;
+        if h.c.succeeds(&["cmp", "-s", "/vm/grub.cfg", "/vm/changed"]) {
+            return Err("the command line was not changed".into());
+        }
+        h.esp_put("/vm/changed", CONFIG)?;
+        locked(
+            "uefi-9-command-line",
+            "attack: with a changed command line the data partition stays locked",
+        )?;
+        h.esp_put("/vm/grub.cfg", CONFIG)?;
+
+        h.esp_get(INITRD, "/vm/initrd")?;
+        h.c.run(&["cp", "/vm/initrd", "/vm/changed"])?;
+        h.c.run(&["truncate", "-s", "+4", "/vm/changed"])?;
+        h.esp_put("/vm/changed", INITRD)?;
+        locked(
+            "uefi-10-initramfs",
+            "attack: with a changed initramfs the data partition stays locked",
+        )?;
+        h.esp_put("/vm/initrd", INITRD)?;
+
+        h.flip(ROOT_B, 0)?;
+        let mut vm = h.boot(Kind::Uefi, Media::default(), &self.log("uefi-11-root"))?;
+        vm.expect("sv-root: the system image is damaged", 300)?;
+        self.ok("attack: a changed root file system does not start");
+        vm.power_cut()?;
+        h.flip(ROOT_B, 0)?;
+
+        self.opens_by_itself(
+            "uefi-12-as-before",
+            "the disk as it was before opens again without a key",
+        )
     }
 
     fn bios(&self) -> Res<()> {

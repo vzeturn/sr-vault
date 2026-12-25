@@ -39,7 +39,7 @@ impl Container {
     ) -> Res<Self> {
         let me = Self {
             scratch,
-            name: format!("sv-test-{kind}-{}", std::process::id()),
+            name: format!("srvault-{kind}-{}", std::process::id()),
             host,
         };
         let mut c = base(me.host.as_deref());

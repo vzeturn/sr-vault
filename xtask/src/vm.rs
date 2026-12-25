@@ -7,6 +7,7 @@ use std::process::{Child, ChildStdin};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+use sv_appliance::slots;
 
 const DEBIAN: &str =
     "debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979";
@@ -20,7 +21,9 @@ const TOOLS: &[&str] = &[
     "dosfstools",
     "socat",
     "procps",
+    "cryptsetup-bin",
 ];
+const DISK: &str = "/vm/disk.img";
 
 pub struct Host {
     pub c: Container,
@@ -100,6 +103,63 @@ impl Host {
         self.c
             .run(&["cp", "/usr/share/OVMF/OVMF_VARS_4M.ms.fd", "/vm/vars.fd"])?;
         self.new_tpm()
+    }
+    /// First byte of a partition, from the table on the disk (GPT, entries of 128 bytes from sector 2).
+    fn partition(&self, n: u8) -> Res<u64> {
+        let at = (2 * 512 + (u64::from(n) - 1) * 128 + 32).to_string();
+        let t = self
+            .c
+            .output(&["od", "-A", "n", "-t", "u8", "-j", &at, "-N", "8", DISK])?;
+        Ok(t.trim().parse::<u64>()? * 512)
+    }
+    /// The EFI partition for mtools: what somebody does who can write to the disk of the switched-off machine.
+    fn esp(&self) -> Res<String> {
+        Ok(format!("{DISK}@@{}", self.partition(slots::ESP)?))
+    }
+    pub fn esp_get(&self, name: &str, to: &str) -> Res<()> {
+        let from = format!("::/{name}");
+        self.c
+            .quiet(&[], &["mcopy", "-n", "-o", "-i", &self.esp()?, &from, to])
+    }
+    pub fn esp_put(&self, from: &str, name: &str) -> Res<()> {
+        let to = format!("::/{name}");
+        self.c
+            .quiet(&[], &["mcopy", "-D", "o", "-i", &self.esp()?, from, &to])
+    }
+    /// Turns all bits of 4096 bytes round, so that doing it twice gives the old content.
+    pub fn flip(&self, partition: u8, offset: u64) -> Res<()> {
+        let at = self.partition(partition)? + offset;
+        self.c.quiet(
+            &[],
+            &[
+                "perl",
+                "-e",
+                "open(F,'+<',$ARGV[0])&&seek(F,$ARGV[1],0)&&read(F,$b,4096)==4096&&seek(F,$ARGV[1],0)&&print(F ~$b)&&close(F)||die $!",
+                DISK,
+                &at.to_string(),
+            ],
+        )
+    }
+    /// Header of the encrypted partition. It is not secret.
+    pub fn luks_header(&self) -> Res<String> {
+        let from = format!("if={DISK}");
+        let skip = format!("skip={}", self.partition(slots::DATA)?);
+        let args = [
+            "dd",
+            &from,
+            "of=/vm/header",
+            "bs=1M",
+            &skip,
+            "count=16",
+            "iflag=skip_bytes",
+        ];
+        self.c.quiet(&[], &args)?;
+        self.c.output(&[
+            "cryptsetup",
+            "luksDump",
+            "--dump-json-metadata",
+            "/vm/header",
+        ])
     }
     pub fn new_tpm(&self) -> Res<()> {
         self.c.run(&["rm", "-rf", "/vm/tpm"])?;
