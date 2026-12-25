@@ -4,18 +4,19 @@ use crate::forms::{check, choice, field, problem};
 use crate::i18n::L;
 use crate::labels;
 use crate::logic::{host_ok, overlay, subnet_ok};
-use crate::pages::{branding, network, tls};
+use crate::pages::{branding, microsoft, network, saml, tls};
 use crate::route::Route;
 use crate::shell::admin_only;
 use crate::state::app;
-use crate::ui::{Job, fetch, notice, page_head, show, submit, when};
+use crate::ui::{Job, fetch, notice, page_head, show, submit};
 use crate::util::lines;
 use crate::{k, t};
 use leptos::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
 use sv_types::*;
 
-pub const TABS: [(&str, L); 9] = [
+pub const TABS: [(&str, L); 10] = [
+    ("microsoft", |x| x.ms.tab),
     ("saml", |x| x.set_saml),
     ("ldap", |x| x.set_ldap),
     ("session", |x| x.set_session),
@@ -53,22 +54,23 @@ pub fn page() -> impl IntoView {
                     "tls" => tls::page().into_any(),
                     "syslog" => syslog().into_any(),
                     "branding" => branding::page().into_any(),
-                    _ => saml().into_any(),
+                    "saml" => saml::page().into_any(),
+                    _ => microsoft::page().into_any(),
                 })}
             </div>
         </div>
     }
 }
 
-fn s(v: &str) -> RwSignal<String> {
+pub fn s(v: &str) -> RwSignal<String> {
     RwSignal::new(v.to_owned())
 }
-fn text(v: RwSignal<String>) -> String {
+pub fn text(v: RwSignal<String>) -> String {
     v.get_untracked().trim().to_owned()
 }
 
 /// The stored settings, or what a recommendation filled in for them.
-fn prefilled<T: Serialize + DeserializeOwned>(path: &str, stored: T) -> T {
+pub fn prefilled<T: Serialize + DeserializeOwned>(path: &str, stored: T) -> T {
     let filled = app().draft.with_untracked(|d| {
         d.as_ref()
             .filter(|d| d.path == path)
@@ -86,7 +88,7 @@ fn prefilled<T: Serialize + DeserializeOwned>(path: &str, stored: T) -> T {
 }
 
 /// A settings form with "save" and, where it exists, "test". The test uses what is in the form, not what is stored.
-fn form<T: Serialize + 'static>(
+pub fn form<T: Serialize + 'static>(
     title: L,
     lead: L,
     path: &'static str,
@@ -146,56 +148,6 @@ fn form<T: Serialize + 'static>(
             </footer>
         </form>
     }
-}
-
-fn saml() -> impl IntoView {
-    let now = fetch::<SamlSettings>(|| "/settings/saml".into());
-    show(now, |x: SamlSettings| {
-        let x = prefilled("/settings/saml", x);
-        let on = RwSignal::new(x.enabled);
-        let (label, entity, acs, xml, group) = (
-            s(&x.label),
-            s(&x.entity_id),
-            s(&x.acs_url),
-            s(&x.idp_metadata_xml),
-            s(&x.group_attribute),
-        );
-        let expiry = x.idp_cert_expiry.clone();
-        let guid = StoredValue::new(x.object_guid_claim.clone());
-        let tolerance = x.step_up_tolerance_seconds;
-        let read = move || SamlSettings {
-            enabled: on.get_untracked(),
-            label: text(label),
-            entity_id: text(entity),
-            acs_url: text(acs),
-            idp_metadata_xml: text(xml),
-            group_attribute: text(group),
-            object_guid_claim: guid.get_value(),
-            step_up_tolerance_seconds: tolerance,
-            idp_cert_expiry: vec![],
-        };
-        form(
-            k!(set_saml),
-            k!(saml_lead),
-            "/settings/saml",
-            true,
-            || true,
-            read,
-            view! {
-                {check("on", k!(saml_on), on, None)}
-                {field("label", k!(saml_label), label).hint(k!(saml_label_hint)).required().view()}
-                {field("entity", k!(saml_entity), entity).mono().hint(k!(saml_entity_hint)).required().view()}
-                {field("acs", k!(saml_acs), acs).mono().hint(k!(saml_acs_hint)).required().view()}
-                {field("xml", k!(saml_xml), xml).area(6).mono().hint(k!(saml_xml_hint)).required().view()}
-                <p><a href="/api/v1/auth/saml/metadata" download="sr-vault-metadata.xml">{t!(saml_own_xml)}</a></p>
-                {(!expiry.is_empty()).then(|| view! {
-                    <dl class="facts"><dt>{t!(saml_certs)}</dt>
-                        {expiry.into_iter().map(|e| view! { <dd>{when(e)}</dd> }).collect_view()}</dl>
-                })}
-                {field("group", k!(saml_group), group).mono().hint(k!(saml_group_hint)).required().view()}
-            },
-        )
-    })
 }
 
 fn ldap() -> impl IntoView {

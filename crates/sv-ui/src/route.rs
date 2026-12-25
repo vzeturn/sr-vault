@@ -46,7 +46,11 @@ impl Route {
             "rotation" => Route::Rotation,
             "audit" => Route::Audit,
             "access" => Route::Access,
-            "settings" => Route::Settings(if rest.is_empty() { "saml".into() } else { rest }),
+            "settings" => Route::Settings(if rest.is_empty() {
+                "microsoft".into()
+            } else {
+                rest
+            }),
             "system" => Route::System,
             "readiness" => Route::Readiness(rest == "setup"),
             "network-confirm" => Route::NetworkConfirm(rest),
