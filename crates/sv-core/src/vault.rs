@@ -1,339 +1,386 @@
-//! API outline. The bodies follow in the next commits.
-#![allow(unused_variables)]
-use crate::*;
+//! Opening, first setup, sealing and unsealing. The other parts of the API are in their own modules.
+use crate::{
+    audit::{AuditEpoch, Chain, absorb_spool},
+    collection,
+    crypto::{Key, KeyRing, SecretBytes, Subkeys, unhex},
+    engine::{Cache, Collected, Engine, KvIndex, KvMap, Map, Shared, Writer, lock, place, rd, wr},
+    error::{Error, Result},
+    model::*,
+    seal::{self, RawShare, SealConfig},
+    store::{self, T, row},
+};
+use redb::ReadTransaction;
+use serde::de::DeserializeOwned;
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex, RwLock, atomic::Ordering},
 };
-use sv_types::*;
+use uuid::Uuid;
 
-pub struct Vault {}
+/// Half given sets of shares are forgotten after this time.
+const SHARES_KEPT: i64 = 15 * 60_000;
+
+/// The open database with its writer thread. Dropping it wipes the keys and closes the file.
+pub struct Vault {
+    // Order matters: the writer ends before the file is closed.
+    pub(crate) writer: Writer,
+    pub(crate) shared: Arc<Shared>,
+}
 
 impl Vault {
     /// Opens or creates the file (mode 0600). A second open of the same file fails.
     pub fn open(path: &Path, options: Options) -> Result<Self> {
-        Err(Error::Sealed)
+        Self::from_database(store::open_file(path)?, options)
     }
+
     /// For special storage and for tests that inject disk failures.
     pub fn from_database(db: redb::Database, options: Options) -> Result<Self> {
-        Err(Error::Sealed)
+        store::prepare(&db)?;
+        let config = match store::fetch(&store::begin_read(&db)?, T::Meta, row::SEAL)? {
+            Some(v) => Some(serde_json::from_slice(&v).map_err(|_| Error::Integrity)?),
+            None => None,
+        };
+        let shared = Arc::new(Shared {
+            db,
+            options,
+            cache: RwLock::default(),
+            kv: RwLock::default(),
+            keys: RwLock::default(),
+            config: RwLock::new(config),
+            collected: Mutex::default(),
+            head: RwLock::default(),
+            read_only: false.into(),
+            failed: false.into(),
+        });
+        Ok(Self {
+            writer: Writer::start(shared.clone())?,
+            shared,
+        })
     }
+
     pub fn status(&self) -> SealStatus {
+        let s = &self.shared;
+        let config = rd(&s.config);
+        let c = config.as_ref();
+        let given = lock(&s.collected);
+        let fresh = s.now() - given.since < SHARES_KEPT;
         SealStatus {
-            initialised: false,
-            sealed: true,
-            shares_needed: 0,
-            shares_given: 0,
-            auto_unseal: false,
-            root_rotation: false,
-            failed: false,
+            initialised: c.is_some(),
+            sealed: rd(&s.keys).is_none(),
+            shares_needed: c.map_or(0, |c| c.threshold),
+            shares_given: if fresh { given.shares.len() as u8 } else { 0 },
+            auto_unseal: c.is_some_and(SealConfig::auto),
+            root_rotation: c.is_some_and(|c| c.roots.len() > 1),
+            failed: s.failed.load(Ordering::Acquire),
         }
     }
+
     /// First setup, once. The vault is unsealed afterwards. The shares exist only in this answer.
     /// Next step of the server: `put_grant` for the first owner, with `Context::system`.
     pub fn init(&self, ctx: &Context, options: ShareOptions) -> Result<Vec<Share>> {
-        Err(Error::Sealed)
+        seal::check_options(options)?;
+        let ctx = ctx.clone();
+        self.writer.alone(move |e| {
+            let done = e.init(&ctx, options);
+            e.guard(done)
+        })
     }
+
     /// Gives one share. Unseals when enough are given. After `WrongShares` all must be given again.
     /// Half given sets are forgotten after 15 minutes.
     pub fn unseal_share(&self, ctx: &Context, share: &str) -> Result<SealStatus> {
-        Err(Error::Sealed)
+        let share = RawShare::parse(share);
+        let ctx = ctx.clone();
+        self.writer.alone(move |e| {
+            let done = e.unseal_share(&ctx, share);
+            e.guard(done)
+        })?;
+        Ok(self.status())
     }
+
     /// Unseals with the machine bound key. On failure the shares still work.
     pub fn unseal_auto(&self, ctx: &Context, auto: &dyn AutoUnseal) -> Result<()> {
-        Err(Error::Sealed)
+        let config = rd(&self.shared.config).clone();
+        let config = config.ok_or(Error::NotInitialised)?;
+        let open = |r: &seal::WrappedRoot| {
+            let blob = unhex(r.by_auto.as_ref().ok_or(Error::AutoUnseal)?)?;
+            let root = auto.unseal(&blob).map_err(|_| Error::AutoUnseal)?;
+            let root = Key::from_slice(root.expose()).map_err(|_| Error::AutoUnseal)?;
+            Ok((r.epoch, root))
+        };
+        let roots: Result<Vec<_>> = config.roots.iter().map(open).collect();
+        let ctx = ctx.clone();
+        self.writer.alone(move |e| {
+            if e.chain.is_some() {
+                return Err(Error::AlreadyUnsealed);
+            }
+            // Data that does not open means that the machine gave back a wrong key.
+            let done = roots.and_then(|r| e.unlock(&ctx, r, "auto")).map_err(|e| {
+                if e == Error::Integrity {
+                    Error::AutoUnseal
+                } else {
+                    e
+                }
+            });
+            let done = e.guard(done);
+            if let Err(why) = done {
+                let event = AuditEvent::new("vault.unseal", sv_types::Outcome::Failure)
+                    .detail("how", "auto")
+                    .detail("why", why.code());
+                e.spool(&ctx, event)?;
+            }
+            done
+        })
     }
-    /// Wipes the keys. They are wiped even when the audit record cannot be written (then an error is returned).
-    /// Not checked against roles: use `authorize` first for people.
+
+    /// Wipes the keys. They are wiped even when the audit record cannot be written (then an error is
+    /// returned). Not checked against roles: use `authorize` first for people.
     pub fn seal(&self, ctx: &Context) -> Result<()> {
-        Err(Error::Sealed)
+        let ctx = ctx.clone();
+        self.writer.alone(move |e| {
+            let event = AuditEvent::new("vault.seal", sv_types::Outcome::Success);
+            let logged = e.run_now(move |tx| Ok(tx.log(&ctx, event)));
+            e.wipe();
+            logged.map(|_| ())
+        })
     }
-    /// Owner or system.
-    pub fn enable_auto_unseal(&self, ctx: &Context, auto: &dyn AutoUnseal) -> Result<()> {
-        Err(Error::Sealed)
-    }
-    /// Owner or system.
-    pub fn disable_auto_unseal(&self, ctx: &Context) -> Result<()> {
-        Err(Error::Sealed)
-    }
-    /// New shares; the old ones stop working. Needs enough old shares. Owner only.
-    pub fn rekey_shares(
-        &self,
-        ctx: &Context,
-        shares: &[&str],
-        options: ShareOptions,
-    ) -> Result<Vec<Share>> {
-        Err(Error::Sealed)
-    }
-    /// Starts a new root key. Needs enough shares, Owner only. Then call `root_rotation_step` until
-    /// `finished`; it may be stopped and resumed at any point, also after a restart. Give `auto` when
-    /// automatic unseal is on, otherwise it is switched off.
-    pub fn start_root_rotation(
-        &self,
-        ctx: &Context,
-        shares: &[&str],
-        auto: Option<&dyn AutoUnseal>,
-    ) -> Result<()> {
-        Err(Error::Sealed)
-    }
-    /// Moves up to `max_rows` rows to the new key in one transaction.
-    pub fn root_rotation_step(&self, max_rows: usize) -> Result<RotationProgress> {
-        Err(Error::Sealed)
-    }
+
     /// Subkey `sv/v1/session` for the server (CSRF, tickets). Changes with the root key.
     pub fn session_key(&self) -> Result<SecretBytes> {
-        Err(Error::Sealed)
+        let ring = self.shared.ring()?;
+        Ok(SecretBytes::new(ring.current.session.bytes().to_vec()))
     }
 
-    /// Refuses changes other than audit (disk almost full). Reveals still work.
-    pub fn set_read_only(&self, on: bool) {}
-    pub fn stats(&self) -> Result<Stats> {
-        Err(Error::Sealed)
-    }
-
-    /// Needs `write` on the name. `token` as in `NewVersion`.
-    pub fn create_secret(
-        &self,
-        ctx: &Context,
-        input: SecretInput,
-        token: Option<String>,
-    ) -> Result<Secret> {
-        Err(Error::Sealed)
-    }
-    /// `NotFound` when the caller holds no capability on it.
-    pub fn get_secret(&self, ctx: &Context, target: &SecretRef) -> Result<Secret> {
-        Err(Error::Sealed)
-    }
-    /// Sorted by name; the cursor is opaque. Only secrets on which the caller has a capability.
-    pub fn list_secrets(
-        &self,
-        ctx: &Context,
-        filter: &SecretFilter,
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> Result<Page<SecretMeta>> {
-        Err(Error::Sealed)
-    }
-    /// `write` for description, tags, kind, end date and values; `manage` as well for name, sensitivity and
-    /// the reason and approval switches. A move that gives the mover new rights is refused.
-    pub fn update_secret(
-        &self,
-        ctx: &Context,
-        id: &str,
-        input: SecretInput,
-        expected: Option<u64>,
-    ) -> Result<Secret> {
-        Err(Error::Sealed)
-    }
-    /// `write`, or `rotate` when the only stage is AWSPENDING.
-    pub fn put_version(
-        &self,
-        ctx: &Context,
-        id: &str,
-        new: NewVersion,
-        expected: Option<u64>,
-    ) -> Result<VersionRecord> {
-        Err(Error::Sealed)
-    }
-    /// Moves labels, all or nothing. Moving AWSCURRENT puts AWSPREVIOUS on the old one. `write` or `rotate`.
-    pub fn change_stages(
-        &self,
-        ctx: &Context,
-        id: &str,
-        changes: &[StageChange],
-        expected: Option<u64>,
-    ) -> Result<Secret> {
-        Err(Error::Sealed)
-    }
-    pub fn versions(&self, ctx: &Context, id: &str) -> Result<Vec<VersionRecord>> {
-        Err(Error::Sealed)
-    }
-    /// Soft delete, `manage`. The name stays taken until the purge.
-    pub fn delete_secret(&self, ctx: &Context, id: &str, expected: Option<u64>) -> Result<Secret> {
-        Err(Error::Sealed)
-    }
-    pub fn restore_secret(&self, ctx: &Context, id: &str) -> Result<Secret> {
-        Err(Error::Sealed)
-    }
-    /// Removes for good what was deleted more than `older_than_ms` ago (at least 7 days). Owner or system.
-    pub fn purge_deleted(&self, ctx: &Context, older_than_ms: i64) -> Result<u64> {
-        Err(Error::Sealed)
-    }
-    /// Summary shown in lists. `rotate`.
-    pub fn set_rotation(
-        &self,
-        ctx: &Context,
-        id: &str,
-        rotation: Option<RotationSummary>,
-    ) -> Result<Secret> {
-        Err(Error::Sealed)
-    }
-
-    /// For people: checks `reveal`, reason and approval, writes the audit record durably, then returns the values.
-    /// Empty `fields` means all.
-    pub fn reveal(&self, ctx: &Context, id: &str, request: &RevealRequest) -> Result<Opened> {
-        Err(Error::Sealed)
-    }
-    /// For machines (capability `use`) and the system. Refused for people. Reason and approval do not apply.
-    pub fn read_for_app(
-        &self,
-        ctx: &Context,
-        target: &SecretRef,
-        version: &VersionSelector,
-    ) -> Result<Opened> {
-        Err(Error::Sealed)
-    }
-
-    /// Needs `reveal` on the secret and a reason. Waits at most 24 hours.
-    pub fn request_approval(
-        &self,
-        ctx: &Context,
-        secret_id: &str,
-        reason: &str,
-    ) -> Result<ApprovalRecord> {
-        Err(Error::Sealed)
-    }
-    /// Another person with `manage` on the secret, or an Owner. Refusing an approved request takes it back.
-    /// `release_minutes` 1 to 1440.
-    pub fn decide_approval(
-        &self,
-        ctx: &Context,
-        id: &str,
-        approve: bool,
-        release_minutes: u32,
-    ) -> Result<ApprovalRecord> {
-        Err(Error::Sealed)
-    }
-    /// The caller's own requests and those the caller may decide, newest first.
-    pub fn list_approvals(&self, ctx: &Context) -> Result<Vec<ApprovalRecord>> {
-        Err(Error::Sealed)
-    }
-
-    /// Active system roles of an actor, from grants.
-    pub fn roles(&self, actor: &Actor) -> Result<Vec<SystemRole>> {
-        Err(Error::Sealed)
-    }
-    /// Active capabilities of an actor on a name.
-    pub fn capabilities(&self, actor: &Actor, name: &str) -> Result<Vec<Capability>> {
-        Err(Error::Sealed)
-    }
-    /// Ok for the system and for holders of one of the roles; otherwise records the denial under `action`.
-    pub fn authorize(&self, ctx: &Context, roles: &[SystemRole], action: &str) -> Result<()> {
-        Err(Error::Sealed)
-    }
-    /// Owner, admin, auditor or system.
-    pub fn list_grants(&self, ctx: &Context) -> Result<Vec<Grant>> {
-        Err(Error::Sealed)
-    }
-    /// Empty id creates. The folder "/" means everything. Owner may give all; admin only capabilities on
-    /// folders where the admin has `manage`, never to themself and never a system role.
-    pub fn put_grant(&self, ctx: &Context, grant: Grant) -> Result<Grant> {
-        Err(Error::Sealed)
-    }
-    /// Same rules as `put_grant`. The last owner grant without end date stays.
-    pub fn delete_grant(&self, ctx: &Context, id: &str) -> Result<()> {
-        Err(Error::Sealed)
-    }
-
-    pub fn kv_get(&self, collection: &str, key: &str) -> Result<Option<KvItem>> {
-        Err(Error::Sealed)
-    }
-    /// Sorted by key, starting after `after`.
-    pub fn kv_list(
-        &self,
-        collection: &str,
-        after: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<KvItem>> {
-        Err(Error::Sealed)
-    }
-    /// All or nothing, with the audit records in the same transaction. Returns the new revisions (0 for a delete).
-    pub fn kv_write(
-        &self,
-        ctx: &Context,
-        ops: Vec<KvOp>,
-        events: Vec<AuditEvent>,
-    ) -> Result<Vec<u64>> {
-        Err(Error::Sealed)
-    }
-    /// Removes expired records of every collection.
-    pub fn kv_purge_expired(&self) -> Result<u64> {
-        Err(Error::Sealed)
-    }
-
-    /// Returns when the record is durable, with its number. While sealed it goes to the spool (number 0).
-    pub fn record(&self, ctx: &Context, event: AuditEvent) -> Result<u64> {
-        Err(Error::Sealed)
-    }
-    /// Keyed hash of, for example, a failed user name, for `details`. Needs an unsealed vault.
-    pub fn fingerprint(&self, text: &str) -> Result<String> {
-        Err(Error::Sealed)
-    }
-    /// Newest first. Owner, auditor or system. A page may hold fewer items than `limit` and still have a cursor.
-    pub fn audit_query(
-        &self,
-        ctx: &Context,
-        filter: &AuditFilter,
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> Result<Page<AuditRecord>> {
-        Err(Error::Sealed)
-    }
-    /// Oldest first from `seq`, for the syslog forwarder. System only.
-    pub fn audit_since(&self, ctx: &Context, seq: u64, limit: usize) -> Result<Vec<AuditRecord>> {
-        Err(Error::Sealed)
-    }
-    /// Number of records per action and outcome since a time.
-    pub fn audit_counts(
-        &self,
-        ctx: &Context,
-        since: TimeMs,
-    ) -> Result<BTreeMap<(String, Outcome), u64>> {
-        Err(Error::Sealed)
-    }
-    /// Checks the whole chain; `known` is a record held outside (syslog).
-    pub fn audit_verify(&self, ctx: &Context, known: Option<&AuditAnchor>) -> Result<ChainStatus> {
-        Err(Error::Sealed)
-    }
-    pub fn audit_head(&self) -> Result<AuditAnchor> {
-        Err(Error::Sealed)
-    }
-    /// Ed25519 key of the current checkpoints, hex.
-    pub fn audit_public_key(&self) -> Result<String> {
-        Err(Error::Sealed)
-    }
-    /// Signed JSON lines from the oldest record up to `through`. Owner, auditor or system.
-    pub fn audit_export(
-        &self,
-        ctx: &Context,
-        through: u64,
-        out: &mut dyn Write,
-    ) -> Result<ArchiveInfo> {
-        Err(Error::Sealed)
-    }
-    /// Removes records up to `through`, only when an export covered them and they are older than `older_than_ms`.
-    /// Owner or system.
-    pub fn audit_prune(&self, ctx: &Context, through: u64, older_than_ms: i64) -> Result<u64> {
-        Err(Error::Sealed)
-    }
-
-    /// Consistent encrypted copy. Restoring needs the recovery shares. Owner, admin, operator or system.
-    pub fn backup(&self, ctx: &Context, out: &mut dyn Write) -> Result<BackupInfo> {
-        Err(Error::Sealed)
+    /// Refuses changes of secrets, grants and approvals (disk almost full). Reveals, audit, the
+    /// key-value collection and everything that frees space still work.
+    pub fn set_read_only(&self, on: bool) {
+        self.shared.read_only.store(on, Ordering::Release);
     }
 }
 
-/// Restores a backup into an empty directory as `file`. Refused when `file` exists. Nothing is left on failure.
-/// The vault is sealed afterwards; the shares of the backup open it.
-pub fn restore_backup(input: &mut dyn Read, shares: &[&str], file: &Path) -> Result<BackupInfo> {
-    Err(Error::Sealed)
+/// Keys from the root keys of one or two epochs, newest last.
+pub(crate) fn ring_of(mut roots: Vec<(u32, Key)>) -> Result<KeyRing> {
+    roots.sort_by_key(|(epoch, _)| *epoch);
+    let mut keys = roots
+        .into_iter()
+        .rev()
+        .map(|(epoch, root)| Subkeys::new(epoch, root));
+    Ok(KeyRing {
+        current: keys.next().ok_or(Error::Integrity)??,
+        older: keys.next().transpose()?,
+    })
 }
 
-/// Checks a file written by `audit_export` against a public key kept elsewhere.
-pub fn verify_archive(input: &mut dyn Read, public_key: &str) -> Result<ArchiveInfo> {
-    Err(Error::Sealed)
+struct Loaded {
+    cache: Cache,
+    kv: KvMap,
+    /// Rows that did not open: they are left out and named in the audit chain.
+    damaged: Vec<String>,
+}
+
+/// Decrypts all metadata. One damaged row must not lock everybody out of the other secrets. A damaged
+/// grant or approval that is left out only takes rights away.
+fn load(txn: &ReadTransaction, ring: &KeyRing) -> Result<Loaded> {
+    let mut damaged = Vec::new();
+    let mut cache = Cache {
+        secrets: load_table(
+            txn,
+            ring,
+            T::Secrets,
+            |r: &crate::secrets::SecretRec| &r.id,
+            &mut damaged,
+        )?,
+        grants: load_table(
+            txn,
+            ring,
+            T::Grants,
+            |g: &sv_types::Grant| &g.id,
+            &mut damaged,
+        )?,
+        approvals: load_table(
+            txn,
+            ring,
+            T::Approvals,
+            |a: &ApprovalRecord| &a.id,
+            &mut damaged,
+        )?,
+        ..Cache::default()
+    };
+    let names = cache.secrets.iter().map(|(id, r)| (r.name.clone(), *id));
+    cache.names = Arc::new(names.collect());
+    let mut kv = KvMap::new();
+    store::scan(txn, T::Kv, |k, v| {
+        let row = Uuid::from_slice(k).ok();
+        let open = || collection::decode(&ring.open_meta(place(T::Kv, k), v)?);
+        match (row, open()) {
+            (Some(row), Ok(r)) => {
+                let index = KvIndex {
+                    row,
+                    revision: r.revision,
+                    expires_at: r.expires_at,
+                };
+                kv.insert((r.collection, r.key), index);
+            }
+            _ => damaged.push(format!("{} {}", T::Kv.name(), crate::crypto::hex(k))),
+        }
+        Ok(())
+    })?;
+    Ok(Loaded { cache, kv, damaged })
+}
+
+fn load_table<R: DeserializeOwned>(
+    txn: &ReadTransaction,
+    ring: &KeyRing,
+    t: T,
+    id_of: impl Fn(&R) -> &String,
+    damaged: &mut Vec<String>,
+) -> Result<Map<Uuid, Arc<R>>> {
+    let mut out = BTreeMap::new();
+    store::scan(txn, t, |k, v| {
+        let id = Uuid::from_slice(k).ok();
+        let r = ring
+            .open_meta(place(t, k), v)
+            .ok()
+            .and_then(|p| serde_json::from_slice::<R>(&p).ok());
+        match (id, r) {
+            (Some(id), Some(r)) if *id_of(&r) == id.to_string() => {
+                out.insert(id, Arc::new(r));
+            }
+            _ => damaged.push(format!("{} {}", t.name(), crate::crypto::hex(k))),
+        }
+        Ok(())
+    })?;
+    Ok(Arc::new(out))
+}
+
+impl Engine {
+    fn init(&mut self, ctx: &Context, options: ShareOptions) -> Result<Vec<Share>> {
+        if rd(&self.shared.config).is_some() {
+            return Err(Error::AlreadyInitialised);
+        }
+        let now = self.shared.now();
+        let root = Key::random()?;
+        let id = Uuid::new_v4().to_string();
+        let (config, shares) = seal::new_config(id, options, &[(1, &root, None)])?;
+        let ring = ring_of(vec![(1, root)])?;
+        let mut chain = Chain::new(vec![AuditEpoch::new(1, 1, &ring.current.audit)?], now);
+        let json = serde_json::to_vec(&config).map_err(|_| Error::Crypto)?;
+
+        let shared = self.shared.clone();
+        let txn = shared.db.begin_write()?;
+        store::write(&txn, T::Meta, row::SEAL, Some(&json))?;
+        chain.write_epochs(&txn, &ring)?;
+        let mut rows = absorb_spool(&txn, &mut chain, now)?;
+        let event = AuditEvent::new("vault.init", sv_types::Outcome::Success)
+            .detail("shares", options.shares)
+            .detail("threshold", options.threshold);
+        rows.push(chain.append(ctx, &event, now)?);
+        chain.finish(&txn, &ring, rows, now, &shared.options, false)?;
+        txn.commit()?;
+
+        *wr(&shared.config) = Some(config);
+        self.publish(ring, chain, Cache::default(), KvMap::new());
+        Ok(shares)
+    }
+
+    fn unseal_share(&mut self, ctx: &Context, share: Result<RawShare>) -> Result<()> {
+        let shared = self.shared.clone();
+        let config = rd(&shared.config).clone();
+        let config = config.ok_or(Error::NotInitialised)?;
+        if self.chain.is_some() {
+            return Err(Error::AlreadyUnsealed);
+        }
+        let now = shared.now();
+        let add = || {
+            let share = share?;
+            let mut given = lock(&shared.collected);
+            if now - given.since >= SHARES_KEPT {
+                given.shares.clear();
+            }
+            config.accept(&given.shares, &share)?;
+            if given.shares.is_empty() {
+                given.since = now;
+            }
+            given.shares.push(share);
+            if given.shares.len() < usize::from(config.threshold) {
+                return Ok(None);
+            }
+            // Right or wrong, these shares are used up now.
+            let all = std::mem::take(&mut given.shares);
+            config.open(&all).map(|(_, roots)| Some(roots))
+        };
+        match add() {
+            Ok(Some(roots)) => self.unlock(ctx, roots, "shares"),
+            Ok(None) => {
+                let given = lock(&shared.collected).shares.len();
+                let event = AuditEvent::new("vault.unseal_share", sv_types::Outcome::Success)
+                    .detail("given", given)
+                    .detail("needed", config.threshold);
+                self.spool(ctx, event)
+            }
+            Err(e) => {
+                let event = AuditEvent::new("vault.unseal_share", sv_types::Outcome::Denied)
+                    .detail("why", e.code());
+                self.spool(ctx, event)?;
+                Err(e)
+            }
+        }
+    }
+
+    fn unlock(&mut self, ctx: &Context, roots: Vec<(u32, Key)>, how: &str) -> Result<()> {
+        let shared = self.shared.clone();
+        if shared.failed.load(Ordering::Acquire) {
+            return Err(Error::Storage);
+        }
+        let ring = ring_of(roots)?;
+        let txn = store::begin_read(&shared.db)?;
+        let mut chain = Chain::load(&txn, &ring)?;
+        let loaded = load(&txn, &ring)?;
+        drop(txn);
+
+        let now = shared.now();
+        let txn = shared.db.begin_write()?;
+        let mut rows = absorb_spool(&txn, &mut chain, now)?;
+        let event = AuditEvent::new("vault.unseal", sv_types::Outcome::Success)
+            .detail("how", how)
+            .detail("damaged_rows", loaded.damaged.len());
+        rows.push(chain.append(ctx, &event, now)?);
+        for d in loaded.damaged.iter().take(100) {
+            tracing::error!(row = %d, "a stored record failed its integrity check");
+            let event =
+                AuditEvent::new("store.damaged_row", sv_types::Outcome::Failure).detail("row", d);
+            rows.push(chain.append(&Context::system("store"), &event, now)?);
+        }
+        chain.finish(&txn, &ring, rows, now, &shared.options, false)?;
+        txn.commit()?;
+        self.publish(ring, chain, loaded.cache, loaded.kv);
+        Ok(())
+    }
+
+    fn publish(&mut self, ring: KeyRing, chain: Chain, cache: Cache, kv: KvMap) {
+        let s = self.shared.clone();
+        *wr(&s.cache) = cache;
+        *wr(&s.kv) = kv;
+        self.set_keys(ring, chain);
+        *lock(&s.collected) = Collected::default();
+    }
+    /// New keys and chain, same data.
+    pub fn set_keys(&mut self, ring: KeyRing, chain: Chain) {
+        *wr(&self.shared.head) = Some(chain.clone());
+        self.chain = Some(chain);
+        self.cursor = (0, Vec::new());
+        *wr(&self.shared.keys) = Some(Arc::new(ring));
+    }
+    fn wipe(&mut self) {
+        let s = self.shared.clone();
+        *wr(&s.keys) = None;
+        *wr(&s.head) = None;
+        *wr(&s.cache) = Cache::default();
+        *wr(&s.kv) = KvMap::new();
+        *lock(&s.collected) = Collected::default();
+        self.chain = None;
+    }
 }
 
 /// Runs vault calls on tokio's blocking pool, at most `parallel` at a time.
@@ -343,6 +390,7 @@ pub struct AsyncVault {
     permits: Arc<tokio::sync::Semaphore>,
 }
 impl AsyncVault {
+    /// `parallel` above `Options::queue` makes no sense; tokio's own limit is 512 blocking threads.
     pub fn new(vault: Arc<Vault>, parallel: usize) -> Self {
         Self {
             vault,
@@ -354,10 +402,10 @@ impl AsyncVault {
     }
     /// `Busy` when all places are taken for more than a second. A call that started runs to its end even
     /// when the caller goes away, so its audit record is never lost.
-    pub async fn call<T: Send + 'static>(
+    pub async fn call<R: Send + 'static>(
         &self,
-        f: impl FnOnce(&Vault) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
+        f: impl FnOnce(&Vault) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
         let wait = tokio::time::timeout(
             std::time::Duration::from_secs(1),
             self.permits.clone().acquire_owned(),

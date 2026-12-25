@@ -160,6 +160,13 @@ pub(crate) fn chunk_nonce(index: u64, last: bool) -> Nonce {
     n[8] = u8::from(last);
     Nonce::assume_unique_for_key(n)
 }
+/// 2^32 chunks of 64 KiB are 256 TiB, within the limits of AES-GCM for one key.
+pub(crate) fn chunk_nonce_limit(index: u64) -> Result<()> {
+    match index < 1 << 32 {
+        true => Ok(()),
+        false => Err(Error::Crypto),
+    }
+}
 pub(crate) fn seal_chunk(
     key: &Key,
     index: u64,

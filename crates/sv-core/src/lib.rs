@@ -10,12 +10,27 @@
 //! key-value collection has no policy of its own.
 #![forbid(unsafe_code)]
 
+mod access;
+mod archive;
+mod audit;
+mod audit_read;
+mod backup;
+mod collection;
 pub mod crypto;
+mod engine;
 mod error;
 mod model;
+pub mod policy;
+mod rekey;
+mod reveal;
+mod seal;
+mod secrets;
+mod store;
 mod vault;
 
+pub use archive::verify_archive;
+pub use backup::restore_backup;
 pub use crypto::SecretBytes;
 pub use error::{Error, Result};
 pub use model::*;
-pub use vault::{AsyncVault, Vault, restore_backup, verify_archive};
+pub use vault::{AsyncVault, Vault};

@@ -1,0 +1,195 @@
+//! Grants and role checks.
+use crate::{
+    engine::Tx,
+    error::{Error, Result},
+    model::*,
+    policy::{self, Rights},
+    store::T,
+    vault::Vault,
+};
+use std::{collections::BTreeSet, sync::Arc};
+use sv_types::*;
+use uuid::Uuid;
+
+impl Tx<'_> {
+    pub fn rights(&self, actor: &Actor) -> Rights<'_> {
+        Rights::new(self.cache.grants.values().map(Arc::as_ref), actor, self.now)
+    }
+    /// Ok for the system and for holders of one of the roles; otherwise records the denial.
+    pub fn need_role(&mut self, ctx: &Context, roles: &[SystemRole], action: &str) -> Result<()> {
+        if has_role(&self.rights(&ctx.actor), &ctx.actor, roles) {
+            return Ok(());
+        }
+        self.log(ctx, AuditEvent::new(action, Outcome::Denied));
+        Err(Error::Denied)
+    }
+}
+
+fn has_role(rights: &Rights<'_>, actor: &Actor, roles: &[SystemRole]) -> bool {
+    actor.kind == ActorKind::System || rights.roles().iter().any(|r| roles.contains(r))
+}
+
+pub(crate) fn parse_id(id: &str) -> Result<Uuid> {
+    Uuid::parse_str(id).map_err(|_| Error::NotFound)
+}
+
+impl Vault {
+    /// Active system roles of an actor, from grants.
+    pub fn roles(&self, actor: &Actor) -> Result<Vec<SystemRole>> {
+        let view = self.shared.view()?;
+        let grants = view.grants.values().map(Arc::as_ref);
+        let rights = Rights::new(grants, actor, self.shared.now());
+        Ok(rights.roles().into_iter().collect())
+    }
+    /// Active capabilities of an actor on a name.
+    pub fn capabilities(&self, actor: &Actor, name: &str) -> Result<Vec<Capability>> {
+        let view = self.shared.view()?;
+        let grants = view.grants.values().map(Arc::as_ref);
+        let rights = Rights::new(grants, actor, self.shared.now());
+        Ok(rights.on(name).into_iter().collect())
+    }
+    /// Ok for the system and for holders of one of the roles; otherwise records the denial under `action`.
+    pub fn authorize(&self, ctx: &Context, roles: &[SystemRole], action: &str) -> Result<()> {
+        let view = self.shared.view()?;
+        let grants = view.grants.values().map(Arc::as_ref);
+        let rights = Rights::new(grants, &ctx.actor, self.shared.now());
+        if has_role(&rights, &ctx.actor, roles) {
+            return Ok(());
+        }
+        self.record(ctx, AuditEvent::new(action, Outcome::Denied))?;
+        Err(Error::Denied)
+    }
+
+    /// Owner, admin, auditor or system.
+    pub fn list_grants(&self, ctx: &Context) -> Result<Vec<Grant>> {
+        use SystemRole::*;
+        self.authorize(ctx, &[Owner, Admin, Auditor], "grant.list")?;
+        let view = self.shared.view()?;
+        Ok(view.grants.values().map(|g| g.as_ref().clone()).collect())
+    }
+
+    /// Empty id creates. The folder "/" means everything. Owner may give all; admin only capabilities on
+    /// folders where the admin has `manage`, never to themself and never a system role.
+    pub fn put_grant(&self, ctx: &Context, mut grant: Grant) -> Result<Grant> {
+        if grant.folder.len() > 1 {
+            grant.folder = grant.folder.trim_end_matches('/').to_owned();
+        }
+        grant.capabilities.sort_unstable();
+        grant.capabilities.dedup();
+        check(&grant, self.shared.now())?;
+        let new = grant.id.is_empty();
+        let id = match new {
+            true => Uuid::new_v4(),
+            false => parse_id(&grant.id)?,
+        };
+        grant.id = id.to_string();
+        let ctx = ctx.clone();
+        self.writer.submit(move |tx| {
+            let action = if new { "grant.create" } else { "grant.update" };
+            may_change(tx, &ctx, &grant, action)?;
+            tx.writable()?;
+            if !new {
+                let old = tx.cache.grants.get(&id).cloned().ok_or(Error::NotFound)?;
+                may_change(tx, &ctx, &old, action)?;
+            }
+            let had_owner = lasting_owner(tx);
+            Arc::make_mut(&mut tx.cache.grants).insert(id, Arc::new(grant.clone()));
+            keep_owner(tx, had_owner)?;
+            tx.put_record(T::Grants, &id, &grant)?;
+            tx.log(&ctx, describe(&grant, action, Outcome::Success));
+            Ok(grant)
+        })
+    }
+
+    /// Same rules as `put_grant`. The last owner grant without end date stays.
+    pub fn delete_grant(&self, ctx: &Context, id: &str) -> Result<()> {
+        let id = parse_id(id)?;
+        let ctx = ctx.clone();
+        self.writer.submit(move |tx| {
+            // Role first, so that a stranger cannot find out which ids exist.
+            tx.need_role(
+                &ctx,
+                &[SystemRole::Owner, SystemRole::Admin],
+                "grant.delete",
+            )?;
+            let old = tx.cache.grants.get(&id).cloned().ok_or(Error::NotFound)?;
+            may_change(tx, &ctx, &old, "grant.delete")?;
+            tx.writable()?;
+            let had_owner = lasting_owner(tx);
+            Arc::make_mut(&mut tx.cache.grants).remove(&id);
+            keep_owner(tx, had_owner)?;
+            tx.remove(T::Grants, id.as_bytes());
+            tx.log(&ctx, describe(&old, "grant.delete", Outcome::Success));
+            Ok(())
+        })
+    }
+}
+
+fn check(g: &Grant, now: TimeMs) -> Result<()> {
+    if g.subject.trim() != g.subject || g.subject.is_empty() || g.subject.len() > 1024 {
+        return Err(Error::Invalid("subject"));
+    }
+    if g.subject_display.len() > 1024 {
+        return Err(Error::Invalid("subject name"));
+    }
+    if g.capabilities.is_empty() && g.system_role.is_none() {
+        return Err(Error::Invalid("a grant needs a capability or a role"));
+    }
+    if !g.capabilities.is_empty() && !policy::valid_folder(&g.folder) {
+        return Err(Error::Invalid("folder (use / for everything)"));
+    }
+    if g.system_role.is_some() && g.subject_kind == SubjectKind::Machine {
+        return Err(Error::Invalid("a machine cannot have a system role"));
+    }
+    if !policy::active(g, now) {
+        return Err(Error::Invalid("end date is over"));
+    }
+    Ok(())
+}
+
+fn may_change(tx: &mut Tx<'_>, ctx: &Context, g: &Grant, action: &str) -> Result<()> {
+    let rights = tx.rights(&ctx.actor);
+    let owner = has_role(&rights, &ctx.actor, &[SystemRole::Owner]);
+    let admin = rights.roles().contains(&SystemRole::Admin)
+        && g.system_role.is_none()
+        && !policy::names_actor(g, &ctx.actor)
+        && rights.on_folder(&g.folder).contains(&Capability::Manage);
+    if owner || admin {
+        return Ok(());
+    }
+    tx.log(ctx, describe(g, action, Outcome::Denied));
+    Err(Error::Denied)
+}
+
+fn lasting_owner(tx: &Tx<'_>) -> bool {
+    tx.cache
+        .grants
+        .values()
+        .any(|g| g.system_role == Some(SystemRole::Owner) && g.expires_at.is_none())
+}
+fn keep_owner(tx: &Tx<'_>, had_owner: bool) -> Result<()> {
+    if had_owner && !lasting_owner(tx) {
+        return Err(Error::Conflict("the last owner without end date must stay"));
+    }
+    Ok(())
+}
+
+fn describe(g: &Grant, action: &str, outcome: Outcome) -> AuditEvent {
+    let caps: BTreeSet<String> = g.capabilities.iter().map(|c| format!("{c:?}")).collect();
+    let mut e = AuditEvent::new(action, outcome)
+        .target(&g.id, Some(&g.subject_display))
+        .detail("subject", &g.subject)
+        .detail("subject_kind", format!("{:?}", g.subject_kind))
+        .detail("folder", &g.folder)
+        .detail(
+            "capabilities",
+            caps.into_iter().collect::<Vec<_>>().join(","),
+        );
+    if let Some(r) = g.system_role {
+        e = e.detail("role", format!("{r:?}"));
+    }
+    if let Some(t) = g.expires_at {
+        e = e.detail("expires_at", t);
+    }
+    e
+}
