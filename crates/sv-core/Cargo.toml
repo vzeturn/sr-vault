@@ -7,6 +7,21 @@ publish.workspace = true
 
 [dependencies]
 sv-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+uuid = { workspace = true }
+aws-lc-rs = { workspace = true }
+redb = { workspace = true }
+blahaj = { workspace = true }
+data-encoding = "2"
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
 
 [lints]
 workspace = true
