@@ -513,8 +513,9 @@ mod tests {
         let after = s.step_up_totp(&h, &person("a")).unwrap();
         assert!(after.used_totp && after.step_up_until.is_some());
         clock.advance(5 * MIN);
+        assert!(s.check(n.token.expose(), true).unwrap().used_totp);
         let after = s.step_up(&h, &person("a"), Critical).unwrap();
-        assert!(after.used_totp && after.step_up_until.is_none());
+        assert!(after.used_totp && after.step_up_until.is_some());
         let n = s.open_with_totp(person("a")).unwrap().session;
         assert!(n.used_totp && n.step_up_until.is_some());
     }

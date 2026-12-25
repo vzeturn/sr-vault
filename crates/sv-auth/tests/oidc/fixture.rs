@@ -490,6 +490,12 @@ impl World {
         self.code_of(who.session.principal.factor_key())
     }
 
+    /// A fresh step-up in the session.
+    pub fn second_code(&self, who: &NewSession) {
+        let (code, token) = (self.code_for(who), who.token.expose());
+        self.s.step_up_totp(token, &code, ip(1)).unwrap();
+    }
+
     /// Setup: accepts all keys of the list.
     pub fn accept(&self, admin: &NewSession, keys: &[&Signer]) -> Vec<SigningKey> {
         let all: Vec<_> = keys.iter().map(|k| self.fingerprint(k)).collect();
