@@ -1,0 +1,120 @@
+//! Errors. The caller of the API sees only [`AuthError::public_code`]; the audit gets
+//! [`AuthError::audit_reason`]. Neither ever holds a password, code, token or user name.
+use crate::store::StoreError;
+
+macro_rules! refusals { ($($(#[$m:meta])* $v:ident => $c:literal),* $(,)?) => {
+    /// Why a sign-in was refused. For the audit and for tests, not for the person signing in.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[non_exhaustive]
+    pub enum Refusal { $($(#[$m])* $v),* }
+    impl Refusal {
+        #[must_use]
+        pub fn code(self) -> &'static str { match self { $(Self::$v => $c),* } }
+    }
+}; }
+
+refusals! {
+    BadCredentials => "bad_credentials",
+    UnknownAccount => "unknown_account",
+    EmptyPassword => "empty_password",
+    InvalidInput => "invalid_input",
+    AccountDisabled => "account_disabled",
+    AccountExpired => "account_expired",
+    AccountLocked => "account_locked",
+    PasswordExpired => "password_expired",
+    AccountStateUnknown => "account_state_unknown",
+    AmbiguousAccount => "ambiguous_account",
+    BadTotp => "bad_totp",
+    TotpReplayed => "totp_replayed",
+    TotpNotEnrolled => "totp_not_enrolled",
+    TotpAlreadyEnrolled => "totp_already_enrolled",
+    EnrolmentNotAllowed => "enrolment_not_allowed",
+    TicketInvalid => "ticket_invalid",
+    SessionInvalid => "session_invalid",
+    CsrfMismatch => "csrf_mismatch",
+    StepUpMismatch => "step_up_mismatch",
+    MachineDisabled => "machine_disabled",
+    AddressNotAllowed => "address_not_allowed",
+    CertificateUnknown => "certificate_unknown",
+    CertificateOutOfDate => "certificate_out_of_date",
+    SamlRequestUnknown => "saml_request_unknown",
+    SamlMalformed => "saml_malformed",
+    SamlForbiddenXml => "saml_forbidden_xml",
+    SamlStructure => "saml_structure",
+    SamlSignature => "saml_signature",
+    SamlStatus => "saml_status",
+    SamlDestination => "saml_destination",
+    SamlRecipient => "saml_recipient",
+    SamlAudience => "saml_audience",
+    SamlIssuer => "saml_issuer",
+    SamlInResponseTo => "saml_in_response_to",
+    SamlExpired => "saml_expired",
+    SamlNotYetValid => "saml_not_yet_valid",
+    SamlReplayed => "saml_replayed",
+    SamlSubject => "saml_subject",
+    /// Entra sent a link instead of the groups (over 150 groups).
+    SamlGroupOverage => "saml_group_overage",
+    SamlIdpCertificate => "saml_idp_certificate",
+    SamlOther => "saml_other",
+}
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum AuthError {
+    #[error("sign-in refused ({})", .0.code())]
+    Refused(Refusal),
+    #[error("too many attempts, wait {retry_after_ms} ms")]
+    Throttled { retry_after_ms: u64 },
+    #[error("too many sign-ins at the same time")]
+    Overloaded,
+    /// The directory cannot be asked. Holds a reason code, never server text.
+    #[error("sign-in service not available ({0})")]
+    Unavailable(&'static str),
+    #[error("configuration: {0}")]
+    Config(String),
+    #[error("internal error ({0})")]
+    Internal(&'static str),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl From<Refusal> for AuthError {
+    fn from(value: Refusal) -> Self {
+        Self::Refused(value)
+    }
+}
+
+impl AuthError {
+    /// Code for the answer to the caller: the same for every wrong name, password, code and account state.
+    #[must_use]
+    pub fn public_code(&self) -> &'static str {
+        match self {
+            // The person can only fix this with the help of an administrator, so it is told plainly.
+            Self::Refused(Refusal::SamlGroupOverage) => "saml_group_overage",
+            Self::Refused(_) => "sign_in_refused",
+            Self::Throttled { .. } => "too_many_attempts",
+            Self::Overloaded => "overloaded",
+            Self::Unavailable(_) => "sign_in_unavailable",
+            Self::Config(_) => "not_configured",
+            Self::Internal(_) | Self::Store(_) => "internal_error",
+        }
+    }
+
+    /// Code for the audit record.
+    #[must_use]
+    pub fn audit_reason(&self) -> &'static str {
+        match self {
+            Self::Refused(r) => r.code(),
+            Self::Unavailable(r) | Self::Internal(r) => r,
+            other => other.public_code(),
+        }
+    }
+
+    #[must_use]
+    pub fn refusal(&self) -> Option<Refusal> {
+        match self {
+            Self::Refused(r) => Some(*r),
+            _ => None,
+        }
+    }
+}
