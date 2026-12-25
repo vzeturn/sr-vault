@@ -95,6 +95,81 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - W5 Every operation without a grant: refused and recorded. With one: recorded as the table says. Storage fails: no value.
 - W6 Machine switched off, moved to another address, or with renewed credentials: nothing opens.
 
+## Look, dashboard, settings (brand.rs, dashboard.rs, settings.rs)
+- N1 Without a session the page gets names, colours and which files exist, sealed or not; nothing else about the installation.
+- N2 A logo is SVG without script, event attribute, foreign content, link to another place or entity; a favicon is ICO, PNG or
+  such an SVG; a font is WOFF2. Anything else, and more than 1 MB, is refused and the old file stays. Files are served with
+  their fixed type, never with one from the upload, and with a content policy that runs nothing.
+- N3 A colour is "#rrggbb". Every change raises the revision; the reset does too, so no browser keeps an old file.
+- D1 Every number is counted from the vault. A number that is not known (no rotation part yet, more audit records than are
+  counted) is null, never 0.
+- D2 A person without a role sees the numbers of what they may list, no audit record and no warning.
+- D3 Warnings: certificate of the server or identity provider ends, no backup or an old one, forwarding off, behind or
+  unconfirmed, storage low, clock behind, chain damaged or different from the copy outside, new shares not confirmed, a service
+  that needs a check. Each one is there when its cause is there and gone when it is gone.
+- E1 Only the roles of the table change a setting, with a fresh second factor; every change is one transaction with its audit
+  record, which names the changed fields, never their secret values.
+- E2 A wrong setting is refused before it is stored; the sign-in goes on with the old one.
+- E3 The password of the directory account is never sent back. An edit without it keeps it only as long as address, CA and
+  account stay the same: else a new address would receive the old password. The same holds for the test.
+- E4 A test changes nothing, says what is wrong in plain words and nothing about the password.
+- E5 Session times take effect at once, inside their limits.
+
+## Forwarding of the audit (syslog.rs)
+- Y1 RFC 5424 over TLS, framed as in RFC 5425; every record once and in order, with its number and hash.
+- Y2 A server with a certificate of another CA or for another name gets nothing.
+- Y3 Server away, slow, or closing in the middle: the audit chain takes records at the same speed; afterwards everything arrives.
+- Y4 A batch counts as forwarded only when the server closed its side after ours. Without that it is sent again.
+- Y5 Restart in the middle: it goes on at the record after the last confirmed one.
+- Y6 GET /audit/verify compares with the last confirmed record, also after a restart; an older copy of the database file is found.
+- Y7 Text of a person in a record cannot end the frame or start a second message.
+- Y8 The forwarding writes no audit records of its own per batch: no loop.
+
+## Backup and restore (backup.rs)
+- K1 A backup is made, listed with time, size, checksum and person, and downloaded unchanged. No value is readable in it.
+- K2 Restore on a new machine with the setup code: the shares of the backup open it; secrets, grants, accounts and the audit chain
+  are those of the time of the backup.
+- K3 Restore over a vault in use: only an owner with a fresh second factor; until enough right shares were given, nothing changes.
+  The old database stays beside the new one.
+- K4 Wrong setup code: refused before a byte of the file is taken. A file that is no backup, is cut or changed: refused, the vault in
+  use goes on.
+- K5 Shares of another set: refused. A stranger cannot spoil the shares of others.
+- K6 Stopped between each two steps of the exchange of the files: the next start opens the old or the new vault, never none.
+- K7 Old backups beyond the number to keep are removed, and that is recorded. A backup that breaks off leaves no file.
+- K8 A name of a backup from outside never leaves its folder.
+
+## Who reads a secret (consumers.rs)
+- V1 An application with the right to use is listed with the folder of the grant, before and after its first read.
+- V2 The last read has the time by the minute and the version, through both interfaces, also when the answer was "not changed".
+- V3 A hundred reads write nothing for this list; it is written once a minute and is there after a restart.
+- V4 After a new version it shows who still has the old one.
+- V5 Without a right on the secret: not found. An application that lost its right is not listed.
+
+## Known addresses (limits.rs, flood.rs)
+- X1 An address that signed in before a restart has its reserve after the unseal; the 30 days go on from the last sign-in.
+- X2 At most as many as before; an entry that is over, from the future or damaged is left out.
+- X3 A sealed vault knows none: the list is only in the encrypted part.
+
+## Services and checked credentials (services.rs)
+The systems are made-up drivers behind the interface that the rotation part will fill.
+- C1 Only administrators register, probe, trust, check and try; everybody else sees id, name, kind and state.
+- C2 draft, reachable, prepared, ready: each step only after the one before; a failed step leaves the state.
+- C3 After "ready": another address, instance, certificate, rotation account or major version gives needs_check with its reason and an
+  alert with the number of secrets that wait. A new name does not.
+- C4 Trust is given for a fingerprint that the last probe saw, or for a CA; for another one it is refused.
+- C5 An edit during a check or trial: the result does not count.
+- C6 A trial that broke off is kept and goes on at the next call; the state stays.
+- C7 Rotation is refused with its reason (no_service, not_ready, not_checked, denied) in every other state, by PUT, by POST and
+  through RotateSecret.
+- C8 A ticket is good once, for the same person, name, account, password and service, for ten minutes, and dies with the revision of the
+  service.
+- C9 At most 3 failed checks of an account in 15 minutes over all people, also for two at the same moment, and also when an existing
+  secret is attached. Refusals of the target that say nothing about the password (not reachable) do not count.
+- C10 The check needs "write" on the folder. The value is in no answer, log or audit record.
+- C11 An account held by another secret: said, with the name only for who may see it.
+- C12 Delete is refused while secrets use the service.
+- C13 Without the rotation part every step that needs it says "not available"; nothing counts as checked.
+
 ## Browser (browser.rs, run by hand)
 The built interface in a Chromium against `sr-vaultd` as a process of its own:
 `SV_UI_DIST=<dist> SV_TEST_BROWSER=<chromium> cargo test -p sv-server --test it browser:: -- --ignored --nocapture`.
