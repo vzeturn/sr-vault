@@ -7,11 +7,11 @@ mod guard;
 mod rules;
 
 use crate::clock::Clock;
-use crate::crypto::{Secret, hex, random_token, sha256_hex};
+use crate::crypto::{Secret, hex, random_token, same, sha256_hex};
 use crate::error::{AuthError, Refusal};
 use crate::principal::Principal;
 use crate::session::SessionHandle;
-use crate::store::{Store, Table, decode, save_new};
+use crate::store::{Store, Table, decode, load, save_new};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use samael::{
     Binding, EntityDescriptor, ExpectedRequest, ServiceProvider, SignaturePolicy, SignedDuration,
@@ -30,17 +30,27 @@ pub const REQUEST_TTL_MS: i64 = 10 * 60_000;
 pub const CERT_WARNING_MS: i64 = 60 * 24 * 60 * 60_000;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_ISSUE_DELAY_SECS: i64 = 300;
-/// Open requests in total and per address in one window. Starting needs no sign-in, so it is limited.
-const MAX_OPEN_REQUESTS: usize = 50_000;
-const MAX_STARTS_PER_ADDRESS: u32 = 300;
-const MAX_ADDRESSES: usize = 50_000;
+/// Name of the cookie that ties a request to the browser that made it.
+pub const BROWSER_COOKIE: &str = "__Host-sv-saml";
+/// The identity provider must have asked the person after the request. Only this much is left for its
+/// clock: with more, a sign-in from before the request would count as a fresh one.
+const FRESH_SKEW_MS: i64 = 5_000;
+/// Starting needs no sign-in, so it is limited: open requests in total, starts per address and per
+/// IPv6 network in one window. A whole office can come from one address.
+const MAX_OPEN_REQUESTS: usize = 100_000;
+/// Left free for step-ups, which are limited per session.
+const STEP_UP_RESERVE: usize = 10_000;
+const MAX_STARTS_PER_ADDRESS: u32 = 1_000;
+const MAX_STARTS_PER_NETWORK: u32 = 5_000;
+const MAX_STARTS_PER_SESSION: u32 = 30;
+const MAX_ADDRESSES: usize = 100_000;
 
 /// Why the browser was sent to the identity provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SamlPurpose {
     SignIn,
-    /// Fresh sign-in for an open session. The browser sends no cookie with the answer, so the session
-    /// is remembered here.
+    /// Fresh sign-in for an open session. The browser does not send the session cookie with the answer,
+    /// so the session is remembered here.
     StepUp(SessionHandle),
 }
 
@@ -49,18 +59,48 @@ struct RequestState {
     request_id: String,
     purpose: SamlPurpose,
     started_at: i64,
+    /// Hash of the value in [`BROWSER_COOKIE`].
+    browser_hash: String,
 }
 
-/// Where to send the browser.
+/// Where to send the browser, and the cookie it has to bring back.
 #[derive(Debug)]
 pub struct SamlStart {
-    pub redirect_url: String,
+    /// Holds the RelayState.
+    pub redirect_url: Secret,
+    /// Value of [`BROWSER_COOKIE`].
+    pub browser: Secret,
+}
+
+impl SamlStart {
+    /// Value of the Set-Cookie header, to be sent with the redirect. SameSite=None, because the answer
+    /// is a form post from the site of the identity provider.
+    #[must_use]
+    pub fn set_cookie(&self) -> Secret {
+        Secret::new(format!(
+            "{BROWSER_COOKIE}={}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=None",
+            self.browser.expose(),
+            REQUEST_TTL_MS / 1000
+        ))
+    }
+}
+
+/// A value that this server could have made. Anything else is replaced, not stored.
+fn is_browser_value(text: &str) -> bool {
+    text.len() == 43
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamlSignIn {
     pub principal: Principal,
     pub purpose: SamlPurpose,
+    /// objectGUID of the directory account from the configured claim.
+    pub directory_guid: Option<uuid::Uuid>,
+    /// The person gave their credentials for this request, not some time before.
+    pub fresh: bool,
     /// SHA-256 of the identity provider certificate that signed, for the audit.
     pub signer: String,
 }
@@ -84,10 +124,20 @@ pub struct SamlService {
     sp: ServiceProvider,
     sso_url: String,
     group_attribute: Option<String>,
+    guid_claim: Option<String>,
     certificates: Vec<IdpCertificate>,
     store: Arc<dyn Store>,
     clock: Arc<dyn Clock>,
-    starts: Mutex<HashMap<IpAddr, (i64, u32)>>,
+    starts: Mutex<HashMap<StartKey, (i64, u32)>>,
+}
+
+/// What the starts are counted for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum StartKey {
+    Address(IpAddr),
+    /// IPv6 /64.
+    Network(IpAddr),
+    Session(String),
 }
 
 fn config_error(text: &str) -> AuthError {
@@ -150,11 +200,17 @@ impl SamlService {
                 not_after: c.not_after().as_millisecond(),
             })
             .collect();
-        let group_attribute = settings.group_attribute.trim();
+        // The issuer is the first part of every identity, and "|" ends it.
+        let issuer = sp.idp_entity_id();
+        if !rules::usable(issuer) || issuer.contains('|') {
+            return Err(config_error("the entity id of the identity provider"));
+        }
+        let name = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         Ok(Self {
             sp,
             sso_url,
-            group_attribute: (!group_attribute.is_empty()).then(|| group_attribute.to_owned()),
+            group_attribute: name(&settings.group_attribute),
+            guid_claim: name(&settings.object_guid_claim),
             certificates,
             store,
             clock,
@@ -178,37 +234,74 @@ impl SamlService {
             .ok_or(AuthError::Internal("saml metadata"))
     }
 
-    fn count_start(&self, ip: IpAddr, now: i64) -> Result<(), AuthError> {
-        let ip = crate::throttle::counted_address(ip);
+    /// Counts one start for every key, or none of them.
+    fn count_start(&self, keys: &[(StartKey, u32)], now: i64) -> Result<(), AuthError> {
         let mut starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
-        if starts.len() >= MAX_ADDRESSES && !starts.contains_key(&ip) {
-            starts.retain(|_, (since, _)| *since + REQUEST_TTL_MS > now);
-            if starts.len() >= MAX_ADDRESSES {
+        let running = |e: &(i64, u32)| e.0 + REQUEST_TTL_MS > now;
+        for (key, limit) in keys {
+            let entry = starts.get(key).filter(|e| running(e));
+            if let Some((since, _)) = entry.filter(|e| e.1 >= *limit) {
+                return Err(AuthError::Throttled {
+                    retry_after_ms: (since + REQUEST_TTL_MS - now).unsigned_abs(),
+                });
+            }
+        }
+        if starts.len() + keys.len() > MAX_ADDRESSES {
+            starts.retain(|_, e| running(e));
+            // Sessions are few and belong to people who signed in: they are always let through.
+            let open = keys.iter().all(|k| matches!(k.0, StartKey::Session(_)));
+            if starts.len() + keys.len() > MAX_ADDRESSES && !open {
                 return Err(AuthError::Overloaded);
             }
         }
-        let entry = starts.entry(ip).or_insert((now, 0));
-        if entry.0 + REQUEST_TTL_MS <= now {
-            *entry = (now, 0);
+        for (key, _) in keys {
+            let entry = starts.entry(key.clone()).or_insert((now, 0));
+            if !running(entry) {
+                *entry = (now, 0);
+            }
+            entry.1 += 1;
         }
-        if entry.1 >= MAX_STARTS_PER_ADDRESS {
-            return Err(AuthError::Throttled {
-                retry_after_ms: (entry.0 + REQUEST_TTL_MS - now).unsigned_abs(),
-            });
-        }
-        entry.1 += 1;
         Ok(())
     }
 
-    pub fn start(&self, purpose: SamlPurpose, ip: IpAddr) -> Result<SamlStart, AuthError> {
+    /// `browser` is the value of [`BROWSER_COOKIE`] in the request, if there is one: a second tab must
+    /// not make the first one useless. Send [`SamlStart::set_cookie`] with the redirect in any case.
+    pub fn start(
+        &self,
+        purpose: SamlPurpose,
+        ip: IpAddr,
+        browser: Option<&str>,
+    ) -> Result<SamlStart, AuthError> {
         let now = self.clock.now_ms();
-        self.count_start(ip, now)?;
-        if self.store.count(Table::SamlRequest)? >= MAX_OPEN_REQUESTS {
+        let ip = ip.to_canonical();
+        let (keys, limit) = match &purpose {
+            SamlPurpose::StepUp(session) => (
+                vec![(
+                    StartKey::Session(session.key().to_owned()),
+                    MAX_STARTS_PER_SESSION,
+                )],
+                MAX_OPEN_REQUESTS + STEP_UP_RESERVE,
+            ),
+            SamlPurpose::SignIn => {
+                let mut keys = vec![(StartKey::Address(ip), MAX_STARTS_PER_ADDRESS)];
+                if ip.is_ipv6() {
+                    let net = crate::throttle::counted_address(ip);
+                    keys.push((StartKey::Network(net), MAX_STARTS_PER_NETWORK));
+                }
+                (keys, MAX_OPEN_REQUESTS)
+            }
+        };
+        self.count_start(&keys, now)?;
+        if self.store.count(Table::SamlRequest)? >= limit {
             self.store.purge_expired(now)?;
-            if self.store.count(Table::SamlRequest)? >= MAX_OPEN_REQUESTS {
+            if self.store.count(Table::SamlRequest)? >= limit {
                 return Err(AuthError::Overloaded);
             }
         }
+        let browser = match browser.filter(|b| is_browser_value(b)) {
+            Some(b) => Secret::from(b),
+            None => random_token()?,
+        };
         let internal = |_| AuthError::Internal("saml request");
         let mut request = self
             .sp
@@ -222,6 +315,7 @@ impl SamlService {
             request_id: request.id.clone(),
             purpose,
             started_at: now,
+            browser_hash: sha256_hex(browser.expose().as_bytes()),
         };
         let key = sha256_hex(relay_state.expose().as_bytes());
         let end = Some(now + REQUEST_TTL_MS);
@@ -233,15 +327,31 @@ impl SamlService {
             .redirect_authn_request(&request, relay_state.expose())
             .map_err(internal)?;
         Ok(SamlStart {
-            redirect_url: url.to_string(),
+            redirect_url: Secret::new(url.to_string()),
+            browser,
         })
     }
 
     /// Handles the form post to the ACS address. The request is used up first, so a second post with the
     /// same RelayState fails even when both arrive together.
-    pub fn finish(&self, saml_response: &str, relay_state: &str) -> Result<SamlSignIn, AuthError> {
+    ///
+    /// `browser` is the value of [`BROWSER_COOKIE`], empty if there was none. Without it a stranger could
+    /// have another person's browser finish a sign-in that the stranger began. It is compared before
+    /// anything is opened, and a wrong one leaves the request to its owner.
+    pub fn finish(
+        &self,
+        saml_response: &str,
+        relay_state: &str,
+        browser: &str,
+    ) -> Result<SamlSignIn, AuthError> {
         let now = self.clock.now_ms();
         let key = sha256_hex(relay_state.as_bytes());
+        let asked: RequestState = load(&*self.store, Table::SamlRequest, &key, now)?
+            .ok_or(Refusal::SamlRequestUnknown)?;
+        let given = sha256_hex(browser.as_bytes());
+        if !same(given.as_bytes(), asked.browser_hash.as_bytes()) {
+            return Err(Refusal::SamlBrowserMismatch.into());
+        }
         let state: RequestState = self
             .store
             .take(Table::SamlRequest, &key, now)?
@@ -272,13 +382,18 @@ impl SamlService {
             now,
         };
         rules::check_assertion(&verified, &outline, &expected)?;
-        if matches!(state.purpose, SamlPurpose::StepUp(_))
-            && verified.authn_instant().as_millisecond() < state.started_at - SKEW_MS
-        {
+        let fresh = verified.authn_instant().as_millisecond() >= state.started_at - FRESH_SKEW_MS;
+        if matches!(state.purpose, SamlPurpose::StepUp(_)) && !fresh {
             // The identity provider ignored ForceAuthn and used an old sign-in.
             return Err(Refusal::StepUpMismatch.into());
         }
-        let principal = rules::principal(&verified, self.group_attribute.as_deref())?;
+        let directory_guid = rules::directory_guid(&verified, self.guid_claim.as_deref())?;
+        let principal = rules::principal(
+            &verified,
+            self.sp.idp_entity_id(),
+            self.group_attribute.as_deref(),
+            directory_guid,
+        )?;
         let mark = format!("{}\n{}", self.sp.idp_entity_id(), verified.assertion_id());
         let until = verified.replay_until().as_millisecond().max(now + SKEW_MS);
         let first = self.store.insert_new(
@@ -293,6 +408,8 @@ impl SamlService {
         }
         Ok(SamlSignIn {
             principal,
+            directory_guid,
+            fresh,
             purpose: state.purpose,
             signer: hex(&verified.signing_cert().fingerprint_sha256()),
         })

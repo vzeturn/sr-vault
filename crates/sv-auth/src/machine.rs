@@ -4,6 +4,7 @@ use crate::clock::Clock;
 use crate::crypto::{Secret, random, random_token, same, sha256_hex};
 use crate::error::{AuthError, Refusal};
 use crate::principal::Principal;
+use crate::session::{Session, SessionKind};
 use crate::store::{Store, Table, decode, load, save_new, update};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -26,6 +27,10 @@ struct Record {
     token_ttl_secs: u32,
     enabled: bool,
     last_used: Option<i64>,
+    /// Goes up when credentials are renewed or taken away. Tokens and temporary keys made before that
+    /// stop working with it.
+    #[serde(default)]
+    generation: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -35,6 +40,11 @@ struct KeyRecord {
     #[serde(with = "crate::crypto::stored")]
     secret_access_key: Secret,
     session_token_hash: Option<String>,
+    /// For temporary keys: the state of the machine they were made in.
+    #[serde(default)]
+    generation: u64,
+    #[serde(default)]
+    expires_at: Option<i64>,
 }
 
 /// What an administrator sets.
@@ -53,6 +63,11 @@ pub struct MachineInput {
 pub struct MachineIdentity {
     pub principal: Principal,
     pub token_ttl_ms: i64,
+    /// End of the token or temporary key that was shown. None: the permanent credentials.
+    pub valid_until: Option<i64>,
+    /// Shown was a temporary key. It cannot make another one.
+    pub temporary: bool,
+    pub(crate) generation: u64,
 }
 
 /// Short-lived AWS keys. Shown once.
@@ -66,9 +81,12 @@ pub struct TemporaryKey {
 
 /// Material for one signature check.
 pub(crate) struct SigningKey {
+    access_key_id: String,
     pub machine_id: String,
     pub secret_access_key: Secret,
     pub session_token_hash: Option<String>,
+    generation: u64,
+    expires_at: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -101,8 +119,11 @@ fn fingerprint(text: &str) -> Result<String, AuthError> {
 
 fn check_input(input: &MachineInput) -> Result<MachineInput, AuthError> {
     let name = input.name.trim();
-    if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_control) {
-        return Err(AuthError::Config("machine name".into()));
+    // ASCII only: names that look the same must be the same.
+    if name.is_empty() || name.len() > 128 || !name.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return Err(AuthError::Config(
+            "machine name: 1 to 128 letters, digits, spaces and signs without accents".into(),
+        ));
     }
     if input.allowed_cidrs.is_empty() {
         return Err(AuthError::Config("give at least one address range".into()));
@@ -144,7 +165,7 @@ impl Record {
     }
 
     fn index_keys(&self) -> Vec<String> {
-        let mut keys = vec![format!("name:{}", self.name.to_lowercase())];
+        let mut keys = vec![format!("name:{}", self.name.to_ascii_lowercase())];
         keys.push(format!("role:{}", self.role_id));
         keys.extend(self.cert_fingerprints.iter().map(|f| format!("cert:{f}")));
         keys
@@ -191,6 +212,7 @@ impl Machines {
             token_ttl_secs: input.token_ttl_secs,
             enabled: true,
             last_used: None,
+            generation: 0,
         };
         // A crash between these writes leaves index entries that lead to no machine: nobody gets in.
         self.claim(&record.index_keys(), &record.id, now)?;
@@ -235,6 +257,8 @@ impl Machines {
             machine_id: id.to_owned(),
             secret_access_key: Secret::from(c.secret_access_key.as_str()),
             session_token_hash: None,
+            generation: 0,
+            expires_at: None,
         };
         if save_new(
             &*self.store,
@@ -276,7 +300,8 @@ impl Machines {
             .collect()
     }
 
-    /// Changes the settings. Close the open sessions of the machine afterwards if it got fewer rights.
+    /// Changes the settings. Switching the machine off or removing a certificate ends its tokens and
+    /// temporary keys.
     pub fn update(
         &self,
         id: &str,
@@ -297,6 +322,10 @@ impl Machines {
             .collect();
         self.claim(&added, id, now)?;
         let view = update(&*self.store, Table::Machine, id, now, |r: &mut Record| {
+            let kept = |f| input.cert_fingerprints.contains(f);
+            if (r.enabled && !enabled) || !r.cert_fingerprints.iter().all(kept) {
+                r.generation = r.generation.wrapping_add(1);
+            }
             r.name.clone_from(&input.name);
             r.cert_fingerprints.clone_from(&input.cert_fingerprints);
             r.allowed_cidrs.clone_from(&input.allowed_cidrs);
@@ -311,7 +340,8 @@ impl Machines {
         Ok(view)
     }
 
-    /// New secret id and access key. The old ones stop working at once.
+    /// New secret id and access key. The old ones stop working at once, and with them every token and
+    /// temporary key that was made with them.
     pub fn renew_credentials(&self, id: &str) -> Result<MachineCredentials, AuthError> {
         let now = self.clock.now_ms();
         let old = self.by_id(id)?.ok_or(Refusal::UnknownAccount)?;
@@ -319,6 +349,7 @@ impl Machines {
         self.save_key(&c.shown, id, now)?;
         let replaced = update(&*self.store, Table::Machine, id, now, |r: &mut Record| {
             r.secret_hash.clone_from(&c.secret_hash);
+            r.generation = r.generation.wrapping_add(1);
             let before = std::mem::replace(&mut r.access_key_id, c.shown.access_key_id.clone());
             Ok::<_, AuthError>(before)
         })?
@@ -357,7 +388,7 @@ impl Machines {
         let stored = found.as_ref().map_or("", |r| r.secret_hash.as_str());
         let right = same(given.as_bytes(), stored.as_bytes());
         match found {
-            Some(r) if right => self.admit(&r, ip, AuthMethod::MachineSecret),
+            Some(r) if right => self.admit(&r, ip, AuthMethod::MachineSecret, None, false),
             Some(_) => Err(Refusal::BadCredentials.into()),
             None => Err(Refusal::UnknownAccount.into()),
         }
@@ -382,15 +413,29 @@ impl Machines {
         if secs < v.not_before.timestamp() || secs > v.not_after.timestamp() {
             return Err(Refusal::CertificateOutOfDate.into());
         }
-        self.admit(&r, ip, AuthMethod::MachineCert)
+        self.admit(&r, ip, AuthMethod::MachineCert, None, false)
     }
 
-    /// For every request with a machine token: the machine may have been disabled, or the token may
-    /// come from another place.
-    pub fn check_still_allowed(&self, principal_id: &str, ip: IpAddr) -> Result<(), AuthError> {
-        let id = principal_id.strip_prefix("machine:").unwrap_or_default();
-        let r = self.by_id(id)?.ok_or(Refusal::UnknownAccount)?;
-        check_place(&r, ip)
+    /// For every request with a machine token: the machine may have been switched off, its credentials
+    /// may have been renewed, or the token may come from another place.
+    pub fn check_session(
+        &self,
+        session: &Session,
+        ip: IpAddr,
+    ) -> Result<MachineIdentity, AuthError> {
+        if session.kind != SessionKind::Machine {
+            return Err(Refusal::SessionInvalid.into());
+        }
+        let r = self
+            .by_id(machine_id(&session.principal.id))?
+            .ok_or(Refusal::UnknownAccount)?;
+        // First the plain reason, for the audit.
+        check_place(&r, ip)?;
+        if r.generation != session.generation {
+            return Err(Refusal::CredentialsReplaced.into());
+        }
+        let until = Some(session.expires_at);
+        self.admit(&r, ip, session.principal.method, until, false)
     }
 
     fn admit(
@@ -398,6 +443,8 @@ impl Machines {
         r: &Record,
         ip: IpAddr,
         method: AuthMethod,
+        valid_until: Option<i64>,
+        temporary: bool,
     ) -> Result<MachineIdentity, AuthError> {
         check_place(r, ip)?;
         let now = self.clock.now_ms();
@@ -415,35 +462,54 @@ impl Machines {
             )?;
         }
         Ok(MachineIdentity {
-            principal: Principal {
-                id: format!("machine:{}", r.id),
+            principal: Principal::new(
+                format!("machine:{}", r.id),
                 method,
-                login: r.name.to_lowercase(),
-                display: r.name.clone(),
-                groups: Vec::new(),
-            },
+                r.name.to_ascii_lowercase(),
+                r.name.clone(),
+                Vec::new(),
+            ),
             token_ttl_ms: i64::from(r.token_ttl_secs) * 1000,
+            valid_until,
+            temporary,
+            generation: r.generation,
         })
     }
 
-    /// Temporary AWS keys with a session token, for a machine that is signed in already.
-    pub fn issue_temporary(&self, principal_id: &str) -> Result<TemporaryKey, AuthError> {
+    /// Temporary AWS keys with a session token, for a machine that is signed in already. They never
+    /// live longer than what the machine signed in with, and cannot make new ones.
+    pub fn issue_temporary(&self, who: &MachineIdentity) -> Result<TemporaryKey, AuthError> {
+        if who.temporary {
+            return Err(Refusal::TemporaryCredentials.into());
+        }
         let now = self.clock.now_ms();
-        let id = principal_id.strip_prefix("machine:").unwrap_or_default();
-        let r = self.by_id(id)?.ok_or(Refusal::UnknownAccount)?;
+        let r = self
+            .by_id(machine_id(&who.principal.id))?
+            .ok_or(Refusal::UnknownAccount)?;
         if !r.enabled {
             return Err(Refusal::MachineDisabled.into());
+        }
+        if r.generation != who.generation {
+            return Err(Refusal::CredentialsReplaced.into());
+        }
+        let longest = now + i64::from(r.token_ttl_secs) * 1000;
+        let expires_at = who.valid_until.map_or(longest, |end| end.min(longest));
+        if expires_at <= now {
+            return Err(Refusal::SessionInvalid.into());
         }
         let key = TemporaryKey {
             access_key_id: key_id("SVST")?,
             secret_access_key: random_token()?,
             session_token: random_token()?,
-            expires_at: now + i64::from(r.token_ttl_secs) * 1000,
+            expires_at,
         };
         let record = KeyRecord {
             machine_id: r.id,
             secret_access_key: key.secret_access_key.clone(),
             session_token_hash: Some(sha256_hex(key.session_token.expose().as_bytes())),
+            // If the credentials are renewed at this moment, the key is born dead.
+            generation: who.generation,
+            expires_at: Some(expires_at),
         };
         let end = Some(key.expires_at);
         if !save_new(
@@ -463,21 +529,49 @@ impl Machines {
         let now = self.clock.now_ms();
         let k: Option<KeyRecord> = load(&*self.store, Table::AwsKey, access_key_id, now)?;
         let Some(k) = k else { return Ok(None) };
-        // A permanent key counts only while the machine names it (renewal, crash in between).
-        let current = self
-            .by_id(&k.machine_id)?
-            .is_some_and(|r| k.session_token_hash.is_some() || r.access_key_id == access_key_id);
+        // A permanent key counts only while the machine names it (renewal, crash in between), a
+        // temporary one only while the credentials are the ones it was made with.
+        let current = self.by_id(&k.machine_id)?.is_some_and(|r| {
+            if k.session_token_hash.is_some() {
+                r.generation == k.generation
+            } else {
+                r.access_key_id == access_key_id
+            }
+        });
         Ok(current.then_some(SigningKey {
+            access_key_id: access_key_id.to_owned(),
+            generation: k.generation,
+            expires_at: k.expires_at,
             machine_id: k.machine_id,
             secret_access_key: k.secret_access_key,
             session_token_hash: k.session_token_hash,
         }))
     }
 
-    pub(crate) fn admit_signed(&self, id: &str, ip: IpAddr) -> Result<MachineIdentity, AuthError> {
-        let r = self.by_id(id)?.ok_or(Refusal::UnknownAccount)?;
-        self.admit(&r, ip, AuthMethod::SigV4)
+    pub(crate) fn admit_signed(
+        &self,
+        key: &SigningKey,
+        ip: IpAddr,
+    ) -> Result<MachineIdentity, AuthError> {
+        let r = self
+            .by_id(&key.machine_id)?
+            .ok_or(Refusal::UnknownAccount)?;
+        let temporary = key.session_token_hash.is_some();
+        // The credentials may have been renewed since the key was read.
+        let current = if temporary {
+            r.generation == key.generation
+        } else {
+            r.access_key_id == key.access_key_id
+        };
+        if !current {
+            return Err(Refusal::CredentialsReplaced.into());
+        }
+        self.admit(&r, ip, AuthMethod::SigV4, key.expires_at, temporary)
     }
+}
+
+fn machine_id(identity: &str) -> &str {
+    identity.strip_prefix("machine:").unwrap_or_default()
 }
 
 fn check_place(r: &Record, ip: IpAddr) -> Result<(), AuthError> {

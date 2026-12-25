@@ -4,11 +4,13 @@ use crate::crypto::{Secret, random, same};
 use crate::error::{AuthError, Refusal};
 use crate::principal::Principal;
 use crate::store::{Store, Table, decode, load, save_new, update};
+use crate::ticket::Holder;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use sv_types::AuthMethod;
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
@@ -16,8 +18,12 @@ use zeroize::Zeroizing;
 pub const MIN_PASSWORD_CHARS: usize = 14;
 /// Longer input is refused before it is hashed.
 pub const MAX_PASSWORD_BYTES: usize = 1024;
-/// Each hash takes 64 MiB, so only a few run at the same time. More answer "overloaded" at once.
+/// Each hash takes 64 MiB, so only a few run at the same time.
 const PARALLEL_HASHES: usize = 4;
+/// Sign-ins that wait in line for a free place, so four strangers cannot crowd out the last way in.
+/// More, or a longer wait, answer "overloaded".
+const WAITING: usize = 32;
+const LONGEST_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy)]
 pub struct HashCost {
@@ -52,6 +58,9 @@ struct Record {
     id: String,
     password: Hashed,
     enabled: bool,
+    /// Goes up when the password or the state changes: sign-ins that began before are worth nothing.
+    #[serde(default)]
+    generation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +77,7 @@ pub struct LocalAccounts {
     /// Stands in for accounts that do not exist, so they cost the same work.
     decoy: Hashed,
     slots: Arc<Semaphore>,
+    line: Semaphore,
     hashes_done: AtomicU64,
 }
 
@@ -130,6 +140,11 @@ fn check_policy(name: &str, password: &Secret) -> Result<(), AuthError> {
     Ok(())
 }
 
+/// Identity of an account id.
+fn identity(id: &str) -> String {
+    format!("local:{id}")
+}
+
 impl LocalAccounts {
     pub fn new(
         store: Arc<dyn Store>,
@@ -143,6 +158,7 @@ impl LocalAccounts {
             cost,
             decoy: make_hash(nobody.expose(), cost)?,
             slots: Arc::new(Semaphore::new(PARALLEL_HASHES)),
+            line: Semaphore::new(WAITING),
             hashes_done: AtomicU64::new(0),
         })
     }
@@ -157,9 +173,17 @@ impl LocalAccounts {
         &self,
         work: impl FnOnce() -> Result<T, AuthError> + Send + 'static,
     ) -> Result<T, AuthError> {
-        let permit = Arc::clone(&self.slots)
-            .try_acquire_owned()
-            .map_err(|_| AuthError::Overloaded)?;
+        let busy = |_| AuthError::Overloaded;
+        let permit = if let Ok(free) = Arc::clone(&self.slots).try_acquire_owned() {
+            free
+        } else {
+            let _place = self.line.try_acquire().map_err(busy)?;
+            let turn = Arc::clone(&self.slots).acquire_owned();
+            tokio::time::timeout(LONGEST_WAIT, turn)
+                .await
+                .map_err(|_| AuthError::Overloaded)?
+                .map_err(|_| AuthError::Internal("hash slots"))?
+        };
         self.hashes_done.fetch_add(1, Ordering::Relaxed);
         // The permit moves into the task: a caller that hangs up does not free the slot early.
         tokio::task::spawn_blocking(move || {
@@ -187,6 +211,7 @@ impl LocalAccounts {
             id: uuid::Uuid::new_v4().to_string(),
             password: hashed,
             enabled: true,
+            generation: 0,
         };
         let now = self.clock.now_ms();
         if !save_new(&*self.store, Table::LocalAccount, &name, &record, None, now)? {
@@ -199,8 +224,13 @@ impl LocalAccounts {
         })
     }
 
-    /// The caller closes the open sessions of the account ([`crate::session::Sessions::close_all`]).
-    pub async fn set_password(&self, username: &str, password: Secret) -> Result<(), AuthError> {
+    /// Returns the identity of the account. From outside use
+    /// [`crate::signin::SignIn::set_local_password`], which also ends its tickets and sessions.
+    pub(crate) async fn set_password(
+        &self,
+        username: &str,
+        password: Secret,
+    ) -> Result<String, AuthError> {
         let name = name_of(username).ok_or(Refusal::UnknownAccount)?;
         check_policy(&name, &password)?;
         let cost = self.cost;
@@ -210,12 +240,12 @@ impl LocalAccounts {
         self.edit(&name, |r| r.password = hashed.clone())
     }
 
-    pub fn set_enabled(&self, username: &str, enabled: bool) -> Result<(), AuthError> {
+    pub(crate) fn set_enabled(&self, username: &str, enabled: bool) -> Result<String, AuthError> {
         let name = name_of(username).ok_or(Refusal::UnknownAccount)?;
         self.edit(&name, |r| r.enabled = enabled)
     }
 
-    fn edit(&self, name: &str, mut f: impl FnMut(&mut Record)) -> Result<(), AuthError> {
+    fn edit(&self, name: &str, mut f: impl FnMut(&mut Record)) -> Result<String, AuthError> {
         let now = self.clock.now_ms();
         update(
             &*self.store,
@@ -224,19 +254,33 @@ impl LocalAccounts {
             now,
             |r: &mut Record| {
                 f(r);
-                Ok::<_, AuthError>(())
+                r.generation = r.generation.wrapping_add(1);
+                Ok::<_, AuthError>(identity(&r.id))
             },
         )?
         .ok_or_else(|| Refusal::UnknownAccount.into())
     }
 
-    /// Also call [`crate::totp::TotpService::reset`] and close the sessions.
-    pub fn delete(&self, username: &str) -> Result<bool, AuthError> {
+    /// Returns the identity of the account that is gone.
+    pub(crate) fn delete(&self, username: &str) -> Result<Option<String>, AuthError> {
         let Some(name) = name_of(username) else {
-            return Ok(false);
+            return Ok(None);
         };
         let now = self.clock.now_ms();
-        Ok(self.store.take(Table::LocalAccount, &name, now)?.is_some())
+        let Some(raw) = self.store.take(Table::LocalAccount, &name, now)? else {
+            return Ok(None);
+        };
+        Ok(Some(identity(&decode::<Record>(&raw)?.id)))
+    }
+
+    /// The account still exists, is enabled and has not changed since the password was checked.
+    pub(crate) fn is_current(&self, holder: &Holder) -> Result<bool, AuthError> {
+        let now = self.clock.now_ms();
+        let who = &holder.principal;
+        let r: Option<Record> = load(&*self.store, Table::LocalAccount, &who.login, now)?;
+        Ok(r.is_some_and(|r| {
+            r.enabled && r.generation == holder.generation && identity(&r.id) == who.id
+        }))
     }
 
     pub fn list(&self) -> Result<Vec<LocalAccount>, AuthError> {
@@ -259,7 +303,7 @@ impl LocalAccounts {
         &self,
         username: &str,
         password: &Secret,
-    ) -> Result<Principal, AuthError> {
+    ) -> Result<Holder, AuthError> {
         if password.is_empty() || password.expose().len() > MAX_PASSWORD_BYTES {
             return Err(Refusal::InvalidInput.into());
         }
@@ -275,12 +319,15 @@ impl LocalAccounts {
             .hashing(move || check_hash(given.expose(), &stored))
             .await?;
         match (record, name) {
-            (Some(r), Some(login)) if right && r.enabled => Ok(Principal {
-                id: format!("local:{}", r.id),
-                method: AuthMethod::BreakGlass,
-                display: login.clone(),
-                login,
-                groups: Vec::new(),
+            (Some(r), Some(login)) if right && r.enabled => Ok(Holder {
+                principal: Principal::new(
+                    identity(&r.id),
+                    AuthMethod::BreakGlass,
+                    login.clone(),
+                    login,
+                    Vec::new(),
+                ),
+                generation: r.generation,
             }),
             (Some(_), _) if right => Err(Refusal::AccountDisabled.into()),
             (Some(_), _) => Err(Refusal::BadCredentials.into()),

@@ -30,12 +30,24 @@ const MAX_NAME_BYTES: usize = 256;
 const MAX_PASSWORD_BYTES: usize = 1024;
 const RC_INVALID_CREDENTIALS: u32 = 49;
 
+/// Asked once the account behind a name is known and before its password is tried. The same account can
+/// be named in many ways (short name, principal name, mail), so guesses are counted here.
+pub trait AccountGate: Send + Sync {
+    /// False: too many guesses at this account, do not try the password. May be asked twice for one
+    /// sign-in if a server fails; the second answer is the same as the first.
+    fn admit(&self, identity: &str) -> bool;
+}
+
 /// First factor of a directory. A trait, so the sign-in flow can be tested without a server.
 pub trait PasswordDirectory: Send + Sync {
+    /// The name in every identity of this directory: `ldap:NAME|OBJECTGUID`.
+    fn directory_id(&self) -> &str;
+
     fn check<'a>(
         &'a self,
         username: &'a str,
         password: &'a Secret,
+        gate: &'a dyn AccountGate,
     ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>>;
 }
 
@@ -50,6 +62,7 @@ pub struct LdapDirectory {
     bind_dn: String,
     bind_password: Secret,
     base_dn: String,
+    directory_id: String,
     user_filter: String,
     group_base_dn: String,
     clock: Arc<dyn Clock>,
@@ -157,6 +170,8 @@ impl LdapDirectory {
         if settings.base_dn.trim().is_empty() {
             return Err(config_error("the base DN is empty"));
         }
+        let directory_id = entry::directory_id(&settings.base_dn)
+            .ok_or_else(|| config_error("the base DN holds a sign that is not allowed"))?;
         let filter = settings.user_filter.trim();
         if !filter.contains("{user}")
             || ldap3::parse_filter(filter.replace("{user}", "x").as_bytes()).is_err()
@@ -175,6 +190,7 @@ impl LdapDirectory {
             bind_dn: settings.bind_dn.trim().to_owned(),
             bind_password: Secret::from(password),
             base_dn: settings.base_dn.trim().to_owned(),
+            directory_id,
             user_filter: filter.to_owned(),
             group_base_dn: group_base.to_owned(),
             clock,
@@ -240,7 +256,7 @@ impl LdapDirectory {
             (None, _, 0) => Ok(None),
             (Some(one), None, 0) => {
                 let entry = Entry::read(one).ok_or(Trouble::Next("ldap_answer"))?;
-                Ok(Some(Account::read(&entry)?))
+                Ok(Some(Account::read(&entry, &self.directory_id)?))
             }
             _ => Err(Refusal::AmbiguousAccount.into()),
         }
@@ -286,12 +302,14 @@ impl LdapDirectory {
         server: &Server,
         username: &str,
         password: &Secret,
+        gate: &dyn AccountGate,
     ) -> Result<Principal, Trouble> {
         let mut service = self.connect_service(server).await?;
         let account = match self.find(&mut service, username).await {
             Err(Trouble::Final(AuthError::Refused(r))) => Err(r),
             Err(e) => return Err(e),
             Ok(None) => Err(Refusal::UnknownAccount),
+            Ok(Some(a)) if !gate.admit(&a.identity) => Err(Refusal::AccountThrottled),
             Ok(Some(a)) => Ok(a),
         };
         // Without an account the same work is done with a name and password that fit nothing.
@@ -331,6 +349,7 @@ impl LdapDirectory {
         &self,
         username: &str,
         password: &Secret,
+        gate: &dyn AccountGate,
     ) -> Result<Principal, AuthError> {
         if password.is_empty() {
             return Err(Refusal::EmptyPassword.into());
@@ -339,7 +358,8 @@ impl LdapDirectory {
         if username.is_empty()
             || username.len() > MAX_NAME_BYTES
             || password.expose().len() > MAX_PASSWORD_BYTES
-            || username.chars().any(char::is_control)
+            // A directory may treat accented letters as plain ones, so only ASCII names are taken.
+            || !username.bytes().all(|b| (0x20..0x7f).contains(&b))
         {
             return Err(Refusal::InvalidInput.into());
         }
@@ -347,7 +367,10 @@ impl LdapDirectory {
         let mut last = "ldap_connection";
         for i in 0..self.servers.len() {
             let n = (first + i) % self.servers.len();
-            match self.check_on(&self.servers[n], username, password).await {
+            match self
+                .check_on(&self.servers[n], username, password, gate)
+                .await
+            {
                 Err(Trouble::Next(code)) => {
                     tracing::warn!(server = n, code, "directory server skipped");
                     last = code;
@@ -386,12 +409,17 @@ impl LdapDirectory {
 }
 
 impl PasswordDirectory for LdapDirectory {
+    fn directory_id(&self) -> &str {
+        &self.directory_id
+    }
+
     fn check<'a>(
         &'a self,
         username: &'a str,
         password: &'a Secret,
+        gate: &'a dyn AccountGate,
     ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
-        Box::pin(self.check_password(username, password))
+        Box::pin(self.check_password(username, password, gate))
     }
 }
 
@@ -401,6 +429,13 @@ mod tests {
     use super::*;
     use crate::clock::ManualClock;
     use sv_types::LdapMode;
+
+    struct Open;
+    impl AccountGate for Open {
+        fn admit(&self, _: &str) -> bool {
+            true
+        }
+    }
 
     fn settings() -> LdapSettings {
         let key = rcgen::generate_simple_self_signed(vec!["dc1.example.test".into()]).unwrap();
@@ -457,13 +492,21 @@ mod tests {
         let d = build(|_| {}).unwrap();
         let good = random_token().unwrap();
         let try_it = async |name: &str, password: &Secret| {
-            d.check(name, password).await.unwrap_err().refusal()
+            d.check(name, password, &Open).await.unwrap_err().refusal()
         };
         assert_eq!(
             try_it("a", &Secret::from("")).await,
             Some(Refusal::EmptyPassword)
         );
-        for name in ["", "  ", "a\0b", "a\nb", &"a".repeat(257)] {
+        for name in [
+            "",
+            "  ",
+            "a\0b",
+            "a\nb",
+            "al\u{ed}ce",
+            "\u{212a}im",
+            &"a".repeat(257),
+        ] {
             assert_eq!(try_it(name, &good).await, Some(Refusal::InvalidInput));
         }
         let long = Secret::new("x".repeat(1025));

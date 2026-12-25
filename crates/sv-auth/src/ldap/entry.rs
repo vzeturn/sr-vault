@@ -1,6 +1,7 @@
 //! Reads directory entries. Never trusts their form: a bad entry is an error, not a panic.
 use crate::error::Refusal;
-use crate::principal::Principal;
+use crate::person::ldap_identity;
+use crate::principal::{Principal, login_of};
 use ldap3::ResultEntry;
 use std::collections::HashMap;
 use sv_types::AuthMethod;
@@ -64,16 +65,18 @@ impl Entry {
     }
 }
 
-/// The form in which group DNs are compared. AD ignores the case of names.
+/// The form in which group DNs are compared: ASCII letters in lower case, everything else as it is. AD
+/// always writes a name the same way, and folding other letters would make different groups one.
 #[must_use]
 pub fn group_key(dn: &str) -> String {
-    dn.trim().to_lowercase()
+    dn.trim().to_ascii_lowercase()
 }
 
 #[derive(Debug)]
 pub(super) struct Account {
     pub dn: String,
-    guid: String,
+    /// Lasting id of the account: name, group and place in the tree can change.
+    pub identity: String,
     login: String,
     display: String,
     control: i64,
@@ -81,30 +84,37 @@ pub(super) struct Account {
     expires: i64,
 }
 
-/// "DC=corp,DC=example" at the end of a DN as "corp.example".
-fn domain_of(dn: &str) -> String {
-    let lower = dn.to_lowercase();
+/// Name of a directory, part of every identity in it: "DC=corp,DC=example" at the end of the base DN as
+/// "corp.example", or the whole base DN if it has no such parts.
+pub(super) fn directory_id(base_dn: &str) -> Option<String> {
+    let lower = base_dn.trim().to_ascii_lowercase();
     let parts: Vec<_> = lower
         .split(',')
         .filter_map(|p| p.trim().strip_prefix("dc="))
         .collect();
-    parts.join(".")
+    let id = match parts.join(".") {
+        d if d.is_empty() => lower.clone(),
+        d => d,
+    };
+    let clean = !id.is_empty() && !id.contains('|') && !id.chars().any(char::is_control);
+    clean.then_some(id)
 }
 
 impl Account {
     /// A missing or unreadable state counts as the unsafe one.
-    pub(super) fn read(e: &Entry) -> Result<Self, Refusal> {
+    pub(super) fn read(e: &Entry, directory: &str) -> Result<Self, Refusal> {
         let unknown = Refusal::AccountStateUnknown;
         let guid: [u8; 16] = e
             .one("objectGUID")
             .and_then(|g| g.try_into().ok())
             .ok_or(unknown)?;
         let short = e.text("sAMAccountName").ok_or(unknown)?;
+        // The form with a backslash cannot be the principal name of somebody else.
         let login = e
             .text("userPrincipalName")
-            .unwrap_or_else(|| format!("{short}@{}", domain_of(&e.dn)))
-            .to_lowercase();
-        if e.dn.is_empty() || login.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            .unwrap_or_else(|| format!("{directory}\\{short}"));
+        let login = login_of(&login).ok_or(unknown)?;
+        if e.dn.is_empty() {
             return Err(unknown);
         }
         let control = e.number("userAccountControl").ok_or(unknown)?;
@@ -122,7 +132,7 @@ impl Account {
         Ok(Self {
             dn: e.dn.clone(),
             // AD stores the first three parts of a GUID in little-endian order.
-            guid: uuid::Uuid::from_bytes_le(guid).to_string(),
+            identity: ldap_identity(directory, &uuid::Uuid::from_bytes_le(guid)),
             display: e.text("displayName").map_or(short, |d| {
                 d.chars().filter(|c| !c.is_control()).take(256).collect()
             }),
@@ -156,13 +166,13 @@ impl Account {
     }
 
     pub(super) fn principal(self, groups: Vec<String>) -> Principal {
-        Principal {
-            id: format!("ldap:{}", self.guid),
-            method: AuthMethod::Ldap,
-            login: self.login,
-            display: self.display,
+        Principal::new(
+            self.identity,
+            AuthMethod::Ldap,
+            self.login,
+            self.display,
             groups,
-        }
+        )
     }
 }
 
@@ -188,6 +198,10 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000_000;
 
+    fn read(e: &Entry) -> Result<Account, Refusal> {
+        Account::read(e, "example.test")
+    }
+
     fn entry(values: &[(&str, &[u8])]) -> Entry {
         let mut e = Entry {
             dn: "CN=Ann,OU=People,DC=example,DC=test".into(),
@@ -205,12 +219,16 @@ mod tests {
 
     #[test]
     fn account_names() {
-        let a = Account::read(&entry(&[])).unwrap();
+        let a = read(&entry(&[])).unwrap();
         assert!(a.check_state(NOW).is_ok());
         let p = a.principal(vec![]);
-        assert_eq!(p.login, "ann@example.test");
-        assert_eq!(p.id, "ldap:03020100-0504-0706-0809-0a0b0c0d0e0f");
-        let a = Account::read(&entry(&[("userPrincipalName", b"Ann@Corp.test")])).unwrap();
+        assert_eq!(p.login, "example.test\\ann");
+        assert_eq!(
+            p.id,
+            "ldap:example.test|03020100-0504-0706-0809-0a0b0c0d0e0f"
+        );
+        assert_eq!(p.person, p.id);
+        let a = read(&entry(&[("userPrincipalName", b"Ann@Corp.test")])).unwrap();
         assert_eq!(a.principal(vec![]).login, "ann@corp.test");
     }
 
@@ -224,12 +242,12 @@ mod tests {
             ("msDS-User-Account-Control-Computed", b"-"),
             ("userPrincipalName", b"a b@example.test"),
         ] {
-            let r = Account::read(&entry(&[(k, v)])).unwrap_err();
+            let r = read(&entry(&[(k, v)])).unwrap_err();
             assert_eq!(r, Refusal::AccountStateUnknown, "{k}");
         }
         let mut e = entry(&[]);
         e.values.remove("useraccountcontrol");
-        assert!(Account::read(&e).is_err());
+        assert!(read(&e).is_err());
     }
 
     #[test]
@@ -263,7 +281,7 @@ mod tests {
             ("accountExpires", never.as_str(), Ok(())),
             ("accountExpires", "0", Ok(())),
         ] {
-            let a = Account::read(&entry(&[(k, v.as_bytes())])).unwrap();
+            let a = read(&entry(&[(k, v.as_bytes())])).unwrap();
             assert_eq!(a.check_state(NOW), want, "{k} {v}");
         }
     }

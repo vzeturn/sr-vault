@@ -23,9 +23,18 @@ pub enum Purpose {
 
 #[derive(Serialize, Deserialize)]
 struct Record {
-    principal: Principal,
+    holder: Holder,
     purpose: Purpose,
     tries: u32,
+}
+
+/// Who gave the first factor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    pub principal: Principal,
+    /// State of a break-glass account when its password was checked, see
+    /// [`crate::local::LocalAccounts::is_current`]. 0 for everybody else.
+    pub generation: u64,
 }
 
 #[derive(Clone)]
@@ -40,11 +49,11 @@ impl Tickets {
         Self { store, clock }
     }
 
-    pub fn issue(&self, principal: &Principal, purpose: Purpose) -> Result<Secret, AuthError> {
+    pub fn issue(&self, holder: &Holder, purpose: Purpose) -> Result<Secret, AuthError> {
         let token = random_token()?;
         let now = self.clock.now_ms();
         let record = Record {
-            principal: principal.clone(),
+            holder: holder.clone(),
             purpose,
             tries: 0,
         };
@@ -57,8 +66,19 @@ impl Tickets {
         }
     }
 
+    /// Who holds the ticket, without counting a try. Nothing may be decided with this alone.
+    pub(crate) fn peek(&self, token: &str, purpose: Purpose) -> Result<Holder, AuthError> {
+        let key = sha256_hex(token.as_bytes());
+        let found: Option<Record> =
+            crate::store::load(&*self.store, Table::Ticket, &key, self.clock.now_ms())?;
+        found
+            .filter(|r| r.purpose == purpose)
+            .map(|r| r.holder)
+            .ok_or_else(|| Refusal::TicketInvalid.into())
+    }
+
     /// Counts one try and says who holds the ticket. After five tries the ticket is gone.
-    pub fn attempt(&self, token: &str, purpose: Purpose) -> Result<Principal, AuthError> {
+    pub fn attempt(&self, token: &str, purpose: Purpose) -> Result<Holder, AuthError> {
         let now = self.clock.now_ms();
         let key = sha256_hex(token.as_bytes());
         let found = update(
@@ -71,11 +91,11 @@ impl Tickets {
                     return Err(Refusal::TicketInvalid.into());
                 }
                 r.tries = r.tries.saturating_add(1);
-                Ok((r.tries, r.principal.clone()))
+                Ok((r.tries, r.holder.clone()))
             },
         )?;
         match found {
-            Some((tries, principal)) if tries <= TICKET_TRIES => Ok(principal),
+            Some((tries, holder)) if tries <= TICKET_TRIES => Ok(holder),
             Some(_) => {
                 self.store.take(Table::Ticket, &key, now)?;
                 Err(Refusal::TicketInvalid.into())
@@ -85,15 +105,30 @@ impl Tickets {
     }
 
     /// Uses the ticket up. Of two callers at the same time only one succeeds.
-    pub fn redeem(&self, token: &str, purpose: Purpose) -> Result<Principal, AuthError> {
+    pub fn redeem(&self, token: &str, purpose: Purpose) -> Result<Holder, AuthError> {
         let now = self.clock.now_ms();
         let key = sha256_hex(token.as_bytes());
         let raw = self.store.take(Table::Ticket, &key, now)?;
         let record: Option<Record> = raw.map(|b| crate::store::decode(&b)).transpose()?;
         match record {
-            Some(r) if r.purpose == purpose => Ok(r.principal),
+            Some(r) if r.purpose == purpose => Ok(r.holder),
             _ => Err(Refusal::TicketInvalid.into()),
         }
+    }
+
+    /// Ends every ticket of an identity or person and says how many.
+    pub fn revoke_all(&self, key: &str) -> Result<usize, AuthError> {
+        let now = self.clock.now_ms();
+        let mut gone = 0;
+        for (id, raw) in self.store.list(Table::Ticket, now)? {
+            let r: Record = crate::store::decode(&raw)?;
+            if r.holder.principal.answers_to(key)
+                && self.store.take(Table::Ticket, &id, now)?.is_some()
+            {
+                gone += 1;
+            }
+        }
+        Ok(gone)
     }
 }
 
@@ -105,14 +140,17 @@ mod tests {
     use crate::store::MemoryStore;
     use sv_types::AuthMethod;
 
-    fn setup() -> (Tickets, Arc<ManualClock>, Principal) {
+    fn setup() -> (Tickets, Arc<ManualClock>, Holder) {
         let clock = Arc::new(ManualClock::new(1_800_000_000_000));
-        let p = Principal {
-            id: "ldap:1".into(),
-            method: AuthMethod::Ldap,
-            login: "alice@vault.test".into(),
-            display: "Alice".into(),
-            groups: vec![],
+        let p = Holder {
+            principal: Principal::new(
+                "ldap:vault.test|1".into(),
+                AuthMethod::Ldap,
+                "alice@vault.test".into(),
+                "Alice".into(),
+                vec![],
+            ),
+            generation: 0,
         };
         let store = Arc::new(MemoryStore::default());
         (Tickets::new(store, clock.clone()), clock, p)

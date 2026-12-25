@@ -60,3 +60,34 @@ V1 all 38 cases of the published AWS suite (string to sign, signature, header fo
 - Local: Argon2id parameters of the SPEC, wrong password and unknown name cost one hash each, long input, name rules.
 - Machine: wrong secret, unknown role, disabled, outside CIDR, IPv4-mapped address, certificate fingerprint, certificate out of date, delete removes every way in.
 - Secrets have no Debug output; every error text is free of them.
+
+## After the independent review (each case fails on the code before it)
+| # | Case | Expected | Test |
+|---|---|---|---|
+| R1 | Answer posted by another browser: no cookie, wrong cookie, for sign-in and step-up; the owner posts afterwards | refused; the owner still gets in | saml/browser.rs |
+| R2 | Second tab with the cookie of the first; a cookie value this server cannot have made | both tabs work; replaced | saml/browser.rs |
+| R3 | Step-up with an AuthnInstant 6 s before the request; 4 s before; sign-in with one from the morning | refused; accepted; session without step-up | saml/browser.rs |
+| R4 | Step-up and factor of another identity with the same name (SAML and SAML, SAML and directory) | refused, own factor | saml/identity.rs, signin.rs |
+| R5 | Name with the Kelvin sign, other non-ASCII letters: SAML name, principal name, typed name, machine | refused | saml/identity.rs, ldap, machine.rs |
+| R6 | Subject is an e-mail address, unspecified or transient | refused; persistent accepted | saml/identity.rs |
+| R7 | GUID claim as text, in braces, as base64; two values, unreadable, nil, missing | one person; refused; no link | saml/identity.rs |
+| R8 | Claim that disagrees with the stored link | refused until an administrator removes the link | saml/identity.rs |
+| R9 | Link by hand: without step-up, on oneself, two accounts of one source, machine, twice, two at once | refused; one link | person.rs, signin.rs |
+| R10 | Approval: same identity, linked, two of one source, different sources without a link, machine | same; same; different; not proved; not proved | person.rs |
+| R11 | Wrong codes over days with new tickets and addresses | blocked after the limit, one alert; the right code too; reset and unblock help | totp.rs, signin.rs |
+| R12 | The same for a break-glass account | one try in 15 min, never blocked | totp.rs |
+| R13 | Wrong codes at the same time | every one is counted | totp.rs |
+| R14 | Break-glass account disabled, password changed, deleted, deleted and made again, between the factors | the ticket opens nothing; sessions end | signin.rs |
+| R15 | Factor reset between the factors | the ticket opens nothing | signin.rs |
+| R16 | Temporary key and token after renewal, switching off and on, removal of a certificate | refused | machine.rs |
+| R17 | Temporary key or token used to make a longer one | refused, or not longer than the first | machine.rs |
+| R18 | One directory account under many spellings | one count; same answer as a wrong password | signin.rs |
+| R19 | Try while the person has to wait | the ticket loses no try | signin.rs |
+| R20 | Undecided attempt after wrong ones, known and unknown address | the earlier failures still count | throttle.rs |
+| R21 | Break-glass account made again under the old name | the old second factor is not used | signin.rs |
+| R22 | Enrolment code from before a reset | refused | totp.rs |
+| R23 | Enrolment from a new SAML session without a step-up | refused; with one it works and an alert goes out | saml/browser.rs |
+| R24 | Break-glass sign-in while strangers fill all hash places | waits and gets in; more than the line holds: "overloaded" | local.rs |
+| R25 | Many SAML starts from one address, from one /64, while sessions step up | the limits are apart | saml/browser.rs |
+| R26 | Debug output of every type that carries a secret | no secret in it | sv-types, saml/browser.rs |
+| R27 | Same read twice in one second; same change twice; unknown action; class and target disagree | accepted; refused | sigv4/tests.rs |

@@ -48,6 +48,31 @@ impl Default for SigV4Config {
     }
 }
 
+/// Decides whether a signature may come twice inside the time window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionClass {
+    /// Only reads. Two threads of one application may send the same read in the same second, and then
+    /// both requests carry the same signature.
+    Read,
+    /// Everything else, unknown actions too.
+    Change,
+}
+
+impl ActionClass {
+    /// The class of an `X-Amz-Target` value.
+    #[must_use]
+    pub fn of(target: &str) -> Self {
+        match target {
+            "secretsmanager.GetSecretValue"
+            | "secretsmanager.BatchGetSecretValue"
+            | "secretsmanager.DescribeSecret"
+            | "secretsmanager.ListSecrets"
+            | "secretsmanager.ListSecretVersionIds" => Self::Read,
+            _ => Self::Change,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SigV4Refusal {
     /// No Authorization header.
@@ -398,10 +423,13 @@ impl SigV4 {
         })
     }
 
+    /// `class` is the class of the action that the server is going to run. A repeated signature is
+    /// allowed only if the signed target is a read as well.
     pub fn authenticate(
         &self,
         req: &AwsRequest<'_>,
         ip: IpAddr,
+        class: ActionClass,
     ) -> Result<MachineIdentity, SigV4Error> {
         let refuse = SigV4Error::Refused;
         let p = parse(&self.config, req).map_err(refuse)?;
@@ -424,7 +452,11 @@ impl SigV4 {
         if !token_right {
             return Err(refuse(Wrong));
         }
-        let who = self.machines.admit_signed(&key.machine_id, ip)?;
+        let who = self.machines.admit_signed(&key, ip)?;
+        let target = single(req, "x-amz-target").map_err(refuse)?;
+        if class == ActionClass::Read && target.map(ActionClass::of) == Some(ActionClass::Read) {
+            return Ok(who);
+        }
         // The last step, so a refused request does not use its signature up.
         let mark = format!("{}/{}", p.access_key_id, p.signature);
         let until = Some(p.signed_at + self.config.skew_ms + 1);

@@ -56,6 +56,21 @@ refusals! {
     SamlGroupOverage => "saml_group_overage",
     SamlIdpCertificate => "saml_idp_certificate",
     SamlOther => "saml_other",
+    /// The answer came through another browser than the one that asked.
+    SamlBrowserMismatch => "saml_browser_mismatch",
+    /// The directory account waits after wrong passwords, whatever spelling of the name was used.
+    AccountThrottled => "account_throttled",
+    FactorBlocked => "factor_blocked",
+    StepUpRequired => "step_up_required",
+    /// The secret, key or token belongs to credentials that were renewed or withdrawn.
+    CredentialsReplaced => "credentials_replaced",
+    TemporaryCredentials => "temporary_credentials",
+    /// The identity is linked to somebody else already.
+    PersonConflict => "person_conflict",
+    LinkNotAllowed => "link_not_allowed",
+    ApproverIsRequester => "approver_is_requester",
+    /// Two ways in without a link: nobody can say that these are two people.
+    PersonsNotLinked => "persons_not_linked",
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -89,8 +104,16 @@ impl AuthError {
     #[must_use]
     pub fn public_code(&self) -> &'static str {
         match self {
-            // The person can only fix this with the help of an administrator, so it is told plainly.
-            Self::Refused(Refusal::SamlGroupOverage) => "saml_group_overage",
+            // Seen only after a good first factor or in a session, and the person has to act on them.
+            Self::Refused(
+                r @ (Refusal::SamlGroupOverage
+                | Refusal::FactorBlocked
+                | Refusal::StepUpRequired
+                | Refusal::PersonConflict
+                | Refusal::LinkNotAllowed
+                | Refusal::ApproverIsRequester
+                | Refusal::PersonsNotLinked),
+            ) => r.code(),
             Self::Refused(_) => "sign_in_refused",
             Self::Throttled { .. } => "too_many_attempts",
             Self::Overloaded => "overloaded",

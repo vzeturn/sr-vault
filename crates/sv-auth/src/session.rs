@@ -2,6 +2,7 @@
 use crate::clock::Clock;
 use crate::crypto::{Secret, random_token, sha256_hex, stored};
 use crate::error::{AuthError, Refusal};
+use crate::machine::MachineIdentity;
 use crate::principal::Principal;
 use crate::store::{Store, Table, decode, save_new, update};
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,11 @@ struct Record {
     last_seen: i64,
     ends_at: i64,
     fresh_at: Option<i64>,
+    /// Last step-up made in this session. The sign-in itself does not count here.
+    #[serde(default)]
+    stepped_up_at: Option<i64>,
+    #[serde(default)]
+    generation: u64,
 }
 
 /// A valid session. `session_id` is for the audit; it is not the token and opens nothing.
@@ -57,6 +63,10 @@ pub struct Session {
     pub created_at: i64,
     pub expires_at: i64,
     pub step_up_until: Option<i64>,
+    /// The step-up was made inside this session, not only by signing in.
+    pub stepped_up_here: bool,
+    /// State of the machine credentials at the sign-in, see [`crate::machine::Machines::check_session`].
+    pub(crate) generation: u64,
 }
 
 impl Session {
@@ -92,6 +102,12 @@ pub struct Sessions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionHandle(String);
 
+impl SessionHandle {
+    pub(crate) fn key(&self) -> &str {
+        &self.0
+    }
+}
+
 fn key_of(token: &str) -> String {
     sha256_hex(token.as_bytes())
 }
@@ -106,14 +122,32 @@ impl Sessions {
         }
     }
 
-    /// Call only after all factors. A full sign-in counts as step-up.
-    pub fn open_browser(&self, principal: Principal) -> Result<NewSession, AuthError> {
-        self.open(principal, SessionKind::Browser, self.policy.absolute_ms)
+    /// Call only after all factors. `fresh`: every factor was given just now, which counts as step-up.
+    /// A sign-in at the identity provider from earlier in the day does not.
+    pub fn open_browser(&self, principal: Principal, fresh: bool) -> Result<NewSession, AuthError> {
+        self.open(
+            principal,
+            SessionKind::Browser,
+            self.policy.absolute_ms,
+            fresh,
+            0,
+        )
     }
 
-    pub fn open_machine(&self, principal: Principal, ttl_ms: i64) -> Result<NewSession, AuthError> {
-        let ttl = ttl_ms.clamp(1, self.policy.absolute_ms);
-        self.open(principal, SessionKind::Machine, ttl)
+    /// Token for a machine that showed its permanent credentials. A token or a temporary key cannot be
+    /// turned into a new token, or it would never end.
+    pub fn open_machine(&self, who: &MachineIdentity) -> Result<NewSession, AuthError> {
+        if who.valid_until.is_some() {
+            return Err(Refusal::TemporaryCredentials.into());
+        }
+        let ttl = who.token_ttl_ms.clamp(1, self.policy.absolute_ms);
+        self.open(
+            who.principal.clone(),
+            SessionKind::Machine,
+            ttl,
+            false,
+            who.generation,
+        )
     }
 
     fn open(
@@ -121,6 +155,8 @@ impl Sessions {
         principal: Principal,
         kind: SessionKind,
         ttl_ms: i64,
+        fresh: bool,
+        generation: u64,
     ) -> Result<NewSession, AuthError> {
         let now = self.clock.now_ms();
         let token = random_token()?;
@@ -132,7 +168,9 @@ impl Sessions {
             created_at: now,
             last_seen: now,
             ends_at: now + ttl_ms,
-            fresh_at: (kind == SessionKind::Browser).then_some(now),
+            fresh_at: fresh.then_some(now),
+            stepped_up_at: None,
+            generation,
         };
         let key = key_of(token.expose());
         if !save_new(
@@ -162,6 +200,8 @@ impl Sessions {
             csrf: r.csrf,
             created_at: r.created_at,
             step_up_until,
+            stepped_up_here: r.stepped_up_at.is_some(),
+            generation: r.generation,
         }
     }
 
@@ -172,7 +212,8 @@ impl Sessions {
         }
     }
 
-    /// Checks a token. `touch` is false for background polling, which must not keep a session alive.
+    /// Checks a token. For a machine token also call [`crate::machine::Machines::check_session`] on every
+    /// request. `touch` is false for background polling, which must not keep a session alive.
     pub fn check(&self, token: &str, touch: bool) -> Result<Session, AuthError> {
         let now = self.clock.now_ms();
         self.change(&key_of(token), now, |r| {
@@ -193,10 +234,11 @@ impl Sessions {
     pub fn step_up(&self, handle: &SessionHandle, who: &Principal) -> Result<Session, AuthError> {
         let now = self.clock.now_ms();
         self.change(&handle.0, now, |r| {
-            if r.kind != SessionKind::Browser || r.principal.factor_key() != who.factor_key() {
+            if r.kind != SessionKind::Browser || r.principal.person != who.person {
                 return Err(Refusal::StepUpMismatch.into());
             }
             r.fresh_at = Some(now);
+            r.stepped_up_at = Some(now);
             r.last_seen = now;
             Ok(())
         })
@@ -241,15 +283,13 @@ impl Sessions {
         Ok(())
     }
 
-    /// Ends every session of a person or machine and says how many.
-    pub fn close_all(&self, principal_id: &str) -> Result<usize, AuthError> {
+    /// Ends every session of an identity or person and says how many.
+    pub fn close_all(&self, key: &str) -> Result<usize, AuthError> {
         let now = self.clock.now_ms();
         let mut closed = 0;
-        for (key, raw) in self.store.list(Table::Session, now)? {
+        for (id, raw) in self.store.list(Table::Session, now)? {
             let r: Record = decode(&raw)?;
-            if r.principal.id == principal_id
-                && self.store.take(Table::Session, &key, now)?.is_some()
-            {
+            if r.principal.answers_to(key) && self.store.take(Table::Session, &id, now)?.is_some() {
                 closed += 1;
             }
         }
@@ -268,13 +308,13 @@ mod tests {
     const MIN: i64 = 60_000;
 
     fn person(id: &str) -> Principal {
-        Principal {
-            id: id.into(),
-            method: AuthMethod::Saml,
-            login: format!("{id}@vault.test"),
-            display: id.into(),
-            groups: vec!["g".into()],
-        }
+        Principal::new(
+            id.into(),
+            AuthMethod::Saml,
+            format!("{id}@vault.test"),
+            id.into(),
+            vec!["g".into()],
+        )
     }
 
     fn setup() -> (Sessions, Arc<ManualClock>, Arc<MemoryStore>) {
@@ -287,7 +327,7 @@ mod tests {
     #[test]
     fn idle_and_absolute_limits() {
         let (s, clock, _) = setup();
-        let n = s.open_browser(person("a")).unwrap();
+        let n = s.open_browser(person("a"), true).unwrap();
         clock.advance(15 * MIN - 1);
         assert!(
             s.check(n.token.expose(), false).is_ok(),
@@ -298,7 +338,7 @@ mod tests {
             s.check(n.token.expose(), true).is_err(),
             "but does not extend"
         );
-        let n = s.open_browser(person("a")).unwrap();
+        let n = s.open_browser(person("a"), true).unwrap();
         for _ in 0..47 {
             clock.advance(10 * MIN);
             assert!(s.check(n.token.expose(), true).is_ok());
@@ -313,7 +353,7 @@ mod tests {
     #[test]
     fn unknown_tokens_csrf_and_ids() {
         let (s, _, store) = setup();
-        let n = s.open_browser(person("a")).unwrap();
+        let n = s.open_browser(person("a"), true).unwrap();
         for bad in ["", "x", &n.session.session_id, &key_of(n.token.expose())] {
             assert_eq!(
                 s.check(bad, true).unwrap_err().refusal(),
@@ -332,7 +372,7 @@ mod tests {
     #[test]
     fn step_up_window_and_person() {
         let (s, clock, _) = setup();
-        let n = s.open_browser(person("a")).unwrap();
+        let n = s.open_browser(person("a"), true).unwrap();
         assert!(n.session.step_up_until.is_some());
         clock.advance(5 * MIN);
         assert!(
@@ -356,9 +396,9 @@ mod tests {
     fn close_one_and_all() {
         let (s, _, _) = setup();
         let tokens: Vec<_> = (0..3)
-            .map(|_| s.open_browser(person("a")).unwrap())
+            .map(|_| s.open_browser(person("a"), true).unwrap())
             .collect();
-        let other = s.open_browser(person("b")).unwrap();
+        let other = s.open_browser(person("b"), true).unwrap();
         s.close(tokens[0].token.expose()).unwrap();
         assert!(s.check(tokens[0].token.expose(), true).is_err());
         assert_eq!(s.close_all("a").unwrap(), 2);
@@ -369,7 +409,15 @@ mod tests {
     #[test]
     fn machine_token_has_a_fixed_end() {
         let (s, clock, _) = setup();
-        let n = s.open_machine(person("m"), 20 * MIN).unwrap();
+        let n = s
+            .open_machine(&MachineIdentity {
+                principal: person("m"),
+                token_ttl_ms: 20 * MIN,
+                valid_until: None,
+                temporary: false,
+                generation: 0,
+            })
+            .unwrap();
         assert!(n.session.step_up_until.is_none());
         clock.advance(19 * MIN);
         let v = s.check(n.token.expose(), true).unwrap();

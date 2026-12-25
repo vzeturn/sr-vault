@@ -1,4 +1,5 @@
 //! Second factor (RFC 6238: SHA-1, 6 digits, 30 s, the values every authenticator app knows).
+use crate::alert::{Alert, AlertSink};
 use crate::clock::Clock;
 use crate::crypto::{Secret, random, random_token, same, sha256_hex};
 use crate::error::{AuthError, Refusal};
@@ -21,6 +22,40 @@ struct Record {
     secret: Secret,
     /// Last step that was accepted: a code works once, and never an older one after it.
     last_step: i64,
+    /// Wrong codes in a row, from every address and in every sign-in.
+    #[serde(default)]
+    wrong: u32,
+    /// Only for break-glass accounts.
+    #[serde(default)]
+    blocked_until: i64,
+}
+
+/// Six digits can be guessed by somebody who has the password and time, so wrong codes are counted over
+/// the whole life of the factor.
+#[derive(Debug, Clone, Copy)]
+pub struct TotpPolicy {
+    /// After this many wrong codes in a row an administrator has to reset or unblock the factor.
+    pub max_wrong: u32,
+    /// A break-glass account is not blocked, or somebody could close the last way in. After the limit
+    /// it gets one try in this time.
+    pub break_glass_delay_ms: i64,
+}
+
+impl Default for TotpPolicy {
+    fn default() -> Self {
+        Self {
+            max_wrong: 50,
+            break_glass_delay_ms: 15 * 60_000,
+        }
+    }
+}
+
+enum Verdict {
+    Right,
+    Wrong {
+        refusal: Refusal,
+        limit_reached: bool,
+    },
 }
 
 /// For the enrolment page. Shown once.
@@ -36,6 +71,13 @@ pub struct TotpService {
     store: Arc<dyn Store>,
     clock: Arc<dyn Clock>,
     issuer: String,
+    policy: TotpPolicy,
+    alerts: Arc<dyn AlertSink>,
+}
+
+/// Break-glass accounts, see [`crate::principal::Principal::factor_key`].
+fn is_break_glass(factor_key: &str) -> bool {
+    factor_key.starts_with("local:")
 }
 
 fn build(secret: &[u8], label: &str, issuer: &str) -> Result<Totp, AuthError> {
@@ -81,11 +123,19 @@ fn label_of(text: &str) -> String {
 impl TotpService {
     /// `issuer` is the name shown in the authenticator app.
     #[must_use]
-    pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>, issuer: &str) -> Self {
+    pub fn new(
+        store: Arc<dyn Store>,
+        clock: Arc<dyn Clock>,
+        issuer: &str,
+        policy: TotpPolicy,
+        alerts: Arc<dyn AlertSink>,
+    ) -> Self {
         Self {
             store,
             clock,
             issuer: label_of(issuer),
+            policy,
+            alerts,
         }
     }
 
@@ -107,6 +157,8 @@ impl TotpService {
         let record = Record {
             secret: Secret::new(STANDARD.encode(raw.as_slice())),
             last_step: 0,
+            wrong: 0,
+            blocked_until: 0,
         };
         self.store.take(Table::TotpPending, factor_key, now)?;
         let end = Some(now + PENDING_TTL_MS);
@@ -137,6 +189,8 @@ impl TotpService {
         let record = Record {
             secret: pending.secret,
             last_step: step,
+            wrong: 0,
+            blocked_until: 0,
         };
         let value = encode(&record)?;
         if !self
@@ -149,31 +203,93 @@ impl TotpService {
         Ok(())
     }
 
-    /// Checks a code. Each code is accepted once.
+    /// Checks a code. Each code is accepted once. Once the limit of wrong codes is reached, the right
+    /// one is refused as well.
     pub fn verify(&self, factor_key: &str, code: &str) -> Result<(), AuthError> {
         let now = self.clock.now_ms();
-        update(
+        let limit = self.policy.max_wrong.max(1);
+        let last_way_in = is_break_glass(factor_key);
+        let verdict = update(
             &*self.store,
             Table::Totp,
             factor_key,
             now,
-            |r: &mut Record| -> Result<(), AuthError> {
-                let step = matching_step(&decode_secret(&r.secret)?, code, now)?
-                    .ok_or(Refusal::BadTotp)?;
-                if step <= r.last_step {
-                    return Err(Refusal::TotpReplayed.into());
+            |r: &mut Record| -> Result<Verdict, AuthError> {
+                if last_way_in && r.blocked_until > now {
+                    return Err(AuthError::Throttled {
+                        retry_after_ms: (r.blocked_until - now).unsigned_abs(),
+                    });
                 }
-                r.last_step = step;
-                Ok(())
+                if !last_way_in && r.wrong >= limit {
+                    return Err(Refusal::FactorBlocked.into());
+                }
+                let refusal = match matching_step(&decode_secret(&r.secret)?, code, now)? {
+                    Some(step) if step > r.last_step => {
+                        r.last_step = step;
+                        r.wrong = 0;
+                        r.blocked_until = 0;
+                        return Ok(Verdict::Right);
+                    }
+                    Some(_) => Refusal::TotpReplayed,
+                    None => Refusal::BadTotp,
+                };
+                // Not an error of the closure: the count has to be saved.
+                r.wrong = r.wrong.saturating_add(1);
+                if last_way_in && r.wrong >= limit {
+                    r.blocked_until = now.saturating_add(self.policy.break_glass_delay_ms);
+                }
+                Ok(Verdict::Wrong {
+                    refusal,
+                    limit_reached: r.wrong == limit,
+                })
             },
-        )?
-        .ok_or_else(|| Refusal::TotpNotEnrolled.into())
+        )?;
+        match verdict {
+            Some(Verdict::Right) => Ok(()),
+            Some(Verdict::Wrong {
+                refusal,
+                limit_reached,
+            }) => {
+                if limit_reached {
+                    let factor = factor_key.to_owned();
+                    self.alerts.raise(if last_way_in {
+                        Alert::FactorSlowed { factor }
+                    } else {
+                        Alert::FactorBlocked { factor }
+                    });
+                }
+                Err(refusal.into())
+            }
+            None => Err(Refusal::TotpNotEnrolled.into()),
+        }
     }
 
-    /// Removes the second factor (lost phone). The next enrolment needs a new proof.
-    pub fn reset(&self, factor_key: &str) -> Result<bool, AuthError> {
+    /// Lets a factor work again after too many wrong codes, for a person who still has the phone. Only
+    /// for an administrator. False: no such factor.
+    pub fn unblock(&self, factor_key: &str) -> Result<bool, AuthError> {
         let now = self.clock.now_ms();
-        self.store.take(Table::TotpPending, factor_key, now)?;
+        let done = update(
+            &*self.store,
+            Table::Totp,
+            factor_key,
+            now,
+            |r: &mut Record| {
+                r.wrong = 0;
+                r.blocked_until = 0;
+                Ok::<_, AuthError>(())
+            },
+        )?;
+        Ok(done.is_some())
+    }
+
+    /// Removes the second factor (lost phone) and everything that could make a new one: the next
+    /// enrolment needs a new proof. The sign-in flow offers this with the sessions closed, see
+    /// [`crate::signin::SignIn::reset_factor`].
+    pub(crate) fn reset(&self, factor_key: &str) -> Result<bool, AuthError> {
+        let now = self.clock.now_ms();
+        for table in [Table::EnrolCode, Table::TotpPending] {
+            self.store.take(table, factor_key, now)?;
+        }
         Ok(self.store.take(Table::Totp, factor_key, now)?.is_some())
     }
 

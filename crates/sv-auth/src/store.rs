@@ -20,6 +20,7 @@ pub enum Table {
     MachineIndex,
     AwsKey,
     AwsReplay,
+    PersonLink,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]

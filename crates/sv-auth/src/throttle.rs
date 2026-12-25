@@ -65,9 +65,19 @@ struct State {
 #[derive(Debug)]
 pub struct Attempt {
     account: Key,
-    ip: Key,
+    /// None: the address is counted by another attempt of the same sign-in.
+    ip: Option<Key>,
     pair: Key,
     known: bool,
+    account_delay: Delay,
+    ip_delay: Delay,
+}
+
+/// End of the waiting time before and after an attempt was counted, to undo exactly this one.
+#[derive(Debug, Clone, Copy, Default)]
+struct Delay {
+    before: i64,
+    set: i64,
 }
 
 pub struct Throttle {
@@ -126,15 +136,27 @@ impl Throttle {
 
     /// Asks for permission to try. Refused attempts are not counted, so they do not make the wait longer.
     pub fn begin(&self, account: &str, ip: IpAddr) -> Result<Attempt, AuthError> {
+        self.start(account, ip, true)
+    }
+
+    /// A second count inside a running attempt, for the account that the typed name led to. The address
+    /// is counted already.
+    pub(crate) fn begin_inner(&self, account: &str, ip: IpAddr) -> Result<Attempt, AuthError> {
+        self.start(account, ip, false)
+    }
+
+    fn start(&self, account: &str, ip: IpAddr, count_ip: bool) -> Result<Attempt, AuthError> {
         let now = self.clock.now_ms();
         let c = &self.config;
-        let name = account.trim().to_lowercase();
+        let name = account.trim().to_ascii_lowercase();
         let address = counted_address(ip).to_string();
         let mut attempt = Attempt {
             account: self.key(b'a', &name),
-            ip: self.key(b'i', &address),
+            ip: count_ip.then(|| self.key(b'i', &address)),
             pair: self.key(b'p', &format!("{address} {name}")),
             known: false,
+            account_delay: Delay::default(),
+            ip_delay: Delay::default(),
         };
         let mut guard = self.state();
         let state = &mut *guard;
@@ -147,7 +169,8 @@ impl Throttle {
         } else {
             (&mut state.accounts, attempt.account)
         };
-        let wait = [map.get(&key), state.ips.get(&attempt.ip)]
+        let from_ip = attempt.ip.and_then(|k| state.ips.get(&k));
+        let wait = [map.get(&key), from_ip]
             .into_iter()
             .flatten()
             .map(|e| e.blocked_until - now)
@@ -165,16 +188,30 @@ impl Throttle {
                     e.failures = 0;
                 }
                 e.failures = e.failures.saturating_add(1);
-                e.blocked_until = now + self.delay(e.failures, c.account_free, c.account_max_ms);
+                let set = now + self.delay(e.failures, c.account_free, c.account_max_ms);
+                attempt.account_delay = Delay {
+                    before: e.blocked_until,
+                    set,
+                };
+                e.blocked_until = set;
             }
         } else {
-            self.count(map, key, now, c.account_free, c.account_max_ms);
+            attempt.account_delay = self.count(map, key, now, c.account_free, c.account_max_ms);
         }
-        self.count(&mut state.ips, attempt.ip, now, c.ip_free, c.ip_max_ms);
+        if let Some(ip) = attempt.ip {
+            attempt.ip_delay = self.count(&mut state.ips, ip, now, c.ip_free, c.ip_max_ms);
+        }
         Ok(attempt)
     }
 
-    fn count(&self, map: &mut HashMap<Key, Entry>, key: Key, now: i64, free: u32, max: i64) {
+    fn count(
+        &self,
+        map: &mut HashMap<Key, Entry>,
+        key: Key,
+        now: i64,
+        free: u32,
+        max: i64,
+    ) -> Delay {
         make_room(map, &key, now, self.config.forget_ms, self.config.capacity);
         let e = map.entry(key).or_default();
         if e.last.saturating_add(self.config.forget_ms) < now {
@@ -182,7 +219,12 @@ impl Throttle {
         }
         e.failures = e.failures.saturating_add(1);
         e.last = now;
+        let before = e.blocked_until;
         e.blocked_until = now + self.delay(e.failures, free, max);
+        Delay {
+            before,
+            set: e.blocked_until,
+        }
     }
 
     /// The sign-in was good: clears the account and remembers the address. The address itself only gets
@@ -209,7 +251,9 @@ impl Throttle {
                 last: now,
             },
         );
-        give_back(&mut state.ips, &attempt.ip);
+        if let Some(ip) = attempt.ip {
+            give_back(&mut state.ips, &ip, attempt.ip_delay);
+        }
     }
 
     /// The attempt never reached a decision (directory down, server busy): it does not count.
@@ -217,11 +261,13 @@ impl Throttle {
         let mut guard = self.state();
         let state = &mut *guard;
         if attempt.known {
-            give_back(&mut state.known, &attempt.pair);
+            give_back(&mut state.known, &attempt.pair, attempt.account_delay);
         } else {
-            give_back(&mut state.accounts, &attempt.account);
+            give_back(&mut state.accounts, &attempt.account, attempt.account_delay);
         }
-        give_back(&mut state.ips, &attempt.ip);
+        if let Some(ip) = attempt.ip {
+            give_back(&mut state.ips, &ip, attempt.ip_delay);
+        }
     }
 
     /// Entries held now, for the metrics.
@@ -232,10 +278,13 @@ impl Throttle {
     }
 }
 
-fn give_back(map: &mut HashMap<Key, Entry>, key: &Key) {
+/// Takes one attempt back and nothing else: the failures before it still count, with their times.
+fn give_back(map: &mut HashMap<Key, Entry>, key: &Key, delay: Delay) {
     if let Some(e) = map.get_mut(key) {
         e.failures = e.failures.saturating_sub(1);
-        e.blocked_until = 0;
+        if e.blocked_until == delay.set {
+            e.blocked_until = delay.before;
+        }
     }
 }
 

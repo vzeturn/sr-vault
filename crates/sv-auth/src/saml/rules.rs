@@ -2,12 +2,14 @@
 use super::SKEW_MS;
 use super::guard::Outline;
 use crate::error::Refusal;
-use crate::principal::Principal;
+use crate::person::{guid_of, saml_identity};
+use crate::principal::{Principal, login_of};
 use samael::{SpError, VerifiedAssertion};
 use sv_types::AuthMethod;
+use uuid::Uuid;
 
 const STATUS_SUCCESS: &str = "urn:oasis:names:tc:SAML:2.0:status:Success";
-const FORMAT_TRANSIENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
+const FORMAT_PERSISTENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
 
 const CLAIM_OBJECT_ID: &str = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 const CLAIM_DISPLAY: &str = "http://schemas.microsoft.com/identity/claims/displayname";
@@ -105,13 +107,29 @@ fn one<'a>(v: &'a VerifiedAssertion, name: &str) -> Result<Option<&'a str>, Refu
     Ok(first)
 }
 
-fn usable(text: &str) -> bool {
+pub(super) fn usable(text: &str) -> bool {
     (1..=512).contains(&text.len()) && !text.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// objectGUID of the directory account, if the settings name a claim for it. A claim that is there but
+/// not readable is refused: the person would silently become somebody else.
+pub(super) fn directory_guid(
+    v: &VerifiedAssertion,
+    claim: Option<&str>,
+) -> Result<Option<Uuid>, Refusal> {
+    let Some(claim) = claim else { return Ok(None) };
+    if v.attribute_values(claim).next().is_none() {
+        return Ok(None);
+    }
+    let text = one(v, claim)?.ok_or(Refusal::SamlSubject)?;
+    guid_of(text).map(Some).ok_or(Refusal::SamlSubject)
 }
 
 pub(super) fn principal(
     v: &VerifiedAssertion,
+    issuer: &str,
     group_attribute: Option<&str>,
+    guid: Option<Uuid>,
 ) -> Result<Principal, Refusal> {
     let overage = v.attributes().any(|a| {
         let last = a.name.rsplit('/').next().unwrap_or_default();
@@ -121,19 +139,18 @@ pub(super) fn principal(
         return Err(Refusal::SamlGroupOverage);
     }
     let name_id = v.subject_name_id().unwrap_or_default();
-    let subject = match one(v, CLAIM_OBJECT_ID)? {
-        Some(oid) => oid,
-        // A transient id changes with every sign-in: nobody could be found again.
-        None if v.subject_name_id_format() == Some(FORMAT_TRANSIENT) => {
-            return Err(Refusal::SamlSubject);
-        }
-        None => name_id,
+    // Only an id that never changes and is never given to somebody else. An e-mail address or a
+    // principal name is not one, and a transient id is new at every sign-in.
+    let subject = match (one(v, CLAIM_OBJECT_ID)?, guid) {
+        (Some(oid), _) => oid.to_owned(),
+        (None, _) if v.subject_name_id_format() == Some(FORMAT_PERSISTENT) => name_id.to_owned(),
+        (None, Some(guid)) => guid.to_string(),
+        (None, None) => return Err(Refusal::SamlSubject),
     };
-    let login = one(v, CLAIM_NAME)?.unwrap_or(name_id);
-    if !usable(subject) || !usable(login) {
+    if !usable(&subject) {
         return Err(Refusal::SamlSubject);
     }
-    let login = login.to_lowercase();
+    let login = login_of(one(v, CLAIM_NAME)?.unwrap_or(name_id)).ok_or(Refusal::SamlSubject)?;
     let display = one(v, CLAIM_DISPLAY)?.map_or_else(
         || login.clone(),
         |d| d.chars().filter(|c| !c.is_control()).take(256).collect(),
@@ -146,13 +163,13 @@ pub(super) fn principal(
         .collect();
     groups.sort();
     groups.dedup();
-    Ok(Principal {
-        id: format!("saml:{subject}"),
-        method: AuthMethod::Saml,
+    Ok(Principal::new(
+        saml_identity(issuer, &subject),
+        AuthMethod::Saml,
         login,
         display,
         groups,
-    })
+    ))
 }
 
 /// Library error to audit reason. The text of the error holds input and is dropped.
