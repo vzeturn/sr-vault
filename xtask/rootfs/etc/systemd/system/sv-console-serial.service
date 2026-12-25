@@ -1,0 +1,50 @@
+[Unit]
+Description=SR Vault console on the serial port
+ConditionKernelCommandLine=sv.id
+ConditionKernelCommandLine=sv.serial=1
+ConditionPathExists=/dev/ttyS0
+Wants=sv-sysd.service
+After=sv-sysd.service systemd-vconsole-setup.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/sv-console --plain
+Restart=always
+RestartSec=2
+User=sv-console
+Group=sv-console
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/ttyS0
+TTYReset=yes
+TTYVHangup=yes
+Environment=TERM=vt220
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/data
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

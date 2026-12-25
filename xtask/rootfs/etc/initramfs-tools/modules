@@ -1,0 +1,22 @@
+# Virtual hardware of Hyper-V, VMware, KVM and Proxmox, whatever MODULES= says.
+hv_vmbus
+hv_storvsc
+hv_netvsc
+hyperv_keyboard
+vmw_pvscsi
+vmxnet3
+mptspi
+virtio_pci
+virtio_blk
+virtio_scsi
+virtio_net
+ahci
+nvme
+sr_mod
+squashfs
+overlay
+loop
+vfat
+isofs
+# From here systemd has a watchdog on every machine, so a hanging trial start ends.
+softdog

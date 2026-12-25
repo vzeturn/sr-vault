@@ -1,0 +1,8 @@
+[Unit]
+Description=Encrypted data of the vault
+
+[Mount]
+What=/dev/mapper/sv-data
+Where=/data
+Type=ext4
+Options=nosuid,nodev,noexec

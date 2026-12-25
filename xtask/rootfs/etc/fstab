@@ -1,0 +1,2 @@
+tmpfs /var tmpfs mode=0755,nosuid,nodev,noexec,size=256M 0 0
+tmpfs /tmp tmpfs mode=1777,nosuid,nodev,noexec,size=128M 0 0

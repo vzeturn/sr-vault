@@ -1,0 +1,182 @@
+//! Thin layer over the docker command line client: argument lists only, no shell.
+use crate::Res;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+
+pub struct Container {
+    pub name: String,
+    host: Option<String>,
+}
+
+fn base(host: Option<&str>) -> Command {
+    let mut c = Command::new("docker");
+    if let Some(h) = host {
+        // Wins over a context as well.
+        c.env("DOCKER_HOST", h).env_remove("DOCKER_CONTEXT");
+    }
+    c
+}
+
+fn finish(mut c: Command, what: &str) -> Res<()> {
+    let s = c.stdin(Stdio::null()).status()?;
+    if s.success() {
+        Ok(())
+    } else {
+        Err(format!("{what}: {s}").into())
+    }
+}
+
+impl Container {
+    /// Starts an idle container. `args` are options of docker run.
+    pub fn start(kind: &str, image: &str, host: Option<String>, args: &[&str]) -> Res<Self> {
+        let me = Self {
+            name: format!("sv-test-{kind}-{}", std::process::id()),
+            host,
+        };
+        let mut c = base(me.host.as_deref());
+        c.args(["run", "-d", "--rm", "--init", "--name", &me.name])
+            .args(args)
+            .args([image, "sleep", "infinity"])
+            .stdout(Stdio::null());
+        finish(c, "docker run")?;
+        Ok(me)
+    }
+
+    fn docker(&self) -> Command {
+        base(self.host.as_deref())
+    }
+
+    fn exec(&self, env: &[(&str, &str)], args: &[&str], interactive: bool) -> Command {
+        let mut c = self.docker();
+        c.arg("exec");
+        if interactive {
+            c.arg("-i");
+        }
+        for (k, v) in env {
+            c.arg("-e").arg(format!("{k}={v}"));
+        }
+        c.arg(&self.name).args(args);
+        c
+    }
+
+    pub fn run(&self, args: &[&str]) -> Res<()> {
+        self.run_env(&[], args)
+    }
+    pub fn run_env(&self, env: &[(&str, &str)], args: &[&str]) -> Res<()> {
+        finish(self.exec(env, args, false), &args.join(" "))
+    }
+    /// Runs without output; only the end of it is shown on failure.
+    pub fn quiet(&self, env: &[(&str, &str)], args: &[&str]) -> Res<()> {
+        self.output_env(env, args).map(drop)
+    }
+    pub fn output(&self, args: &[&str]) -> Res<String> {
+        self.output_env(&[], args)
+    }
+    fn output_env(&self, env: &[(&str, &str)], args: &[&str]) -> Res<String> {
+        let o = self.exec(env, args, false).stdin(Stdio::null()).output()?;
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        if o.status.success() {
+            return Ok(out);
+        }
+        let all = out + &String::from_utf8_lossy(&o.stderr);
+        let lines: Vec<&str> = all.lines().collect();
+        Err(format!(
+            "{}: {}\n{}",
+            args.join(" "),
+            o.status,
+            lines[lines.len().saturating_sub(40)..].join("\n")
+        )
+        .into())
+    }
+    pub fn succeeds(&self, args: &[&str]) -> bool {
+        self.output(args).is_ok()
+    }
+
+    /// Takes the container off its network. It keeps only its own loopback interface.
+    pub fn cut_network(&self) -> Res<()> {
+        let mut c = self.docker();
+        c.args(["network", "disconnect", "bridge", &self.name]);
+        finish(c, "docker network disconnect")
+    }
+
+    /// Program with open standard input and output.
+    pub fn spawn(&self, args: &[&str]) -> Res<Child> {
+        Ok(self
+            .exec(&[], args, true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?)
+    }
+
+    pub fn copy_in(&self, from: &Path, to: &str) -> Res<()> {
+        let mut c = self.docker();
+        c.args(["cp", "-q"])
+            .arg(from)
+            .arg(format!("{}:{to}", self.name));
+        finish(c, "docker cp")
+    }
+    pub fn copy_out(&self, from: &str, to: &Path) -> Res<()> {
+        let mut c = self.docker();
+        c.args(["cp", "-q"])
+            .arg(format!("{}:{from}", self.name))
+            .arg(to);
+        finish(c, "docker cp")
+    }
+
+    /// Unpacks the files (paths below `dir`, one per line of `list`) into the folder `to` of the container.
+    pub fn send_files(&self, dir: &Path, list: &str, to: &str) -> Res<()> {
+        let file = std::env::temp_dir().join(format!("{}.list", self.name));
+        std::fs::write(&file, list)?;
+        let mut tar = Command::new("tar")
+            .env("COPYFILE_DISABLE", "1")
+            .current_dir(dir)
+            .args(["-c", "-f", "-", "-T"])
+            .arg(&file)
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let pipe = tar.stdout.take().ok_or("no pipe")?;
+        let args = [
+            "tar",
+            "-x",
+            "-f",
+            "-",
+            "-C",
+            to,
+            "--no-same-owner",
+            "--no-same-permissions",
+            "--warning=no-unknown-keyword",
+        ];
+        let sent = self.exec(&[], &args, true).stdin(pipe).status()?;
+        let packed = tar.wait()?;
+        std::fs::remove_file(&file)?;
+        if sent.success() && packed.success() {
+            Ok(())
+        } else {
+            Err("the sources could not be sent to the container".into())
+        }
+    }
+}
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        let _ = self
+            .docker()
+            .args(["rm", "-f", &self.name])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// True when containers of this docker host can use hardware virtualisation.
+pub fn has_kvm(host: Option<&str>, image: &str) -> bool {
+    let mut c = base(host);
+    c.args([
+        "run", "--rm", "--device", "/dev/kvm", image, "test", "-w", "/dev/kvm",
+    ]);
+    c.stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}

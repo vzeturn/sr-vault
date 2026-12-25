@@ -1,1 +1,84 @@
-fn main() {}
+//! Build tool of the appliance. Everything heavy runs in throw-away containers through the docker command line client, also
+//! with a remote DOCKER_HOST: no folder of this machine is mounted.
+#![forbid(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+mod docker;
+mod image;
+mod iso;
+mod rootfs;
+mod sbom;
+mod sign;
+mod vm;
+mod vmtest;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+const HELP: &str = "cargo xtask <command>
+
+  keygen          makes the Ed25519 key that signs images and updates (SV_SIGNING_KEY, outside git)
+  iso             builds dist/sr-vault-<version>-amd64.iso, SHA256SUMS, its signature and the SBOM
+  update-bundle   builds dist/sr-vault-<version>.svu for the update page or a medium with the label SVUPDATE
+  vm-test         builds the ISO and test updates, installs in QEMU without internet and checks the result
+                  (--reuse takes the files of the last run, --only uefi|bios runs one half)
+  check-image     builds the system image only, with its checks
+
+Settings:
+  SV_SIGNING_KEY  file with the key; default: sr-vault/signing.p8 in the user configuration folder
+  SV_VERSION      version of the image; default: version of the workspace
+  SV_JOBS         processors for the build containers; default 4
+  DOCKER_HOST     another docker machine, for example one with /dev/kvm for vm-test
+  SV_VM_HOST      docker host for the VM part of vm-test only (for example ssh://builder)";
+
+pub fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
+pub fn jobs() -> String {
+    std::env::var("SV_JOBS")
+        .ok()
+        .filter(|j| j.parse::<u8>().is_ok_and(|n| n > 0))
+        .unwrap_or_else(|| "4".into())
+}
+
+pub fn version() -> Res<semver::Version> {
+    Ok(std::env::var("SV_VERSION")
+        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into())
+        .parse()?)
+}
+
+pub fn say(text: &str) {
+    println!("== {text}");
+}
+
+fn run() -> Res<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("keygen") => sign::keygen(),
+        Some("iso") => iso::build(),
+        Some("update-bundle") => iso::update_bundle(),
+        Some("check-image") => image::Builder::new()
+            .and_then(|b| b.image(&version()?, image::Server::Real))
+            .map(drop),
+        Some("vm-test") => vmtest::run(&args[1..]),
+        _ => {
+            println!("{HELP}");
+            Ok(())
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
