@@ -1,6 +1,6 @@
 # sv-ui: test cases
 
-Written before the code. "host" = `cargo test -p sv-ui`, "browser" = Playwright on the built files under the CSP.
+Written before the code. "host" = `cargo test -p sv-ui`, "browser" = the driver in `crates/sv-ui/tests/browser` (Rust, DevTools protocol) on the built files under the CSP; the README of the crate has the command.
 
 | # | Case | Where |
 |---|---|---|
@@ -44,3 +44,21 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = Playwright 
 | 39 | Typed text and open dialogs survive a refresh of the session and a repeated confirmation of identity | browser |
 | 40 | Confirming identity at the identity provider starts by a POST with the CSRF token; the page follows only an https address | logic test, browser |
 | 33 | Automatic accessibility rules (axe-core, WCAG 2.2 A and AA) on all screens, three widths, light and dark | browser |
+| 41 | Automatic sign-in goes only when the setting is on, a provider is set up, nobody signed out in this tab, the last try is over 10 minutes ago, and the note of the try was really stored; a clock that was set back counts as "just now" | host, browser |
+| 42 | Never automatic: `/signin?manual=1`, after a refused answer (`/?refused=`), after signing out or an idle end, sealed, setup; coming back or reloading without a session shows all ways in | browser |
+| 43 | "Sign in another way" stops the way to the provider; if the page is still there after 10 seconds, all ways are shown | browser |
+| 44 | The page asked for is handed over and only a page of this vault is followed afterwards (`//host`, `/\host`, `%2f`, `..`, `/api`, `#`, longer than 512) | host |
+| 45 | `/signin/microsoft`: code and state leave the address at once; the code goes only to the token address of one tenant at login.microsoftonline.com; only the ID token goes to the vault; nothing of it is in storage or in the console | host, browser |
+| 46 | Every refusal of Microsoft (consent, assignment, address type, unknown app or tenant, expired, cancelled, unreachable, opened twice) and of the vault (unknown key, other browser, clock) has a sentence that says what to do, and a way to the other ways in | host, browser |
+| 47 | First Microsoft sign-in asks once for the directory password; a wrong password keeps the page | browser |
+| 48 | Key list: RSA signing keys only; an empty, damaged or endless list is not sent; the daily report of an administrator goes through the Microsoft page and comes back | host, browser |
+| 49 | Microsoft settings: half an id cannot be saved; there is no field for a secret; a key is accepted or removed only after a fresh code, and not when it changed in between | host, mock test, browser |
+| 50 | SAML: a file that is no metadata is refused; tenant and end date are shown as read; settings that the page does not show are kept | host, browser |
+| 51 | After many wrong codes a second field for the next code opens, at sign-in and at step-up; the page never says which code was wrong | mock test, browser |
+| 52 | Wrong codes since the last sign-in are shown until they are confirmed, and are gone after signing out | mock test, browser |
+| 53 | Readiness: "not tested" has its own sign, word and frame, is never counted as passed, and counts as open where it blocks | host, browser |
+| 54 | A run shows the addresses first and sends only the ones that stayed chosen; progress; a run that is under way already is followed; leaving the page ends the questions | host, mock test, browser |
+| 55 | A recommendation fills in the settings form and saves nothing; an unknown field or a wrong kind changes nothing; an unknown path opens nothing | host, browser |
+| 56 | Results of a browser are marked with whose browser it was; a check that the CSP or a missing id prevented is "not tested", not "failed" | browser |
+| 58 | A right on all folders goes to the vault as "/", and an empty text is refused by the mock as by the vault; opened again it stays the same right | browser |
+| 57 | Measured at 390, 768, 1280 and 1920 px, light and dark, on all screens: no text over an icon or another text, nothing cut off, no sideways scrolling, no empty cell in a grid of figures, field text in normal weight, WCAG AA | browser |

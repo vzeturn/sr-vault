@@ -16,7 +16,10 @@ The `RUSTFLAGS` keep the paths of the build machine out of the file that every b
 On its first run trunk downloads the matching `wasm-bindgen` and `wasm-opt`; without internet put both on the PATH.
 After the build, `sv-ui-dist` moves the start script out of `index.html` and stops the build if a file breaks the CSP.
 
-The mock takes its situation from the address: `?mock=setup`, `sealed`, `signin`, `empty`, `error`, `noperm`, `offline`.
+The mock takes its situation from the address: `?mock=setup`, `sealed`, `signin`, `empty`, `error`, `noperm`, `offline`,
+`confirm`, `damaged`, `compared`; for the sign-in `auto` (Microsoft at once), `autosaml`, `onlysso`, `mslink` (first sign-in,
+asks for the directory password), `mskey` (the vault does not know the key yet). Code `000000` is wrong; `111111` makes it ask
+for the next code too.
 The `mock` feature does not compile in a release build.
 
 ## CSP
@@ -25,6 +28,31 @@ The `mock` feature does not compile in a release build.
 default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self';
 connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 ```
+
+Only the answer to `/signin/microsoft` has `connect-src 'self' https://login.microsoftonline.com`: there the browser changes the
+code for the ID token and reads the public keys, because the vault itself has no way out. That page does this and nothing else.
+
+Pages with a path of their own (`/signin`, `/signin/microsoft`) get the same `index.html`.
+
+## Tests
+
+```
+cargo test -p sv-ui                          # texts, contrast, logic
+cargo test -p sv-ui --features mock          # and the mock API
+```
+
+The tests in a browser drive a Chromium over a pipe; the only thing from outside is the file `axe.min.js` of axe-core.
+Microsoft is answered by the test itself, nothing goes to the internet.
+
+```
+export SV_BROWSER=/path/to/chrome-headless-shell SV_AXE=/path/to/axe.min.js
+export SV_DIST=$PWD/crates/sv-ui/dist-mock SV_RELEASE=$PWD/crates/sv-ui/dist
+cargo test -p sv-ui --test browser -- --ignored
+```
+
+`flows` are the ways of a person through the pages, `every_screen_measured` is every screen in four widths, light and dark, and
+`release_build` starts the real build under the CSP. `SV_ONLY=reveal` runs the cases with that text in their name, `SV_SHOTS=folder`
+keeps pictures.
 
 ## Look
 
