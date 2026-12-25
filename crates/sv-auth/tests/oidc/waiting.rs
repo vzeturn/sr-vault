@@ -228,9 +228,9 @@ const CHANGES: [(&str, Change); 5] = [
     ("factor reset", |w, _, _| {
         assert!(w.s.reset_factor(ANN_AD).unwrap());
     }),
-    ("key removed", |w, _, _| {
-        let root = at_once(w.root("second"));
-        assert!(w.remove(&root, &MAIN).unwrap());
+    ("key removed", |w, d, _| {
+        let dora = at_once(w.admin(&d.password, "dora"));
+        assert!(w.remove(&dora, &MAIN).unwrap());
     }),
     ("account disabled", |_, d, _| {
         d.change("ann", |a| a.closed = Some(Refusal::AccountDisabled));
@@ -362,7 +362,7 @@ async fn p25_the_ticket_belongs_to_the_browser() {
     let round = w.start();
     let token = MAIN.token(&w.claims(ANN, &round));
     // Slow at Microsoft: the cookie of the start would end before the ticket.
-    w.clock.advance(4 * 60_000);
+    w.clock.advance(9 * 60_000);
     let done = w.finish(&round, &token).await.unwrap();
     let OidcOutcome::LinkNeeded {
         ticket, set_cookie, ..
@@ -382,13 +382,13 @@ async fn p25_the_ticket_belongs_to_the_browser() {
         };
         w.begin(&ticket, "ann", &d.password, 1).await
     };
+    w.clock.advance(4 * 60_000);
     for _ in 0..5 {
         for other in ["", "x", w.start().browser.as_str()] {
             let r = begin(other).await;
             assert_eq!(why(r), Some(Refusal::OidcBrowserMismatch));
         }
     }
-    w.clock.advance(9 * 60_000);
     let first = begin(&round.browser).await.unwrap();
     assert!(w.second(&first).is_ok());
 }

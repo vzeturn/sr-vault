@@ -110,10 +110,14 @@ impl PasswordDirectory for Directory {
     fn look_up<'a>(&'a self, identity: &'a str) -> Answer<'a> {
         let accounts = self.accounts.lock().unwrap();
         let found = accounts.iter().find(|(_, a)| a.id == identity);
-        let mut answer = self.answer(found.map(|(n, a)| (n.clone(), a.clone())));
-        if let Ok(who) = &mut answer
-            && let Some(run) = self.meanwhile.lock().unwrap().take()
-        {
+        let found = found.map(|(n, a)| (n.clone(), a.clone()));
+        drop(accounts);
+        let mut answer = self.answer(found);
+        // No lock is held while it runs: it may ask the directory itself.
+        let meanwhile = answer
+            .is_ok()
+            .then(|| self.meanwhile.lock().unwrap().take());
+        if let (Ok(who), Some(run)) = (&mut answer, meanwhile.flatten()) {
             run(who);
         }
         Box::pin(async move { answer })

@@ -330,6 +330,9 @@ impl KeyStore {
                 for record in &mut set.keys {
                     record.reports.retain(|r| !r.who.answers_to(key));
                 }
+                // A key that nobody vouches for any more must not wait for a confirmation.
+                set.keys
+                    .retain(|r| r.state != KeyState::Reported || !r.reports.is_empty());
                 Ok::<_, AuthError>(())
             })?;
         }

@@ -222,9 +222,9 @@ async fn k14_a_key_needs_a_code_in_the_call() {
     };
     let used = code_for_tests(&secret, w.clock.now_ms()).unwrap();
     for (code, expected) in [
+        (used.as_str(), Refusal::TotpReplayed),
         ("", Refusal::BadTotp),
         ("000000", Refusal::BadTotp),
-        (used.as_str(), Refusal::TotpReplayed),
     ] {
         assert_eq!(why(accept(code)), Some(expected));
         assert_eq!(why(remove(code)), Some(expected));

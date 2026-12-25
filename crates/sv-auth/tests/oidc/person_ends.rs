@@ -68,10 +68,17 @@ async fn p26_other_settings_close_the_sessions() {
 async fn p27_wrong_codes_end_a_microsoft_session() {
     let (w, d) = linked().await;
     let new = w.session(&MAIN, ANN).await;
-    let guess = |t: &Secret| {
-        w.clock.advance(6 * 60_000);
-        why(w.s.step_up_totp(t.expose(), "000000", ip(66)))
+    // Waits as long as it has to between two guesses, and keeps the session awake.
+    let patient = |t: &Secret, call: &dyn Fn(&str) -> Result<(), AuthError>| loop {
+        w.clock.advance(60_000);
+        let _ = w.s.sessions().check(t.expose(), true);
+        match call(t.expose()) {
+            Err(AuthError::Throttled { .. }) => {}
+            other => break why(other),
+        }
     };
+    let step = |t: &str| w.s.step_up_totp(t, "000000", ip(66)).map(|_| ());
+    let guess = |t: &Secret| patient(t, &step);
     let (bad, over) = (Some(Refusal::BadTotp), Some(Refusal::SessionInvalid));
     for _ in 0..4 {
         assert_eq!(guess(&new.token), bad);
@@ -84,11 +91,9 @@ async fn p27_wrong_codes_end_a_microsoft_session() {
     // The same with every call that wants a code.
     let new = w.session(&MAIN, ANN).await;
     w.make_admin(&new);
+    let remove = |t: &str| w.s.oidc_remove_key(t, "000000", "x", ip(66)).map(|_| ());
     for _ in 0..5 {
-        w.clock.advance(6 * 60_000);
-        let r =
-            w.s.oidc_remove_key(new.token.expose(), "000000", "x", ip(66));
-        assert_eq!(why(r), bad);
+        assert_eq!(patient(&new.token, &remove), bad);
     }
     assert_eq!(guess(&new.token), over);
     // Many sessions.
