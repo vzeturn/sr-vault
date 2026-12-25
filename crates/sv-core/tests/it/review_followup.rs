@@ -171,12 +171,12 @@ fn merged_refusals_name_what_was_asked_for() {
     for name in ["x20", "x21", "x22"] {
         assert!(r.details["targets"].contains(name), "{:?}", r.details);
     }
-    assert!(!r.details.contains_key("more_targets"));
+    assert_eq!(r.details["more_targets"], "false");
     (0..60).for_each(miss);
     rig.v().seal(&sys()).unwrap();
     unseal(rig.v(), &rig.shares);
     let r = &rig.log("access.refused")[0];
     assert_eq!(r.details["merged"], "40");
     assert!(r.details["targets"].contains("x39") && !r.details["targets"].contains("x40"));
-    assert!(r.details.contains_key("more_targets"));
+    assert_eq!(r.details["more_targets"], "true");
 }
