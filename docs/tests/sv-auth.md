@@ -2,7 +2,7 @@
 
 Written before the code. The container tests (LDAP, V9) and V1 are ignored in a normal run; their files say how to start them. "Refused" always means: no principal, no session, generic public answer, a reason code for the audit.
 
-## SAML (tests/saml.rs, fixtures signed in the test by an own signer, not by samael)
+## SAML (tests/saml/, fixtures signed in the test by an own signer, not by samael)
 | # | Case | Expected |
 |---|---|---|
 | S1 | Assertion signed, all fields right | principal with id, login, groups |
@@ -69,7 +69,7 @@ V1 all 38 cases of the published AWS suite (string to sign, signature, header fo
 | R3 | Step-up with an AuthnInstant 6 s before the request; 4 s before; sign-in with one from the morning | refused; accepted; session without step-up | saml/browser.rs |
 | R4 | Step-up and factor of another identity with the same name (SAML and SAML, SAML and directory) | refused, own factor | saml/identity.rs, signin.rs |
 | R5 | Name with the Kelvin sign, other non-ASCII letters: SAML name, principal name, typed name, machine | refused | saml/identity.rs, ldap, machine.rs |
-| R6 | Subject is an e-mail address, unspecified or transient | refused; persistent accepted | saml/identity.rs |
+| R6 | Subject is an e-mail address, unspecified or transient | refused; persistent accepted | saml/main.rs |
 | R7 | GUID claim as text, in braces, as base64; two values, unreadable, nil, missing | one person; refused; no link | saml/identity.rs |
 | R8 | Claim that disagrees with the stored link | refused until an administrator removes the link | saml/identity.rs |
 | R9 | Link by hand: without step-up, on oneself, two accounts of one source, machine, twice, two at once | refused; one link | person.rs, signin.rs |
