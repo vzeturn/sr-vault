@@ -1,0 +1,10 @@
+/target
+/dist
+/build
+*.iso
+*.redb
+.DS_Store
+deploy/secrets/
+# Brand packs hold trademarks and licensed fonts: never commit them here
+/brand/
+*.svbrand

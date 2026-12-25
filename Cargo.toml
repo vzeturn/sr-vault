@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+sv-types = { path = "crates/sv-types" }
+sv-core = { path = "crates/sv-core" }
+sv-auth = { path = "crates/sv-auth" }
+sv-rotate = { path = "crates/sv-rotate" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util"] }
+tracing = "0.1"
+zeroize = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+aws-lc-rs = "1.20"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+axum = "0.8.9"
+redb = "5.0.1"
+samael = "0.1.0"
+ldap3 = { version = "0.12.1", default-features = false }
+tiberius = { version = "0.13.0", default-features = false }
+tokio-postgres = "0.7.19"
+mysql_async = { version = "0.37.1", default-features = false }
+russh = { version = "0.67.1", default-features = false }
+totp-rs = "6"
+argon2 = "0.6"
+blahaj = "0.7"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+ratatui = "0.30.2"
+leptos = { version = "0.8.23", features = ["csr"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "deny"
+print_stdout = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+overflow-checks = true
+strip = "symbols"
