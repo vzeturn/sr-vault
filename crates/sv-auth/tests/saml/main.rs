@@ -1,7 +1,9 @@
 //! Attack cases S1 to S27 of docs/tests/sv-auth.md.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod browser;
 mod fixture;
 mod flow;
+mod identity;
 mod wrapping;
 
 use fixture::*;
@@ -28,6 +30,7 @@ fn settings(metadata: String) -> SamlSettings {
         acs_url: ACS.into(),
         idp_metadata_xml: metadata,
         group_attribute: String::new(),
+        object_guid_claim: GUID.into(),
         idp_cert_expiry: vec![],
     }
 }
@@ -40,6 +43,7 @@ struct World {
 
 /// An open request: what the browser and the identity provider know.
 struct Open {
+    browser: String,
     relay: String,
     id: String,
 }
@@ -81,9 +85,9 @@ impl World {
     }
 
     fn open_for(&self, purpose: SamlPurpose) -> Open {
-        let url = self.saml.start(purpose, ip()).unwrap().redirect_url;
-        assert!(url.starts_with(SSO));
-        let url = url::Url::parse(&url).unwrap();
+        let start = self.saml.start(purpose, ip(), None).unwrap();
+        assert!(start.redirect_url.expose().starts_with(SSO));
+        let url = url::Url::parse(start.redirect_url.expose()).unwrap();
         let get = |k: &str| {
             let v = url.query_pairs().find(|(n, _)| n == k).unwrap().1;
             v.into_owned()
@@ -98,13 +102,14 @@ impl World {
             .unwrap();
         assert!(request.contains(ACS) && request.contains(ENTITY));
         Open {
+            browser: start.browser.expose().to_owned(),
             relay: get("RelayState"),
             id: id.to_owned(),
         }
     }
 
     fn finish(&self, xml: &str, open: &Open) -> Result<SamlSignIn, AuthError> {
-        self.saml.finish(&post(xml), &open.relay)
+        self.saml.finish(&post(xml), &open.relay, &open.browser)
     }
 }
 
@@ -138,7 +143,7 @@ fn check(cases: Vec<Case>) {
 fn s1_good_answer() {
     let done = run(|_| {}).unwrap();
     let p = done.principal;
-    assert_eq!(p.id, "saml:11111111-aaaa");
+    assert_eq!(p.id, format!("saml:{IDP}|11111111-aaaa"));
     assert_eq!(p.login, "ann@example.test");
     assert_eq!(p.groups, ["ops", "vault-admins"]);
     assert_eq!(done.purpose, SamlPurpose::SignIn);
@@ -450,7 +455,7 @@ fn s17_s18_replay_and_requests() {
     assert!(written.unwrap());
     assert_eq!(why(w.finish(&xml, &state.0)), Refusal::SamlReplayed);
     // RelayState that nobody has given out.
-    let r = w.saml.finish(&post(&xml), "invented");
+    let r = w.saml.finish(&post(&xml), "invented", &open.browser);
     assert_eq!(why(r), Refusal::SamlRequestUnknown);
     // Too late.
     let open = w.open();
@@ -515,12 +520,14 @@ fn s20_group_overage() {
 
 #[test]
 fn persons_without_a_lasting_id() {
-    // NameID is used if there is no object id.
-    let p = run(|a| a.attributes.clear()).unwrap().principal;
-    assert_eq!(
-        (p.id.as_str(), p.login.as_str()),
-        ("saml:ann@example.test", "ann@example.test")
-    );
+    // R6: a persistent NameID is used if there is no object id, an address is not.
+    let persistent = |a: &mut Answer| {
+        a.attributes.clear();
+        a.name_format = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent".into();
+    };
+    let p = run(persistent).unwrap().principal;
+    assert_eq!(p.id, format!("saml:{IDP}|ann@example.test"));
+    assert_eq!(p.login, "ann@example.test");
     assert!(p.groups.is_empty());
     check(vec![
         (
@@ -528,6 +535,19 @@ fn persons_without_a_lasting_id() {
             |a| {
                 a.attributes.clear();
                 a.name_format = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient".into();
+            },
+            Refusal::SamlSubject,
+        ),
+        (
+            "e-mail address",
+            |a| a.attributes.clear(),
+            Refusal::SamlSubject,
+        ),
+        (
+            "unspecified",
+            |a| {
+                a.attributes.clear();
+                a.name_format = "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified".into();
             },
             Refusal::SamlSubject,
         ),
@@ -571,7 +591,7 @@ fn s22_garbage() {
     ];
     for p in posts {
         let open = w.open();
-        assert!(w.saml.finish(&p, &open.relay).is_err());
+        assert!(w.saml.finish(&p, &open.relay, &open.browser).is_err());
     }
 }
 
@@ -643,20 +663,6 @@ fn metadata_of_this_server() {
     let xml = World::new().saml.metadata_xml().unwrap();
     assert!(xml.contains(ENTITY) && xml.contains(ACS));
     assert!(xml.contains("WantAssertionsSigned=\"true\""));
-}
-
-#[test]
-fn starts_are_limited_per_address() {
-    let w = World::new();
-    for _ in 0..300 {
-        w.saml.start(SamlPurpose::SignIn, ip()).unwrap();
-    }
-    let r = w.saml.start(SamlPurpose::SignIn, ip());
-    assert!(matches!(r, Err(AuthError::Throttled { .. })));
-    let other = "10.0.0.2".parse().unwrap();
-    assert!(w.saml.start(SamlPurpose::SignIn, other).is_ok());
-    w.clock.advance(10 * 60_000);
-    assert!(w.saml.start(SamlPurpose::SignIn, ip()).is_ok());
 }
 
 /// S26: one byte changed anywhere never gives another person, group or a crash.

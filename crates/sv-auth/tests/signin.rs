@@ -5,50 +5,72 @@ use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use sv_auth::alert::{Alert, AlertSink};
 use sv_auth::clock::ManualClock;
 use sv_auth::crypto::random_token;
-use sv_auth::ldap::PasswordDirectory;
+use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::local::{HashCost, LocalAccounts};
+use sv_auth::person::People;
 use sv_auth::session::{NewSession, SessionPolicy, Sessions};
-use sv_auth::signin::{FirstFactor, Realm, SignIn};
+use sv_auth::signin::{FirstFactor, Realm, SignIn, SignInParts};
 use sv_auth::store::{MemoryStore, Store, Table};
 use sv_auth::throttle::{Throttle, ThrottleConfig};
 use sv_auth::ticket::Tickets;
-use sv_auth::totp::{TotpService, code_for_tests};
+use sv_auth::totp::{TotpPolicy, TotpService, code_for_tests};
 use sv_auth::{AuthError, Clock, Principal, Refusal, Secret};
 use sv_types::AuthMethod;
 
 const T0: i64 = 1_800_000_000_000;
 const STEP: i64 = 30_000;
 
-/// Accounts and passwords, a counter of the questions, and a switch for "down".
+#[derive(Default)]
+struct Alerts(Mutex<Vec<Alert>>);
+
+impl AlertSink for Alerts {
+    fn raise(&self, alert: Alert) {
+        self.0.lock().unwrap().push(alert);
+    }
+}
+
+const ANN: &str = "ldap:vault.test|ann-1";
+const BOB: &str = "ldap:vault.test|bob-1";
+
+/// Names with the identity behind them and the password, a counter of the questions, and a switch for
+/// "down".
 #[derive(Default)]
 struct FakeDirectory {
-    people: HashMap<String, Secret>,
+    people: Mutex<HashMap<String, (String, Secret)>>,
     asked: AtomicUsize,
     down: AtomicBool,
 }
 
 impl PasswordDirectory for FakeDirectory {
+    fn directory_id(&self) -> &str {
+        "vault.test"
+    }
+
     fn check<'a>(
         &'a self,
         username: &'a str,
         password: &'a Secret,
+        gate: &'a dyn AccountGate,
     ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
-        self.asked.fetch_add(1, Ordering::SeqCst);
-        let answer = match self.people.get(username) {
+        let found = self.people.lock().unwrap().get(username).cloned();
+        let answer = match found {
             _ if self.down.load(Ordering::SeqCst) => Err(AuthError::Unavailable("ldap_connection")),
-            Some(p) if p.matches(password.expose()) => Ok(Principal {
-                id: format!("ldap:{username}"),
-                method: AuthMethod::Ldap,
-                login: username.into(),
-                display: username.into(),
-                groups: vec![],
-            }),
+            Some((id, _)) if !gate.admit(&id) => Err(Refusal::AccountThrottled.into()),
+            Some((id, p)) if p.matches(password.expose()) => {
+                let name = username.split('@').next().unwrap();
+                let login = format!("{name}@vault.test");
+                let who = Principal::new(id, AuthMethod::Ldap, login, name.into(), vec![]);
+                Ok(who)
+            }
             Some(_) => Err(Refusal::BadCredentials.into()),
             None => Err(Refusal::UnknownAccount.into()),
         };
+        self.asked.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move { answer })
     }
 }
@@ -59,6 +81,7 @@ struct World {
     directory: Arc<FakeDirectory>,
     clock: Arc<ManualClock>,
     store: Arc<MemoryStore>,
+    alerts: Arc<Alerts>,
     password: Secret,
 }
 
@@ -66,9 +89,15 @@ fn world() -> World {
     let clock = Arc::new(ManualClock::new(T0));
     let store = Arc::new(MemoryStore::default());
     let password = random_token().unwrap();
-    let people = ["ann", "bob"].map(|n| (n.to_owned(), password.clone()));
+    let names = [
+        ("ann", ANN),
+        ("ann@vault.test", ANN),
+        ("ann@mail.test", ANN),
+        ("bob", BOB),
+    ];
+    let people = names.map(|(n, id)| (n.to_owned(), (id.to_owned(), password.clone())));
     let directory = Arc::new(FakeDirectory {
-        people: people.into(),
+        people: Mutex::new(people.into()),
         ..FakeDirectory::default()
     });
     let cost = HashCost {
@@ -77,21 +106,31 @@ fn world() -> World {
         lanes: 1,
     };
     let local = Arc::new(LocalAccounts::new(store.clone(), clock.clone(), cost).unwrap());
-    let s = SignIn::new(
-        Throttle::new(ThrottleConfig::default(), clock.clone()).unwrap(),
-        Some(directory.clone()),
-        local.clone(),
-        None,
-        Tickets::new(store.clone(), clock.clone()),
-        TotpService::new(store.clone(), clock.clone(), "Vault"),
-        Sessions::new(store.clone(), clock.clone(), SessionPolicy::default()),
-    );
+    let alerts = Arc::new(Alerts::default());
+    let s = SignIn::new(SignInParts {
+        throttle: Throttle::new(ThrottleConfig::default(), clock.clone()).unwrap(),
+        directory: Some(directory.clone()),
+        local: local.clone(),
+        saml: None,
+        people: People::new(store.clone(), clock.clone()),
+        tickets: Tickets::new(store.clone(), clock.clone()),
+        totp: TotpService::new(
+            store.clone(),
+            clock.clone(),
+            "Vault",
+            TotpPolicy::default(),
+            alerts.clone(),
+        ),
+        sessions: Sessions::new(store.clone(), clock.clone(), SessionPolicy::default()),
+        alerts: alerts.clone(),
+    });
     World {
         s,
         local,
         directory,
         clock,
         store,
+        alerts,
         password,
     }
 }
@@ -121,11 +160,11 @@ impl World {
     async fn enrol(&self, name: &str) -> (NewSession, String) {
         let first = self.first(name).await;
         assert!(!first.enrolled);
-        let admin = self
-            .s
-            .totp()
-            .issue_enrol_code(&first.principal.factor_key())
-            .unwrap();
+        self.enrol_with(&first)
+    }
+
+    fn enrol_with(&self, first: &FirstFactor) -> (NewSession, String) {
+        let admin = self.s.issue_enrol_code(&first.principal.id).unwrap();
         let start = self
             .s
             .enrol_begin(first.ticket.expose(), admin.expose(), ip(1))
@@ -145,7 +184,7 @@ impl World {
 async fn directory_sign_in_from_first_day_to_step_up() {
     let w = world();
     let (session, secret) = w.enrol("ann").await;
-    assert_eq!(session.session.principal.login, "ann");
+    assert_eq!(session.session.principal.login, "ann@vault.test");
     // Every later sign-in: password, then code.
     let first = w.first("ann").await;
     assert!(first.enrolled);
@@ -201,10 +240,7 @@ async fn a_stolen_password_alone_cannot_enrol() {
         Some(Refusal::EnrolmentNotAllowed)
     );
     let bob = w.first("bob").await;
-    let code =
-        w.s.totp()
-            .issue_enrol_code(&bob.principal.factor_key())
-            .unwrap();
+    let code = w.s.issue_enrol_code(&bob.principal.id).unwrap();
     let r = w.s.enrol_begin(ticket, code.expose(), ip(1));
     assert_eq!(why(r), Some(Refusal::EnrolmentNotAllowed));
     // No session exists, and an LDAP session does not allow enrolment without a code either.
@@ -313,10 +349,10 @@ async fn break_glass_has_its_own_accounts_and_second_factor() {
 #[tokio::test]
 async fn ways_that_are_switched_off() {
     let w = world();
-    let r = w.s.saml_start(ip(1));
+    let r = w.s.saml_start(ip(1), None);
     assert!(matches!(r, Err(AuthError::Config(_))));
     assert!(matches!(
-        w.s.saml_finish("x", "y"),
+        w.s.saml_finish("x", "y", "z"),
         Err(AuthError::Config(_))
     ));
 }
@@ -334,4 +370,238 @@ async fn nothing_secret_in_debug_output() {
     ] {
         assert!(!text.contains(hidden));
     }
+}
+
+/// Password and code of an account that is enrolled.
+impl World {
+    async fn break_glass(&self, password: &Secret) -> FirstFactor {
+        let r = self
+            .s
+            .password(Realm::BreakGlass, "root", password, ip(1))
+            .await;
+        r.unwrap()
+    }
+
+    /// A break-glass account with a second factor: password, TOTP secret, open session.
+    async fn root(&self) -> (Secret, String, NewSession) {
+        let password = random_token().unwrap();
+        self.local.create("root", password.clone()).await.unwrap();
+        let (session, secret) = self.enrol_with(&self.break_glass(&password).await);
+        (password, secret, session)
+    }
+}
+
+/// R11: the attacker has the password, takes a new ticket and another address each time, and waits as
+/// long as the delays ask.
+#[tokio::test]
+async fn r11_the_second_factor_cannot_be_guessed_over_time() {
+    let w = world();
+    let (_, secret) = w.enrol("ann").await;
+    let mut wrong = 0;
+    for n in 0..2_000u32 {
+        let from = ip(u8::try_from(2 + n % 200).unwrap());
+        w.clock.advance(60_000);
+        let r =
+            w.s.password(Realm::Directory, "ann", &w.password, from)
+                .await;
+        let Ok(first) = r else { continue };
+        let r = w.s.second_factor(first.ticket.expose(), "x", from);
+        wrong += u32::from(why(r) == Some(Refusal::BadTotp));
+    }
+    assert_eq!(wrong, 50);
+    let blocked = Alert::FactorBlocked { factor: ANN.into() };
+    let seen = w.alerts.0.lock().unwrap().clone();
+    assert_eq!(seen.iter().filter(|a| **a == blocked).count(), 1);
+    w.clock.advance(24 * 60 * 60_000);
+    let first = w.first("ann").await;
+    let r =
+        w.s.second_factor(first.ticket.expose(), &w.code(&secret), ip(1));
+    assert_eq!(why(r), Some(Refusal::FactorBlocked));
+    // The administrator knows that ann still has her phone.
+    assert!(w.s.unblock_factor(ANN).unwrap());
+    let r =
+        w.s.second_factor(first.ticket.expose(), &w.code(&secret), ip(1));
+    assert!(r.is_ok());
+    // Or the phone is gone: everything ends and a new proof is needed.
+    assert!(w.s.reset_factor(ANN).unwrap());
+    let token = r.unwrap().token;
+    assert!(w.s.sessions().check(token.expose(), true).is_err());
+    assert!(!w.first("ann").await.enrolled);
+}
+
+/// R14.
+#[tokio::test]
+async fn r14_a_changed_break_glass_account_cannot_finish_an_old_sign_in() {
+    for change in 0..4 {
+        let w = world();
+        let (password, secret, session) = w.root().await;
+        let first = w.break_glass(&password).await;
+        let other = random_token().unwrap();
+        match change {
+            0 => w.s.set_local_enabled("root", false).unwrap(),
+            1 => w.s.set_local_password("root", other).await.unwrap(),
+            2 => assert!(w.s.delete_local("root").unwrap()),
+            _ => {
+                w.s.set_local_enabled("root", false).unwrap();
+                w.s.set_local_enabled("root", true).unwrap();
+            }
+        }
+        let r =
+            w.s.second_factor(first.ticket.expose(), &w.code(&secret), ip(1));
+        assert_eq!(why(r), Some(Refusal::TicketInvalid), "change {change}");
+        assert!(w.s.sessions().check(session.token.expose(), true).is_err());
+        assert_eq!(w.store.count(Table::Session).unwrap(), 0);
+    }
+}
+
+/// R14 without the help of the revocation: the ticket was written after the administrator looked.
+#[tokio::test]
+async fn r14_a_ticket_that_the_revocation_missed_is_worthless() {
+    let w = world();
+    let (password, secret, _) = w.root().await;
+    let first = w.break_glass(&password).await;
+    let now = w.clock.now_ms();
+    let kept = w.store.list(Table::Ticket, now).unwrap();
+    w.s.set_local_password("root", random_token().unwrap())
+        .await
+        .unwrap();
+    for (key, raw) in kept {
+        let end = Some(now + 300_000);
+        let back = w.store.insert_new(Table::Ticket, &key, &raw, end, now);
+        assert!(back.unwrap());
+    }
+    let r =
+        w.s.second_factor(first.ticket.expose(), &w.code(&secret), ip(1));
+    assert_eq!(why(r), Some(Refusal::TicketInvalid));
+    assert_eq!(w.store.count(Table::Session).unwrap(), 0);
+}
+
+/// R15.
+#[tokio::test]
+async fn r15_a_reset_factor_ends_the_sign_in_that_waits_for_it() {
+    let w = world();
+    let (session, secret) = w.enrol("ann").await;
+    let first = w.first("ann").await;
+    assert!(w.s.reset_factor(ANN).unwrap());
+    let r =
+        w.s.second_factor(first.ticket.expose(), &w.code(&secret), ip(1));
+    assert_eq!(why(r), Some(Refusal::TicketInvalid));
+    assert!(w.s.sessions().check(session.token.expose(), true).is_err());
+}
+
+/// R18: one account has several names. Three free tries in all, not three for each name.
+#[tokio::test]
+async fn r18_other_spellings_give_no_new_tries() {
+    let w = world();
+    let bad = random_token().unwrap();
+    let mut decided = 0;
+    let mut answers = Vec::new();
+    for (n, name) in ["ann", "ann@vault.test", "ann@mail.test"]
+        .iter()
+        .enumerate()
+    {
+        for _ in 0..3 {
+            let from = ip(u8::try_from(10 + n).unwrap());
+            let e = w.s.password(Realm::Directory, name, &bad, from).await;
+            let e = e.unwrap_err();
+            decided += u32::from(e.refusal() == Some(Refusal::BadCredentials));
+            answers.push(e.public_code());
+        }
+    }
+    assert_eq!(
+        decided, 4,
+        "three free tries and the one that starts the delay"
+    );
+    // The answer does not tell that the names belong together.
+    assert!(answers.iter().all(|a| *a == "sign_in_refused"));
+    // Not even the right password helps now, and after the delay it does.
+    let r =
+        w.s.password(Realm::Directory, "ann@mail.test", &w.password, ip(77))
+            .await;
+    assert_eq!(why(r), Some(Refusal::AccountThrottled));
+    w.clock.advance(31_000);
+    let r =
+        w.s.password(Realm::Directory, "ann@mail.test", &w.password, ip(77))
+            .await;
+    assert!(r.is_ok());
+}
+
+/// R19.
+#[tokio::test]
+async fn r19_waiting_costs_no_try_of_the_ticket() {
+    let w = world();
+    let (_, secret) = w.enrol("ann").await;
+    let first = w.first("ann").await;
+    let ticket = first.ticket.expose();
+    let mut wrong = 0;
+    while !matches!(
+        w.s.second_factor(ticket, "x", ip(1)),
+        Err(AuthError::Throttled { .. })
+    ) {
+        wrong += 1;
+    }
+    assert!(wrong < 5);
+    for _ in 0..20 {
+        let r = w.s.second_factor(ticket, "x", ip(1));
+        assert!(matches!(r, Err(AuthError::Throttled { .. })));
+    }
+    w.clock.advance(31_000);
+    assert!(w.s.second_factor(ticket, &w.code(&secret), ip(1)).is_ok());
+}
+
+/// R21 and the directory side of R4: the name goes to somebody else, the second factor does not.
+#[tokio::test]
+async fn r21_a_name_that_is_given_again_brings_no_factor() {
+    let w = world();
+    let (password, _, _) = w.root().await;
+    assert!(w.s.delete_local("root").unwrap());
+    w.local.create("root", password.clone()).await.unwrap();
+    assert!(!w.break_glass(&password).await.enrolled);
+
+    let (session, _) = w.enrol("ann").await;
+    let new = ("ldap:vault.test|ann-2".to_owned(), w.password.clone());
+    w.directory.people.lock().unwrap().insert("ann".into(), new);
+    let first = w.first("ann").await;
+    assert!(!first.enrolled);
+    assert_eq!(first.principal.login, session.session.principal.login);
+    assert_ne!(first.principal.person, session.session.principal.person);
+}
+
+/// R9: links are made by an administrator with a fresh step-up, and never for oneself.
+#[tokio::test]
+async fn r9_links_need_an_administrator_with_step_up() {
+    let w = world();
+    let saml = "saml:https://idp.test/|ann";
+    let (admin, secret) = w.enrol("bob").await;
+    let (ann, _) = w.enrol("ann").await;
+    let token = admin.token.expose();
+    w.clock.advance(6 * 60_000);
+    let r = w.s.link_persons(token, saml, ANN);
+    assert_eq!(why(r), Some(Refusal::StepUpRequired));
+    let r = w.s.link_persons("invented", saml, ANN);
+    assert_eq!(why(r), Some(Refusal::SessionInvalid));
+    w.s.step_up_totp(token, &w.code(&secret), ip(1)).unwrap();
+    let r = w.s.link_persons(token, saml, BOB);
+    assert_eq!(why(r), Some(Refusal::LinkNotAllowed), "own account");
+    let r = w.s.link_persons(token, ANN, BOB);
+    assert_eq!(why(r), Some(Refusal::LinkNotAllowed), "one source");
+
+    w.s.link_persons(token, saml, ANN).unwrap();
+    assert_eq!(w.s.people().person_of(saml).unwrap(), ANN);
+    let seen = w.alerts.0.lock().unwrap().last().cloned();
+    assert_eq!(
+        seen,
+        Some(Alert::PersonsLinked {
+            identity: saml.into(),
+            person: ANN.into(),
+            by: Some(BOB.into()),
+        })
+    );
+    // The account that stands for the person goes on; the link ends when it is taken away.
+    let ann = ann.token.expose();
+    assert!(w.s.sessions().check(ann, true).is_ok());
+    assert!(w.s.unlink_person(token, saml).unwrap());
+    assert!(!w.s.unlink_person(token, saml).unwrap());
+    assert!(w.s.sessions().check(ann, true).is_err());
+    assert_eq!(w.s.people().person_of(saml).unwrap(), saml);
 }

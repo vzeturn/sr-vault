@@ -182,6 +182,21 @@ mod tests {
     }
 
     #[test]
+    fn revoke_all_of_a_person() {
+        let (t, _, p) = setup();
+        let mut other = p.clone();
+        other.principal.id = "ldap:vault.test|2".into();
+        other.principal.person = other.principal.id.clone();
+        let (a, b) = (
+            t.issue(&p, Purpose::Totp).unwrap(),
+            t.issue(&other, Purpose::Totp).unwrap(),
+        );
+        assert_eq!(t.revoke_all(&p.principal.id).unwrap(), 1);
+        assert!(t.redeem(a.expose(), Purpose::Totp).is_err());
+        assert!(t.redeem(b.expose(), Purpose::Totp).is_ok());
+    }
+
+    #[test]
     fn two_at_once_give_one_winner_and_tries_are_not_lost() {
         let (t, _, p) = setup();
         let k = t.issue(&p, Purpose::Totp).unwrap();

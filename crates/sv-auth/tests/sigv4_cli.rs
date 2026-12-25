@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::Arc;
 use sv_auth::SystemClock;
 use sv_auth::machine::{MachineIdentity, MachineInput, Machines};
-use sv_auth::sigv4::{AwsRequest, SigV4, SigV4Config, SigV4Error, SigV4Refusal};
+use sv_auth::sigv4::{ActionClass, AwsRequest, SigV4, SigV4Config, SigV4Error, SigV4Refusal};
 use sv_auth::store::MemoryStore;
 
 const IMAGE: &str = "amazon/aws-cli:latest";
@@ -64,7 +64,9 @@ fn verify(v4: &SigV4, r: &Received) -> Result<MachineIdentity, SigV4Error> {
         headers: &headers,
         body: &r.body,
     };
-    v4.authenticate(&request, "127.0.0.1".parse().unwrap())
+    // Change: also a read counts once here, so the replay check sees the real request.
+    let ip = "127.0.0.1".parse().unwrap();
+    v4.authenticate(&request, ip, ActionClass::Change)
 }
 
 /// Runs one CLI command and gives back what it printed and what the server decided.
@@ -75,7 +77,7 @@ fn call(
 ) -> (String, Received, Result<MachineIdentity, SigV4Error>) {
     let port = listener.local_addr().unwrap().port();
     let mut command = Command::new("docker");
-    command.args(["run", "--rm", "--name"]);
+    command.args(["run", "--rm", "-m", "256m", "--name"]);
     command.arg(format!("sv-test-awscli-{}", uuid::Uuid::new_v4().simple()));
     command.arg("--add-host=host.docker.internal:host-gateway");
     // Only the names are arguments; the values go through the environment.
@@ -164,7 +166,8 @@ fn real_aws_cli() {
         ("AWS_SESSION_TOKEN", ""),
     ];
     let (text, request, result) = call(&v4, &listener, lasting);
-    assert_eq!(result.unwrap().principal.id, id);
+    let who = result.unwrap();
+    assert_eq!(who.principal.id, id);
     assert!(text.contains("made-up"), "{text}");
     // The same bytes again.
     let again = verify(&v4, &request);
@@ -178,7 +181,7 @@ fn real_aws_cli() {
     let r = verify(&v4, &changed);
     assert!(matches!(r, Err(SigV4Error::Refused(SigV4Refusal::Wrong))));
 
-    let short = machines.issue_temporary(&id).unwrap();
+    let short = machines.issue_temporary(&who).unwrap();
     let temporary = [
         ("AWS_ACCESS_KEY_ID", short.access_key_id.as_str()),
         ("AWS_SECRET_ACCESS_KEY", short.secret_access_key.expose()),

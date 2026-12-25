@@ -418,6 +418,42 @@ mod tests {
         assert!(t.begin("alice", ip(1)).is_ok());
     }
 
+    /// R20.
+    #[test]
+    fn an_undecided_attempt_gives_back_only_itself() {
+        for known in [true, false] {
+            let (t, _) = make(ThrottleConfig::default());
+            if known {
+                let a = t.begin("alice", ip(1)).unwrap();
+                t.succeeded(a);
+            }
+            let mut guesses = 0;
+            for _ in 0..100 {
+                for _ in 0..3 {
+                    guesses += u32::from(t.begin("alice", ip(1)).is_ok());
+                }
+                if let Ok(a) = t.begin("alice", ip(1)) {
+                    t.undecided(a);
+                }
+            }
+            assert_eq!(guesses, 4, "known: {known}");
+        }
+    }
+
+    #[test]
+    fn an_inner_attempt_counts_the_account_and_not_the_address() {
+        let (t, _) = make(ThrottleConfig {
+            ip_free: 1,
+            ..Default::default()
+        });
+        let _ = t.begin("typed", ip(1)).unwrap();
+        for _ in 0..4 {
+            let _ = t.begin_inner("alice", ip(1)).unwrap();
+        }
+        assert!(wait_of(t.begin_inner("alice", ip(1))) > 0);
+        assert!(t.begin("other", ip(1)).is_ok(), "one count for the address");
+    }
+
     #[test]
     fn parallel_guesses_do_not_pass_together() {
         let (t, _) = make(ThrottleConfig::default());

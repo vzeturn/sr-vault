@@ -353,22 +353,131 @@ pub fn code_for_tests(secret_base32: &str, now_ms: i64) -> Option<String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::alert::Kept;
     use crate::clock::ManualClock;
     use crate::store::MemoryStore;
 
     const T0: i64 = 1_800_000_000_000;
 
     fn setup() -> (TotpService, Arc<ManualClock>) {
-        let clock = Arc::new(ManualClock::new(T0));
-        let s = TotpService::new(Arc::new(MemoryStore::default()), clock.clone(), "SR Vault");
+        let (s, clock, _) = setup_with_alerts();
         (s, clock)
     }
 
+    fn setup_with_alerts() -> (TotpService, Arc<ManualClock>, Arc<Kept>) {
+        let clock = Arc::new(ManualClock::new(T0));
+        let alerts = Arc::new(Kept::default());
+        let store = Arc::new(MemoryStore::default());
+        let policy = TotpPolicy::default();
+        let s = TotpService::new(store, clock.clone(), "SR Vault", policy, alerts.clone());
+        (s, clock, alerts)
+    }
+
     fn enrol(s: &TotpService, clock: &ManualClock) -> Secret {
-        let e = s.begin("directory/alice", "alice@vault.test").unwrap();
+        enrol_as(s, clock, "directory/alice")
+    }
+
+    fn enrol_as(s: &TotpService, clock: &ManualClock, key: &str) -> Secret {
+        let e = s.begin(key, "alice@vault.test").unwrap();
         let code = code_for_tests(e.secret_base32.expose(), clock.now_ms()).unwrap();
-        s.confirm("directory/alice", &code).unwrap();
+        s.confirm(key, &code).unwrap();
         e.secret_base32
+    }
+
+    /// R11.
+    #[test]
+    fn wrong_codes_add_up_for_ever_and_block() {
+        let (s, clock, alerts) = setup_with_alerts();
+        let key = "ldap:vault.test|1";
+        let secret = enrol_as(&s, &clock, key);
+        let now = || code_for_tests(secret.expose(), clock.now_ms()).unwrap();
+        for _ in 0..50 {
+            clock.advance(60 * 60_000);
+            let e = s.verify(key, "x").unwrap_err();
+            assert_eq!(e.refusal(), Some(Refusal::BadTotp));
+        }
+        clock.advance(365 * 24 * 60 * 60_000);
+        for code in ["x", &now()] {
+            let e = s.verify(key, code).unwrap_err();
+            assert_eq!(e.refusal(), Some(Refusal::FactorBlocked));
+            assert_eq!(e.public_code(), "factor_blocked");
+        }
+        let blocked = Alert::FactorBlocked { factor: key.into() };
+        assert_eq!(*alerts.0.lock().unwrap(), [blocked], "one alert");
+        assert!(s.unblock(key).unwrap() && !s.unblock("nobody").unwrap());
+        // A right code starts the count again, so honest mistakes never add up.
+        for _ in 0..3 {
+            for _ in 0..49 {
+                assert!(s.verify(key, "x").is_err());
+            }
+            clock.advance(60_000);
+            s.verify(key, &now()).unwrap();
+        }
+        assert!(s.reset(key).unwrap());
+        enrol_as(&s, &clock, key);
+    }
+
+    /// R12.
+    #[test]
+    fn a_break_glass_factor_is_slowed_and_never_blocked() {
+        let (s, clock, alerts) = setup_with_alerts();
+        let key = "local:1";
+        let secret = enrol_as(&s, &clock, key);
+        let now = || code_for_tests(secret.expose(), clock.now_ms()).unwrap();
+        for _ in 0..50 {
+            clock.advance(60_000);
+            assert_eq!(
+                s.verify(key, "x").unwrap_err().refusal(),
+                Some(Refusal::BadTotp)
+            );
+        }
+        // One try in 15 minutes, whoever makes it.
+        for _ in 0..3 {
+            let e = s.verify(key, &now()).unwrap_err();
+            assert!(
+                matches!(e, AuthError::Throttled { retry_after_ms } if retry_after_ms == 900_000)
+            );
+            clock.advance(15 * 60_000);
+            assert_eq!(
+                s.verify(key, "x").unwrap_err().refusal(),
+                Some(Refusal::BadTotp)
+            );
+        }
+        let slowed = Alert::FactorSlowed { factor: key.into() };
+        assert_eq!(*alerts.0.lock().unwrap(), [slowed]);
+        clock.advance(15 * 60_000);
+        s.verify(key, &now()).unwrap();
+        assert_eq!(
+            s.verify(key, "x").unwrap_err().refusal(),
+            Some(Refusal::BadTotp),
+            "the count is back at zero"
+        );
+    }
+
+    /// R13.
+    #[test]
+    fn wrong_codes_at_the_same_time_all_count() {
+        let (s, clock) = setup();
+        enrol(&s, &clock);
+        std::thread::scope(|t| {
+            for _ in 0..5 {
+                t.spawn(|| {
+                    (0..10).for_each(|_| assert!(s.verify("directory/alice", "x").is_err()))
+                });
+            }
+        });
+        let e = s.verify("directory/alice", "x").unwrap_err();
+        assert_eq!(e.refusal(), Some(Refusal::FactorBlocked));
+    }
+
+    /// R22.
+    #[test]
+    fn a_reset_also_ends_the_enrolment_code() {
+        let (s, _) = setup();
+        let code = s.issue_enrol_code("directory/alice").unwrap();
+        s.reset("directory/alice").unwrap();
+        let e = s.redeem_enrol_code("directory/alice", code.expose());
+        assert_eq!(e.unwrap_err().refusal(), Some(Refusal::EnrolmentNotAllowed));
     }
 
     /// RFC 6238 appendix B, SHA-1 rows, last six digits.

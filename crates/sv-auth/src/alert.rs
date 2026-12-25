@@ -45,3 +45,17 @@ impl Alert {
 pub trait AlertSink: Send + Sync {
     fn raise(&self, alert: Alert);
 }
+
+/// Keeps the alerts for a look at them.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Kept(pub std::sync::Mutex<Vec<Alert>>);
+
+#[cfg(test)]
+impl AlertSink for Kept {
+    fn raise(&self, alert: Alert) {
+        if let Ok(mut all) = self.0.lock() {
+            all.push(alert);
+        }
+    }
+}

@@ -79,6 +79,15 @@ impl Req {
     }
 
     fn send_from(&self, s: &Setup, ip: IpAddr) -> Result<MachineIdentity, SigV4Error> {
+        self.send_as(s, ip, ActionClass::Change)
+    }
+
+    fn send_as(
+        &self,
+        s: &Setup,
+        ip: IpAddr,
+        class: ActionClass,
+    ) -> Result<MachineIdentity, SigV4Error> {
         let headers = self.parts();
         s.v4.authenticate(
             &AwsRequest {
@@ -89,12 +98,17 @@ impl Req {
                 body: &self.body,
             },
             ip,
+            class,
         )
     }
 }
 
 /// Signs a plain POST / with a canonical form written out by hand, not with the code under test.
 fn sign(key_id: &str, secret: &str, stamp: &str, extra: &[(&str, &str)]) -> Req {
+    sign_for(TARGET, key_id, secret, stamp, extra)
+}
+
+fn sign_for(target: &str, key_id: &str, secret: &str, stamp: &str, extra: &[(&str, &str)]) -> Req {
     use aws_lc_rs::{digest, hmac};
     let text = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     let sha = |b: &[u8]| text(digest::digest(&digest::SHA256, b).as_ref());
@@ -107,7 +121,7 @@ fn sign(key_id: &str, secret: &str, stamp: &str, extra: &[(&str, &str)]) -> Req 
         ("content-type", "application/x-amz-json-1.1"),
         ("host", HOST),
         ("x-amz-date", stamp),
-        ("x-amz-target", TARGET),
+        ("x-amz-target", target),
     ];
     headers.extend_from_slice(extra);
     headers.sort_unstable();
@@ -180,6 +194,68 @@ fn of_two_equal_requests_at_once_one_wins() {
             .count()
     });
     assert_eq!(ok, 1);
+}
+
+/// R27.
+#[test]
+fn only_reads_may_come_twice() {
+    let s = setup();
+    let make = |target: &str| {
+        let (id, secret) = (&s.keys.access_key_id, &s.keys.secret_access_key);
+        sign_for(target, id, secret, STAMP, &[])
+    };
+    for action in [
+        "GetSecretValue",
+        "BatchGetSecretValue",
+        "DescribeSecret",
+        "ListSecrets",
+        "ListSecretVersionIds",
+    ] {
+        let target = format!("secretsmanager.{action}");
+        let class = ActionClass::of(&target);
+        assert_eq!(class, ActionClass::Read, "{action}");
+        let r = make(&target);
+        assert!(r.send_as(&s, ip(), class).is_ok());
+        assert!(r.send_as(&s, ip(), class).is_ok(), "{action}");
+    }
+    for target in [
+        "secretsmanager.PutSecretValue",
+        "secretsmanager.DeleteSecret",
+        "secretsmanager.getsecretvalue",
+        "secretsmanager.GetSecretValue2",
+        "other.GetSecretValue",
+        "GetSecretValue",
+        "x",
+    ] {
+        assert_eq!(ActionClass::of(target), ActionClass::Change, "{target}");
+        let r = make(target);
+        // Also when the caller has the class wrong.
+        assert!(r.send_as(&s, ip(), ActionClass::Read).is_ok());
+        let again = r.send_as(&s, ip(), ActionClass::Read);
+        assert_eq!(why(again), SigV4Refusal::Replay, "{target}");
+    }
+    // The window still ends.
+    let r = make(TARGET);
+    s.clock.advance(300_001);
+    let late = r.send_as(&s, ip(), ActionClass::Read);
+    assert_eq!(why(late), SigV4Refusal::Skew);
+}
+
+/// R16 with a real signature.
+#[test]
+fn a_temporary_key_ends_with_the_renewal_of_the_credentials() {
+    let s = setup();
+    let secret_id = Secret::from(s.keys.secret_id.as_str());
+    let who = s.machines.check_secret(&s.keys.role_id, &secret_id, ip());
+    let t = s.machines.issue_temporary(&who.unwrap()).unwrap();
+    let token = t.session_token.expose();
+    let (id, secret) = (&t.access_key_id, t.secret_access_key.expose());
+    let r = sign(id, secret, STAMP, &[("x-amz-security-token", token)]);
+    let who = r.send_as(&s, ip(), ActionClass::Read).unwrap();
+    assert!(who.temporary);
+    s.machines.renew_credentials(&s.id).unwrap();
+    let after = r.send_as(&s, ip(), ActionClass::Read);
+    assert_eq!(why(after), SigV4Refusal::Wrong);
 }
 
 #[test]
@@ -330,7 +406,11 @@ fn temporary_keys_need_their_token() {
     let s = setup();
     let t = s
         .machines
-        .issue_temporary(&format!("machine:{}", s.id))
+        .issue_temporary(&{
+            let secret_id = Secret::from(s.keys.secret_id.as_str());
+            let who = s.machines.check_secret(&s.keys.role_id, &secret_id, ip());
+            who.unwrap()
+        })
         .unwrap();
     let token = t.session_token.expose();
     let secret = t.secret_access_key.expose();

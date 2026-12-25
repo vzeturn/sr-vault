@@ -8,10 +8,10 @@
 use std::io::Write as _;
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sv_auth::crypto::random_token;
-use sv_auth::ldap::{LdapDirectory, PasswordDirectory};
+use sv_auth::ldap::{AccountGate, LdapDirectory, PasswordDirectory};
 use sv_auth::{AuthError, Principal, Refusal, Secret, SystemClock};
 use sv_types::{LdapMode, LdapSettings};
 
@@ -95,6 +95,8 @@ impl Controller {
         docker(&[
             "run",
             "-d",
+            "-m",
+            "768m",
             "--name",
             &name,
             "--hostname",
@@ -272,8 +274,28 @@ fn block<T>(f: impl Future<Output = T>) -> T {
         .block_on(f)
 }
 
+/// Keeps the identities it was asked about and says the same to all of them.
+struct Gate {
+    open: bool,
+    asked: Mutex<Vec<String>>,
+}
+
+impl AccountGate for Gate {
+    fn admit(&self, identity: &str) -> bool {
+        self.asked.lock().unwrap().push(identity.to_owned());
+        self.open
+    }
+}
+
+fn gate(open: bool) -> Gate {
+    Gate {
+        open,
+        asked: Mutex::default(),
+    }
+}
+
 fn try_in(d: &LdapDirectory, name: &str, password: &str) -> Result<Principal, AuthError> {
-    block(d.check(name, &Secret::from(password)))
+    block(d.check(name, &Secret::from(password), &gate(true)))
 }
 
 fn refusal(d: &LdapDirectory, name: &str, password: &str) -> Refusal {
@@ -314,8 +336,15 @@ fn good_sign_ins(c: &Controller) {
         for name in ["alice", "ALICE", " alice ", "alice@vault.test"] {
             let p = try_in(d, name, &c.person).unwrap();
             assert_eq!(p.login, "alice@vault.test");
-            assert!(p.id.starts_with("ldap:"));
+            assert!(p.id.starts_with("ldap:vault.test|"));
             assert_eq!(p.groups, nested);
+            // R18: every spelling asks for the same account, and a closed gate keeps the password back.
+            let (open, closed) = (gate(true), gate(false));
+            let secret = Secret::from(c.person.as_str());
+            block(d.check(name, &secret, &open)).unwrap();
+            assert_eq!(*open.asked.lock().unwrap(), [p.id.as_str()]);
+            let e = block(d.check(name, &secret, &closed)).unwrap_err();
+            assert_eq!(e.refusal(), Some(Refusal::AccountThrottled));
         }
     }
     let d = c.directory(|_| {});

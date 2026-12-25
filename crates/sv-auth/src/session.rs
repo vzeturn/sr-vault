@@ -393,6 +393,34 @@ mod tests {
     }
 
     #[test]
+    fn an_old_sign_in_is_no_step_up() {
+        let (s, _, _) = setup();
+        let n = s.open_browser(person("a"), false).unwrap();
+        assert!(n.session.step_up_until.is_none());
+        let after = s
+            .step_up(&s.handle(n.token.expose()), &person("a"))
+            .unwrap();
+        assert!(after.step_up_until.is_some() && after.stepped_up_here);
+        let n = s.open_browser(person("a"), true).unwrap();
+        assert!(n.session.step_up_until.is_some() && !n.session.stepped_up_here);
+    }
+
+    #[test]
+    fn a_name_is_not_a_person() {
+        let (s, _, _) = setup();
+        let n = s.open_browser(person("a"), true).unwrap();
+        let mut other = person("b");
+        other.login = person("a").login;
+        let h = s.handle(n.token.expose());
+        assert!(s.step_up(&h, &other).is_err());
+        // The same person under another identity.
+        other.person = "a".into();
+        assert!(s.step_up(&h, &other).is_ok());
+        assert_eq!(s.close_all("b").unwrap(), 0);
+        assert_eq!(s.close_all("a").unwrap(), 1);
+    }
+
+    #[test]
     fn close_one_and_all() {
         let (s, _, _) = setup();
         let tokens: Vec<_> = (0..3)

@@ -458,3 +458,99 @@ dto!(
         recent: Vec<AuditRecord>,
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R26 of docs/tests/sv-auth.md.
+    #[test]
+    fn debug_output_shows_no_secret() {
+        const HIDDEN: &str = "hide-me";
+        let hidden = || HIDDEN.to_owned();
+        let values = || BTreeMap::from([("password".to_owned(), hidden())]);
+        let all = [
+            format!(
+                "{:?}",
+                MachineCredentials {
+                    role_id: "shown".into(),
+                    secret_id: hidden(),
+                    access_key_id: "id".into(),
+                    secret_access_key: hidden(),
+                }
+            ),
+            format!(
+                "{:?}",
+                LdapSettings {
+                    mode: LdapMode::Always,
+                    urls: vec!["shown".into()],
+                    start_tls: false,
+                    ca_pem: String::new(),
+                    bind_dn: String::new(),
+                    bind_password: Some(hidden()),
+                    base_dn: String::new(),
+                    user_filter: String::new(),
+                    group_base_dn: String::new(),
+                }
+            ),
+            format!(
+                "{:?}",
+                PasswordSignIn {
+                    username: "shown".into(),
+                    password: hidden(),
+                }
+            ),
+            format!(
+                "{:?} shown",
+                TotpAnswer {
+                    ticket: hidden(),
+                    code: hidden(),
+                }
+            ),
+            format!(
+                "{:?} shown",
+                NextFactor {
+                    ticket: hidden(),
+                    enrolled: true,
+                }
+            ),
+            format!(
+                "{:?}",
+                Me {
+                    id: "shown".into(),
+                    display: String::new(),
+                    method: AuthMethod::Saml,
+                    roles: vec![],
+                    groups: vec![],
+                    csrf: hidden(),
+                    expires_at: 0,
+                    step_up_until: None,
+                }
+            ),
+            format!(
+                "{:?}",
+                SecretInput {
+                    name: "shown".into(),
+                    kind: SecretKind::Login,
+                    sensitivity: Sensitivity::Normal,
+                    description: String::new(),
+                    tags: BTreeMap::new(),
+                    expires_at: None,
+                    require_reason: false,
+                    require_approval: false,
+                    values: Some(values()),
+                }
+            ),
+            format!(
+                "{:?} shown",
+                Revealed {
+                    version: 1,
+                    values: values(),
+                }
+            ),
+        ];
+        for text in all {
+            assert!(!text.contains(HIDDEN) && text.contains("shown"), "{text}");
+        }
+    }
+}

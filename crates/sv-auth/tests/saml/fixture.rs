@@ -12,6 +12,8 @@ pub const SSO: &str = "https://idp.example.test/sso";
 /// 2027-01-15T08:00:00Z
 pub const T0: i64 = 1_800_000_000_000;
 pub const GROUPS: &str = "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups";
+/// The claim that the tests use for the objectGUID.
+pub const GUID: &str = "http://schemas.example.test/objectguid";
 pub const OID: &str = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 pub const NAME: &str = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name";
 

@@ -216,3 +216,139 @@ impl People {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::clock::ManualClock;
+    use crate::store::MemoryStore;
+
+    const SAML: &str = "saml:https://idp.test|a1";
+    const SAML_2: &str = "saml:https://idp.test|a2";
+    const LDAP: &str = "ldap:corp.test|g1";
+    const LDAP_2: &str = "ldap:corp.test|g2";
+    const LOCAL: &str = "local:1";
+    const MACHINE: &str = "machine:1";
+
+    fn people() -> People {
+        let clock = Arc::new(ManualClock::new(1_800_000_000_000));
+        People::new(Arc::new(MemoryStore::default()), clock)
+    }
+
+    fn join(p: &People, a: &str, b: &str) -> Result<Option<String>, Option<Refusal>> {
+        p.link(a, b, LinkSource::Administrator, Some("local:9"))
+            .map_err(|e| e.refusal())
+    }
+
+    /// R10.
+    #[test]
+    fn who_may_approve() {
+        use PersonMatch::{Different, NotProvedDifferent, Same};
+        let p = people();
+        let ask = |a: &str, b: &str| {
+            let r = p.same_or_unlinked_person(a, b).unwrap();
+            assert_eq!(r, p.same_or_unlinked_person(b, a).unwrap(), "{a} {b}");
+            r
+        };
+        assert_eq!(ask(SAML, SAML), Same);
+        assert_eq!(ask(SAML, SAML_2), Different);
+        assert_eq!(ask(LDAP, LDAP_2), Different);
+        assert_eq!(ask("ldap:other.test|g1", LDAP), NotProvedDifferent);
+        assert_eq!(ask(SAML, LDAP), NotProvedDifferent);
+        assert_eq!(ask(SAML, LOCAL), NotProvedDifferent);
+        assert_eq!(ask(MACHINE, LDAP), NotProvedDifferent);
+        for unknown in ["", "ann", "saml:", "saml:x", "saml:|x", "ldap:x|"] {
+            assert_eq!(ask(unknown, LDAP), NotProvedDifferent, "{unknown}");
+        }
+        join(&p, SAML, LDAP).unwrap();
+        join(&p, SAML, LOCAL).unwrap();
+        assert_eq!(ask(SAML, LDAP), Same);
+        assert_eq!(ask(LOCAL, LDAP), Same);
+        // The link says which directory account the person has, so the other one is somebody else.
+        assert_eq!(ask(SAML, LDAP_2), Different);
+        assert_eq!(ask(LOCAL, SAML_2), Different);
+        assert_eq!(Different.refusal(), None);
+        assert_eq!(Same.refusal(), Some(Refusal::ApproverIsRequester));
+        let r = NotProvedDifferent.refusal().unwrap();
+        assert_eq!(AuthError::from(r).public_code(), "persons_not_linked");
+    }
+
+    /// R9.
+    #[test]
+    fn rules_for_links() {
+        let p = people();
+        for (a, b) in [
+            (SAML, SAML_2),
+            (LDAP, LDAP_2),
+            (LOCAL, "local:2"),
+            (SAML, SAML),
+            (MACHINE, LDAP),
+            (SAML, MACHINE),
+            ("ann", LDAP),
+        ] {
+            assert_eq!(
+                join(&p, a, b),
+                Err(Some(Refusal::LinkNotAllowed)),
+                "{a} {b}"
+            );
+        }
+        // The order does not matter: the directory account is the person.
+        assert_eq!(join(&p, LDAP, SAML).unwrap().as_deref(), Some(SAML));
+        assert_eq!(join(&p, SAML, LDAP), Ok(None), "there already");
+        assert_eq!(join(&p, SAML, LDAP_2), Err(Some(Refusal::PersonConflict)));
+        assert_eq!(join(&p, LOCAL, SAML).unwrap().as_deref(), Some(LOCAL));
+        assert_eq!(p.person_of(LOCAL).unwrap(), LDAP);
+        assert_eq!(join(&p, LOCAL, LDAP), Ok(None), "the same person already");
+        let all = p.list().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].created_by.as_deref(), Some("local:9"));
+        assert!(p.unlink(SAML).unwrap() && !p.unlink(SAML).unwrap());
+        assert_eq!(p.person_of(LOCAL).unwrap(), SAML);
+        assert!(join(&p, SAML, LDAP_2).is_ok());
+    }
+
+    #[test]
+    fn two_links_at_once_have_one_winner() {
+        let p = people();
+        let done = std::thread::scope(|t| {
+            let runs: Vec<_> = (0..8)
+                .map(|n| {
+                    let p = &p;
+                    t.spawn(move || join(p, SAML, &format!("ldap:corp.test|g{n}")).is_ok())
+                })
+                .collect();
+            runs.into_iter()
+                .filter_map(|h| h.join().ok())
+                .filter(|x| *x)
+                .count()
+        });
+        assert_eq!(done, 1);
+    }
+
+    /// R7.
+    #[test]
+    fn forms_of_a_guid() {
+        let text = "03020100-0504-0706-0809-0a0b0c0d0e0f";
+        let guid = Uuid::parse_str(text).unwrap();
+        for good in [
+            text.to_owned(),
+            text.to_uppercase(),
+            format!(" {{{text}}} "),
+            // AD order: the bytes 0 to 15.
+            "AAECAwQFBgcICQoLDA0ODw==".to_owned(),
+        ] {
+            assert_eq!(guid_of(&good), Some(guid), "{good}");
+        }
+        for bad in [
+            "",
+            "ann@corp.test",
+            "AAECAwQFBgcICQoLDA0O",
+            "AAAAAAAAAAAAAAAAAAAAAA==",
+            "00000000-0000-0000-0000-000000000000",
+            "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        ] {
+            assert_eq!(guid_of(bad), None, "{bad}");
+        }
+    }
+}

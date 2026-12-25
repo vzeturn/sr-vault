@@ -365,10 +365,10 @@ mod tests {
         let good = fresh();
         let a = l.create(" Root-1 ", good.clone()).await.unwrap();
         assert_eq!(a.username, "root-1");
-        let p = l.check_password("ROOT-1", &good).await.unwrap();
+        let p = l.check_password("ROOT-1", &good).await.unwrap().principal;
         assert_eq!(p.id, format!("local:{}", a.id));
-        assert_eq!(p.factor_key(), "local/root-1");
-        let code = |r: Result<Principal, AuthError>| {
+        assert_eq!(p.factor_key(), p.id, "not the name");
+        let code = |r: Result<Holder, AuthError>| {
             let e = r.unwrap_err();
             (e.refusal().unwrap(), e.public_code())
         };
@@ -408,7 +408,7 @@ mod tests {
         assert!(l.check_password("root", &good).await.is_err());
         assert!(l.check_password("root", &other).await.is_ok());
         assert_eq!(l.list().unwrap().len(), 1);
-        assert!(l.delete("root").unwrap() && !l.delete("root").unwrap());
+        assert!(l.delete("root").unwrap().is_some() && l.delete("root").unwrap().is_none());
         assert!(l.check_password("root", &other).await.is_err());
     }
 
@@ -423,13 +423,13 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_flood_answers_overloaded_and_does_not_queue() {
+    async fn a_flood_answers_overloaded_and_does_not_queue_for_ever() {
         let l = Arc::new(setup(HashCost {
             memory_kib: 32 * 1024,
             passes: 2,
             lanes: 1,
         }));
-        let hs: Vec<_> = (0..40)
+        let hs: Vec<_> = (0..100)
             .map(|_| {
                 let l = Arc::clone(&l);
                 tokio::spawn(async move { l.check_password("x", &"y".into()).await })
@@ -440,6 +440,48 @@ mod tests {
             busy += usize::from(matches!(h.await.unwrap(), Err(AuthError::Overloaded)));
         }
         assert!(busy > 0);
+    }
+
+    /// R24: with four strangers hashing, the owner waits in line instead of being sent away.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_few_strangers_do_not_crowd_out_the_owner() {
+        let l = Arc::new(setup(HashCost {
+            memory_kib: 8 * 1024,
+            passes: 1,
+            lanes: 1,
+        }));
+        let good = fresh();
+        l.create("root", good.clone()).await.unwrap();
+        let strangers: Vec<_> = (0..12)
+            .map(|_| {
+                let l = Arc::clone(&l);
+                tokio::spawn(async move { l.check_password("x", &"y".into()).await })
+            })
+            .collect();
+        assert!(l.check_password("root", &good).await.is_ok());
+        for s in strangers {
+            let e = s.await.unwrap().unwrap_err();
+            assert_eq!(e.refusal(), Some(Refusal::UnknownAccount));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_makes_earlier_sign_ins_worthless() {
+        let l = setup(CHEAP);
+        let (good, other) = (fresh(), fresh());
+        l.create("root", good.clone()).await.unwrap();
+        let first = l.check_password("root", &good).await.unwrap();
+        assert!(l.is_current(&first).unwrap());
+        l.set_password("root", other.clone()).await.unwrap();
+        assert!(!l.is_current(&first).unwrap());
+        let second = l.check_password("root", &other).await.unwrap();
+        l.set_enabled("root", false).unwrap();
+        assert!(!l.is_current(&second).unwrap());
+        l.set_enabled("root", true).unwrap();
+        assert!(!l.is_current(&second).unwrap(), "off and on again");
+        l.delete("root").unwrap();
+        l.create("root", other).await.unwrap();
+        assert!(!l.is_current(&second).unwrap());
     }
 
     #[test]

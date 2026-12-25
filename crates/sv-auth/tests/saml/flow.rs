@@ -1,20 +1,57 @@
 //! SAML through the whole sign-in: session, step-up (S24) and enrolment from a SAML session.
 use super::*;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Mutex;
+use sv_auth::alert::{Alert, AlertSink};
+use sv_auth::crypto::sha256_hex;
+use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::local::{HashCost, LocalAccounts};
-use sv_auth::session::{SessionPolicy, Sessions};
-use sv_auth::signin::{SamlOutcome, SignIn};
+use sv_auth::person::People;
+use sv_auth::saml::SamlStart;
+use sv_auth::session::{NewSession, SessionPolicy, Sessions};
+use sv_auth::signin::{SamlOutcome, SignIn, SignInParts};
 use sv_auth::throttle::{Throttle, ThrottleConfig};
 use sv_auth::ticket::Tickets;
-use sv_auth::totp::{TotpService, code_for_tests};
+use sv_auth::totp::{TotpPolicy, TotpService, code_for_tests};
+use sv_auth::{Principal, Secret};
 
-struct Flow {
-    signin: SignIn,
-    clock: Arc<ManualClock>,
-    /// Same store and clock, to read the request ids.
-    world: World,
+#[derive(Default)]
+pub struct Alerts(pub Mutex<Vec<Alert>>);
+
+impl AlertSink for Alerts {
+    fn raise(&self, alert: Alert) {
+        self.0.lock().unwrap().push(alert);
+    }
 }
 
-fn flow() -> Flow {
+/// Only its name matters here.
+struct Directory;
+
+impl PasswordDirectory for Directory {
+    fn directory_id(&self) -> &str {
+        "corp.test"
+    }
+
+    fn check<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a Secret,
+        _: &'a dyn AccountGate,
+    ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
+        Box::pin(async { Err(Refusal::UnknownAccount.into()) })
+    }
+}
+
+pub struct Flow {
+    pub signin: SignIn,
+    pub clock: Arc<ManualClock>,
+    pub alerts: Arc<Alerts>,
+    /// Same store and clock, to read the request ids.
+    pub world: World,
+}
+
+pub fn flow() -> Flow {
     let world = World::new();
     let (store, clock) = (world.store.clone(), world.clock.clone());
     let service = SamlService::new(
@@ -27,57 +64,90 @@ fn flow() -> Flow {
         passes: 1,
         lanes: 1,
     };
-    let signin = SignIn::new(
-        Throttle::new(ThrottleConfig::default(), clock.clone()).unwrap(),
-        None,
-        Arc::new(LocalAccounts::new(store.clone(), clock.clone(), cost).unwrap()),
-        Some(Arc::new(service.unwrap())),
-        Tickets::new(store.clone(), clock.clone()),
-        TotpService::new(store.clone(), clock.clone(), "Vault"),
-        Sessions::new(store, clock.clone(), SessionPolicy::default()),
-    );
+    let alerts = Arc::new(Alerts::default());
+    let signin = SignIn::new(SignInParts {
+        throttle: Throttle::new(ThrottleConfig::default(), clock.clone()).unwrap(),
+        directory: Some(Arc::new(Directory)),
+        local: Arc::new(LocalAccounts::new(store.clone(), clock.clone(), cost).unwrap()),
+        saml: Some(Arc::new(service.unwrap())),
+        people: People::new(store.clone(), clock.clone()),
+        tickets: Tickets::new(store.clone(), clock.clone()),
+        totp: TotpService::new(
+            store.clone(),
+            clock.clone(),
+            "Vault",
+            TotpPolicy::default(),
+            alerts.clone(),
+        ),
+        sessions: Sessions::new(store, clock.clone(), SessionPolicy::default()),
+        alerts: alerts.clone(),
+    });
     Flow {
         signin,
         clock,
+        alerts,
         world,
     }
 }
 
 impl Flow {
-    /// RelayState and request id of the only open request.
-    fn answer(&self, redirect: &str, change: impl FnOnce(&mut Answer)) -> (String, String) {
-        let url = url::Url::parse(redirect).unwrap();
+    /// Form post of the identity provider for a request: the answer and the RelayState.
+    pub fn answer(&self, start: &SamlStart, change: impl FnOnce(&mut Answer)) -> (String, String) {
+        let url = url::Url::parse(start.redirect_url.expose()).unwrap();
         let relay = url
             .query_pairs()
             .find(|(n, _)| n == "RelayState")
             .unwrap()
             .1;
         let now = sv_auth::Clock::now_ms(&*self.clock);
-        let rows = self.world.store.list(Table::SamlRequest, now).unwrap();
-        assert_eq!(rows.len(), 1);
-        let state: serde_json::Value = serde_json::from_slice(&rows[0].1).unwrap();
+        let key = sha256_hex(relay.as_bytes());
+        let row = self.world.store.get(Table::SamlRequest, &key, now);
+        let state: serde_json::Value = serde_json::from_slice(&row.unwrap().unwrap()).unwrap();
         let mut a = Answer::new(state["request_id"].as_str().unwrap(), now);
         change(&mut a);
         (post(&a.xml(&MAIN)), relay.into_owned())
     }
 
-    fn sign_in(&self) -> sv_auth::session::NewSession {
-        let start = self.signin.saml_start(ip()).unwrap();
-        let (xml, relay) = self.answer(&start.redirect_url, |_| {});
-        match self.signin.saml_finish(&xml, &relay).unwrap() {
-            SamlOutcome::SignedIn { session, .. } => *session,
+    pub fn sign_in_as(&self, change: impl FnOnce(&mut Answer)) -> Result<NewSession, AuthError> {
+        let start = self.signin.saml_start(ip(), None).unwrap();
+        let (xml, relay) = self.answer(&start, change);
+        let done = self
+            .signin
+            .saml_finish(&xml, &relay, start.browser.expose())?;
+        match done {
+            SamlOutcome::SignedIn { session, .. } => Ok(*session),
             SamlOutcome::SteppedUp { .. } => panic!("not a step-up"),
         }
     }
 
-    fn step_up(
+    pub fn sign_in(&self) -> NewSession {
+        self.sign_in_as(|_| {}).unwrap()
+    }
+
+    pub fn step_up(
         &self,
         token: &str,
         change: impl FnOnce(&mut Answer),
     ) -> Result<SamlOutcome, AuthError> {
-        let start = self.signin.saml_step_up(token, ip()).unwrap();
-        let (xml, relay) = self.answer(&start.redirect_url, change);
-        self.signin.saml_finish(&xml, &relay)
+        let start = self.signin.saml_step_up(token, ip(), None).unwrap();
+        let (xml, relay) = self.answer(&start, change);
+        self.signin
+            .saml_finish(&xml, &relay, start.browser.expose())
+    }
+
+    pub fn is_fresh(&self, token: &str) -> bool {
+        let session = self.signin.sessions().check(token, false).unwrap();
+        session.step_up_until.is_some()
+    }
+
+    /// Enrols from the session and returns the new one.
+    pub fn enrol(&self, token: &str) -> Result<NewSession, AuthError> {
+        let session = self.signin.sessions().check(token, false).unwrap();
+        let start = self.signin.enrol_from_session(&session)?;
+        let secret = start.enrolment.secret_base32.expose();
+        let code = code_for_tests(secret, sv_auth::Clock::now_ms(&*self.clock)).unwrap();
+        self.signin
+            .enrol_confirm(start.ticket.expose(), &code, ip())
     }
 }
 
@@ -101,17 +171,17 @@ fn s24_step_up() {
     assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpMismatch));
     assert!(!fresh());
     // Another person signed in.
-    let r = f.step_up(token, |a| a.attribute(NAME, &["eve@example.test"]));
+    let r = f.step_up(token, |a| a.attribute(OID, &["eve"]));
     assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpMismatch));
     assert!(!fresh());
     let r = f.step_up(token, |_| {}).unwrap();
     assert!(matches!(r, SamlOutcome::SteppedUp { .. }));
     assert!(fresh());
     // The session ended while the person was away.
-    let start = f.signin.saml_step_up(token, ip()).unwrap();
-    let (xml, relay) = f.answer(&start.redirect_url, |_| {});
+    let start = f.signin.saml_step_up(token, ip(), None).unwrap();
+    let (xml, relay) = f.answer(&start, |_| {});
     f.signin.sessions().close(token).unwrap();
-    let r = f.signin.saml_finish(&xml, &relay);
+    let r = f.signin.saml_finish(&xml, &relay, start.browser.expose());
     assert_eq!(r.unwrap_err().refusal(), Some(Refusal::SessionInvalid));
 }
 
@@ -125,32 +195,42 @@ fn a_step_up_asks_for_a_new_sign_in() {
     assert!(!open.id.is_empty());
     let url = f
         .signin
-        .saml_step_up(new.token.expose(), ip())
+        .saml_step_up(new.token.expose(), ip(), None)
         .unwrap()
         .redirect_url;
-    assert!(request_text(&url).contains("ForceAuthn=\"true\""));
-    let url = f.signin.saml_start(ip()).unwrap().redirect_url;
-    assert!(!request_text(&url).contains("ForceAuthn=\"true\""));
+    assert!(request_text(url.expose()).contains("ForceAuthn=\"true\""));
+    let url = f.signin.saml_start(ip(), None).unwrap().redirect_url;
+    assert!(!request_text(url.expose()).contains("ForceAuthn=\"true\""));
 }
 
+/// R23: a new session, perhaps with a stolen cookie, is not enough. The person has to sign in once more
+/// and is told about the new factor.
 #[test]
-fn totp_enrolment_from_a_fresh_saml_session() {
+fn r23_enrolment_needs_a_step_up_of_its_own() {
     let f = flow();
     let new = f.sign_in();
-    let start = f.signin.enrol_from_session(&new.session).unwrap();
-    let secret = start.enrolment.secret_base32.expose();
-    let code = code_for_tests(secret, sv_auth::Clock::now_ms(&*f.clock)).unwrap();
-    f.signin
-        .enrol_confirm(start.ticket.expose(), &code, ip())
-        .unwrap();
+    let token = new.token.expose();
+    assert!(f.is_fresh(token));
+    let r = f.enrol(token);
+    assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpRequired));
+    f.step_up(token, |_| {}).unwrap();
+    f.enrol(token).unwrap();
+    let id = format!("saml:{IDP}|11111111-aaaa");
+    assert_eq!(
+        *f.alerts.0.lock().unwrap(),
+        [Alert::FactorEnrolled {
+            person: id,
+            login: "ann@example.test".into(),
+        }]
+    );
     // Enrolled now: a second enrolment needs an administrator to remove the first.
-    let r = f.signin.enrol_from_session(&new.session);
+    let r = f.enrol(token);
     assert_eq!(r.unwrap_err().refusal(), Some(Refusal::TotpAlreadyEnrolled));
-    // An old session is not enough.
+    // An old step-up is not enough.
     let f = flow();
     let new = f.sign_in();
+    f.step_up(new.token.expose(), |_| {}).unwrap();
     f.clock.advance(5 * 60_000);
-    let old = f.signin.sessions().check(new.token.expose(), true).unwrap();
-    let r = f.signin.enrol_from_session(&old);
-    assert_eq!(r.unwrap_err().refusal(), Some(Refusal::EnrolmentNotAllowed));
+    let r = f.enrol(new.token.expose());
+    assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpRequired));
 }
