@@ -12,11 +12,11 @@ set default=0
 set timeout=5
 insmod all_video
 menuentry "SR Vault - cai dat / install" --unrestricted {
-	linux /live/vmlinuz boot=live components=none noeject sv.mode=install console=tty0 quiet loglevel=4 panic=30 systemd.show_status=0 systemd.gpt_auto=0
+	linux /live/vmlinuz boot=live components=none noeject sv.mode=install console=tty0 quiet loglevel=4 panic=30 systemd.show_status=0 systemd.gpt_auto=0 systemd.import_credentials=no
 	initrd /live/initrd.img
 }
 menuentry "SR Vault - install over serial port COM1" --unrestricted {
-	linux /live/vmlinuz boot=live components=none noeject sv.mode=install-serial console=ttyS0,115200n8 console=tty0 quiet loglevel=4 panic=30 systemd.show_status=0 systemd.gpt_auto=0
+	linux /live/vmlinuz boot=live components=none noeject sv.mode=install-serial console=ttyS0,115200n8 console=tty0 quiet loglevel=4 panic=30 systemd.show_status=0 systemd.gpt_auto=0 systemd.import_credentials=no
 	initrd /live/initrd.img
 }
 "#;

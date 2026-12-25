@@ -2,7 +2,7 @@
 Description=SR Vault system helper
 ConditionKernelCommandLine=sv.id
 Requires=sv-firewall.service
-After=sv-firewall.service systemd-tmpfiles-setup.service data.mount
+After=sv-firewall.service systemd-tmpfiles-setup.service
 StartLimitIntervalSec=0
 
 [Service]

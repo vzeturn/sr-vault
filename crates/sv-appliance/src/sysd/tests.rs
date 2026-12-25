@@ -100,6 +100,17 @@ fn locked_data_allows_only_the_way_out() {
         code_of(&ask(&t, Role::Vault, &mut 0, Request::Events { after: 0 })),
         Some(ErrorCode::Locked)
     );
+    let started = || {
+        let core = lock(&t.core);
+        let lines = core.runner.lines.borrow();
+        lines
+            .iter()
+            .filter(|l| *l == "systemctl --no-block start sr-vaultd.service")
+            .count()
+    };
+    assert_eq!(started(), 0, "the server has no data to work with");
+    lock(&t.core).opened();
+    assert_eq!(started(), 1);
 }
 
 #[test]

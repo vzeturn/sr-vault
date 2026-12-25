@@ -55,4 +55,4 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 ## Whole system (VM, no route to the internet)
 - UEFI with Secure Boot and TPM, and BIOS without TPM: unattended install, restart, status on the serial console.
 - Wrong static address returns by itself after 120 s; the same with the VM switched off in the window.
-- Services: sr-vaultd is started by its unit; no failed unit; no listening port but 443; no SSH server, compiler or package manager in the image.
+- Services: sr-vaultd is started by sv-sysd after /data is mounted, never while the partition is locked (also unit); the boot does not wait for /data (unit in xtask); no failed unit; no listening port but 443; no SSH server, compiler or package manager in the image.

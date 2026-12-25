@@ -260,7 +260,8 @@ pub const NEEDED: &[&str] = &[
     "usr/bin/arping",
     "usr/bin/setfont",
     "usr/share/zoneinfo/Asia/Ho_Chi_Minh",
-    "etc/systemd/system/multi-user.target.wants/sr-vaultd.service",
+    "etc/systemd/system/sr-vaultd.service",
+    "etc/systemd/system/data.mount",
     "etc/systemd/system/multi-user.target.wants/sv-sysd.service",
     "etc/systemd/system/multi-user.target.wants/sv-console.service",
     "etc/systemd/system/multi-user.target.wants/sv-installer.service",
@@ -268,6 +269,7 @@ pub const NEEDED: &[&str] = &[
 ];
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -281,6 +283,32 @@ mod tests {
                 .all(|s| s.contains(SNAPSHOT) && s.ends_with(" main"))
         );
         assert!(BUILDER.contains("@sha256:") && BUILDER.contains(TOOLCHAIN));
+    }
+
+    #[test]
+    fn the_boot_does_not_wait_for_the_data_partition() {
+        let unit = |n: &str| {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/rootfs/etc/systemd/system/");
+            std::fs::read_to_string(format!("{dir}{n}")).unwrap()
+        };
+        assert!(unit("data.mount").contains("\nDefaultDependencies=no\n"));
+        for n in ["data.mount", "sr-vaultd.service"] {
+            assert!(!unit(n).contains("\n[Install]"), "{n} is part of the boot");
+        }
+        // "InaccessiblePaths=-/data" is no dependency.
+        for n in [
+            "sv-sysd.service",
+            "sv-console.service",
+            "sv-console-serial.service",
+            "sv-firewall.service",
+        ] {
+            assert!(
+                !unit(n)
+                    .lines()
+                    .any(|l| l.contains("data") && !l.starts_with(['#', 'I'])),
+                "{n} waits for /data"
+            );
+        }
     }
 
     #[test]

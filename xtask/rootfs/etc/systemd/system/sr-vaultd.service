@@ -1,3 +1,4 @@
+# Started by sv-sysd when /data is mounted, therefore no [Install] section.
 [Unit]
 Description=SR Vault server
 ConditionKernelCommandLine=sv.id
@@ -54,6 +55,3 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources @obsolete
 SystemCallFilter=mlockall mlock mlock2 munlock munlockall
 SystemCallErrorNumber=EPERM
-
-[Install]
-WantedBy=multi-user.target

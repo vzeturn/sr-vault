@@ -2,8 +2,7 @@
 Description=SR Vault installer on the serial port
 ConditionKernelCommandLine=sv.mode=install-serial
 Requires=sv-firewall.service
-After=sv-firewall.service systemd-udev-settle.service
-Wants=systemd-udev-settle.service
+After=sv-firewall.service
 
 [Service]
 Type=idle

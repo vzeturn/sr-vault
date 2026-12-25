@@ -161,7 +161,8 @@ impl GrubEnv {
     }
 }
 
-pub const HARDENING: &str = "init_on_alloc=1 slab_nomerge page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none debugfs=off";
+/// `import_credentials=no`: the hypervisor must not be able to add units or passwords through SMBIOS or fw_cfg.
+pub const HARDENING: &str = "systemd.import_credentials=no init_on_alloc=1 slab_nomerge page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none debugfs=off";
 
 /// /EFI/debian/grub.cfg and /grub/grub.cfg on the EFI partition. `fs_uuid` looks like ABCD-1234.
 pub fn grub_cfg(id: &DiskId, fs_uuid: &str, machine_id: &str, serial: bool) -> String {
@@ -257,6 +258,7 @@ mod tests {
             t.contains("sv.id=0123abcd-1111-4222-8333-444455556660")
                 && t.contains("superusers")
                 && t.contains("sv.serial=1")
+                && t.contains("systemd.import_credentials=no")
         );
         assert_eq!(
             t.matches("--unrestricted").count(),

@@ -174,6 +174,14 @@ impl<R: Runner> Core<R> {
         if let Err(e) = self.setup_code() {
             note(&format!("setup code: {e}"));
         }
+        // Not started by the boot itself: its folders are on /data, and a boot that waits for /data waits for this service.
+        if let Err(e) = self.runner.run(
+            "systemctl",
+            &["--no-block", "start", "sr-vaultd.service"],
+            None,
+        ) {
+            note(&format!("sr-vaultd: {e}"));
+        }
     }
 
     /// Compares what the last run wanted with the slot that really started.
@@ -576,13 +584,6 @@ impl<R: Runner> Core<R> {
                 self.wrong = 0;
                 self.opened();
                 self.event("data.unlock", by, true, "recovery key".into());
-                self.runner
-                    .run(
-                        "systemctl",
-                        &["--no-block", "restart", "sr-vaultd.service"],
-                        None,
-                    )
-                    .map_err(failed)?;
                 done()
             }
             Request::BreakGlass { minutes } => {
