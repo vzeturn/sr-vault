@@ -1,6 +1,6 @@
 //! Less protection for a secret needs a second person (see docs/adr): switching off "needs approval" or
-//! "needs reason", a lower sensitivity, or a protected secret into another folder, where other people may
-//! have rights. Where nobody else could approve, only the console with recovery shares can do it.
+//! "needs reason", a lower sensitivity, or a protected secret into another folder or to another name where
+//! somebody gets rights by it. Where nobody else could approve, only the console with recovery shares can do it.
 use crate::{
     access::denied,
     engine::Tx,
@@ -28,16 +28,25 @@ pub(crate) fn change_of(i: &SecretInput) -> ProtectionChange {
         require_approval: i.require_approval,
     }
 }
+/// Name and protection as they are.
+pub(crate) fn now(r: &SecretRec) -> ProtectionChange {
+    ProtectionChange {
+        name: r.name.clone(),
+        sensitivity: r.sensitivity,
+        require_reason: r.require_reason,
+        require_approval: r.require_approval,
+    }
+}
 fn folder(name: &str) -> &str {
     name.rsplit_once('/').map_or("", |(f, _)| f)
 }
-fn lowers(rec: &SecretRec, c: &ProtectionChange) -> bool {
+fn lowers(tx: &Tx<'_>, rec: &SecretRec, c: &ProtectionChange) -> bool {
     let protected =
         rec.require_approval || rec.require_reason || rec.sensitivity > Sensitivity::Normal;
     (rec.require_approval && !c.require_approval)
         || (rec.require_reason && !c.require_reason)
         || c.sensitivity < rec.sensitivity
-        || (protected && folder(&rec.name) != folder(&c.name))
+        || (protected && (folder(&rec.name) != folder(&c.name) || tx.rename_gives(rec, c)))
 }
 /// The protection after a change, and what it was before.
 pub(crate) fn describe(mut e: AuditEvent, old: &SecretRec, new: &SecretRec) -> AuditEvent {
@@ -61,6 +70,23 @@ pub(crate) fn describe(mut e: AuditEvent, old: &SecretRec, new: &SecretRec) -> A
 }
 
 impl Tx<'_> {
+    /// Does somebody have a right at the new name that the same subject does not have at the old one? A grant
+    /// may name one secret, so this can happen inside a folder too.
+    fn rename_gives(&self, rec: &SecretRec, c: &ProtectionChange) -> bool {
+        let grants = || self.cache.grants.values();
+        let live = || grants().filter(|g| policy::active(g, self.now));
+        let has = |g: &Grant, cap: &Capability| {
+            live().any(|o| {
+                (o.subject_kind, &o.subject) == (g.subject_kind, &g.subject)
+                    && policy::covers(&o.folder, &rec.name)
+                    && o.capabilities.contains(cap)
+            })
+        };
+        rec.name != c.name
+            && live().any(|g| {
+                policy::covers(&g.folder, &c.name) && g.capabilities.iter().any(|cap| !has(g, cap))
+            })
+    }
     /// `manage` at both places, and no right there that the mover does not have here.
     pub fn may_move(
         &mut self,
@@ -85,7 +111,7 @@ impl Tx<'_> {
         c: &ProtectionChange,
         action: &str,
     ) -> Result<Option<String>> {
-        if !lowers(rec, c) {
+        if !lowers(self, rec, c) {
             return Ok(None);
         }
         if ctx.actor.kind == ActorKind::System {
@@ -135,9 +161,8 @@ impl Tx<'_> {
             if self.cache.names.contains_key(&c.name) {
                 return Err(Error::Conflict("the name is taken"));
             }
-            let names = Arc::make_mut(&mut self.cache.names);
-            names.remove(&rec.name);
-            names.insert(c.name.clone(), id);
+            self.forget_name(&id, &rec.name);
+            Arc::make_mut(&mut self.cache.names).insert(c.name.clone(), id);
         }
         rec.name = c.name;
         rec.sensitivity = c.sensitivity;
@@ -156,7 +181,8 @@ fn check(c: &ProtectionChange) -> Result<()> {
 
 impl Vault {
     /// Asks a second person for less protection: switching off "needs approval" or "needs reason", a lower
-    /// sensitivity, or moving a protected secret to another folder. Needs `manage` and a reason. After the
+    /// sensitivity, or moving a protected secret to another folder or to a name where somebody gets rights
+    /// by it. Needs `manage` and a reason. After the
     /// approval `update_secret` with the same change works once.
     pub fn request_protection_change(
         &self,
@@ -178,7 +204,7 @@ impl Vault {
             if rec.name != change.name {
                 tx.may_move(&ctx, &rec, &change, action)?;
             }
-            if !lowers(&rec, &change) {
+            if !lowers(tx, &rec, &change) {
                 return Err(Error::Invalid("this change needs no approval"));
             }
             if !tx.somebody_else(&ctx, &rec) {

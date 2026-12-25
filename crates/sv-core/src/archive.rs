@@ -4,6 +4,7 @@ use crate::{
     audit_read::Snapshot,
     crypto::hex,
     error::{Error, Result},
+    gaps::part_of,
     limits::LongJob,
     model::*,
     store::T,
@@ -29,6 +30,9 @@ struct First {
     public_key: String,
     /// All keys of the checkpoints, oldest first: each checkpoint can be checked without the vault.
     public_keys: Vec<Signer>,
+    /// Damaged parts among these records, accepted with recovery shares. Nothing else may be missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gaps: Vec<AuditGap>,
 }
 #[derive(Serialize, Deserialize)]
 struct Signer {
@@ -43,6 +47,8 @@ struct Last {
     sha256: String,
     signature: String,
 }
+const IN_GAP: Error =
+    Error::Invalid("the last record lies in a damaged part, name one before or after it");
 fn message(sha: &str) -> Vec<u8> {
     [b"sv/v1/audit/archive", sha.as_bytes()].concat()
 }
@@ -88,6 +94,12 @@ impl Vault {
         let long = self.shared.long_job();
         let snapshot = self.audit_snapshot()?;
         self.sound(ctx, "audit.export", &snapshot, &long)?;
+        let gaps: Vec<AuditGap> = snapshot
+            .gaps()
+            .iter()
+            .map(|g| g.part.clone())
+            .filter(|g| g.last > snapshot.base.seq && g.first <= through)
+            .collect();
         let Snapshot {
             txn, epochs, base, ..
         } = snapshot;
@@ -104,6 +116,9 @@ impl Vault {
         if through <= base.seq || through > head {
             return Err(Error::Invalid("no such records"));
         }
+        if part_of(&gaps, through).is_some() {
+            return Err(IN_GAP);
+        }
         let mut sha = Sha::new(&SHA256);
         let mut line = |value: &[u8]| -> Result<()> {
             for part in [value, b"\n"] {
@@ -118,12 +133,17 @@ impl Vault {
             prev_hash: hex(&base.hash),
             public_key: public_key.clone(),
             public_keys: keys.collect::<Result<_>>()?,
+            gaps: gaps.clone(),
         })?)?;
         let mut records = 0;
         for item in table.range(..=through.to_be_bytes().as_slice())? {
             let (k, v) = item?;
             long.check()?;
-            line(&json(&Row::open(&epochs, k.value(), v.value())?.record()?)?)?;
+            let record = Row::open(&epochs, k.value(), v.value()).and_then(|r| r.record());
+            if record.is_err() && part_of(&gaps, seq_of(k.value())?).is_some() {
+                continue;
+            }
+            line(&json(&record?)?)?;
             records += 1;
         }
         let sha256 = hex(sha.finish().as_ref());
@@ -143,6 +163,7 @@ impl Vault {
             records,
             sha256: sha256.clone(),
             public_key,
+            gaps,
         };
         let ctx = ctx.clone();
         self.writer.submit_urgent(move |tx| {
@@ -175,6 +196,7 @@ impl Vault {
         self.sound(ctx, "audit.prune", &snapshot, &long)?;
         let mut removed = 0;
         while through > snapshot.base.seq {
+            let gaps: Vec<AuditGap> = snapshot.gaps().iter().map(|g| g.part.clone()).collect();
             let Snapshot {
                 txn,
                 epochs,
@@ -185,14 +207,25 @@ impl Vault {
             if exported < through {
                 return Err(Error::Conflict("export these records first"));
             }
-            let end = through.min(base.seq + PRUNE_CHUNK);
+            let mut end = through.min(base.seq + PRUNE_CHUNK);
+            // The new start needs the hash of a good record.
+            while let Some(g) = part_of(&gaps, end) {
+                end = g.last + 1;
+            }
+            if end > through {
+                return Err(IN_GAP);
+            }
             let table = txn.open_table(T::Audit.def())?;
             let limit = self.shared.seen() - older_than_ms;
             let mut last = None;
             for item in table.range(..=end.to_be_bytes().as_slice())? {
                 let (k, v) = item?;
                 long.check()?;
-                let r = Row::open(&epochs, k.value(), v.value())?;
+                let r = Row::open(&epochs, k.value(), v.value());
+                if r.is_err() && part_of(&gaps, seq_of(k.value())?).is_some() {
+                    continue;
+                }
+                let r = r?;
                 if r.body()?.time > limit {
                     return Err(Error::Conflict("some of these records are too new"));
                 }
@@ -254,20 +287,29 @@ pub fn verify_archive(input: &mut dyn Read, public_key: &str) -> Result<ArchiveI
         first.prev_hash,
         first.first_seq.checked_sub(1).ok_or(Error::Integrity)?,
     );
-    let before = seq;
+    let mut records = 0;
+    let gaps = first.gaps;
     let mut line = next()?.ok_or(Error::Integrity)?;
     while let Some(following) = next()? {
         let r: AuditRecord = serde_json::from_slice(&line).map_err(|_| Error::Integrity)?;
-        if Some(r.seq) != seq.checked_add(1) || r.prev_hash != prev {
+        // Missing records and a broken link only where the signed list names them.
+        let mut next = seq.checked_add(1).ok_or(Error::Integrity)?;
+        while let Some(g) = part_of(&gaps, next).filter(|_| next < r.seq) {
+            next = g.last.checked_add(1).ok_or(Error::Integrity)?.min(r.seq);
+        }
+        let damaged = [r.seq, r.seq.saturating_sub(1)]
+            .iter()
+            .any(|n| part_of(&gaps, *n).is_some());
+        if r.seq <= seq || r.seq != next || (r.prev_hash != prev && !damaged) {
             return Err(Error::Integrity);
         }
+        records += 1;
         (prev, seq) = (r.hash, r.seq);
         sha.update(&line);
         line = following;
     }
     let last: Last = serde_json::from_slice(&line).map_err(|_| Error::Integrity)?;
     let sha256 = hex(sha.finish().as_ref());
-    let records = seq - before;
     if last.sha256 != sha256 || last.last_seq != seq || last.records != records {
         return Err(Error::Integrity);
     }
@@ -278,5 +320,6 @@ pub fn verify_archive(input: &mut dyn Read, public_key: &str) -> Result<ArchiveI
         records,
         sha256,
         public_key: public_key.to_owned(),
+        gaps,
     })
 }

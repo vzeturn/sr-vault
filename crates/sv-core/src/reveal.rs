@@ -154,6 +154,11 @@ impl Vault {
                 tx.deny(&ctx, &found.1, action, "a_person");
                 return Err(Error::Denied);
             }
+            if found.1.unproven.is_some() {
+                // A program cannot ask for an approval, and an old name could give it a secret of others.
+                tx.deny(&ctx, &found.1, action, "unproven");
+                return Err(Error::Denied);
+            }
             tx.open_logged(&ctx, found, &version, &[], None, action)
         })
     }
@@ -178,7 +183,8 @@ impl Vault {
         })
     }
 
-    /// Another person with `manage` on the secret, or an Owner. Refusing an approved request takes it back.
+    /// Another person with `manage` on the secret, or an Owner. Refusing an approved request takes it back;
+    /// that works also while changes are switched off and on a full disk.
     /// `release_minutes` 1 to 1440.
     pub fn decide_approval(
         &self,
@@ -191,8 +197,10 @@ impl Vault {
             return Err(Error::Invalid("release time: 1 to 1440 minutes"));
         }
         let id = parse_id(id)?;
+        // Only who may decide can cost the reserve of the disk.
+        let urgent = !approve && self.may_refuse(ctx, &id)?;
         let ctx = ctx.clone();
-        self.writer.submit(move |tx| {
+        self.writer.submit_if(urgent, move |tx| {
             let action = "approval.decide";
             tx.trusted()?;
             let Some(a) = tx.cache.approvals.get(&id).cloned() else {
@@ -228,6 +236,9 @@ impl Vault {
                     ));
                 }
             };
+            if approve {
+                tx.writable()?;
+            }
             let mut a = a.as_ref().clone();
             a.state = state;
             a.release_until = approve.then(|| tx.now + i64::from(release_minutes) * 60_000);
@@ -245,6 +256,16 @@ impl Vault {
             tx.log(&ctx, with_change(e, &a));
             Ok(a)
         })
+    }
+
+    fn may_refuse(&self, ctx: &Context, id: &Uuid) -> Result<bool> {
+        let view = self.shared.view()?;
+        let grants = view.grants.values().map(Arc::as_ref);
+        let rights = Rights::new(grants, &ctx.actor, self.shared.now());
+        let secret = view.approvals.get(id).map(|a| parse_id(&a.secret_id));
+        let secret = secret.transpose()?.and_then(|id| view.secrets.get(&id));
+        Ok(ctx.actor.kind == ActorKind::User
+            && secret.is_some_and(|s| may_decide(&rights, &s.name)))
     }
 
     /// The caller's own requests and those the caller may decide, newest first.
@@ -359,7 +380,6 @@ impl Tx<'_> {
         Ok(a)
     }
     pub fn store_approval(&mut self, id: Uuid, a: &ApprovalRecord) -> Result<()> {
-        self.writable()?;
         self.put_record(T::Approvals, &id, a)?;
         Arc::make_mut(&mut self.cache.approvals).insert(id, Arc::new(a.clone()));
         Ok(())

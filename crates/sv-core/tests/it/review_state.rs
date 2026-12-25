@@ -228,11 +228,11 @@ fn old_rows_with_old_proofs_close_the_vault_until_it_is_accepted() {
     );
     let s = texts(&rig.shares);
     assert_eq!(
-        v.accept_state(&user("owner"), &s[..3]).err(),
+        v.accept_state(&user("owner"), &s[..3], None).err(),
         Some(Error::Denied)
     );
     assert_eq!(
-        v.accept_state(&sys(), &s[..2]).err(),
+        v.accept_state(&sys(), &s[..2], None).err(),
         Some(Error::TooFewShares)
     );
     assert!(v.status().recovery.is_some());
@@ -240,15 +240,13 @@ fn old_rows_with_old_proofs_close_the_vault_until_it_is_accepted() {
     rig.reopen();
     assert_eq!(rig.v().status().recovery.as_deref(), Some("state"));
     let s = texts(&rig.shares);
-    let status = rig.v().accept_state(&sys(), &s[..3]).unwrap();
-    assert_eq!(status.recovery, None);
+    let got = rig.v().accept_state(&sys(), &s[..3], None).unwrap();
+    assert_eq!(got.status.recovery, None);
     assert_eq!(rig.read(&id).unwrap(), "x");
     assert_eq!(rig.log("vault.accept_state").len(), 3);
     let grants = rig.v().list_grants(&sys()).unwrap();
-    assert!(
-        grants.iter().any(|g| g.subject == "eve"),
-        "people must look"
-    );
+    assert!(grants.iter().all(|g| g.subject != "eve"), "off until");
+    assert_eq!(got.unproven[0].id, g.id, "an owner looks at it");
     rig.reopen();
     assert_eq!(rig.v().status().recovery, None);
     assert!(rig.check().ok);
@@ -281,16 +279,23 @@ fn a_damaged_or_old_head_or_key_row_does_not_lock_everybody_out() {
             "goes on behind the end"
         );
         assert_eq!(rig.read(&id).err(), Some(Error::Recovery));
-        rig.v()
-            .accept_state(&sys(), &texts(&rig.shares)[..3])
+        let boss = role("boss", SystemRole::Owner);
+        let got = rig
+            .v()
+            .accept_state(&sys(), &texts(&rig.shares)[..3], Some(&boss))
             .unwrap();
-        assert_eq!(rig.read(&id).unwrap(), "x");
+        for u in got.unproven {
+            rig.v().confirm_unproven(&user("boss"), &u.id).unwrap();
+        }
+        let r = rig.v().reveal(&user("ann"), &id, &ask(Some("why")));
+        assert!(!matches!(r, Err(Error::Recovery | Error::NotFound)));
         rig.secret("b", "y");
         let c = rig.check();
         assert!(c.ok, "{why}: {} at {:?}", c.message, c.first_bad_seq);
         rig.reopen();
         assert_eq!(rig.v().status().recovery, None);
-        assert_eq!(rig.read(&id).unwrap(), "x");
+        let b = SecretRef::Name("b".into());
+        rig.v().get_secret(&user("ann"), &b).unwrap();
     }
 }
 

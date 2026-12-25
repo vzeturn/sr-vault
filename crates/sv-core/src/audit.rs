@@ -6,6 +6,7 @@ use crate::{
     crypto::{Key, KeyRing, box_epoch, hex, open_box, seal_box, unhex},
     engine::{Engine, place},
     error::{Error, Result},
+    gaps::Gap,
     model::*,
     state::{Mac, State},
     store::{self, T, border, row},
@@ -15,6 +16,7 @@ use redb::{ReadTransaction, ReadableTable, ReadableTableMetadata, WriteTransacti
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 use sv_types::*;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 /// Keys of the records from `from_seq` on. A new root key starts a new epoch; the older audit keys
@@ -25,6 +27,7 @@ pub(crate) struct AuditEpoch {
     pub from_seq: u64,
     audit: Key,
     boxed: Key,
+    rows: Key,
     sign_seed: Key,
 }
 impl AuditEpoch {
@@ -38,6 +41,7 @@ impl AuditEpoch {
             epoch,
             from_seq,
             boxed: audit.derive(b"", b"sv/v1/audit/box")?,
+            rows: audit.derive(b"", b"sv/v1/audit/row")?,
             sign_seed,
             audit: audit.clone(),
         })
@@ -51,12 +55,37 @@ impl AuditEpoch {
     pub fn mac(&self, parts: &[&[u8]]) -> [u8; 32] {
         self.audit.mac(parts)
     }
+    /// Names the content of a stored row. The table has a fixed length, and so has the id.
+    pub fn row_mac(&self, table: T, id: &Uuid, plain: &[u8]) -> String {
+        hex(&self.rows.mac(&[&[table as u8], id.as_bytes(), plain]))
+    }
 }
 pub(crate) fn epoch_of(epochs: &[AuditEpoch], seq: u64) -> Result<&AuditEpoch> {
     let mut newest_first = epochs.iter().rev();
     newest_first
         .find(|e| e.from_seq <= seq)
         .ok_or(Error::Integrity)
+}
+
+/// A grant or secret that a job wrote (its text before encryption) or removed.
+pub(crate) struct RowChange {
+    pub table: T,
+    pub id: Uuid,
+    pub plain: Option<Vec<u8>>,
+}
+impl RowChange {
+    /// None for the tables that the chain does not vouch for.
+    pub fn of(table: T, key: &[u8], plain: Option<Vec<u8>>) -> Option<Self> {
+        let id = Uuid::from_slice(key).ok()?;
+        matches!(table, T::Grants | T::Secrets).then_some(Self { table, id, plain })
+    }
+}
+/// What a record proves about a row: its content after the change, or that it was removed.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct RowMark {
+    pub table: u8,
+    pub id: String,
+    pub mac: Option<String>,
 }
 
 /// The record before the oldest one still stored.
@@ -80,6 +109,8 @@ pub(crate) struct Chain {
     pub latest: TimeMs,
     /// Why the stored state is not trusted. Stays until somebody accepts it with shares.
     pub recovery: Option<String>,
+    /// Damaged parts that somebody accepted with shares. They stay in this list for ever.
+    pub gaps: Arc<Vec<Gap>>,
     pub epochs: Arc<Vec<AuditEpoch>>,
 }
 
@@ -98,6 +129,8 @@ pub(crate) struct Head {
     /// Root of the state tree.
     pub root: String,
     pub recovery: Option<String>,
+    #[serde(default)]
+    pub gaps: Vec<Gap>,
 }
 impl Head {
     pub fn root(&self) -> Option<Mac> {
@@ -139,7 +172,12 @@ pub(crate) struct Body {
     pub outcome: Outcome,
     pub reason: Option<String>,
     pub details: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<RowMark>,
 }
+
+/// Recovery without a head row: nobody can tell whether the newest records are still there.
+pub(crate) const HEAD_LOST: &str = "audit_head";
 
 const EPOCH_ROW: usize = 4 + 8 + 32 + 32;
 /// Longest text in a record: callers outside control some of them.
@@ -185,6 +223,7 @@ impl Body {
             outcome: e.outcome,
             reason: c.opt(&e.reason),
             details: kept.map(|(k, v)| (c.text(k), c.text(v))).collect(),
+            rows: Vec::new(),
         };
         // Never cut in silence.
         if left_out > 0 || c.0.get() {
@@ -298,6 +337,7 @@ impl Chain {
             exported: 0,
             latest: now,
             recovery: None,
+            gaps: Arc::default(),
             epochs: Arc::new(epochs),
         }
     }
@@ -316,6 +356,49 @@ impl Chain {
         time: TimeMs,
     ) -> Result<(u64, Vec<u8>)> {
         self.append_body(Body::new(ctx, event, self.seq + 1, time))
+    }
+    /// The same, with what it did to stored rows.
+    pub fn append_with(
+        &mut self,
+        ctx: &Context,
+        event: &AuditEvent,
+        time: TimeMs,
+        changes: &[RowChange],
+    ) -> Result<(u64, Vec<u8>)> {
+        let mut body = Body::new(ctx, event, self.seq + 1, time);
+        let epochs = self.epochs.clone();
+        let keys = epoch_of(&epochs, body.seq)?;
+        let mark = |c: &RowChange| RowMark {
+            table: c.table as u8,
+            id: c.id.to_string(),
+            mac: c.plain.as_ref().map(|p| keys.row_mac(c.table, &c.id, p)),
+        };
+        body.rows = changes.iter().map(mark).collect();
+        self.append_body(body)
+    }
+    /// The records of one job. Each changed row goes to the record that names it, otherwise to the last one,
+    /// so no change is without a record.
+    pub fn append_changes(
+        &mut self,
+        mut events: Vec<(Context, AuditEvent)>,
+        mut changes: Vec<RowChange>,
+        time: TimeMs,
+    ) -> Result<Vec<(u64, Vec<u8>)>> {
+        if events.is_empty() && !changes.is_empty() {
+            let event = AuditEvent::new("store.changed", Outcome::Success);
+            events.push((Context::system("store"), event));
+        }
+        let mut rows = Vec::with_capacity(events.len());
+        for (at, (ctx, event)) in events.iter().enumerate() {
+            let last = at + 1 == events.len();
+            let named = |c: &mut RowChange| {
+                last || (event.outcome == Outcome::Success
+                    && event.target_id.as_ref() == Some(&c.id.to_string()))
+            };
+            let mine: Vec<_> = changes.extract_if(.., named).collect();
+            rows.push(self.append_with(ctx, event, time, &mine)?);
+        }
+        Ok(rows)
     }
     fn append_body(&mut self, mut body: Body) -> Result<(u64, Vec<u8>)> {
         let seq = self.seq + 1;
@@ -399,6 +482,7 @@ impl Chain {
             latest: self.latest,
             root: hex(root),
             recovery: self.recovery.clone(),
+            gaps: self.gaps.to_vec(),
         };
         let json = serde_json::to_vec(&head).map_err(|_| Error::Crypto)?;
         let sealed = ring.seal_meta(place(T::Meta, row::HEAD), &json)?;
@@ -492,12 +576,14 @@ impl Chain {
                     exported: h.exported,
                     latest: h.latest,
                     recovery: h.recovery,
+                    gaps: Arc::new(h.gaps),
                     ..chain
                 };
                 true
             }
             _ => {
-                recovery = recovery.or(Some("audit_head"));
+                // Named also when the key row is lost too: without the head the end may have been cut off.
+                recovery = Some(HEAD_LOST);
                 chain.seq = last;
                 let open = |k: &[u8], v: &[u8]| Row::open(&chain.epochs, k, v).ok();
                 let base = table.first()?.map(|(k, v)| {
@@ -548,6 +634,8 @@ pub(crate) struct Loaded {
     pub keys_lost: bool,
 }
 
+/// Detail of a record that came from the spool. It proves nothing about stored rows.
+pub(crate) const SPOOLED: &str = "spooled";
 /// Events of one kind that get a row of their own while the vault is sealed.
 const SPOOL_EACH: u64 = 20;
 /// Number of events per action and outcome, and the row that stands for the rest.
@@ -621,7 +709,8 @@ pub(crate) fn absorb_spool(
             match serde_json::from_slice::<Body>(v.value()) {
                 Ok(mut b) => {
                     // The spool was not protected: say so in the record.
-                    b.details.insert("spooled".into(), "true".into());
+                    b.details.insert(SPOOLED.into(), "true".into());
+                    b.rows.clear();
                     rows.push(chain.append_body(b)?);
                 }
                 Err(_) => damaged += 1,

@@ -3,7 +3,8 @@
 //! A job that fails leaves no change, but its audit records stay. When the storage fails or anything
 //! panics, the vault goes to a failed state: the keys are wiped and nothing answers until it is reopened.
 use crate::{
-    audit::{Base, Chain, Spooled},
+    access::StoredGrant,
+    audit::{Base, Chain, RowChange, Spooled},
     ceremony::Sets,
     crypto::{KeyRing, Place},
     error::{Error, Result},
@@ -36,7 +37,9 @@ pub(crate) type Map<K, V> = Arc<BTreeMap<K, V>>;
 pub(crate) struct Cache {
     pub names: Map<String, Uuid>,
     pub secrets: Map<Uuid, Arc<SecretRec>>,
+    /// Only grants that count. What nobody confirmed after a recovery is in `off`, so no check can forget it.
     pub grants: Map<Uuid, Arc<Grant>>,
+    pub off: Map<Uuid, Arc<StoredGrant>>,
     pub approvals: Map<Uuid, Arc<ApprovalRecord>>,
 }
 
@@ -182,6 +185,8 @@ pub(crate) struct Tx<'a> {
     pub exported: u64,
     recovery: bool,
     staged: BTreeMap<(T, Vec<u8>), Option<Vec<u8>>>,
+    /// Grants and secrets changed by this job, for its audit records.
+    changes: Vec<RowChange>,
     kv_batch: &'a KvChanges,
     kv_staged: KvChanges,
     events: Vec<(Context, AuditEvent)>,
@@ -207,12 +212,16 @@ impl Tx<'_> {
         self.staged.insert((t, key.to_vec()), Some(value));
     }
     pub fn remove(&mut self, t: T, key: &[u8]) {
+        self.changes.extend(RowChange::of(t, key, None));
         self.staged.insert((t, key.to_vec()), None);
     }
     /// Encrypts a metadata record under its table and id.
     pub fn put_record(&mut self, t: T, id: &Uuid, record: &impl Serialize) -> Result<()> {
         let plain = serde_json::to_vec(record).map_err(|_| Error::Crypto)?;
-        self.put_sealed(t, id.as_bytes(), &plain)
+        self.put_sealed(t, id.as_bytes(), &plain)?;
+        self.changes
+            .extend(RowChange::of(t, id.as_bytes(), Some(plain)));
+        Ok(())
     }
     pub fn put_sealed(&mut self, t: T, key: &[u8], plain: &[u8]) -> Result<()> {
         let sealed = self.ring.seal_meta(place(t, key), plain)?;
@@ -226,7 +235,7 @@ impl Tx<'_> {
             false => Ok(()),
         }
     }
-    /// Refuses changes while the disk is almost full.
+    /// Refuses changes while the disk is almost full. Whatever takes rights away does not ask.
     pub fn writable(&self) -> Result<()> {
         self.trusted()?;
         let low = *rd(&self.shared.space) != Space::Enough;
@@ -237,7 +246,7 @@ impl Tx<'_> {
     }
     /// Records a refusal. Many of one actor are merged into one record.
     pub fn refused(&mut self, ctx: &Context, event: AuditEvent) {
-        if self.shared.refusal(ctx) {
+        if self.shared.refusal(ctx, &event) {
             self.log(ctx, event);
         }
     }
@@ -427,6 +436,7 @@ impl Engine {
                 exported: chain.exported,
                 recovery: chain.recovery.is_some(),
                 staged: BTreeMap::new(),
+                changes: Vec::new(),
                 kv_batch: &kv,
                 kv_staged: KvChanges::new(),
                 events: Vec::new(),
@@ -439,6 +449,7 @@ impl Engine {
                 base,
                 exported,
                 staged,
+                mut changes,
                 kv_staged,
                 events,
                 ..
@@ -457,11 +468,9 @@ impl Engine {
                 // The pages under this request cannot be read or written: nothing here is safe to go on
                 // with. A refusal for want of room was made before, so `DiskFull` comes from the disk.
                 Some(e @ (Error::Storage | Error::DiskFull)) => return Err(e),
-                Some(_) => {}
+                Some(_) => changes.clear(),
             }
-            for (ctx, event) in &events {
-                rows.push(chain.append(ctx, event, seen)?);
-            }
+            rows.extend(chain.append_changes(events, changes, seen)?);
         }
         if !changed && rows.is_empty() && !checkpoint {
             // Nothing to make durable.
@@ -690,12 +699,19 @@ impl Writer {
     ) -> Result<R> {
         self.send(false, None, f)
     }
-    /// For work that frees space: it runs on a full disk too.
+    /// For work that frees space or takes rights away: it runs on a full disk too.
     pub fn submit_urgent<R: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
         self.send(true, None, f)
+    }
+    pub fn submit_if<R: Send + 'static>(
+        &self,
+        urgent: bool,
+        f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.send(urgent, None, f)
     }
     /// For work that carries `size` bytes from outside. The bytes that wait are limited too.
     pub fn submit_sized<R: Send + 'static>(

@@ -6,7 +6,7 @@ use crate::{
     model::*,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -19,6 +19,9 @@ use sv_types::*;
 /// Refusals of one actor that get a record of their own in one window; the others become one record.
 const SINGLE: u64 = 20;
 const WINDOW: i64 = 60_000;
+/// Different targets that the record of merged refusals names, and the length of each name.
+const NAMED: usize = 20;
+const NAME: usize = 120;
 /// Wrong uses of a request token in one window. Above it the actor is refused without looking.
 const CONFLICTS: u64 = 10;
 const CONFLICT_WINDOW: i64 = 600_000;
@@ -30,6 +33,9 @@ struct Count {
     since: TimeMs,
     n: u64,
     last: Context,
+    /// What the merged refusals were about, up to `NAMED` different ones.
+    targets: BTreeSet<String>,
+    more: bool,
 }
 #[derive(Default)]
 pub(crate) struct Counters {
@@ -45,16 +51,31 @@ fn who<V>(map: &BTreeMap<Who, V>, ctx: &Context) -> Who {
 }
 impl Counters {
     /// True when this refusal gets its own record.
-    pub fn refusal(&mut self, ctx: &Context, now: TimeMs) -> bool {
+    pub fn refusal(&mut self, ctx: &Context, event: &AuditEvent, now: TimeMs) -> bool {
         let who = who(&self.refusals, ctx);
         let c = self.refusals.entry(who).or_insert_with(|| Count {
             since: now,
             n: 0,
             last: ctx.clone(),
+            targets: BTreeSet::new(),
+            more: false,
         });
         c.n += 1;
         c.last = ctx.clone();
-        c.n <= SINGLE
+        if c.n <= SINGLE {
+            return true;
+        }
+        let target = event.target_id.as_ref().or(event.target_name.as_ref());
+        let what = target.map_or("-", String::as_str);
+        let what: String = format!("{} {what}", event.action)
+            .chars()
+            .take(NAME)
+            .collect();
+        match c.targets.len() < NAMED || c.targets.contains(&what) {
+            true => drop(c.targets.insert(what)),
+            false => c.more = true,
+        }
+        false
     }
     /// One record for the merged refusals of each window that is over, or of all.
     pub fn merged(&mut self, now: TimeMs, all: bool) -> Vec<(Context, AuditEvent)> {
@@ -66,7 +87,9 @@ impl Counters {
             if c.n > SINGLE {
                 let e = AuditEvent::new("access.refused", Outcome::Denied)
                     .detail("merged", c.n - SINGLE)
-                    .detail("since", c.since);
+                    .detail("since", c.since)
+                    .detail("more_targets", c.more)
+                    .list("targets", &c.targets.iter().collect::<Vec<_>>());
                 out.push((c.last.clone(), e));
             }
             false
@@ -150,9 +173,9 @@ impl Shared {
         }
     }
     /// True when this refusal gets its own record.
-    pub fn refusal(&self, ctx: &Context) -> bool {
+    pub fn refusal(&self, ctx: &Context, event: &AuditEvent) -> bool {
         let now = self.now();
-        lock(&self.counters).refusal(ctx, now)
+        lock(&self.counters).refusal(ctx, event, now)
     }
 }
 impl LongJob<'_> {

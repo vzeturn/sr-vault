@@ -345,13 +345,60 @@ pub struct SealStatus {
     pub shares_confirmed: bool,
     /// `rekey_shares` made a new set that is not confirmed yet. The old set is still the valid one.
     pub new_shares_waiting: bool,
-    /// Why the stored state cannot be proven. Only `accept_state` ends this.
+    /// Why the stored state cannot be proven. Only `accept_state` ends this. Automatic unseal is off then.
     pub recovery: Option<String>,
     pub space: Space,
     /// Result of the last `audit_verify` with a known record since the unseal.
     pub outside_copy: OutsideCopy,
     /// The clock is this much behind the newest time seen. Rights and end dates follow the newest time.
     pub clock_behind_ms: i64,
+}
+
+/// What the audit chain holds about a stored grant or secret that it does not prove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChainSays {
+    /// Nothing that decides: the records are removed, damaged or cut off.
+    Nothing,
+    /// The last record of it tells something else: this is an older or foreign row.
+    Changed,
+    /// It was removed.
+    Removed,
+}
+/// A grant or secret that came through a recovery without proof. An owner looks at it and then calls
+/// `confirm_unproven`, or removes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unproven {
+    pub id: Id,
+    pub chain: ChainSays,
+    pub item: UnprovenItem,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnprovenItem {
+    /// Gives nothing.
+    Grant(Grant),
+    /// Reason and approval are asked for and the sensitivity is the highest; programs get nothing. `stored` is
+    /// what the row said. After `confirm_unproven` the protection stays until it is changed in the usual ways.
+    Secret {
+        name: String,
+        stored: ProtectionChange,
+    },
+}
+/// Answer of `accept_state`. All of it is in the audit chain too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Accepted {
+    pub status: SealStatus,
+    /// Everything that waits for an owner now.
+    pub unproven: Vec<Unproven>,
+    /// Requests and releases are never taken over.
+    pub approvals_removed: u64,
+    /// Rows of the key-value collection that were taken over although nothing proves them. The core cannot
+    /// judge them: the server must end sessions and let people look at settings and accounts.
+    pub collection_unproven: u64,
+    /// Grants and secrets that the chain knows and that are not in the file.
+    pub missing: u64,
+    /// Rows that do not open. They are not used.
+    pub unreadable: u64,
 }
 
 /// Room on the disk of the database file.
@@ -361,7 +408,7 @@ pub enum Space {
     Enough,
     /// Changes are refused with `ReadOnly`; reveals and audit still work.
     Low,
-    /// Only seal, unseal, export and prune work.
+    /// Only seal, unseal, export, prune and taking away grants and approvals work.
     Full,
 }
 
@@ -447,6 +494,15 @@ pub struct AuditAnchor {
     pub hash: String,
 }
 
+/// A damaged part of the chain that somebody accepted with recovery shares (`Vault::audit_accept_damage`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditGap {
+    pub first: u64,
+    pub last: u64,
+    /// The record that tells who accepted it and when.
+    pub record: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveInfo {
     pub first_seq: u64,
@@ -455,6 +511,9 @@ pub struct ArchiveInfo {
     pub sha256: String,
     /// Ed25519, hex. Compare it with `Vault::audit_public_key` kept elsewhere.
     pub public_key: String,
+    /// Damaged parts inside these records. Not empty: records are missing here or cannot be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<AuditGap>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

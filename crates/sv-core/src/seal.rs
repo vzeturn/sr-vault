@@ -238,6 +238,11 @@ impl SealConfig {
         }
         Ok(())
     }
+    /// Leaves only what the shares prove by opening the root keys: no automatic unseal, no waiting new set.
+    pub fn only_proven(&mut self) {
+        self.pending = None;
+        self.roots.iter_mut().for_each(|r| r.by_auto = None);
+    }
     pub fn auto(&self) -> bool {
         !self.roots.is_empty() && self.roots.iter().all(|r| r.by_auto.is_some())
     }
