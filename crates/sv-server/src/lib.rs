@@ -14,6 +14,7 @@ pub mod authstore;
 pub mod aws;
 pub mod back;
 pub mod background;
+pub mod backup;
 pub mod brand;
 pub mod config;
 pub mod denials;

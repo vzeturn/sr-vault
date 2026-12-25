@@ -438,7 +438,9 @@ async fn serve(
         .await;
     }
     if matches!(route.access, Access::Open(_) | Access::Signed(_)) {
-        drop(place);
+        if let Some(check) = route.before {
+            out = blocking(place, move || check(&a, &out).map(|()| out)).await?;
+        }
     } else {
         // Nobody sends a body without a session, and nobody holds a place while sending slowly.
         out = blocking(place, move || identify(&a, route, &mut out).map(|()| out)).await?;

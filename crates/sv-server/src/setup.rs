@@ -23,8 +23,24 @@ const COLLECTION: &str = "setup";
 const OWNER_CODE: &str = "owner_code";
 const OWNER_CODE_TTL_MS: i64 = 24 * 3_600_000;
 
-fn vault_file(dir: &Path) -> PathBuf {
+pub fn vault_file(dir: &Path) -> PathBuf {
     dir.join("vault.redb")
+}
+/// A restored vault while it is written. Worth nothing until it has the name of [`next_file`].
+pub fn fresh_file(dir: &Path) -> PathBuf {
+    dir.join("vault.redb.new")
+}
+/// A complete restored vault. The next start puts it in place.
+pub fn next_file(dir: &Path) -> PathBuf {
+    dir.join("vault.redb.restored")
+}
+/// An uploaded backup that waits for its shares.
+pub fn waiting_file(dir: &Path) -> PathBuf {
+    dir.join("restore-waiting.svbak")
+}
+/// The vault was restored and nobody has opened it since.
+pub fn restored_mark(dir: &Path) -> PathBuf {
+    dir.join("restored")
 }
 /// The console tool shows the content of this file.
 #[must_use]
@@ -32,15 +48,50 @@ pub fn code_file(dir: &Path) -> PathBuf {
     dir.join("setup-code")
 }
 
-fn remove(path: &Path) -> std::io::Result<()> {
+pub fn remove(path: &Path) -> std::io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
         _ => fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all(),
     }
 }
 
+/// Ends a restore: the restored vault takes the place of the old one, which stays beside it. Every step may be the last
+/// one before a stop; the next start begins again and finds the old vault or the new one, never none.
+fn put_in_place(dir: &Path) -> std::io::Result<()> {
+    // Of a restore or an upload that a stop has ended.
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with("upload-") {
+            remove(&entry.path())?;
+        }
+    }
+    remove(&waiting_file(dir))?;
+    remove(&fresh_file(dir))?;
+    let (now, next) = (vault_file(dir), next_file(dir));
+    let Ok(new) = fs::metadata(&next) else {
+        return Ok(());
+    };
+    let made = new.modified()?.duration_since(std::time::UNIX_EPOCH);
+    let made = made.map_or(0, |d| d.as_secs());
+    match fs::hard_link(&now, dir.join(format!("vault.redb.before-restore-{made}"))) {
+        // Nothing was here, or this step was done before the stop.
+        Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::AlreadyExists) => {
+            return Err(e);
+        }
+        _ => {}
+    }
+    // What was forwarded belongs to the chain of the old vault.
+    remove(&dir.join(crate::syslog::BESIDE))?;
+    write_private(&restored_mark(dir), b"")?;
+    fs::rename(&next, &now)?;
+    fs::File::open(dir)?.sync_all()?;
+    tracing::info!("the restored vault is in place; the old one is kept beside it");
+    Ok(())
+}
+
 /// Opens the vault, or makes an empty one with a new setup code.
 pub fn open_vault(dir: &Path, options: Options) -> Result<Vault, StartError> {
+    put_in_place(dir)?;
     let vault = Vault::open(&vault_file(dir), options)?;
     prepare_code(dir, &vault)?;
     Ok(vault)
@@ -79,7 +130,7 @@ pub fn prepare_code(dir: &Path, vault: &Vault) -> Result<(), StartError> {
     Ok(())
 }
 
-fn code_is_right(dir: &Path, given: &str) -> Result<bool, Fail> {
+pub fn code_is_right(dir: &Path, given: &str) -> Result<bool, Fail> {
     let stored = fs::read_to_string(code_file(dir)).map_err(broken)?;
     let (stored, given) = (plain_code(&stored), plain_code(given));
     Ok(stored.len() == 20 && same(stored.as_bytes(), given.as_bytes()))
@@ -252,6 +303,51 @@ mod tests {
         // An empty file is no code, also for an empty answer.
         fs::write(code_file(dir.path()), "").unwrap();
         assert!(!code_is_right(dir.path(), "").unwrap());
+    }
+
+    /// K6. The state of the folder after each step, made by hand.
+    #[test]
+    fn a_restore_that_was_stopped_goes_on_at_the_next_start() {
+        for steps in 0..=5 {
+            let dir = tempfile::tempdir().unwrap();
+            let d = dir.path();
+            let read = |p: PathBuf| fs::read_to_string(p).unwrap();
+            fs::write(vault_file(d), "old").unwrap();
+            fs::write(d.join(crate::syslog::BESIDE), "mark").unwrap();
+            fs::write(waiting_file(d), "file").unwrap();
+            fs::write(d.join("upload-x"), "file").unwrap();
+            fs::write(fresh_file(d), if steps == 0 { "ne" } else { "new" }).unwrap();
+            if steps >= 1 {
+                fs::rename(fresh_file(d), next_file(d)).unwrap();
+            }
+            if steps >= 2 {
+                let made = fs::metadata(next_file(d)).unwrap().modified().unwrap();
+                let made = made.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                let old = d.join(format!("vault.redb.before-restore-{made}"));
+                fs::hard_link(vault_file(d), old).unwrap();
+            }
+            if steps >= 3 {
+                remove(&d.join(crate::syslog::BESIDE)).unwrap();
+            }
+            if steps >= 4 {
+                fs::write(restored_mark(d), "").unwrap();
+            }
+            if steps >= 5 {
+                fs::rename(next_file(d), vault_file(d)).unwrap();
+            }
+            put_in_place(d).unwrap();
+            let (want, files) = if steps == 0 { ("old", 2) } else { ("new", 3) };
+            assert_eq!(read(vault_file(d)), want, "{steps}");
+            assert_eq!(fs::read_dir(d).unwrap().count(), files, "{steps}");
+            assert_eq!(restored_mark(d).exists(), steps > 0);
+            let kept = fs::read_dir(d).unwrap().map(|e| e.unwrap().path());
+            for old in kept.filter(|p| p.to_string_lossy().contains("before-restore")) {
+                assert_eq!(read(old), "old");
+            }
+            // Once more: nothing is left to do.
+            put_in_place(d).unwrap();
+            assert_eq!(read(vault_file(d)), want);
+        }
     }
 
     #[test]

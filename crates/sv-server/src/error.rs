@@ -45,6 +45,7 @@ fails! {
     wrong_type = UNSUPPORTED_MEDIA_TYPE, "wrong_type", "Content-Type must be application/json.";
     too_slow = REQUEST_TIMEOUT, "too_slow", "The request took too long.";
     sealed = SERVICE_UNAVAILABLE, "sealed", "The vault is sealed.";
+    restarting = SERVICE_UNAVAILABLE, "restarting", "A backup was restored. The server starts again.";
     not_initialised = SERVICE_UNAVAILABLE, "not_initialised", "The vault is not set up yet.";
     audit_unavailable = SERVICE_UNAVAILABLE, "audit_unavailable", "The audit record cannot be written, so nothing is returned.";
     shares_not_confirmed = CONFLICT, "shares_unconfirmed", "Give enough of the new shares back first. Until then no secret can be stored.";

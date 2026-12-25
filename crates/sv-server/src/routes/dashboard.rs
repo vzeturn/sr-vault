@@ -169,6 +169,7 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
         }
     }
     syslog::warnings(app, &mut out)?;
+    crate::backup::warnings(app, &mut out);
     let alerts = [
         "auth.wrong_passwords",
         "auth.wrong_codes",

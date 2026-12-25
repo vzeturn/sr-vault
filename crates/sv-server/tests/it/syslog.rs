@@ -252,7 +252,7 @@ async fn it_goes_on_after_a_restart_and_finds_an_old_copy_of_the_database() {
     put.is(200);
     log.until(head(&s)).await;
     let s = s.again().await;
-    let db = s.dir.path().join("data/vault.db");
+    let db = sv_server::setup::vault_file(&s.app().config.data_dir);
     s.shares("/api/v1/unseal", &shares[..3]).await;
     let end = head(&s);
     log.until(end).await;

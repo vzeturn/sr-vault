@@ -14,6 +14,10 @@ pub struct Config {
     /// shows a confusing dialog. Serves only the calls of applications.
     pub listen_client_cert: Option<SocketAddr>,
     pub data_dir: PathBuf,
+    /// Folder of the backups. Without it: "backups" in `data_dir`.
+    pub backup_dir: Option<PathBuf>,
+    /// Older backups are removed after a new one is complete.
+    pub keep_backups: usize,
     /// Names and addresses in the certificate of the internal CA.
     pub tls_names: Vec<String>,
     /// Only from these addresses is `X-Forwarded-For` believed. Normally empty.
@@ -32,6 +36,8 @@ impl Default for Config {
             listen: SocketAddr::new(any, 443),
             listen_client_cert: Some(SocketAddr::new(any, 8443)),
             data_dir: PathBuf::from("/var/lib/sr-vault"),
+            backup_dir: None,
+            keep_backups: 7,
             tls_names: vec!["localhost".into()],
             trusted_proxies: Vec::new(),
             memory_lock: true,
@@ -189,7 +195,16 @@ impl Config {
         if self.tls_names.is_empty() {
             return Err(ConfigError::Wrong("tls_names must hold a name or address"));
         }
+        if self.keep_backups == 0 {
+            return Err(ConfigError::Wrong("keep_backups: at least 1"));
+        }
         self.proxies().map(|_| ())
+    }
+
+    #[must_use]
+    pub fn backups(&self) -> PathBuf {
+        let normal = || self.data_dir.join("backups");
+        self.backup_dir.clone().unwrap_or_else(normal)
     }
 
     pub fn proxies(&self) -> Result<Vec<Cidr>, ConfigError> {
@@ -214,6 +229,7 @@ mod tests {
             "limits.requests = { per_second = 0, burst = 5 }",
             "trusted_proxies = [\"everything\"]",
             "tls_names = []",
+            "keep_backups = 0",
             "limits.pool_machine = 5000",
         ] {
             let c: Config = toml::from_str(bad).unwrap();

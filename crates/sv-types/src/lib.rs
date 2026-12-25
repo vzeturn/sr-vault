@@ -40,7 +40,7 @@ pub use admin::{
     CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder, GrantInput, Identity,
     InitRequest, InitResult, LinkInput, LinkSource, LocalAccount, LocalAccountInput,
     MachineCreated, MachineInput, MachineSignIn, MachineToken, NetworkChange, NetworkConfirm,
-    NetworkState, NtpSettings, Person, RekeyRequest, RotationTargetInput, SamlStepUpRequest,
+    NetworkState, NtpSettings, Person, RekeyRequest, RestoreState, RotationTargetInput, SamlStepUpRequest,
     SamlStepUpStart, SessionSettings, ShareCheck, SsoSettings, StepUpRequest, TestResult,
     TlsImport, TotpEnrolRequest, TotpEnrolment, UnlinkInput, UnsealRequest, UpdateInfo, Weakening,
 };

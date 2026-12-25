@@ -9,6 +9,7 @@ mod admin;
 mod auth;
 mod aws;
 mod aws_sdk;
+mod backup;
 mod brand;
 mod browser;
 mod confirm;
