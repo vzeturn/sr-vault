@@ -37,6 +37,27 @@ pub fn session_step(expires_at: i64, now: i64) -> SessionStep {
     }
 }
 
+/// Settings with the fields of a recommendation filled in. A field keeps its kind: a word where a number belongs, or a
+/// name that the settings do not have, changes nothing at all.
+pub fn overlay<T: serde::Serialize + serde::de::DeserializeOwned>(
+    settings: &T,
+    fields: &std::collections::BTreeMap<String, String>,
+) -> Option<T> {
+    use serde_json::Value;
+    let mut all = serde_json::to_value(settings).ok()?;
+    for (name, text) in fields {
+        let place = all.get_mut(name)?;
+        *place = match place {
+            Value::Bool(_) => Value::Bool(text.parse().ok()?),
+            Value::Number(_) => Value::Number(text.parse::<i64>().ok()?.into()),
+            Value::Array(_) => Value::from(crate::util::lines(&text.replace(',', "\n"))),
+            Value::String(_) | Value::Null => Value::String(text.clone()),
+            Value::Object(_) => return None,
+        };
+    }
+    serde_json::from_value(all).ok()
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum NetError {
     Host,
@@ -204,6 +225,46 @@ pub fn weakened(old: &SecretMeta, new: &SecretInput) -> Vec<Weakening> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recommendation_fills_in_what_it_may_and_nothing_else() {
+        let old = SyslogSettings {
+            enabled: false,
+            host: "old.example".into(),
+            port: 514,
+            ca_pem: "kept".into(),
+        };
+        let with = |f: &[(&str, &str)]| {
+            let f = f
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            overlay(&old, &f)
+        };
+        let new = with(&[
+            ("enabled", "true"),
+            ("host", "log.example"),
+            ("port", "6514"),
+        ]);
+        assert!(new.is_some_and(|n| n.enabled
+            && n.host == "log.example"
+            && n.port == 6514
+            && n.ca_pem == "kept"));
+        for bad in [
+            &[("port", "70000")][..],
+            &[("port", "many")],
+            &[("enabled", "yes")],
+            &[("no_such_field", "x")],
+        ] {
+            assert!(with(bad).is_none(), "{bad:?}");
+        }
+        let ntp = NtpSettings { servers: vec![] };
+        let f = [("servers".to_owned(), "10.0.0.5, 10.0.0.6".to_owned())];
+        assert_eq!(
+            overlay(&ntp, &f.into()).map(|n| n.servers),
+            Some(vec!["10.0.0.5".to_owned(), "10.0.0.6".to_owned()])
+        );
+    }
 
     #[test]
     fn only_tls_addresses_are_followed() {

@@ -8,6 +8,7 @@ pub mod dashboard;
 pub mod machines;
 pub mod network;
 pub mod people;
+pub mod readiness;
 pub mod reveal;
 pub mod rotation;
 pub mod rotation_edit;

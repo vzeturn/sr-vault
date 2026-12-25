@@ -130,6 +130,8 @@ pub fn setup() -> impl IntoView {
     });
     let done = Callback::new(move |()| {
         app().say(true, k!(back_done));
+        // Where the first person who signs in arrives.
+        browser::go(&Route::Readiness(true).href());
         app().confirming.set(false);
         app().asked_me.set(false);
         app().load_status();

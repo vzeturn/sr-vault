@@ -12,6 +12,7 @@ pub fn page() -> impl IntoView {
     let data = fetch::<Dashboard>(|| "/dashboard".into());
     view! {
         {page_head(k!(nav_dashboard), k!(dash_lead), ())}
+        {crate::pages::readiness::overview_line()}
         {show(data, content)}
     }
 }

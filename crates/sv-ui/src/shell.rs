@@ -40,6 +40,7 @@ fn items() -> Vec<Item> {
             Icon::Sliders,
             k!(nav_settings),
         ),
+        item(Route::Readiness(false), Icon::Pulse, k!(ready.title)),
         item(Route::System, Icon::Disk, k!(nav_system)),
     ]
 }
@@ -143,6 +144,7 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
                         "access" => pages::access::page().into_any(),
                         "settings" => pages::settings::page().into_any(),
                         "system" => pages::system::page().into_any(),
+                        "readiness" => pages::readiness::page().into_any(),
                         _ => pages::dashboard::page().into_any(),
                     }}
                 </main>

@@ -15,6 +15,8 @@ pub enum Route {
     Access,
     Settings(String),
     System,
+    /// True right after the first setup.
+    Readiness(bool),
     /// Opened from the new address; carries the token of the change.
     NetworkConfirm(String),
     /// The server sends the browser here when SAML did not work.
@@ -46,6 +48,7 @@ impl Route {
             "access" => Route::Access,
             "settings" => Route::Settings(if rest.is_empty() { "saml".into() } else { rest }),
             "system" => Route::System,
+            "readiness" => Route::Readiness(rest == "setup"),
             "network-confirm" => Route::NetworkConfirm(rest),
             "signin-failed" => Route::SignInFailed,
             _ => Route::Dashboard,
@@ -69,6 +72,12 @@ impl Route {
             Route::Access => "#/access".into(),
             Route::Settings(tab) => format!("#/settings/{}", enc(tab)),
             Route::System => "#/system".into(),
+            Route::Readiness(first) => if *first {
+                "#/readiness/setup"
+            } else {
+                "#/readiness"
+            }
+            .into(),
             Route::NetworkConfirm(token) => format!("#/network-confirm/{}", enc(token)),
             Route::SignInFailed => "#/signin-failed".into(),
         }
@@ -86,6 +95,7 @@ impl Route {
             Route::Access => "access",
             Route::Settings(_) => "settings",
             Route::System => "system",
+            Route::Readiness(_) => "readiness",
             Route::NetworkConfirm(_) => "network-confirm",
         }
     }
@@ -114,6 +124,8 @@ mod tests {
             Route::Access,
             Route::Settings("network".into()),
             Route::System,
+            Route::Readiness(false),
+            Route::Readiness(true),
             Route::NetworkConfirm("x/y+z".into()),
             Route::SignInFailed,
         ] {

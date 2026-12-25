@@ -1,5 +1,6 @@
 //! Calls to /api/v1. Answers that may hold a value are read into memory that is wiped after use.
 use crate::state::app;
+use leptos::prelude::GetUntracked;
 use serde::{Serialize, de::DeserializeOwned};
 use sv_types::ApiError;
 use zeroize::Zeroizing;
@@ -163,6 +164,10 @@ async fn transport(verb: Verb, path: &str, payload: Payload, csrf: Option<&str>)
     init.set_redirect(web_sys::RequestRedirect::Error);
     let headers = web_sys::Headers::new().map_err(offline)?;
     headers.set("Accept", "application/json").map_err(offline)?;
+    // For the few texts that the vault writes itself, such as what a check found.
+    headers
+        .set("Accept-Language", app().lang.get_untracked().code())
+        .map_err(offline)?;
     if let Some(token) = csrf.filter(|_| verb != Verb::Get) {
         headers.set(CSRF_HEADER, token).map_err(offline)?;
     }

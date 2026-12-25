@@ -3,7 +3,7 @@ use crate::api::{self, Verb};
 use crate::forms::{check, choice, field, problem};
 use crate::i18n::L;
 use crate::labels;
-use crate::logic::{host_ok, subnet_ok};
+use crate::logic::{host_ok, overlay, subnet_ok};
 use crate::pages::{branding, network, tls};
 use crate::route::Route;
 use crate::shell::admin_only;
@@ -12,10 +12,10 @@ use crate::ui::{Job, fetch, notice, page_head, show, submit, when};
 use crate::util::lines;
 use crate::{k, t};
 use leptos::prelude::*;
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use sv_types::*;
 
-const TABS: [(&str, L); 9] = [
+pub const TABS: [(&str, L); 9] = [
     ("saml", |x| x.set_saml),
     ("ldap", |x| x.set_ldap),
     ("session", |x| x.set_session),
@@ -67,6 +67,24 @@ fn text(v: RwSignal<String>) -> String {
     v.get_untracked().trim().to_owned()
 }
 
+/// The stored settings, or what a recommendation filled in for them.
+fn prefilled<T: Serialize + DeserializeOwned>(path: &str, stored: T) -> T {
+    let filled = app().draft.with_untracked(|d| {
+        d.as_ref()
+            .filter(|d| d.path == path)
+            .map(|d| overlay(&stored, &d.fields))
+    });
+    match filled {
+        Some(Some(new)) => new,
+        Some(None) => {
+            app().draft.set(None);
+            app().say(false, k!(ready.draft_bad));
+            stored
+        }
+        None => stored,
+    }
+}
+
 /// A settings form with "save" and, where it exists, "test". The test uses what is in the form, not what is stored.
 fn form<T: Serialize + 'static>(
     title: L,
@@ -79,12 +97,25 @@ fn form<T: Serialize + 'static>(
 ) -> impl IntoView {
     let (job, probe) = (Job::new(), Job::new());
     let answer = RwSignal::new(None::<TestResult>);
+    let from_draft = app()
+        .draft
+        .with_untracked(|d| d.as_ref().is_some_and(|d| d.path == path));
+    let draft = RwSignal::new(from_draft);
+    // Good for one look at the form: later the stored settings count again.
+    on_cleanup(move || {
+        if from_draft {
+            app().draft.set(None);
+        }
+    });
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         if valid() {
             job.run(
                 move || async move { api::send::<_, serde_json::Value>(Verb::Put, path, &read()).await },
-                |_| app().say(true, k!(saved)),
+                move |_| {
+                    draft.set(false);
+                    app().say(true, k!(saved));
+                },
             );
         }
     };
@@ -99,6 +130,7 @@ fn form<T: Serialize + 'static>(
         <form class="sheet" on:submit=send>
             <h2>{crate::i18n::t(title)}</h2>
             <p class="lead">{crate::i18n::t(lead)}</p>
+            {move || draft.get().then(|| notice("info", t!(ready.draft)))}
             {fields}
             {move || answer.get().map(|r| {
                 let text = r.message;
@@ -119,6 +151,7 @@ fn form<T: Serialize + 'static>(
 fn saml() -> impl IntoView {
     let now = fetch::<SamlSettings>(|| "/settings/saml".into());
     show(now, |x: SamlSettings| {
+        let x = prefilled("/settings/saml", x);
         let on = RwSignal::new(x.enabled);
         let (label, entity, acs, xml, group) = (
             s(&x.label),
@@ -168,6 +201,7 @@ fn saml() -> impl IntoView {
 fn ldap() -> impl IntoView {
     let now = fetch::<LdapSettings>(|| "/settings/ldap".into());
     show(now, |x: LdapSettings| {
+        let x = prefilled("/settings/ldap", x);
         let mode = RwSignal::new(x.mode);
         let tls = RwSignal::new(x.start_tls);
         let urls = s(&x.urls.join("\n"));
@@ -227,6 +261,7 @@ fn ldap() -> impl IntoView {
 fn session() -> impl IntoView {
     let now = fetch::<SessionSettings>(|| "/settings/session".into());
     show(now, |x: SessionSettings| {
+        let x = prefilled("/settings/session", x);
         let (idle, hours, step) = (
             s(&x.idle_minutes.to_string()),
             s(&x.absolute_hours.to_string()),
@@ -263,6 +298,7 @@ fn session() -> impl IntoView {
 fn ntp() -> impl IntoView {
     let now = fetch::<NtpSettings>(|| "/settings/ntp".into());
     show(now, |x: NtpSettings| {
+        let x = prefilled("/settings/ntp", x);
         let servers = s(&x.servers.join("\n"));
         let ok = move || {
             servers.with(|v| {
@@ -292,6 +328,7 @@ fn ntp() -> impl IntoView {
 fn firewall() -> impl IntoView {
     let now = fetch::<FirewallSettings>(|| "/settings/firewall".into());
     show(now, |x: FirewallSettings| {
+        let x = prefilled("/settings/firewall", x);
         let (ui, apps, admins) = (
             s(&x.ui_subnets.join("\n")),
             s(&x.app_subnets.join("\n")),
@@ -325,6 +362,7 @@ fn firewall() -> impl IntoView {
 fn syslog() -> impl IntoView {
     let now = fetch::<SyslogSettings>(|| "/settings/syslog".into());
     show(now, |x: SyslogSettings| {
+        let x = prefilled("/settings/syslog", x);
         let on = RwSignal::new(x.enabled);
         let (host, port, ca) = (s(&x.host), s(&x.port.to_string()), s(&x.ca_pem));
         let ok = move || {

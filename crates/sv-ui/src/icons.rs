@@ -35,6 +35,9 @@ icons! {
     Trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13";
     Clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5.500l3.500 2";
     Arrow: "M5 12h14M13 6l6 6-6 6";
+    Pulse: "M3 12h4l2.500-6 4 12 2.500-6h5";
+    Question: "M9 9.500a3 3 0 1 1 4 2.800c-.7.300-1 .8-1 1.700v.5M12 17.500h.01";
+    Minus: "M6 12h12";
 }
 
 pub fn icon(i: Icon) -> impl IntoView {

@@ -8,7 +8,7 @@ use crate::{browser, k};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::sync::OnceLock;
-use sv_types::{Brand, Capability, Me, SecretMeta, Status, SystemRole};
+use sv_types::{Brand, Capability, Me, ReadinessDraft, SecretMeta, Status, SystemRole};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Look {
@@ -67,6 +67,8 @@ pub struct App {
     pub clip_since: RwSignal<Option<i64>>,
     /// Why the sign-in page is shown again.
     pub ended: RwSignal<Option<L>>,
+    /// Settings that a recommendation filled in. Not saved yet.
+    pub draft: RwSignal<Option<ReadinessDraft>>,
 }
 
 static APP: OnceLock<App> = OnceLock::new();
@@ -102,6 +104,7 @@ impl App {
             refreshed: RwSignal::new(now),
             clip_since: RwSignal::new(None),
             ended: RwSignal::new(None),
+            draft: RwSignal::new(None),
         }
     }
 
@@ -144,6 +147,16 @@ impl App {
         self.roles
             .with(|mine| mine.iter().any(|r| roles.contains(r)))
     }
+    /// The same question outside of a view.
+    pub fn is_admin_now(self) -> bool {
+        self.me.with_untracked(|m| {
+            m.as_ref().is_some_and(|m| {
+                m.roles
+                    .iter()
+                    .any(|r| matches!(r, SystemRole::Owner | SystemRole::Admin))
+            })
+        })
+    }
     /// Owner or admin: may change settings. The server decides; this only hides what would be refused.
     pub fn is_admin(self) -> bool {
         self.has_role(&[SystemRole::Owner, SystemRole::Admin])
@@ -184,6 +197,7 @@ impl App {
         self.step_up.set(None);
         self.palette.set(false);
         self.ended.set(Some(why));
+        self.draft.set(None);
         self.me.set(None);
         self.clear_clipboard();
     }

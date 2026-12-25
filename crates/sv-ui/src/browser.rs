@@ -69,6 +69,19 @@ pub fn focus_id(id: &str) {
     }
 }
 
+pub async fn pause(ms: i32) {
+    let wait = js_sys::Promise::new(&mut |done, _| {
+        let set =
+            window().map(|w| w.set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms));
+        if !matches!(set, Some(Ok(_))) && done.call0(&JsValue::NULL).is_err() {
+            leptos::logging::warn!("no timer");
+        }
+    });
+    if JsFuture::from(wait).await.is_err() {
+        leptos::logging::warn!("no timer");
+    }
+}
+
 /// Settings of this browser. Never used for anything secret.
 pub fn stored(key: &str) -> Option<String> {
     window()?.local_storage().ok()??.get_item(key).ok()?
