@@ -25,7 +25,13 @@ Checks in every image build:
 | Confirmed address stays | same |
 | Client network without the own computer, then power cut: old settings are back | same |
 | Bad update (server ends at once): trial, restart, old version is back | same |
-| Another TPM (copied disk): data stays locked, the recovery key opens it | same |
+| After the first start every TPM entry has registers 4, 7 and 9 | same |
+| Previous version chosen at the console, and back: the TPM opens the data both times | same |
+| Attack: one harmless word more in the command line (grub.cfg on the disk): data stays locked | same |
+| Attack: initramfs four bytes longer: data stays locked | same |
+| Attack: changed root file system: no start | same |
+| The disk as it was before opens again without a key | same |
+| Another TPM (copied disk): data stays locked, the recovery key opens it, the next start needs nobody | same |
 | Installation with the screens over the serial port, gateway outside of the subnet refused | BIOS, no TPM, pvscsi, vmxnet3 |
 | Start from the disk, key from the disk | same |
 

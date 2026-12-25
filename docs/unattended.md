@@ -12,7 +12,7 @@ disk = "/dev/disk/by-id/scsi-..."    # device path or serial number; exactly one
 console_password_hash = "$argon2id$v=19$m=19456,t=2,p=1$..."  # or console_password = "..." (at least 12 characters)
 serial_console = false               # console also on COM1
 tpm = "auto"                         # auto (default) or off
-recovery_key = "..."                 # needed when the machine has a TPM 2.0 and tpm is auto; at least 24 letters and digits
+recovery_key = "..."                 # needed when the machine has a TPM 2.0, starts with UEFI and tpm is auto; at least 24 letters and digits
 timezone = "Asia/Ho_Chi_Minh"
 finish = "reboot"                    # reboot (default) or power_off
 
@@ -36,7 +36,8 @@ admins = ["10.0.5.0/24"]             # networks that may use the administration;
 - The same file installs only once on a disk. When the medium stays in the drive after the installation, the second start stops instead of
   erasing the vault. To install again, change the file.
 - The medium holds the console password (or its hash) and the recovery key. Store the recovery key somewhere safe and destroy the medium.
-- Without the recovery key a changed TPM or Secure Boot setting would lock the data partition for good. That is why it is mandatory.
+- Without the recovery key a changed TPM, Secure Boot setting or start file would lock the data partition for good. That is why it is mandatory.
+- Take no snapshot of the machine between the installation and the end of the first start (docs/adr/0004).
 - The code for the first set-up of the vault is made at the first start and shown on the console of the machine, never on the medium.
 
 # Installation media and updates

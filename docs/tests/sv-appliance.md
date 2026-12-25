@@ -40,6 +40,15 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - VM: healthy update stays. Update whose service never gets healthy returns to the old slot by itself.
 - grubenv: exact 1024 bytes, round trip, damaged content refused, unknown keys kept.
 
+## Start from the disk, measured by the TPM (docs/adr/0004, unit and VM)
+- Registers 4 and 9 of a recorded real start come out right; a changed grub.cfg, kernel, initramfs or command line gives another value (A).
+- Damaged or cut log of the firmware, damaged kernel, data behind the signature of the kernel: refused, never a crash (A).
+- The running system does not explain its own registers: nothing is calculated, the update is refused, no TPM entry changes.
+- The TPM entry cannot be made: the new slot is never started.
+- First start: an entry with fewer registers is replaced; an unreadable header counts as incomplete. Second start: nothing changes.
+- Recovery key on another TPM: the old entries go first. During a trial start they stay, for the way back.
+- The machine has lost its TPM: updates still work, the recovery key is needed anyway.
+
 ## Disk choice and unattended file (unit and VM)
 - Name matches no disk, two disks, the installation medium, a read-only or too small disk: refused.
 - Disk not empty: refused without `erase`, or with `erase` that names something else.
