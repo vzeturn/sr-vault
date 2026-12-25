@@ -124,7 +124,7 @@ pub fn audit(now: i64) -> Vec<AuditRecord> {
             Some("Khôi phục cơ sở dữ liệu ERP sau sự cố mất điện, phiếu INC-1042"),
         ),
         (9, 1, "secret.reveal", "erp/prod/sql-sa", Denied, None),
-        (14, 0, "auth.saml", "", Success, None),
+        (14, 0, "auth.sign_in", "", Success, None),
         (
             31,
             2,
@@ -134,8 +134,8 @@ pub fn audit(now: i64) -> Vec<AuditRecord> {
             None,
         ),
         (44, 5, "app.read", "erp/prod/sql-app", Success, None),
-        (52, 3, "auth.ldap", "", Denied, None),
-        (53, 3, "auth.ldap", "", Success, None),
+        (52, 3, "auth.sign_in", "", Denied, None),
+        (53, 3, "auth.sign_in", "", Success, None),
         (
             61,
             6,
@@ -152,7 +152,7 @@ pub fn audit(now: i64) -> Vec<AuditRecord> {
             Success,
             Some("Kiểm tra lỗi kết nối của dịch vụ nền"),
         ),
-        (180, 0, "policy.change", "erp/test", Success, None),
+        (180, 0, "grant.update", "erp/test", Success, None),
         (
             240,
             0,
@@ -199,7 +199,7 @@ pub fn audit(now: i64) -> Vec<AuditRecord> {
                 actor_display: shown,
                 method: match (actor_kind, *action) {
                     (ActorKind::Machine, _) => Some(AuthMethod::SigV4),
-                    (_, "auth.ldap") => Some(AuthMethod::Ldap),
+                    (ActorKind::User, "auth.sign_in") if *who == 3 => Some(AuthMethod::Ldap),
                     (ActorKind::User, _) => Some(AuthMethod::Saml),
                     _ => None,
                 },

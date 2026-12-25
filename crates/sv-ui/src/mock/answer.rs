@@ -220,6 +220,10 @@ impl Store {
                     |i| (*i).to_owned(),
                 );
                 let new: Grant = merge(json, json!({ "id": id }))?;
+                // Like the vault: "all folders" is said with "/", never by leaving it empty.
+                if new.system_role.is_none() && new.folder.is_empty() {
+                    return Err((400, "invalid"));
+                }
                 match at(&mut self.grants, &id, |g| &g.id) {
                     Ok(i) => self.grants[i] = new.clone(),
                     Err(_) => self.grants.push(new.clone()),

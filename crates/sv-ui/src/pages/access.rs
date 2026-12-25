@@ -57,7 +57,7 @@ fn row(g: Grant, editing: RwSignal<Option<Option<Grant>>>) -> AnyView {
             <td><button type="button" class="link strong" on:click=move |_| editing.set(Some(Some(edit.clone())))>{g.subject_display}</button></td>
             <td class="opt2">{t(labels::subject(g.subject_kind))}</td>
             <td>{if g.system_role.is_some() { t!(whole_system).into_any() }
-                else if g.folder.is_empty() { t!(all_folders).into_any() }
+                else if matches!(g.folder.as_str(), "" | "/") { t!(all_folders).into_any() }
                 else { view! { <span class="mono">{g.folder}</span> }.into_any() }}</td>
             <td><span class="tags">
                 {g.system_role.map(|r| tag("ink", labels::role(r)))}
@@ -83,7 +83,11 @@ fn editor(old: Option<Grant>, close: Callback<()>, done: Callback<()>) -> impl I
             .unwrap_or_default(),
     );
     let on_folder = RwSignal::new(old.as_ref().is_none_or(|g| g.system_role.is_none()));
-    let folder = RwSignal::new(old.as_ref().map(|g| g.folder.clone()).unwrap_or_default());
+    let folder = RwSignal::new(
+        old.as_ref()
+            .map(|g| g.folder.trim_matches('/').to_owned())
+            .unwrap_or_default(),
+    );
     let caps = RwSignal::new(
         old.as_ref()
             .map(|g| g.capabilities.clone())
@@ -125,7 +129,11 @@ fn editor(old: Option<Grant>, close: Callback<()>, done: Callback<()>) -> impl I
             },
             subject,
             folder: if on_folder {
-                folder.get_untracked().trim().trim_matches('/').to_owned()
+                // The server wants "/" for everything, so an empty field cannot mean it by mistake.
+                match folder.get_untracked().trim().trim_matches('/') {
+                    "" => "/".to_owned(),
+                    f => f.to_owned(),
+                }
             } else {
                 String::new()
             },
