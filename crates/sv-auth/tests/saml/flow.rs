@@ -9,7 +9,7 @@ use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::local::{HashCost, LocalAccounts};
 use sv_auth::person::People;
 use sv_auth::saml::SamlStart;
-use sv_auth::session::{NewSession, SessionPolicy, Sessions};
+use sv_auth::session::{NewSession, SessionPolicy, Sessions, StepUpPurpose};
 use sv_auth::signin::{SamlOutcome, SignIn, SignInParts};
 use sv_auth::throttle::{Throttle, ThrottleConfig};
 use sv_auth::ticket::Tickets;
@@ -129,7 +129,19 @@ impl Flow {
         token: &str,
         change: impl FnOnce(&mut Answer),
     ) -> Result<SamlOutcome, AuthError> {
-        let start = self.signin.saml_step_up(token, ip(), None).unwrap();
+        self.step_up_for(StepUpPurpose::Critical, token, change)
+    }
+
+    pub fn step_up_for(
+        &self,
+        purpose: StepUpPurpose,
+        token: &str,
+        change: impl FnOnce(&mut Answer),
+    ) -> Result<SamlOutcome, AuthError> {
+        let start = self
+            .signin
+            .saml_step_up(token, purpose, ip(), None)
+            .unwrap();
         let (xml, relay) = self.answer(&start, change);
         self.signin
             .saml_finish(&xml, &relay, start.browser.expose())
@@ -168,7 +180,7 @@ fn s24_step_up() {
     assert!(!fresh());
     // The identity provider used its old sign-in instead of asking again.
     let r = f.step_up(token, |a| a.authn_instant -= 3 * 60_000);
-    assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpMismatch));
+    assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpTooOld));
     assert!(!fresh());
     // Another person signed in.
     let r = f.step_up(token, |a| a.attribute(OID, &["eve"]));
@@ -178,7 +190,10 @@ fn s24_step_up() {
     assert!(matches!(r, SamlOutcome::SteppedUp { .. }));
     assert!(fresh());
     // The session ended while the person was away.
-    let start = f.signin.saml_step_up(token, ip(), None).unwrap();
+    let start = f
+        .signin
+        .saml_step_up(token, StepUpPurpose::Critical, ip(), None)
+        .unwrap();
     let (xml, relay) = f.answer(&start, |_| {});
     f.signin.sessions().close(token).unwrap();
     let r = f.signin.saml_finish(&xml, &relay, start.browser.expose());
@@ -189,13 +204,16 @@ fn s24_step_up() {
 fn a_step_up_asks_for_a_new_sign_in() {
     let f = flow();
     let new = f.sign_in();
-    let handle = f.signin.sessions().handle(new.token.expose());
+    let session = f.signin.sessions().handle(new.token.expose());
     // World::open_for unpacks the request.
-    let open = f.world.open_for(SamlPurpose::StepUp(handle));
+    let open = f.world.open_for(SamlPurpose::StepUp {
+        session,
+        purpose: StepUpPurpose::Critical,
+    });
     assert!(!open.id.is_empty());
     let url = f
         .signin
-        .saml_step_up(new.token.expose(), ip(), None)
+        .saml_step_up(new.token.expose(), StepUpPurpose::Critical, ip(), None)
         .unwrap()
         .redirect_url;
     assert!(request_text(url.expose()).contains("ForceAuthn=\"true\""));
@@ -203,17 +221,31 @@ fn a_step_up_asks_for_a_new_sign_in() {
     assert!(!request_text(url.expose()).contains("ForceAuthn=\"true\""));
 }
 
-/// R23: a new session, perhaps with a stolen cookie, is not enough. The person has to sign in once more
-/// and is told about the new factor.
+/// R23 and R35: a new session, perhaps with a stolen cookie, is not enough, and neither is a step-up that
+/// the owner made for something else. The person has to sign in once more for the enrolment and is told
+/// about the new factor.
 #[test]
-fn r23_enrolment_needs_a_step_up_of_its_own() {
+fn r23_r35_enrolment_needs_a_step_up_made_for_it() {
     let f = flow();
     let new = f.sign_in();
     let token = new.token.expose();
     assert!(f.is_fresh(token));
-    let r = f.enrol(token);
-    assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpRequired));
+    let refused = |r: Result<NewSession, AuthError>| {
+        assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpRequired));
+    };
+    refused(f.enrol(token));
     f.step_up(token, |_| {}).unwrap();
+    refused(f.enrol(token));
+    f.clock.advance(5 * 60_000);
+    let done = f.step_up_for(StepUpPurpose::Enrol, token, |_| {}).unwrap();
+    assert!(matches!(
+        done,
+        SamlOutcome::SteppedUp {
+            purpose: StepUpPurpose::Enrol,
+            ..
+        }
+    ));
+    assert!(!f.is_fresh(token), "it opens nothing else");
     f.enrol(token).unwrap();
     let id = format!("saml:{IDP}|11111111-aaaa");
     assert_eq!(
@@ -226,11 +258,11 @@ fn r23_enrolment_needs_a_step_up_of_its_own() {
     // Enrolled now: a second enrolment needs an administrator to remove the first.
     let r = f.enrol(token);
     assert_eq!(r.unwrap_err().refusal(), Some(Refusal::TotpAlreadyEnrolled));
-    // An old step-up is not enough.
+    // It ends like every step-up.
     let f = flow();
     let new = f.sign_in();
-    f.step_up(new.token.expose(), |_| {}).unwrap();
+    let token = new.token.expose();
+    f.step_up_for(StepUpPurpose::Enrol, token, |_| {}).unwrap();
     f.clock.advance(5 * 60_000);
-    let r = f.enrol(new.token.expose());
-    assert_eq!(r.unwrap_err().refusal(), Some(Refusal::StepUpRequired));
+    refused(f.enrol(token));
 }

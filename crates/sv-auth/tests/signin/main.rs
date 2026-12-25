@@ -1,5 +1,7 @@
 //! The sign-in flow with a stand-in for the directory: order of the factors, throttling, enrolment.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod codes_and_links;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::IpAddr;

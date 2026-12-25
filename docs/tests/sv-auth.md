@@ -52,7 +52,7 @@ Written before the code. The container tests (LDAP, V9) and V1 are ignored in a 
 ## SigV4 (src/sigv4/tests.rs)
 V1 all 38 cases of the published AWS suite (string to sign, signature, header form). The suite is not copied into this repository: the test is ignored unless AWS_SIGV4_SUITE names a checkout of it. V2 one changed byte in method, path, query, header, body, date, region, service: refused. V3 skew +-5 min edges. V4 replay. V5 unknown key id answers like a wrong signature. V6 session token: missing, wrong, on a permanent key, expired. V7 x-amz-target not signed; header twice; host not signed; no x-amz-date; presigned query; UNSIGNED-PAYLOAD; wrong content hash. V8 disabled machine, address outside the CIDR list. V9 request signed by the real AWS CLI in a container (tests/sigv4_cli.rs).
 
-## Throttle, tickets, sessions, TOTP, local accounts, machines (unit tests beside the code, flows in tests/signin.rs)
+## Throttle, tickets, sessions, TOTP, local accounts, machines (unit tests beside the code, flows in tests/signin/)
 - Throttle: delay doubles and has a ceiling; account and IP apart; success clears; memory bounded under 1 000 000 names; IPv6 counted per /64; parallel guesses cannot pass together; a known good address is not slowed by strangers.
 - Ticket: one use, expires, 5 tries, purpose bound, two at once give one winner.
 - Session: idle, absolute, unknown, CSRF, step-up window, revoke one and all of a user, token never in the store.
@@ -66,28 +66,43 @@ V1 all 38 cases of the published AWS suite (string to sign, signature, header fo
 |---|---|---|---|
 | R1 | Answer posted by another browser: no cookie, wrong cookie, for sign-in and step-up; the owner posts afterwards | refused; the owner still gets in | saml/browser.rs |
 | R2 | Second tab with the cookie of the first; a cookie value this server cannot have made | both tabs work; replaced | saml/browser.rs |
-| R3 | Step-up with an AuthnInstant 6 s before the request; 4 s before; sign-in with one from the morning | refused; accepted; session without step-up | saml/browser.rs |
-| R4 | Step-up and factor of another identity with the same name (SAML and SAML, SAML and directory) | refused, own factor | saml/identity.rs, signin.rs |
+| R3 | Step-up with an AuthnInstant 61 s before the request; 59 s before; sign-in with one from the morning | refused; accepted; session without step-up | saml/browser.rs |
+| R4 | Step-up and factor of another identity with the same name (SAML and SAML, SAML and directory) | refused, own factor | saml/identity.rs, signin/main.rs |
 | R5 | Name with the Kelvin sign, other non-ASCII letters: SAML name, principal name, typed name, machine | refused | saml/identity.rs, ldap, machine.rs |
 | R6 | Subject is an e-mail address, unspecified or transient | refused; persistent accepted | saml/main.rs |
 | R7 | GUID claim as text, in braces, as base64; two values, unreadable, nil, missing | one person; refused; no link | saml/identity.rs |
 | R8 | Claim that disagrees with the stored link | refused until an administrator removes the link | saml/identity.rs |
-| R9 | Link by hand: without step-up, on oneself, two accounts of one source, machine, twice, two at once | refused; one link | person.rs, signin.rs |
-| R10 | Approval: same identity, linked, two of one source, different sources without a link, machine | same; same; different; not proved; not proved | person.rs |
-| R11 | Wrong codes over days with new tickets and addresses | blocked after the limit, one alert; the right code too; reset and unblock help | totp.rs, signin.rs |
-| R12 | The same for a break-glass account | one try in 15 min, never blocked | totp.rs |
-| R13 | Wrong codes at the same time | every one is counted | totp.rs |
-| R14 | Break-glass account disabled, password changed, deleted, deleted and made again, between the factors | the ticket opens nothing; sessions end | signin.rs |
-| R15 | Factor reset between the factors | the ticket opens nothing | signin.rs |
+| R9 | Link by hand: without step-up, on oneself, two accounts of one source, machine, twice, two at once | refused; one link | person.rs, signin/main.rs |
+| R10 | Approval: same identity, linked, two of one directory or identity provider, different sources without a link, machine | same; same; different; not proved; not proved | person.rs |
+| R11 | Wrong codes over days with new tickets and addresses | blocked after the limit, one alert; the right code too; reset and unblock help | totp/tests.rs, signin/main.rs |
+| R12 | The same for a break-glass account | never blocked and no wait: two codes from two time steps in a row; one alert | totp/tests.rs |
+| R13 | Wrong codes at the same time | every one is counted | totp/tests.rs |
+| R14 | Break-glass account disabled, password changed, deleted, deleted and made again, between the factors | the ticket opens nothing; sessions end | signin/main.rs |
+| R15 | Factor reset between the factors | the ticket opens nothing | signin/main.rs |
 | R16 | Temporary key and token after renewal, switching off and on, removal of a certificate | refused | machine.rs |
 | R17 | Temporary key or token used to make a longer one | refused, or not longer than the first | machine.rs |
-| R18 | One directory account under many spellings | one count; same answer as a wrong password | signin.rs |
-| R19 | Try while the person has to wait | the ticket loses no try | signin.rs |
+| R18 | One directory account under many spellings | one count; same answer as a wrong password | signin/main.rs |
+| R19 | Try while the person has to wait | the ticket loses no try | signin/main.rs |
 | R20 | Undecided attempt after wrong ones, known and unknown address | the earlier failures still count | throttle.rs |
-| R21 | Break-glass account made again under the old name | the old second factor is not used | signin.rs |
-| R22 | Enrolment code from before a reset | refused | totp.rs |
-| R23 | Enrolment from a new SAML session without a step-up | refused; with one it works and an alert goes out | saml/browser.rs |
+| R21 | Break-glass account made again under the old name | the old second factor is not used | signin/main.rs |
+| R22 | Enrolment code from before a reset | refused | totp/tests.rs |
+| R23 | Enrolment from a new SAML session without a step-up | refused; with one made for it, it works and an alert goes out | saml/flow.rs |
 | R24 | Break-glass sign-in while strangers fill all hash places | waits and gets in; more than the line holds: "overloaded" | local.rs |
 | R25 | Many SAML starts from one address, from one /64, while sessions step up | the limits are apart | saml/browser.rs |
 | R26 | Debug output of every type that carries a secret | no secret in it | sv-types, saml/browser.rs |
 | R27 | Same read twice in one second; same change twice; unknown action; class and target disagree | accepted; refused | sigv4/tests.rs |
+
+## After the second review
+| # | Case | Expected | Test |
+|---|---|---|---|
+| R28 | Approval between two break-glass accounts, two machines | not proved different, refused | person.rs, signin/codes_and_links.rs |
+| R29 | An administrator links their own break-glass or SAML account to somebody else and approves with it | the link proves "same", never "different" | person.rs, signin/codes_and_links.rs |
+| R30 | A thief with the break-glass password tries single codes and pairs every 5 s for 12 h; the owner comes from a known and from new addresses | the owner gets in every time, at the latest with two codes | signin/codes_and_links.rs |
+| R31 | Two codes: right; first wrong; second wrong; swapped; not in a row; the same twice; used before; too old; first one step older than a single code may be; at the same time | one step in a row only, once, one winner; always the same answer | totp/tests.rs |
+| R32 | Try that is never checked (two codes needed, factor blocked) | the ticket loses no try, the count does not grow | signin/codes_and_links.rs |
+| R33 | One code for a slowed account, right and wrong | the same answer "two_codes_needed"; without the password nobody sees it | signin/codes_and_links.rs |
+| R34 | 9 and 10 wrong codes in a row, then more; a good code between | one alert at 10; the next sign-in says how many there were, a step-up does not hide them | totp/tests.rs, signin/codes_and_links.rs |
+| R35 | Enrolment after a normal step-up; critical action after a step-up for the enrolment | refused, both | session.rs, saml/flow.rs |
+| R36 | Link removed: factor enrolled through it, factor enrolled by the directory account itself, enrolment under way, confirmation that arrives after the removal | gone; stays; ended; leaves no factor. Sessions closed | saml/identity.rs, signin/codes_and_links.rs |
+| R37 | Step-up tolerance: default, 0, 120 s, 120 s + 1 ms, negative | 60 s; accepted; accepted; refused; refused | saml/browser.rs |
+| R38 | Clock of the identity provider ahead or behind, sign-in accepted and step-up refused | the caller gets the measured difference | saml/browser.rs |

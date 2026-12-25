@@ -1,7 +1,8 @@
 //! A SAML answer belongs to the browser that asked, and a fresh sign-in is one from after the request.
 use super::flow::*;
 use super::*;
-use sv_auth::saml::BROWSER_COOKIE;
+use sv_auth::saml::{BROWSER_COOKIE, SamlClock};
+use sv_auth::session::StepUpPurpose;
 use sv_auth::signin::SamlOutcome;
 
 fn refusal<T>(r: Result<T, AuthError>) -> Option<Refusal> {
@@ -37,7 +38,10 @@ fn r1_step_up_only_in_the_browser_that_asked() {
     let f = flow();
     let token = f.sign_in().token;
     f.clock.advance(6 * 60_000);
-    let start = f.signin.saml_step_up(token.expose(), ip(), None).unwrap();
+    let start = f
+        .signin
+        .saml_step_up(token.expose(), StepUpPurpose::Critical, ip(), None)
+        .unwrap();
     let (xml, relay) = f.answer(&start, |_| {});
     let r = f.signin.saml_finish(&xml, &relay, "");
     assert_eq!(refusal(r), Some(Refusal::SamlBrowserMismatch));
@@ -98,15 +102,78 @@ fn r3_only_a_sign_in_after_the_request_is_fresh() {
     let f = flow();
     let token = f.sign_in().token;
     f.clock.advance(6 * 60_000);
-    let r = f.step_up(token.expose(), |a| a.authn_instant -= 6_000);
-    assert_eq!(refusal(r), Some(Refusal::StepUpMismatch));
+    let r = f.step_up(token.expose(), |a| a.authn_instant -= 61_000);
+    let e = r.unwrap_err();
+    assert_eq!(e.refusal(), Some(Refusal::StepUpTooOld));
+    assert_eq!(e.public_code(), "step_up_too_old");
+    assert_eq!(e.audit_reason(), "step_up_too_old");
     assert!(!f.is_fresh(token.expose()));
-    let r = f.step_up(token.expose(), |a| a.authn_instant -= 4_000);
+    let r = f.step_up(token.expose(), |a| a.authn_instant -= 59_000);
     assert!(matches!(r, Ok(SamlOutcome::SteppedUp { .. })));
     assert!(f.is_fresh(token.expose()));
     // Signed in this morning: good for a session, not for a critical secret.
     let new = f.sign_in_as(|a| a.authn_instant -= 3 * 3_600_000).unwrap();
     assert!(new.session.step_up_until.is_none());
+}
+
+/// R37.
+#[test]
+fn r37_the_tolerance_has_a_limit() {
+    let with = |ms| {
+        let w = World::new();
+        w.saml.with_step_up_tolerance(ms).map(|saml| World {
+            clock: w.clock,
+            store: w.store,
+            saml,
+        })
+    };
+    for bad in [-1, 120_001, i64::MIN, i64::MAX] {
+        assert!(matches!(with(bad), Err(AuthError::Config(_))), "{bad}");
+        assert!(SamlService::check_step_up_tolerance(bad).is_err());
+    }
+    let handle = flow().signin.sessions().handle("any");
+    for (tolerance, before, good) in [
+        (0, 0, true),
+        (0, 1_000, false),
+        (5_000, 5_000, true),
+        (5_000, 6_000, false),
+        (120_000, 120_000, true),
+        (120_000, 121_000, false),
+    ] {
+        let w = with(tolerance).unwrap();
+        let open = w.open_for(SamlPurpose::StepUp {
+            session: handle.clone(),
+            purpose: StepUpPurpose::Critical,
+        });
+        let mut a = Answer::new(&open.id, T0);
+        a.authn_instant = T0 - before;
+        let r = w.finish(&a.xml(&MAIN), &open);
+        assert_eq!(r.is_ok(), good, "{tolerance} {before}");
+    }
+}
+
+/// R38: also for a refused step-up, where the administrator needs it most.
+#[test]
+fn r38_the_measured_clock_reaches_the_caller() {
+    for ahead in [-90_000, 0, 30_000] {
+        let f = flow();
+        let token = f.sign_in().token;
+        let move_clock = |a: &mut Answer| {
+            a.issued += ahead;
+            a.authn_instant += ahead;
+        };
+        let want = SamlClock {
+            idp_ahead_ms: ahead,
+            signed_in_after_ms: ahead,
+        };
+        match f.step_up(token.expose(), move_clock) {
+            Ok(SamlOutcome::SteppedUp { clock, .. }) if ahead >= -60_000 => {
+                assert_eq!(clock, want);
+            }
+            Err(AuthError::StepUpTooOld { clock }) if ahead < -60_000 => assert_eq!(clock, want),
+            other => panic!("{ahead}: {other:?}"),
+        }
+    }
 }
 
 /// R25: a whole office comes from one address, and nobody outside can stop the step-ups inside.
@@ -131,8 +198,12 @@ fn r25_starts_are_limited_apart() {
     assert!(start("2001:db8:1:3::6").is_ok());
     // Step-ups count for the session, from whatever address.
     let up = |ip: &str| {
-        f.signin
-            .saml_step_up(token.expose(), ip.parse().unwrap(), None)
+        f.signin.saml_step_up(
+            token.expose(),
+            StepUpPurpose::Critical,
+            ip.parse().unwrap(),
+            None,
+        )
     };
     for _ in 0..30 {
         assert!(up("10.0.0.9").is_ok());

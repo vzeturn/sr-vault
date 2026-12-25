@@ -1,6 +1,7 @@
 //! Which identities belong to one person. Names never decide this. Two identities are one person only
 //! through a claim of the identity provider that holds the objectGUID of the directory account, or
-//! through a link that an administrator made.
+//! through a link that an administrator made. That link proves "the same person" and never "somebody
+//! else": the administrator may be the one who gains from it.
 use crate::clock::Clock;
 use crate::error::{AuthError, Refusal};
 use crate::store::{Store, Table, decode, load, save_new};
@@ -41,9 +42,10 @@ pub struct PersonLink {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PersonMatch {
     Same,
-    /// Two accounts of the same source.
+    /// Two accounts of the same directory or identity provider, which knows its people.
     Different,
-    /// Different sources and no link: it could be one person with two ways in.
+    /// It could be one person with two ways in: different sources without a link, or two break-glass
+    /// accounts, which one administrator can make alone.
     NotProvedDifferent,
 }
 
@@ -81,6 +83,12 @@ fn source_of(identity: &str) -> Option<&str> {
     }
 }
 
+/// Directory or identity provider of an identity. Its accounts are given to people by somebody outside
+/// this server, so two of them are two people. Break-glass accounts and machines prove nothing.
+fn people_source(identity: &str) -> Option<&str> {
+    source_of(identity).filter(|s| !matches!(*s, "local" | "machine"))
+}
+
 /// Which end of a link an identity is: the directory account stands for the person, then the SAML
 /// account. A machine is never a person.
 fn rank_of(identity: &str) -> Option<u8> {
@@ -116,12 +124,16 @@ impl People {
         Self { store, clock }
     }
 
-    /// The identity and everything it is linked to, the person last.
-    fn chain(&self, identity: &str) -> Result<Vec<String>, AuthError> {
+    /// The identity and everything it is linked to, the person last. `proof`: stops at a link that an
+    /// administrator made.
+    fn chain(&self, identity: &str, proof: bool) -> Result<Vec<String>, AuthError> {
         let now = self.clock.now_ms();
         let mut chain = vec![identity.to_owned()];
         let mut at = identity.to_owned();
         while let Some(r) = load::<Record>(&*self.store, Table::PersonLink, &at, now)? {
+            if proof && r.source != LinkSource::Claim {
+                break;
+            }
             if chain.len() == MAX_CHAIN || chain.contains(&r.to) {
                 return Err(AuthError::Internal("person links"));
             }
@@ -133,21 +145,21 @@ impl People {
 
     /// The person of an identity: itself, or the identity at the end of its links.
     pub fn person_of(&self, identity: &str) -> Result<String, AuthError> {
-        let mut chain = self.chain(identity)?;
+        let mut chain = self.chain(identity, false)?;
         chain.pop().ok_or(AuthError::Internal("person links"))
     }
 
     /// The one check for "never the requester". Takes the `id` of both principals and looks at the
     /// links as they are now. Approve only if [`PersonMatch::refusal`] gives None.
     pub fn same_or_unlinked_person(&self, a: &str, b: &str) -> Result<PersonMatch, AuthError> {
-        let (a, b) = (self.chain(a)?, self.chain(b)?);
-        if a.last() == b.last() {
+        if self.person_of(a)? == self.person_of(b)? {
             return Ok(PersonMatch::Same);
         }
+        let (a, b) = (self.chain(a, true)?, self.chain(b, true)?);
         let common = a
             .iter()
-            .filter_map(|x| source_of(x))
-            .any(|s| b.iter().any(|y| source_of(y) == Some(s)));
+            .filter_map(|x| people_source(x))
+            .any(|s| b.iter().any(|y| people_source(y) == Some(s)));
         Ok(if common {
             PersonMatch::Different
         } else {
@@ -175,8 +187,8 @@ impl People {
             std::cmp::Ordering::Equal => return Err(Refusal::LinkNotAllowed.into()),
         };
         let now = self.clock.now_ms();
-        let chain = self.chain(from)?;
-        if chain.last() == self.chain(to)?.last() {
+        let chain = self.chain(from, false)?;
+        if chain.last() == self.chain(to, false)?.last() {
             return Ok(None);
         }
         let record = Record {
@@ -265,9 +277,17 @@ mod tests {
         join(&p, SAML, LOCAL).unwrap();
         assert_eq!(ask(SAML, LDAP), Same);
         assert_eq!(ask(LOCAL, LDAP), Same);
-        // The link says which directory account the person has, so the other one is somebody else.
-        assert_eq!(ask(SAML, LDAP_2), Different);
-        assert_eq!(ask(LOCAL, SAML_2), Different);
+        // R29: a link by hand does not make anybody somebody else.
+        assert_eq!(ask(SAML, LDAP_2), NotProvedDifferent);
+        assert_eq!(ask(LOCAL, SAML_2), NotProvedDifferent);
+        assert_eq!(ask(LOCAL, LDAP_2), NotProvedDifferent);
+        // R28.
+        assert_eq!(ask(LOCAL, "local:2"), NotProvedDifferent);
+        assert_eq!(ask(MACHINE, "machine:2"), NotProvedDifferent);
+        // The claim of the identity provider says which directory account the person has.
+        p.link(SAML_2, LDAP_2, LinkSource::Claim, None).unwrap();
+        assert_eq!(ask(SAML_2, LDAP), Different);
+        assert_eq!(ask(SAML_2, LDAP_2), Same);
         assert_eq!(Different.refusal(), None);
         assert_eq!(Same.refusal(), Some(Refusal::ApproverIsRequester));
         let r = NotProvedDifferent.refusal().unwrap();

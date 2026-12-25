@@ -35,6 +35,16 @@ pub enum SessionKind {
     Machine,
 }
 
+/// What a step-up is made for. It opens nothing else: with a stolen cookie one could otherwise use a
+/// step-up of the owner to enrol a phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StepUpPurpose {
+    /// Critical actions, see [`Session::step_up_until`].
+    Critical,
+    /// Enrolment of a second factor, see [`Session::enrol_until`].
+    Enrol,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Record {
     session_id: String,
@@ -46,9 +56,9 @@ struct Record {
     last_seen: i64,
     ends_at: i64,
     fresh_at: Option<i64>,
-    /// Last step-up made in this session. The sign-in itself does not count here.
+    /// Last step-up that was made for an enrolment.
     #[serde(default)]
-    stepped_up_at: Option<i64>,
+    enrol_at: Option<i64>,
     #[serde(default)]
     generation: u64,
 }
@@ -63,8 +73,8 @@ pub struct Session {
     pub created_at: i64,
     pub expires_at: i64,
     pub step_up_until: Option<i64>,
-    /// The step-up was made inside this session, not only by signing in.
-    pub stepped_up_here: bool,
+    /// Until then a second factor may be enrolled. Signing in and other step-ups do not count.
+    pub enrol_until: Option<i64>,
     /// State of the machine credentials at the sign-in, see [`crate::machine::Machines::check_session`].
     pub(crate) generation: u64,
 }
@@ -89,6 +99,9 @@ pub struct NewSession {
     /// Value of the cookie or bearer token. Shown once.
     pub token: Secret,
     pub session: Session,
+    /// Wrong second-factor codes since the last sign-in with a code. Show it to the person: codes that
+    /// they did not type mean that somebody has the password. 0 for a sign-in without a code.
+    pub wrong_codes: u32,
 }
 
 #[derive(Clone)]
@@ -169,7 +182,7 @@ impl Sessions {
             last_seen: now,
             ends_at: now + ttl_ms,
             fresh_at: fresh.then_some(now),
-            stepped_up_at: None,
+            enrol_at: None,
             generation,
         };
         let key = key_of(token.expose());
@@ -184,14 +197,15 @@ impl Sessions {
             return Err(AuthError::Internal("session"));
         }
         let session = self.view(record, now);
-        Ok(NewSession { token, session })
+        Ok(NewSession {
+            token,
+            session,
+            wrong_codes: 0,
+        })
     }
 
     fn view(&self, r: Record, now: i64) -> Session {
-        let step_up_until = r
-            .fresh_at
-            .map(|t| t + self.policy.step_up_ms)
-            .filter(|t| *t > now);
+        let until = |at: Option<i64>| at.map(|t| t + self.policy.step_up_ms).filter(|t| *t > now);
         Session {
             expires_at: self.end_of(&r),
             session_id: r.session_id,
@@ -199,8 +213,8 @@ impl Sessions {
             principal: r.principal,
             csrf: r.csrf,
             created_at: r.created_at,
-            step_up_until,
-            stepped_up_here: r.stepped_up_at.is_some(),
+            step_up_until: until(r.fresh_at),
+            enrol_until: until(r.enrol_at),
             generation: r.generation,
         }
     }
@@ -230,15 +244,22 @@ impl Sessions {
         SessionHandle(key_of(token))
     }
 
-    /// Notes a fresh sign-in or TOTP. The person must be the one of the session.
-    pub fn step_up(&self, handle: &SessionHandle, who: &Principal) -> Result<Session, AuthError> {
+    /// Notes a fresh sign-in or TOTP for one purpose. The person must be the one of the session.
+    pub fn step_up(
+        &self,
+        handle: &SessionHandle,
+        who: &Principal,
+        purpose: StepUpPurpose,
+    ) -> Result<Session, AuthError> {
         let now = self.clock.now_ms();
         self.change(&handle.0, now, |r| {
             if r.kind != SessionKind::Browser || r.principal.person != who.person {
                 return Err(Refusal::StepUpMismatch.into());
             }
-            r.fresh_at = Some(now);
-            r.stepped_up_at = Some(now);
+            match purpose {
+                StepUpPurpose::Critical => r.fresh_at = Some(now),
+                StepUpPurpose::Enrol => r.enrol_at = Some(now),
+            }
             r.last_seen = now;
             Ok(())
         })
@@ -300,6 +321,7 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    use super::StepUpPurpose::{Critical, Enrol};
     use super::*;
     use crate::clock::ManualClock;
     use crate::store::MemoryStore;
@@ -382,14 +404,15 @@ mod tests {
                 .is_none()
         );
         let h = s.handle(n.token.expose());
-        assert!(s.step_up(&h, &person("b")).is_err());
+        assert!(s.step_up(&h, &person("b"), Critical).is_err());
         assert!(
             s.check(n.token.expose(), true)
                 .unwrap()
                 .step_up_until
                 .is_none()
         );
-        assert!(s.step_up(&h, &person("a")).unwrap().step_up_until.is_some());
+        let after = s.step_up(&h, &person("a"), Critical).unwrap();
+        assert!(after.step_up_until.is_some());
     }
 
     #[test]
@@ -398,11 +421,24 @@ mod tests {
         let n = s.open_browser(person("a"), false).unwrap();
         assert!(n.session.step_up_until.is_none());
         let after = s
-            .step_up(&s.handle(n.token.expose()), &person("a"))
+            .step_up(&s.handle(n.token.expose()), &person("a"), Critical)
             .unwrap();
-        assert!(after.step_up_until.is_some() && after.stepped_up_here);
+        assert!(after.step_up_until.is_some() && after.enrol_until.is_none());
         let n = s.open_browser(person("a"), true).unwrap();
-        assert!(n.session.step_up_until.is_some() && !n.session.stepped_up_here);
+        assert!(n.session.step_up_until.is_some() && n.session.enrol_until.is_none());
+    }
+
+    /// R35.
+    #[test]
+    fn a_step_up_is_good_for_one_purpose() {
+        let (s, clock, _) = setup();
+        let n = s.open_browser(person("a"), false).unwrap();
+        let h = s.handle(n.token.expose());
+        let after = s.step_up(&h, &person("a"), Enrol).unwrap();
+        assert!(after.enrol_until.is_some() && after.step_up_until.is_none());
+        clock.advance(5 * MIN);
+        let after = s.step_up(&h, &person("a"), Critical).unwrap();
+        assert!(after.enrol_until.is_none() && after.step_up_until.is_some());
     }
 
     #[test]
@@ -412,10 +448,10 @@ mod tests {
         let mut other = person("b");
         other.login = person("a").login;
         let h = s.handle(n.token.expose());
-        assert!(s.step_up(&h, &other).is_err());
+        assert!(s.step_up(&h, &other, Critical).is_err());
         // The same person under another identity.
         other.person = "a".into();
-        assert!(s.step_up(&h, &other).is_ok());
+        assert!(s.step_up(&h, &other, Critical).is_ok());
         assert_eq!(s.close_all("b").unwrap(), 0);
         assert_eq!(s.close_all("a").unwrap(), 1);
     }

@@ -7,9 +7,15 @@ pub enum Alert {
     FactorBlocked {
         factor: String,
     },
-    /// The same for a break-glass account: it is not blocked, but only one try in a long time is allowed.
+    /// The same for a break-glass account: it is not blocked, but every sign-in needs two codes now.
     FactorSlowed {
         factor: String,
+    },
+    /// Somebody who has the password is guessing, or a phone has the wrong time.
+    WrongCodes {
+        factor: String,
+        /// Wrong codes since the last good one.
+        count: u32,
     },
     /// Tell the person: if it was not they who enrolled, the account is in wrong hands.
     FactorEnrolled {
@@ -34,6 +40,7 @@ impl Alert {
         match self {
             Self::FactorBlocked { .. } => "factor_blocked",
             Self::FactorSlowed { .. } => "factor_slowed",
+            Self::WrongCodes { .. } => "wrong_codes",
             Self::FactorEnrolled { .. } => "factor_enrolled",
             Self::PersonsLinked { .. } => "persons_linked",
             Self::PersonsUnlinked { .. } => "persons_unlinked",

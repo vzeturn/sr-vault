@@ -1,5 +1,6 @@
 //! Errors. The caller of the API sees only [`AuthError::public_code`]; the audit gets
 //! [`AuthError::audit_reason`]. Neither ever holds a password, code, token or user name.
+use crate::saml::SamlClock;
 use crate::store::StoreError;
 
 macro_rules! refusals { ($($(#[$m:meta])* $v:ident => $c:literal),* $(,)?) => {
@@ -61,7 +62,12 @@ refusals! {
     /// The directory account waits after wrong passwords, whatever spelling of the name was used.
     AccountThrottled => "account_throttled",
     FactorBlocked => "factor_blocked",
+    /// The person must type two codes that the app shows one after the other. Seen only after the
+    /// password was right.
+    TwoCodesNeeded => "two_codes_needed",
     StepUpRequired => "step_up_required",
+    /// The identity provider did not ask the person again, or its clock is behind.
+    StepUpTooOld => "step_up_too_old",
     /// The secret, key or token belongs to credentials that were renewed or withdrawn.
     CredentialsReplaced => "credentials_replaced",
     TemporaryCredentials => "temporary_credentials",
@@ -78,6 +84,9 @@ refusals! {
 pub enum AuthError {
     #[error("sign-in refused ({})", .0.code())]
     Refused(Refusal),
+    /// [`Refusal::StepUpTooOld`] with the measured times, for the log.
+    #[error("step-up refused, {clock}")]
+    StepUpTooOld { clock: SamlClock },
     #[error("too many attempts, wait {retry_after_ms} ms")]
     Throttled { retry_after_ms: u64 },
     #[error("too many sign-ins at the same time")]
@@ -108,6 +117,7 @@ impl AuthError {
             Self::Refused(
                 r @ (Refusal::SamlGroupOverage
                 | Refusal::FactorBlocked
+                | Refusal::TwoCodesNeeded
                 | Refusal::StepUpRequired
                 | Refusal::PersonConflict
                 | Refusal::LinkNotAllowed
@@ -115,6 +125,7 @@ impl AuthError {
                 | Refusal::PersonsNotLinked),
             ) => r.code(),
             Self::Refused(_) => "sign_in_refused",
+            Self::StepUpTooOld { .. } => Refusal::StepUpTooOld.code(),
             Self::Throttled { .. } => "too_many_attempts",
             Self::Overloaded => "overloaded",
             Self::Unavailable(_) => "sign_in_unavailable",
@@ -137,6 +148,7 @@ impl AuthError {
     pub fn refusal(&self) -> Option<Refusal> {
         match self {
             Self::Refused(r) => Some(*r),
+            Self::StepUpTooOld { .. } => Some(Refusal::StepUpTooOld),
             _ => None,
         }
     }

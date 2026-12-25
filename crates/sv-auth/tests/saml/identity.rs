@@ -3,6 +3,8 @@ use super::flow::*;
 use super::*;
 use sv_auth::PersonMatch;
 use sv_auth::alert::Alert;
+use sv_auth::session::{NewSession, StepUpPurpose};
+use sv_auth::totp::code_for_tests;
 
 const TEXT: &str = "03020100-0504-0706-0809-0a0b0c0d0e0f";
 const PERSON: &str = "ldap:corp.test|03020100-0504-0706-0809-0a0b0c0d0e0f";
@@ -17,7 +19,7 @@ fn r4_the_same_name_is_not_the_same_person() {
     let f = flow();
     let ann = f.sign_in();
     let token = ann.token.expose();
-    f.step_up(token, |_| {}).unwrap();
+    f.step_up_for(StepUpPurpose::Enrol, token, |_| {}).unwrap();
     f.enrol(token).unwrap();
     f.clock.advance(6 * 60_000);
     let r = f.step_up(token, |a| a.attribute(OID, &["another-object"]));
@@ -72,7 +74,8 @@ fn r7_the_guid_claim_makes_one_person() {
         let same = people.same_or_unlinked_person(&who.id, PERSON).unwrap();
         assert_eq!(same, PersonMatch::Same);
         // One second factor for both ways in.
-        f.step_up(new.token.expose(), |a| a.attribute(GUID, &[form]))
+        let token = new.token.expose();
+        f.step_up_for(StepUpPurpose::Enrol, token, |a| a.attribute(GUID, &[form]))
             .unwrap();
         f.enrol(new.token.expose()).unwrap();
         assert!(f.signin.totp().is_enrolled(PERSON).unwrap());
@@ -128,6 +131,64 @@ fn r8_a_claim_cannot_move_a_person() {
     assert!(f.signin.unlink_person(admin, id).unwrap());
     let person = again().unwrap().session.principal.person;
     assert_eq!(person, format!("ldap:corp.test|{other}"));
+}
+
+/// Eve, by mistake linked to the directory account of somebody else, and the administrator who did it.
+fn wrong_link(f: &Flow) -> (NewSession, NewSession, String) {
+    let admin = f
+        .sign_in_as(|a| a.attribute(OID, &["the-administrator"]))
+        .unwrap();
+    let id = f.sign_in().session.principal.id;
+    let token = admin.token.expose();
+    f.signin.link_persons(token, &id, PERSON).unwrap();
+    let eve = f.sign_in();
+    assert_eq!(eve.session.principal.person, PERSON);
+    f.step_up_for(StepUpPurpose::Enrol, eve.token.expose(), |_| {})
+        .unwrap();
+    (admin, eve, id)
+}
+
+/// R36: the owner of the directory account must not keep the phone of eve.
+#[test]
+fn r36_a_removed_link_takes_its_factor_along() {
+    let f = flow();
+    let (admin, eve, id) = wrong_link(&f);
+    let new = f.enrol(eve.token.expose()).unwrap();
+    assert!(f.signin.totp().is_enrolled(PERSON).unwrap());
+    assert!(f.signin.unlink_person(admin.token.expose(), &id).unwrap());
+    assert!(!f.signin.totp().is_enrolled(PERSON).unwrap());
+    for old in [&eve, &new] {
+        let r = f.signin.sessions().check(old.token.expose(), true);
+        assert_eq!(refusal(r), Some(Refusal::SessionInvalid));
+    }
+}
+
+/// R36: the enrolment had begun, and its last step comes after the link was removed. The second time the
+/// ticket and the secret are there again, as if they had been written after the administrator looked.
+#[test]
+fn r36_an_enrolment_under_way_ends_with_the_link() {
+    for late in [false, true] {
+        let f = flow();
+        let (admin, eve, id) = wrong_link(&f);
+        let session = f.signin.sessions().check(eve.token.expose(), true).unwrap();
+        let start = f.signin.enrol_from_session(&session).unwrap();
+        let tables = [Table::Ticket, Table::TotpPending];
+        let kept = tables.map(|t| (t, f.world.store.list(t, T0).unwrap()));
+        assert!(f.signin.unlink_person(admin.token.expose(), &id).unwrap());
+        for (table, rows) in kept.into_iter().filter(|_| late) {
+            for (key, raw) in rows {
+                let end = Some(T0 + 300_000);
+                let back = f.world.store.insert_new(table, &key, &raw, end, T0);
+                assert!(back.unwrap());
+            }
+        }
+        let secret = start.enrolment.secret_base32.expose();
+        let code = code_for_tests(secret, T0).unwrap();
+        let r = f.signin.enrol_confirm(start.ticket.expose(), &code, ip());
+        assert_eq!(refusal(r), Some(Refusal::TicketInvalid), "{late}");
+        assert!(!f.signin.totp().is_enrolled(PERSON).unwrap(), "{late}");
+        assert!(!f.signin.totp().is_enrolled(&id).unwrap());
+    }
 }
 
 /// With a claim that no directory stands behind, or without the setting, nothing is linked.

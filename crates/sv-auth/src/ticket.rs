@@ -104,6 +104,17 @@ impl Tickets {
         }
     }
 
+    /// Takes one try back that ended before anything was checked.
+    pub(crate) fn give_back(&self, token: &str) -> Result<(), AuthError> {
+        let now = self.clock.now_ms();
+        let key = sha256_hex(token.as_bytes());
+        update(&*self.store, Table::Ticket, &key, now, |r: &mut Record| {
+            r.tries = r.tries.saturating_sub(1);
+            Ok::<_, AuthError>(())
+        })?;
+        Ok(())
+    }
+
     /// Uses the ticket up. Of two callers at the same time only one succeeds.
     pub fn redeem(&self, token: &str, purpose: Purpose) -> Result<Holder, AuthError> {
         let now = self.clock.now_ms();

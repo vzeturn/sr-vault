@@ -10,7 +10,7 @@ use crate::clock::Clock;
 use crate::crypto::{Secret, hex, random_token, same, sha256_hex};
 use crate::error::{AuthError, Refusal};
 use crate::principal::Principal;
-use crate::session::SessionHandle;
+use crate::session::{SessionHandle, StepUpPurpose};
 use crate::store::{Store, Table, decode, load, save_new};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use samael::{
@@ -32,9 +32,10 @@ const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_ISSUE_DELAY_SECS: i64 = 300;
 /// Name of the cookie that ties a request to the browser that made it.
 pub const BROWSER_COOKIE: &str = "__Host-sv-saml";
-/// The identity provider must have asked the person after the request. Only this much is left for its
-/// clock: with more, a sign-in from before the request would count as a fresh one.
-const FRESH_SKEW_MS: i64 = 5_000;
+/// The identity provider must have asked the person after the request. This much is left for its clock;
+/// a sign-in that was made so shortly before the request counts as a fresh one.
+pub const STEP_UP_TOLERANCE_MS: i64 = 60_000;
+pub const MAX_STEP_UP_TOLERANCE_MS: i64 = 120_000;
 /// Starting needs no sign-in, so it is limited: open requests in total, starts per address and per
 /// IPv6 network in one window. A whole office can come from one address.
 const MAX_OPEN_REQUESTS: usize = 100_000;
@@ -51,7 +52,30 @@ pub enum SamlPurpose {
     SignIn,
     /// Fresh sign-in for an open session. The browser does not send the session cookie with the answer,
     /// so the session is remembered here.
-    StepUp(SessionHandle),
+    StepUp {
+        session: SessionHandle,
+        purpose: StepUpPurpose,
+    },
+}
+
+/// Measured times of an answer, for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SamlClock {
+    /// Clock of the identity provider minus the one of this server. The way through the browser is part
+    /// of it, so a good clock shows a little below zero.
+    pub idp_ahead_ms: i64,
+    /// Sign-in of the person minus the start of the request. Below zero: before the request.
+    pub signed_in_after_ms: i64,
+}
+
+impl std::fmt::Display for SamlClock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (ahead, after) = (self.idp_ahead_ms, self.signed_in_after_ms);
+        write!(
+            f,
+            "identity provider {ahead} ms ahead, sign-in {after} ms after the request"
+        )
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,6 +125,7 @@ pub struct SamlSignIn {
     pub directory_guid: Option<uuid::Uuid>,
     /// The person gave their credentials for this request, not some time before.
     pub fresh: bool,
+    pub clock: SamlClock,
     /// SHA-256 of the identity provider certificate that signed, for the audit.
     pub signer: String,
 }
@@ -128,6 +153,7 @@ pub struct SamlService {
     certificates: Vec<IdpCertificate>,
     store: Arc<dyn Store>,
     clock: Arc<dyn Clock>,
+    step_up_tolerance_ms: i64,
     starts: Mutex<HashMap<StartKey, (i64, u32)>>,
 }
 
@@ -214,8 +240,24 @@ impl SamlService {
             certificates,
             store,
             clock,
+            step_up_tolerance_ms: STEP_UP_TOLERANCE_MS,
             starts: Mutex::default(),
         })
+    }
+
+    /// Checks the setting for the tolerance, also before it is saved.
+    pub fn check_step_up_tolerance(ms: i64) -> Result<i64, AuthError> {
+        if (0..=MAX_STEP_UP_TOLERANCE_MS).contains(&ms) {
+            Ok(ms)
+        } else {
+            Err(config_error("the clock tolerance is 0 to 120 seconds"))
+        }
+    }
+
+    /// Other tolerance than [`STEP_UP_TOLERANCE_MS`] for the clock of the identity provider in a step-up.
+    pub fn with_step_up_tolerance(mut self, ms: i64) -> Result<Self, AuthError> {
+        self.step_up_tolerance_ms = Self::check_step_up_tolerance(ms)?;
+        Ok(self)
     }
 
     /// Signing certificates of the identity provider, for the settings page and the warnings.
@@ -275,7 +317,7 @@ impl SamlService {
         let now = self.clock.now_ms();
         let ip = ip.to_canonical();
         let (keys, limit) = match &purpose {
-            SamlPurpose::StepUp(session) => (
+            SamlPurpose::StepUp { session, .. } => (
                 vec![(
                     StartKey::Session(session.key().to_owned()),
                     MAX_STARTS_PER_SESSION,
@@ -307,7 +349,7 @@ impl SamlService {
             .sp
             .make_authn_request_at(&self.sso_url, timestamp(now)?)
             .map_err(internal)?;
-        if matches!(purpose, SamlPurpose::StepUp(_)) {
+        if matches!(purpose, SamlPurpose::StepUp { .. }) {
             request.force_authn = Some(true);
         }
         let relay_state = random_token()?;
@@ -382,10 +424,14 @@ impl SamlService {
             now,
         };
         rules::check_assertion(&verified, &outline, &expected)?;
-        let fresh = verified.authn_instant().as_millisecond() >= state.started_at - FRESH_SKEW_MS;
-        if matches!(state.purpose, SamlPurpose::StepUp(_)) && !fresh {
-            // The identity provider ignored ForceAuthn and used an old sign-in.
-            return Err(Refusal::StepUpMismatch.into());
+        let clock = SamlClock {
+            idp_ahead_ms: verified.issue_instant.as_millisecond() - now,
+            signed_in_after_ms: verified.authn_instant().as_millisecond() - state.started_at,
+        };
+        let fresh = clock.signed_in_after_ms >= -self.step_up_tolerance_ms;
+        if matches!(state.purpose, SamlPurpose::StepUp { .. }) && !fresh {
+            // The identity provider ignored ForceAuthn and used an old sign-in, or its clock is behind.
+            return Err(AuthError::StepUpTooOld { clock });
         }
         let directory_guid = rules::directory_guid(&verified, self.guid_claim.as_deref())?;
         let principal = rules::principal(
@@ -410,6 +456,7 @@ impl SamlService {
             principal,
             directory_guid,
             fresh,
+            clock,
             purpose: state.purpose,
             signer: hex(&verified.signing_cert().fingerprint_sha256()),
         })
