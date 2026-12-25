@@ -1,0 +1,14 @@
+# Release:  cd crates/sv-ui && trunk build --release        -> crates/sv-ui/dist
+# Mock API: cd crates/sv-ui && trunk build --features mock --dist dist-mock
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/"
+locked = true
+
+[[hooks]]
+# Moves the start script that trunk writes into index.html to its own file, because the CSP allows no
+# inline script. Then checks the built files against the CSP and stops the build on a finding.
+stage = "post_build"
+command = "cargo"
+command_arguments = ["run", "--quiet", "--locked", "-p", "sv-ui", "--bin", "sv-ui-dist"]

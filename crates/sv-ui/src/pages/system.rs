@@ -1,0 +1,176 @@
+//! Seal, backup, restore and update.
+use crate::api::{self, Verb};
+use crate::forms::{field, problem};
+use crate::i18n::{L, fill, tx};
+use crate::icons::Icon;
+use crate::shell::admin_only;
+use crate::state::app;
+use crate::ui::{Job, blank, confirm, fetch, icon_text, notice, page_head, show, table, when};
+use crate::util::{bytes, enc};
+use crate::{browser, k, t};
+use leptos::prelude::*;
+use send_wrapper::SendWrapper;
+use sv_types::*;
+use wasm_bindgen::JsCast;
+
+pub fn page() -> impl IntoView {
+    view! {
+        {page_head(k!(nav_system), k!(system_lead), ())}
+        {admin_only(|| view! { <div class="system">{update()}{backup()}{seal()}</div> })}
+    }
+}
+
+fn seal() -> impl IntoView {
+    let asking = RwSignal::new(false);
+    let job = Job::new();
+    let act = Callback::new(move |()| {
+        job.run(
+            || async { api::post::<_, Status>("/seal", &()).await },
+            move |s| {
+                asking.set(false);
+                app().me.set(None);
+                app().status.set(Some(s));
+            },
+        );
+    });
+    let needed = move || {
+        app()
+            .status
+            .with(|s| s.as_ref().map_or(0, |s| s.shares_needed))
+            .to_string()
+    };
+    view! {
+        <section class="sheet">
+            <h2>{t!(seal)}</h2>
+            <p>{move || fill(tx().seal_text, &[("n", &needed())])}</p>
+            <footer>{icon_text("btn danger", Icon::Lock, k!(seal_now), move || asking.set(true))}</footer>
+        </section>
+        {move || asking.get().then(|| confirm(k!(seal_title), k!(seal_confirm), k!(seal_now), job,
+            Callback::new(move |()| asking.set(false)), act))}
+    }
+}
+
+/// A file field with one button that sends the chosen file.
+fn file_send(
+    id: &'static str,
+    (label, yes): (L, L),
+    accept: &'static str,
+    path: &'static str,
+    ready: impl Fn() -> bool + Send + Sync + Copy + 'static,
+    job: Job,
+    done: impl Fn(serde_json::Value) + Send + Sync + Copy + 'static,
+) -> impl IntoView {
+    let file = RwSignal::new_local(None::<web_sys::File>);
+    let picked = move |e: leptos::ev::Event| {
+        let input = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok());
+        file.set(input.and_then(|i| browser::chosen_file(&i)));
+    };
+    let send = move |_| {
+        let Some(f) = file.get_untracked() else {
+            return;
+        };
+        let f = SendWrapper::new(f);
+        job.run(
+            move || {
+                let blob: web_sys::Blob = (*f).clone().into();
+                async move { api::upload::<serde_json::Value>(Verb::Post, path, blob).await }
+            },
+            done,
+        );
+    };
+    view! {
+        <div class="field">
+            <label for=id>{crate::i18n::t(label)}</label>
+            <span class="file-line">
+                <input id=id type="file" accept=accept on:change=picked />
+                <button type="button" class="btn" disabled=move || job.busy.get() || !ready() || file.with(Option::is_none) on:click=send>
+                    {move || if job.busy.get() { tx().working } else { yes(tx()) }}
+                </button>
+            </span>
+        </div>
+    }
+}
+
+fn update() -> impl IntoView {
+    let now = fetch::<UpdateInfo>(|| "/update".into());
+    let job = Job::new();
+    view! {
+        <section class="sheet">
+            <h2>{t!(update)}</h2>
+            <p class="lead">{t!(update_text)}</p>
+            {show(now, |u: UpdateInfo| {
+                let staged = u.staged_version.clone();
+                view! {
+                    <dl class="facts wide">
+                        <dt>{t!(update_current)}</dt><dd>{u.current_version}" ("{u.current_slot}")"</dd>
+                        {u.previous_version.map(|p| view! { <dt>{t!(update_previous)}</dt><dd>{p}</dd> })}
+                    </dl>
+                    {staged.map(|v| notice("info", move || fill(tx().update_staged, &[("v", &v)])))}
+                }
+            })}
+            {file_send("up-file", (k!(update_file), k!(update_send)), ".svup", "/update", || true, job, move |_| {
+                app().say(true, k!(update_ok));
+                now.reload();
+            })}
+            {job.error_line()}
+        </section>
+    }
+}
+
+fn backup() -> impl IntoView {
+    let list = fetch::<Vec<BackupInfo>>(|| "/backups".into());
+    let make = Job::new();
+    let job = Job::new();
+    let word = RwSignal::new(String::new());
+    let sure = move || word.with(|w| w.trim() == tx().restore_word);
+    let start = move || {
+        make.run(
+            || async { api::post::<_, BackupInfo>("/backup", &()).await },
+            move |_| {
+                app().say(true, k!(backup_ok));
+                list.reload();
+            },
+        );
+    };
+    view! {
+        <section class="sheet">
+            <div class="section-head">
+                <h2>{t!(backup)}</h2>
+                <button type="button" class="btn primary" disabled=move || make.busy.get() on:click=move |_| start()>
+                    {move || if make.busy.get() { tx().working } else { tx().backup_now }}
+                </button>
+            </div>
+            <p class="lead">{t!(backup_text)}</p>
+            {make.error_line()}
+            {show(list, |l: Vec<BackupInfo>| {
+                if l.is_empty() {
+                    return blank(Icon::Disk, k!(backups_none), k!(backups_none_text), ()).into_any();
+                }
+                let rows = l.into_iter().map(|b| view! {
+                    <tr>
+                        <td class="nowrap">{when(b.created_at)}</td>
+                        <td class="opt2">{b.created_by}</td>
+                        <td class="nowrap num">{bytes(b.bytes)}</td>
+                        <td class="opt mono breaks">{b.sha256}</td>
+                        <td><a href=format!("/api/v1/backups/{}/file", enc(&b.id)) download="">{t!(download)}</a></td>
+                    </tr>
+                }.into_any()).collect();
+                let heads = vec![(k!(col_time), ""), (k!(col_who), "opt2"), (k!(col_size), "num"), (k!(sha256), "opt"), (k!(file), "")];
+                table(k!(backup), heads, rows).into_any()
+            })}
+            <details class="restore">
+                <summary>{t!(restore_title)}</summary>
+                {notice("warn", t!(restore_text))}
+                {field("restore-word", k!(restore_type), word).mono().required().view()}
+                {problem(move || (!word.with(String::is_empty) && !sure()).then_some(k!(restore_word_bad)))}
+                {file_send("restore-file", (k!(restore_file), k!(restore_send)), ".svbak", "/restore", sure, job, |_| {
+                    app().me.set(None);
+                    app().load_status();
+                })}
+                {job.error_line()}
+            </details>
+        </section>
+    }
+}

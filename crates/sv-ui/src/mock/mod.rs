@@ -1,0 +1,177 @@
+//! In-memory API with made-up data, for work on the screens and for screenshots. Never part of a release build.
+//! ?mock=setup | sealed | signin | empty | error | noperm | offline in the address chooses the situation.
+mod answer;
+mod data;
+mod extra;
+
+use crate::api::{Answer, Fail, Verb};
+use data::Store;
+use std::cell::RefCell;
+use zeroize::Zeroizing;
+
+thread_local! { static STORE: RefCell<Option<Store>> = const { RefCell::new(None) }; }
+
+fn scene() -> String {
+    let search = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .unwrap_or_default();
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .find_map(|p| p.strip_prefix("mock="))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+pub async fn exchange(verb: Verb, path: &str, json: &str) -> Answer {
+    // Long enough to see the loading state.
+    let wait = js_sys::Promise::new(&mut |done, _| {
+        if let Some(w) = web_sys::window()
+            && w.set_timeout_with_callback_and_timeout_and_arguments_0(&done, 120)
+                .is_err()
+        {
+            leptos::logging::warn!("no timer");
+        }
+    });
+    if wasm_bindgen_futures::JsFuture::from(wait).await.is_err() {
+        return Err(Fail::new("offline"));
+    }
+    let now = crate::util::pc_now();
+    STORE.with(|s| {
+        let mut s = s.borrow_mut();
+        let store = s.get_or_insert_with(|| Store::new(&scene(), now));
+        if store.scene == "offline" {
+            return Err(Fail::new("offline"));
+        }
+        let (status, body) = store.handle(verb, path, json, now);
+        Ok((status, Zeroizing::new(body.into_bytes())))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sv_types::*;
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn call<T: serde::de::DeserializeOwned>(
+        s: &mut Store,
+        verb: Verb,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<T, String> {
+        let (status, text) = s.handle(verb, path, &body.to_string(), NOW);
+        if status >= 300 {
+            return Err(crate::api::classify(status, text.as_bytes()).code);
+        }
+        crate::api::decode(text.as_bytes()).map_err(|e| format!("{path}: {e:?}"))
+    }
+    fn get<T: serde::de::DeserializeOwned>(s: &mut Store, path: &str) -> Result<T, String> {
+        call(s, Verb::Get, path, serde_json::Value::Null)
+    }
+
+    #[test]
+    fn every_page_gets_its_type() -> Result<(), String> {
+        let s = &mut Store::new("", NOW);
+        get::<Status>(s, "/status")?;
+        get::<Me>(s, "/auth/me")?;
+        get::<AuthMethods>(s, "/auth/methods")?;
+        get::<Brand>(s, "/brand")?;
+        get::<Dashboard>(s, "/dashboard")?;
+        get::<Page<Approval>>(s, "/approvals")?;
+        get::<Page<Machine>>(s, "/machines")?;
+        get::<Page<RotationTarget>>(s, "/rotation-targets")?;
+        get::<Page<AuditRecord>>(s, "/audit?action=secret.reveal")?;
+        get::<ChainStatus>(s, "/audit/verify")?;
+        get::<Page<Grant>>(s, "/grants")?;
+        get::<Page<LocalAccount>>(s, "/local-accounts")?;
+        get::<UpdateInfo>(s, "/update")?;
+        get::<Vec<BackupInfo>>(s, "/backups")?;
+        get::<Vec<Folder>>(s, "/folders")?;
+        get::<SamlSettings>(s, "/settings/saml")?;
+        get::<LdapSettings>(s, "/settings/ldap")?;
+        get::<SessionSettings>(s, "/settings/session")?;
+        get::<NtpSettings>(s, "/settings/ntp")?;
+        get::<FirewallSettings>(s, "/settings/firewall")?;
+        get::<SyslogSettings>(s, "/settings/syslog")?;
+        get::<NetworkState>(s, "/settings/network")?;
+        get::<TlsInfo>(s, "/tls")?;
+        let all: Page<SecretMeta> = get(s, "/secrets?limit=200")?;
+        for m in all.items {
+            get::<Vec<VersionInfo>>(s, &format!("/secrets/{}/versions", m.id))?;
+            get::<Option<RotationConfig>>(s, &format!("/secrets/{}/rotation", m.id))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_reveal_needs_what_the_secret_asks_for() -> Result<(), String> {
+        let s = &mut Store::new("", NOW);
+        let all: Page<SecretMeta> = get(s, "/secrets?limit=200")?;
+        let find = |f: &dyn Fn(&SecretMeta) -> bool| {
+            all.items
+                .iter()
+                .find(|m| f(m))
+                .cloned()
+                .ok_or("no such sample")
+        };
+        let ask = |m: &SecretMeta, reason: Option<&str>| serde_json::json!({ "fields": m.fields, "reason": reason, "version": null });
+        let mut reveal = |m: &SecretMeta, reason| {
+            call::<Revealed>(
+                s,
+                Verb::Post,
+                &format!("/secrets/{}/reveal", m.id),
+                ask(m, reason),
+            )
+        };
+        let plain = find(&|m| {
+            !m.require_reason && !m.require_approval && m.sensitivity == Sensitivity::Normal
+        })?;
+        assert_eq!(reveal(&plain, None)?.values.len(), plain.fields.len());
+        let with_reason = find(&|m| {
+            m.require_reason && !m.require_approval && m.sensitivity != Sensitivity::Critical
+        })?;
+        assert_eq!(reveal(&with_reason, None), Err("reason_required".into()));
+        assert!(reveal(&with_reason, Some("a long reason")).is_ok());
+        let two = find(&|m| m.require_approval)?;
+        assert_eq!(
+            reveal(&two, Some("a long reason")),
+            Err("approval_required".into())
+        );
+        let critical = find(&|m| m.sensitivity == Sensitivity::Critical && !m.require_approval)?;
+        assert_eq!(
+            reveal(&critical, Some("a long reason")),
+            Err("step_up_required".into())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn situations() {
+        assert!(
+            get::<Status>(&mut Store::new("setup", NOW), "/status").is_ok_and(|s| !s.initialised)
+        );
+        assert!(get::<Status>(&mut Store::new("sealed", NOW), "/status").is_ok_and(|s| s.sealed));
+        assert_eq!(
+            get::<Me>(&mut Store::new("signin", NOW), "/auth/me"),
+            Err("unauthenticated".into())
+        );
+        assert!(
+            get::<Page<SecretMeta>>(&mut Store::new("empty", NOW), "/secrets")
+                .is_ok_and(|p| p.items.is_empty())
+        );
+        assert_eq!(
+            get::<Dashboard>(&mut Store::new("error", NOW), "/dashboard"),
+            Err("internal".into())
+        );
+        assert_eq!(
+            get::<Page<Grant>>(&mut Store::new("noperm", NOW), "/grants"),
+            Err("forbidden".into())
+        );
+        assert_eq!(
+            get::<Page<Grant>>(&mut Store::new("", NOW), "/no-such-path"),
+            Err("not_found".into())
+        );
+    }
+}

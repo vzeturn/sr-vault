@@ -1,0 +1,167 @@
+//! Small wrappers around browser calls.
+use crate::i18n::Lang;
+use crate::state::Look;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{HtmlElement, Window};
+use zeroize::Zeroizing;
+
+pub fn window() -> Option<Window> {
+    web_sys::window()
+}
+
+pub fn origin() -> String {
+    window()
+        .and_then(|w| w.location().origin().ok())
+        .unwrap_or_default()
+}
+pub fn port() -> String {
+    window()
+        .and_then(|w| w.location().port().ok())
+        .unwrap_or_default()
+}
+pub fn hash() -> String {
+    window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default()
+}
+pub fn go(href: &str) {
+    if let Some(w) = window()
+        && w.location().set_hash(href).is_err()
+    {
+        leptos::logging::warn!("the address could not be changed");
+    }
+}
+
+/// Starts the write at once, so it still counts as part of the click. True when the browser did it.
+pub fn clipboard_write(text: &str) -> impl Future<Output = bool> + 'static {
+    let promise = window().and_then(|w| {
+        let clipboard = w.navigator().clipboard();
+        // Missing on pages without TLS.
+        (!clipboard.is_undefined()).then(|| clipboard.write_text(text))
+    });
+    async move {
+        match promise {
+            Some(p) => JsFuture::from(p).await.is_ok(),
+            None => false,
+        }
+    }
+}
+
+pub fn focused() -> Option<HtmlElement> {
+    window()?.document()?.active_element()?.dyn_into().ok()
+}
+
+pub fn focus_id(id: &str) {
+    if let Some(e) = window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(id))
+        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
+        && e.focus().is_err()
+    {
+        leptos::logging::warn!("focus was refused");
+    }
+}
+
+/// Settings of this browser. Never used for anything secret.
+pub fn stored(key: &str) -> Option<String> {
+    window()?.local_storage().ok()??.get_item(key).ok()?
+}
+pub fn store(key: &str, value: &str) {
+    // Private windows may refuse; the choice then lasts until the page is closed.
+    if let Some(Ok(Some(s))) = window().map(|w| w.local_storage())
+        && s.set_item(key, value).is_err()
+    {
+        leptos::logging::warn!("the choice could not be stored");
+    }
+}
+
+pub fn prefers_dark() -> bool {
+    window()
+        .and_then(|w| w.match_media("(prefers-color-scheme: dark)").ok().flatten())
+        .is_some_and(|m| m.matches())
+}
+
+pub fn apply_page(lang: Lang, look: Look, title: &str) {
+    let Some(doc) = window().and_then(|w| w.document()) else {
+        return;
+    };
+    doc.set_title(title);
+    let dark = look == Look::Dark || (look == Look::System && prefers_dark());
+    if let Some(root) = doc.document_element() {
+        let scheme = if dark { "dark" } else { "light" };
+        if root
+            .set_attribute("lang", lang.code())
+            .and(root.set_attribute("data-color-scheme", scheme))
+            .is_err()
+        {
+            leptos::logging::warn!("the page attributes could not be set");
+        }
+    }
+}
+
+pub fn remove_boot_text() {
+    if let Some(e) = window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("boot"))
+    {
+        e.remove();
+    }
+}
+
+/// Random bytes from the browser, wiped after use.
+pub fn random(n: usize) -> Option<Zeroizing<Vec<u8>>> {
+    let mut out = Zeroizing::new(vec![0u8; n]);
+    window()?
+        .crypto()
+        .ok()?
+        .get_random_values_with_u8_array(&mut out)
+        .ok()?;
+    Some(out)
+}
+
+/// Lets the user save an answer as a file.
+pub fn save(name: &str, body: &[u8]) -> bool {
+    let run = || -> Result<(), JsValue> {
+        let doc = window().and_then(|w| w.document()).ok_or(JsValue::NULL)?;
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(body));
+        let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)?;
+        let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+        let a: web_sys::HtmlAnchorElement =
+            doc.create_element("a")?.dyn_into().map_err(JsValue::from)?;
+        a.set_href(&url);
+        a.set_download(name);
+        a.click();
+        web_sys::Url::revoke_object_url(&url)
+    };
+    run().is_ok()
+}
+
+/// The chosen file of an input element.
+pub fn chosen_file(input: &web_sys::HtmlInputElement) -> Option<web_sys::File> {
+    input.files()?.get(0)
+}
+
+pub async fn read_file(file: &web_sys::File) -> Option<Zeroizing<Vec<u8>>> {
+    let buffer = JsFuture::from(file.array_buffer()).await.ok()?;
+    let view = js_sys::Uint8Array::new(&buffer);
+    let out = Zeroizing::new(view.to_vec());
+    view.fill(0, 0, view.length());
+    Some(out)
+}
+
+pub fn base64(body: &[u8]) -> Option<String> {
+    let text: Zeroizing<String> = Zeroizing::new(body.iter().map(|b| char::from(*b)).collect());
+    window()?.btoa(&text).ok()
+}
+
+pub fn set_favicon(href: &str) {
+    let link = window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector("link[rel=icon]").ok().flatten());
+    if let Some(l) = link
+        && l.set_attribute("href", href).is_err()
+    {
+        leptos::logging::warn!("the icon could not be changed");
+    }
+}
