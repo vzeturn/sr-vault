@@ -373,18 +373,22 @@ impl Test {
         let mut vm = self
             .host
             .boot(kind, Media::default(), &self.log("uefi-9-other-tpm"))?;
-        vm.expect("LOCKED", 400)?;
+        // The language is one of the settings on the closed partition: the console speaks Vietnamese until it is open.
+        vm.expect("KHÓA", 400)?;
         vm.expect("#> ", 30)?;
         self.ok("with another TPM the data partition stays locked");
         vm.send("2")?;
         vm.answer(
-            "Open the data partition with the recovery key",
+            "Mở phân vùng dữ liệu bằng khóa khôi phục",
             self.recovery.expose(),
         )?;
         vm.expect("Enter> ", 120)?;
         vm.send("")?;
         let s = vm.wait_state("https://10.0.2.50/", 120)?;
-        self.check(!s.contains("LOCKED"), "the recovery key opens it")?;
+        self.check(
+            !s.contains("LOCKED") && !s.contains("KHÓA"),
+            "the recovery key opens it",
+        )?;
         vm.power_cut()
     }
 
