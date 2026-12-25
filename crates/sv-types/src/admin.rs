@@ -17,12 +17,15 @@ secret_dto! {
     InitResult { shares: Vec<String> }
     /// POST /unseal, one share per call. The answer is `Status`.
     UnsealRequest { share: String }
-    /// POST /auth/totp/enrol. `enrol_code` is the one-time code from an admin; not needed with an active SAML session.
+    /// POST /auth/totp/enrol. `enrol_code` is the one-time code from an admin. Not needed with an active SAML session that
+    /// was confirmed for it: `step_up_required` asks for POST /auth/saml/step-up with the purpose `Enrol`.
     TotpEnrolRequest { ticket: String, enrol_code: Option<String> }
     /// Answer of POST /auth/totp/enrol. Finish with POST /auth/totp and the new ticket.
     TotpEnrolment { ticket: String, secret_base32: String, otpauth_uri: String }
-    /// POST /auth/step-up. The answer is a fresh `Me`.
-    StepUpRequest { code: String }
+    /// POST /auth/step-up. The answer is a fresh `Me`. `next_code`: see `TotpAnswer`.
+    StepUpRequest { code: String, #[serde(default)] next_code: Option<String> }
+    /// Answer of POST /auth/saml/step-up. The browser goes to `url`; it is good for one use.
+    SamlStepUpStart { url: String }
     /// POST /auth/machine
     MachineSignIn { role_id: String, secret_id: String }
     /// Answer of POST /auth/machine
@@ -196,6 +199,31 @@ dto!(
         username: String,
     }
 );
+dto!(
+    /// POST /auth/saml/step-up. A confirmation is good for its purpose only.
+    pub struct SamlStepUpRequest {
+        purpose: StepUpPurpose,
+        /// Page of the vault to come back to, see GET /auth/saml/start?return=.
+        #[serde(default)]
+        return_to: Option<String>,
+    }
+);
+dto!(
+    /// What holds for every company sign-in, SAML or Microsoft.
+    pub struct SsoSettings {
+        /// The page goes to the identity provider at once when nobody is signed in.
+        #[serde(default = "yes")]
+        auto_sign_in: bool,
+    }
+);
+impl Default for SsoSettings {
+    fn default() -> Self {
+        Self { auto_sign_in: true }
+    }
+}
+const fn yes() -> bool {
+    true
+}
 dto!(
     pub struct SessionSettings {
         idle_minutes: u16,
@@ -395,7 +423,13 @@ mod tests {
                     shares: vec![mark.into()]
                 }
             ),
-            format!("{:?}", StepUpRequest { code: mark.into() }),
+            format!(
+                "{:?}",
+                StepUpRequest {
+                    code: mark.into(),
+                    next_code: Some(mark.into())
+                }
+            ),
             format!(
                 "{:?}",
                 MachineSignIn {
