@@ -61,6 +61,8 @@ Strategies: single user; two alternating users (no downtime).
 Drivers v1: mssql (ALTER LOGIN, own or admin login; quoting with proven escaping since DDL takes no parameters), postgres, mysql, ad (unicodePwd over LDAPS), linux (SSH, host key pinned), webhook (HTTPS, HMAC signed). Generic trait for more.
 Triggers: interval, window, manual, after reveal (check-in/check-out).
 
+Services: an administrator registers each system, prepares it with a guided script and passes a check and a trial rotation; only then may rotation be switched on for its credentials, and only for credentials that passed a real sign-in. Details: docs/services.md.
+
 ## 9. Defence in depth
 Kernel: nftables default drop, SYN cookies, per-source connection and new-connection limits, dynamic ban set with expiry, optional allow list of client subnets, admin subnet list separate from app subnet list.
 TLS: handshake timeout 5 s, limited concurrent handshakes, total and per IP.
@@ -93,7 +95,7 @@ Backup: consistent snapshot, encrypted (streaming AES-256-GCM) with a key wrappe
 | GET /app/secrets/{name} | Machine read of the current value (ETag, If-None-Match) |
 | GET/PUT /secrets/{id}/rotation; POST /secrets/{id}/rotate | Rotation |
 | GET/POST /approvals; POST /approvals/{id}/decide | Second person |
-| CRUD /grants, /machines, /rotation-targets, /local-accounts | Administration |
+| CRUD /grants, /machines, /services, /local-accounts | Administration |
 | GET /audit; GET /audit/verify; POST /audit/export | Audit |
 | GET /dashboard | Counters and warnings |
 | GET/PUT /settings/{saml,ldap,syslog,session,network,ntp,firewall}; POST /settings/network/confirm; POST /settings/{saml,ldap,syslog}/test | Settings |
@@ -103,7 +105,7 @@ Backup: consistent snapshot, encrypted (streaming AES-256-GCM) with a key wrappe
 AWS endpoint: POST / with X-Amz-Target secretsmanager.{GetSecretValue, BatchGetSecretValue, DescribeSecret, ListSecrets, CreateSecret, PutSecretValue, UpdateSecret, DeleteSecret, RestoreSecret, RotateSecret, ListSecretVersionIds, GetRandomPassword}.
 
 ## 14. UI
-Vietnamese by default, English switch. Light and dark. System font stack or a bundled font (no external request of any kind). WCAG 2.2 AA, keyboard first, Ctrl+K search. Values are masked, shown for 30 s, copied with clipboard clearing after 30 s where the browser allows. Screens: setup, unseal, sign-in, dashboard, secrets (folder tree + list + detail drawer), approvals, machines (with ready code samples for .NET, Java, Python, Node, PowerShell, curl), rotation, audit (filters, chain status), access, settings, system.
+Vietnamese by default, English switch. Light and dark. System font stack or a bundled font (no external request of any kind). WCAG 2.2 AA, keyboard first, Ctrl+K search. Values are masked, shown for 30 s, copied with clipboard clearing after 30 s where the browser allows. Screens: setup, unseal, sign-in, dashboard, secrets (folder tree + list + detail drawer), approvals, machines, services (guided registration, check, trial), "use in code" for every secret in ten languages, rotation, audit (filters, chain status), access, settings, system.
 
 ## 15. Not in v1 (say so to users)
 High availability cluster, Oracle driver, gMSA/Windows service password push, HSM through PKCS#11, passkeys. FIPS mode is a build flag; the product itself holds no certification.
