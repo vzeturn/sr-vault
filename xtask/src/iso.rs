@@ -73,21 +73,30 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
     say("assembling the ISO");
     let c = &b.box_;
     let work = root().join("build");
-    c.run(&["rm", "-rf", "/iso", "/efi.img"])?;
-    c.run(&["mkdir", "-p", "/iso/live", "/iso/boot/grub"])?;
-    for f in [
-        "vmlinuz",
-        "initrd.img",
-        "filesystem.squashfs",
-        "manifest.json",
-        "manifest.sig",
-        "sbom.cdx.json",
-    ] {
-        c.copy_in(&image.dir.join(f), &format!("/iso/live/{f}"))?;
+    c.run(&["rm", "-rf", "/w/iso", "/w/efi.img"])?;
+    c.run(&["mkdir", "-p", "/w/iso/live", "/w/iso/boot/grub"])?;
+    for part in sv_appliance::bundle::ORDER {
+        // Saves two copies of large files between the machines. The hashes prove that this is still the same image.
+        c.run(&[
+            "cp",
+            &format!("/w/image/{}", part.file_name()),
+            "/w/iso/live/",
+        ])?;
+    }
+    for f in ["manifest.json", "manifest.sig", "sbom.cdx.json"] {
+        c.copy_in(&image.dir.join(f), &format!("/w/iso/live/{f}"))?;
+    }
+    let m: sv_appliance::bundle::Manifest =
+        serde_json::from_slice(&fs::read(image.dir.join("manifest.json"))?)?;
+    for e in &m.files {
+        let sum = c.output(&["sha256sum", &format!("/w/iso/live/{}", e.part.file_name())])?;
+        if !sum.starts_with(&e.sha256) {
+            return Err(format!("{} on the ISO is not the signed one", e.part.file_name()).into());
+        }
     }
     for (name, text, to) in [
-        ("iso-grub.cfg", GRUB, "/iso/boot/grub/grub.cfg"),
-        ("efi-grub.cfg", EFI_GRUB, "/efi-grub.cfg"),
+        ("iso-grub.cfg", GRUB, "/w/iso/boot/grub/grub.cfg"),
+        ("efi-grub.cfg", EFI_GRUB, "/w/efi-grub.cfg"),
     ] {
         fs::write(work.join(name), text)?;
         c.copy_in(&work.join(name), to)?;
@@ -103,7 +112,7 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
         "-p",
         "/boot/grub",
         "-o",
-        "/iso/boot/grub/eltorito.img",
+        "/w/iso/boot/grub/eltorito.img",
     ];
     a.extend(BIOS_MODULES);
     c.quiet(&env, &a)?;
@@ -116,7 +125,7 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
             "--invariant",
             "-n",
             "SVEFI",
-            "/efi.img",
+            "/w/efi.img",
             "8192",
         ],
     )?;
@@ -125,7 +134,7 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
         &[
             "mmd",
             "-i",
-            "/efi.img",
+            "/w/efi.img",
             "::/EFI",
             "::/EFI/BOOT",
             "::/EFI/debian",
@@ -133,26 +142,26 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
     )?;
     for (from, to) in [
         (
-            "/rootfs/usr/lib/shim/shimx64.efi.signed",
+            "/w/rootfs/usr/lib/shim/shimx64.efi.signed",
             "::/EFI/BOOT/BOOTX64.EFI",
         ),
         (
-            "/rootfs/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed",
+            "/w/rootfs/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed",
             "::/EFI/BOOT/grubx64.efi",
         ),
         (
-            "/rootfs/usr/lib/shim/mmx64.efi.signed",
+            "/w/rootfs/usr/lib/shim/mmx64.efi.signed",
             "::/EFI/BOOT/mmx64.efi",
         ),
-        ("/efi-grub.cfg", "::/EFI/debian/grub.cfg"),
+        ("/w/efi-grub.cfg", "::/EFI/debian/grub.cfg"),
     ] {
-        c.quiet(&env, &["mcopy", "-i", "/efi.img", "-m", from, to])?;
+        c.quiet(&env, &["mcopy", "-i", "/w/efi.img", "-m", from, to])?;
     }
-    c.run(&["chown", "-R", "0:0", "/iso"])?;
+    c.run(&["chown", "-R", "0:0", "/w/iso"])?;
     c.run(&[
         "find",
-        "/iso",
-        "/efi.img",
+        "/w/iso",
+        "/w/efi.img",
         "-exec",
         "touch",
         "-h",
@@ -174,7 +183,7 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
             "-V",
             "SRVAULT",
             "-o",
-            "/out.iso",
+            "/w/out.iso",
             "--grub2-mbr",
             &hybrid,
             "-partition_offset",
@@ -183,7 +192,7 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
             "-append_partition",
             "2",
             "0xef",
-            "/efi.img",
+            "/w/efi.img",
             "-appended_part_as_gpt",
             "-c",
             "/boot/boot.cat",
@@ -198,11 +207,11 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
             "-e",
             "--interval:appended_partition_2:all::",
             "-no-emul-boot",
-            "/iso",
+            "/w/iso",
         ],
     )?;
     let to = dist()?.join(format!("sr-vault-{}-amd64.iso", image.version));
-    c.copy_out("/out.iso", &to)?;
+    c.copy_out("/w/out.iso", &to)?;
     Ok(to)
 }
 

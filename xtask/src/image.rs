@@ -30,7 +30,7 @@ pub struct Image {
     pub version: Version,
 }
 
-const R: &str = "/rootfs";
+const R: &str = "/w/rootfs";
 
 impl Builder {
     pub fn new() -> Res<Self> {
@@ -39,17 +39,31 @@ impl Builder {
         fs::create_dir_all(&out)?;
         say("starting the build container");
         let cpus = format!("--cpus={}", jobs());
+        let (cargo, target, work) = match crate::docker::host_dir() {
+            Some(d) => (
+                format!("{d}/cargo:/usr/local/cargo/registry"),
+                format!("{d}/target:/target"),
+                format!("{d}/w:/w"),
+            ),
+            None => (
+                "sv-test-cargo:/usr/local/cargo/registry".into(),
+                "sv-test-target:/target".into(),
+                "/w".into(),
+            ),
+        };
         // mmdebstrap mounts /proc in the new root and makes device files.
         let args = [
             "--privileged",
             &cpus,
             "--memory=8g",
             "-v",
-            "sv-test-cargo:/usr/local/cargo/registry",
+            &cargo,
             "-v",
-            "sv-test-target:/target",
+            &target,
+            "-v",
+            &work,
         ];
-        let box_ = Container::start("build", BUILDER, None, &args)?;
+        let box_ = Container::start("build", BUILDER, None, &args, "/w")?;
         let b = Self { box_, key, out };
         b.prepare()?;
         b.programs()?;
@@ -87,7 +101,7 @@ impl Builder {
             .filter(|f| root().join(f).is_file())
             .map(|f| format!("{f}\n"))
             .collect();
-        c.run(&["mkdir", "-p", "/src", "/image"])?;
+        c.run(&["mkdir", "-p", "/src", "/w/image"])?;
         c.send_files(&root(), &files, "/src")?;
         let env = [
             ("CARGO_TARGET_DIR", "/target"),
@@ -96,7 +110,7 @@ impl Builder {
             ("RUSTUP_TOOLCHAIN", TOOLCHAIN),
             (
                 "RUSTFLAGS",
-                "--remap-path-prefix=/src=sr-vault --remap-path-prefix=/usr/local/cargo=cargo -C relocation-model=pie -C link-arg=-Wl,-z,relro,-z,now",
+                "--remap-path-prefix=/src=sr-vault --remap-path-prefix=/usr/local/cargo=cargo",
             ),
             ("SOURCE_DATE_EPOCH", EPOCH),
         ];
@@ -165,10 +179,10 @@ impl Builder {
         let overlay = root().join("xtask/rootfs");
         let mut list = Vec::new();
         walk(&overlay, &overlay, &mut list)?;
-        c.run(&["mkdir", "-p", "/overlay"])?;
-        c.send_files(&overlay, &list.join("\n"), "/overlay")?;
-        c.run(&["chmod", "-R", "u=rwX,go=rX", "/overlay"])?;
-        c.run(&["cp", "-a", "/overlay/.", R])?;
+        c.run(&["mkdir", "-p", "/w/overlay"])?;
+        c.send_files(&overlay, &list.join("\n"), "/w/overlay")?;
+        c.run(&["chmod", "-R", "u=rwX,go=rX", "/w/overlay"])?;
+        c.run(&["cp", "-a", "/w/overlay/.", R])?;
 
         let mut debs = c.output(&[
             "dpkg-query",
@@ -177,7 +191,7 @@ impl Builder {
             "-f",
             "${Package}\t${Version}\t${Architecture}\n",
         ])?;
-        c.run(&["mkdir", "-p", "/unpack", "/image"])?;
+        c.run(&["mkdir", "-p", "/w/unpack", "/w/image"])?;
         for (package, files) in UNPACKED {
             let url = c.output(&["apt-get", "download", "--print-uris", package])?;
             let name = url
@@ -190,7 +204,7 @@ impl Builder {
                 &[
                     "env",
                     "-C",
-                    "/unpack",
+                    "/w/unpack",
                     "apt-get",
                     "download",
                     "-o",
@@ -198,8 +212,8 @@ impl Builder {
                     package,
                 ],
             )?;
-            let deb = format!("/unpack/{name}");
-            c.run(&["dpkg-deb", "-x", &deb, &format!("/unpack/{package}")])?;
+            let deb = format!("/w/unpack/{name}");
+            c.run(&["dpkg-deb", "-x", &deb, &format!("/w/unpack/{package}")])?;
             debs += &c.output(&[
                 "dpkg-deb",
                 "-W",
@@ -212,7 +226,7 @@ impl Builder {
                     "-D",
                     "-m",
                     "0644",
-                    &format!("/unpack/{package}/{from}"),
+                    &format!("/w/unpack/{package}/{from}"),
                     &format!("{R}/{to}"),
                 ])?;
             }
@@ -222,7 +236,7 @@ impl Builder {
                 "-D",
                 "-m",
                 "0644",
-                &format!("/unpack/{package}/{doc}"),
+                &format!("/w/unpack/{package}/{doc}"),
                 &format!("{R}/{doc}"),
             ])?;
         }
@@ -249,7 +263,7 @@ impl Builder {
     fn put(&self, name: &str, data: &[u8]) -> Res<()> {
         let f = self.out.join(name);
         fs::write(&f, data)?;
-        self.box_.copy_in(&f, "/image/one-file")?;
+        self.box_.copy_in(&f, "/w/image/one-file")?;
         self.box_.run(&[
             "install",
             "-D",
@@ -259,7 +273,7 @@ impl Builder {
             "0",
             "-m",
             "0644",
-            "/image/one-file",
+            "/w/image/one-file",
             &format!("{R}/usr/lib/sv/{name}"),
         ])
     }
@@ -283,7 +297,27 @@ impl Builder {
         c.run(&["mount", "-t", "proc", "proc", &r("proc")])?;
         inside(&["depmod", &kernel])?;
         inside(&["systemd-sysusers"])?;
-        inside(&["usermod", "--lock", "--shell", "/usr/sbin/nologin", "root"])?;
+        // No password fits "*", and there is no shell behind the account.
+        c.run(&[
+            "sed",
+            "-i",
+            "s|^root:.*|root:*:0:0:root:/root:/usr/sbin/nologin|",
+            &r("etc/passwd"),
+        ])?;
+        c.run(&[
+            "find",
+            &r("etc"),
+            "-maxdepth",
+            "1",
+            "-name",
+            "shadow",
+            "-exec",
+            "sed",
+            "-i",
+            "s|^root:[^:]*:|root:*:|",
+            "{}",
+            ";",
+        ])?;
         for unit in MASKED {
             c.run(&[
                 "ln",
@@ -298,14 +332,14 @@ impl Builder {
         c.run(&[
             "mv",
             &r(&format!("boot/vmlinuz-{kernel}")),
-            "/image/vmlinuz",
+            "/w/image/vmlinuz",
         ])?;
         c.run(&[
             "mv",
             &r(&format!("boot/initrd.img-{kernel}")),
-            "/image/initrd.img",
+            "/w/image/initrd.img",
         ])?;
-        c.run(&["chmod", "0644", "/image/vmlinuz", "/image/initrd.img"])?;
+        c.run(&["chmod", "0644", "/w/image/vmlinuz", "/w/image/initrd.img"])?;
         let gone: Vec<String> = REMOVED.iter().map(|p| r(p)).collect();
         let mut a = vec!["rm", "-rf"];
         a.extend(gone.iter().map(String::as_str));
@@ -403,7 +437,7 @@ impl Builder {
         if !loose.trim().is_empty() {
             return Err(format!("files with set-id or world-writable mode: {loose}").into());
         }
-        let squash = format!("/image/{}", Part::Root.file_name());
+        let squash = format!("/w/image/{}", Part::Root.file_name());
         let jobs = jobs();
         c.quiet(
             &[("SOURCE_DATE_EPOCH", EPOCH)],
@@ -430,7 +464,7 @@ impl Builder {
         let mut files = Vec::new();
         for part in ORDER {
             let to = dir.join(part.file_name());
-            c.copy_out(&format!("/image/{}", part.file_name()), &to)?;
+            c.copy_out(&format!("/w/image/{}", part.file_name()), &to)?;
             let e: Entry = bundle::entry_of(part, &mut fs::File::open(&to)?)?;
             files.push(e);
         }

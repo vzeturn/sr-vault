@@ -52,11 +52,12 @@ impl Host {
             "no /dev/kvm on this docker host: virtual machines without it (TCG), much slower"
         });
         let cpus = format!("--cpus={}", crate::jobs());
-        let mut args = vec![cpus.as_str(), "--memory=6g", "-v", "/vm"];
+        let work = crate::docker::host_dir().map_or("/vm".into(), |d| format!("{d}/vm:/vm"));
+        let mut args = vec![cpus.as_str(), "--memory=6g", "-v", &work];
         if kvm {
             args.extend(["--device", "/dev/kvm"]);
         }
-        let c = Container::start("vm", DEBIAN, host, &args)?;
+        let c = Container::start("vm", DEBIAN, host, &args, "/vm")?;
         c.quiet(&[], &["apt-get", "update"])?;
         let mut a = vec!["apt-get", "install", "-y", "--no-install-recommends"];
         a.extend(TOOLS);

@@ -30,6 +30,7 @@ Settings:
   SV_VERSION      version of the image; default: version of the workspace
   SV_JOBS         processors for the build containers; default 4
   DOCKER_HOST     another docker machine, for example one with /dev/kvm for vm-test
+  SV_DOCKER_DIR   folder of the docker host for the build cache and work files; default: volumes of docker
   SV_VM_HOST      docker host for the VM part of vm-test only (for example ssh://builder)";
 
 pub fn root() -> PathBuf {

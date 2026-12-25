@@ -6,6 +6,8 @@ use std::process::{Child, Command, Stdio};
 pub struct Container {
     pub name: String,
     host: Option<String>,
+    /// Folder that is emptied before and after the work; it can be a folder of the docker host.
+    scratch: &'static str,
 }
 
 fn base(host: Option<&str>) -> Command {
@@ -28,8 +30,15 @@ fn finish(mut c: Command, what: &str) -> Res<()> {
 
 impl Container {
     /// Starts an idle container. `args` are options of docker run.
-    pub fn start(kind: &str, image: &str, host: Option<String>, args: &[&str]) -> Res<Self> {
+    pub fn start(
+        kind: &str,
+        image: &str,
+        host: Option<String>,
+        args: &[&str],
+        scratch: &'static str,
+    ) -> Res<Self> {
         let me = Self {
+            scratch,
             name: format!("sv-test-{kind}-{}", std::process::id()),
             host,
         };
@@ -39,7 +48,15 @@ impl Container {
             .args([image, "sleep", "infinity"])
             .stdout(Stdio::null());
         finish(c, "docker run")?;
+        me.empty_scratch()?;
         Ok(me)
+    }
+
+    fn empty_scratch(&self) -> Res<()> {
+        self.quiet(
+            &[],
+            &["find", self.scratch, "-xdev", "-mindepth", "1", "-delete"],
+        )
     }
 
     fn docker(&self) -> Command {
@@ -160,6 +177,7 @@ impl Container {
 
 impl Drop for Container {
     fn drop(&mut self) {
+        let _ = self.empty_scratch();
         let _ = self
             .docker()
             .args(["rm", "-f", &self.name])
@@ -179,4 +197,12 @@ pub fn has_kvm(host: Option<&str>, image: &str) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// Folder of the docker host for the build cache and the work files, when they shall not lie in the store of docker.
+pub fn host_dir() -> Option<String> {
+    std::env::var("SV_DOCKER_DIR")
+        .ok()
+        .filter(|d| d.starts_with('/') && !d.contains(':'))
+        .map(|d| d.trim_end_matches('/').to_owned())
 }
