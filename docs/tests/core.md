@@ -18,9 +18,9 @@ Written before the code. Attack cases are marked (A). "Where" names the test fil
 |---|---|---|
 | S1 | init gives 5 shares, any 3 of them open, init twice is refused | seal |
 | S2 | Too few shares: stays sealed, status shows given/needed | seal |
-| S3 | (A) Typo in a share is found by the checksum, does not count (property: any one character) | seal, props |
+| S3 | (A) Typo in a share is found by the checksum, does not count (property: any one character) | seal, seal unit |
 | S4 | Repeated share does not count | seal |
-| S5 | (A) Shares of another vault, and forged shares with a good checksum: refused, collected shares dropped | seal |
+| S5 | (A) Shares of another vault, and forged shares with a good checksum: refused, collected shares dropped | seal, seal unit |
 | S6 | Shares left half way are forgotten after 15 minutes | seal |
 | S7 | seal() removes access; a sealed vault answers Sealed to every call | seal |
 | S8 | Auto-unseal works, failure leaves the shares path, disable removes the blob | seal |
