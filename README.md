@@ -11,4 +11,6 @@ Planned for version 1:
 - Tamper-evident audit log designed after NIST SP 800-53 and SP 800-92 (no certification is claimed)
 - Static IP at install time and at any time later
 
+Installation: [docs/manual/install.md](docs/manual/install.md) (English, Tiếng Việt). Checks and releases: [docs/ci.md](docs/ci.md).
+
 Design: [docs/SPEC.md](docs/SPEC.md). Security reports: [SECURITY.md](SECURITY.md). Licence: [Apache-2.0](LICENSE); trademarks are excluded, see [NOTICE](NOTICE).

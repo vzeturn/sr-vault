@@ -1,0 +1,67 @@
+# Rules of the leak search (crates/sv-ci/src/leaks.rs). This file is public: it names kinds of internal text, never the names themselves.
+# Names of people, machines and customers belong into the private list, see docs/ci.md.
+title = "SR Vault"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "sv-home-path"
+description = "Home folder of a person"
+regex = '''(?i)(?:/users/|/home/|[a-z]:[\\/]+users[\\/]+)([a-z0-9._-]+)'''
+[[rules.allowlists]]
+description = "Made-up accounts and the account of the GitHub machines"
+regexTarget = "secret"
+regexes = ['''^(?i:runner|keeper|srv|public|administrator|you)$''']
+
+[[rules]]
+id = "sv-mail-address"
+description = "Mail address outside of the names reserved for examples"
+regex = '''[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})'''
+[[rules.allowlists]]
+description = "Reserved names (RFC 2606) and addresses without a person"
+regexTarget = "secret"
+regexes = [
+    '''(?i)(?:^|\.)(?:example|test|invalid|localhost)$''',
+    '''(?i)(?:^|\.)example\.(?:com|net|org|internal)$''',
+    '''^users\.noreply\.github\.com$''',
+    '''^openssh\.com$''',
+]
+[[rules.allowlists]]
+regexTarget = "match"
+regexes = ['''^(?:noreply@anthropic\.com|noreply@github\.com|git@github\.com)$''']
+
+[[rules]]
+id = "sv-tracker-code"
+description = "Number of an internal request"
+regex = '''\b([A-Z]{2,5}-[0-9]{3,})\b'''
+[[rules.allowlists]]
+description = "Standards, algorithms and made-up numbers"
+regexTarget = "secret"
+regexes = ['''^(?:ABCD|ADR|AES|CP|CVE|CWE|FIPS|GCM|HMAC|INC|ISO|KB|NIST|PBES|RFC|RSA|SHA|UTF)-''']
+
+[[rules]]
+id = "sv-private-repository"
+description = "Another repository of the same owner"
+regex = '''\b(vzeturn/[A-Za-z0-9._-]*[A-Za-z0-9_-])'''
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''^vzeturn/sr-vault(?:\.git)?$''']
+[[rules.allowlists]]
+description = "Name of the branch in the message of a merge"
+regexTarget = "line"
+regexes = ['''Merge pull request #[0-9]+ from vzeturn/''']
+
+[[rules]]
+id = "sv-private-network-name"
+description = "Machine in a private overlay network or a tunnel"
+regex = '''\b((?:[a-z0-9-]+\.)+(?:ts\.net|fly\.dev|trycloudflare\.com|ngrok(?:-free)?\.(?:io|app|dev))|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})\b'''
+[[rules.allowlists]]
+description = "First address of the block and a metadata address, both used in tests"
+regexTarget = "secret"
+regexes = ['''^100\.64\.0\.[0-9]+$''', '''^100\.100\.100\.200$''']
+
+[[rules]]
+id = "sv-file-that-stays-outside"
+description = "Key, key store or brand pack"
+path = '''(?i)\.(?:p8|p12|pfx|jks|kdbx|svbrand)$'''

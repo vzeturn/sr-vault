@@ -1,0 +1,179 @@
+# A tag vX.Y.Z on main makes a release, vX.Y.Z-rc.1 a pre-release. docs/ci.md says how and where the signing key lives.
+# The only thing taken from the build tool: "cargo xtask iso" fills dist/ from SV_VERSION and SV_SIGNING_KEY, and
+# "cargo xtask update-bundle" adds the update bundle once there is a release key.
+name: release
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install
+      - name: Is this tag a release from main?
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cargo run --locked -q -p sv-ci -- tag "$TAG" > "$RUNNER_TEMP/tag"
+          cat "$RUNNER_TEMP/tag"
+          cat "$RUNNER_TEMP/tag" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      LEAK_WORDS: ${{ secrets.LEAK_WORDS }}
+
+  build:
+    needs: tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    # The only place that can see the signing key. No cache: nothing from another run gets into the image.
+    environment: release-signing
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
+    env:
+      SV_VERSION: ${{ needs.tag.outputs.version }}
+      SV_JOBS: "4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Build the tools before the key is here
+        run: cargo build --locked -p sv-ci -p xtask
+      - name: Signing key
+        id: key
+        env:
+          SV_SIGNING_KEY_PEM: ${{ secrets.SV_SIGNING_KEY_PEM }}
+        run: |
+          target/debug/sv-ci key "$RUNNER_TEMP/signing/key.p8" > "$RUNNER_TEMP/key"
+          cat "$RUNNER_TEMP/key"
+          cat "$RUNNER_TEMP/key" >> "$GITHUB_OUTPUT"
+          echo "SV_SIGNING_KEY=$RUNNER_TEMP/signing/key.p8" >> "$GITHUB_ENV"
+      - name: ISO
+        run: cargo run --locked -p xtask -- iso
+      - name: Update bundle
+        if: steps.key.outputs.signed == 'true'
+        run: cargo run --locked -p xtask -- update-bundle
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/signing"
+      - name: Exactly the files of a release
+        env:
+          SIGNED: ${{ steps.key.outputs.signed }}
+        run: target/debug/sv-ci collect dist release "$SV_VERSION" "$SIGNED"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  boot:
+    needs: [tag, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Install and start the ISO in a virtual machine
+        run: cargo run --locked -q -p sv-ci -- boot "release/sr-vault-$VERSION-amd64.iso" "$VERSION" logs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: boot-logs
+          path: logs/
+          retention-days: 14
+
+  publish:
+    needs: [tag, checks, build, boot]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.tag.outputs.version }}
+      PRERELEASE: ${{ needs.tag.outputs.prerelease }}
+      SIGNED: ${{ needs.build.outputs.signed }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: The files are the tested ones and the tag was not moved
+        run: |
+          (cd release && sha256sum -c --strict SHA256SUMS)
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+      - name: Release notes
+        run: cargo run --locked -q -p sv-ci -- notes "$VERSION" "$SIGNED" > "$RUNNER_TEMP/notes.md"
+      - name: Attest where the files were built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*
+      - name: Attest the list of parts of the ISO
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/sr-vault-${{ needs.tag.outputs.version }}-amd64.iso
+          sbom-path: release/sr-vault-${{ needs.tag.outputs.version }}-amd64.cdx.json
+      # A draft becomes public only when every file is there. What an interrupted run left behind is a draft and is replaced;
+      # a release that is public already is never touched.
+      - name: Publish
+        run: |
+          state="$(gh release list --limit 1000 --json tagName,isDraft --jq '.[] | select(.tagName == env.TAG) | .isDraft')"
+          case "$state" in
+            "") ;;
+            true) gh release delete "$TAG" --yes ;;
+            *) echo "::error::$TAG is public already"; exit 1 ;;
+          esac
+          gh release create "$TAG" release/* --draft --verify-tag --prerelease="$PRERELEASE" \
+            --title "SR Vault $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE"
