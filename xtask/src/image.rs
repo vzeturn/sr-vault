@@ -231,14 +231,10 @@ impl Builder {
                 ])?;
             }
             let doc = format!("usr/share/doc/{package}/copyright");
-            c.run(&[
-                "install",
-                "-D",
-                "-m",
-                "0644",
-                &format!("/w/unpack/{package}/{doc}"),
-                &format!("{R}/{doc}"),
-            ])?;
+            let from = format!("/w/unpack/{package}/{doc}");
+            if c.succeeds(&["test", "-f", &from]) {
+                c.run(&["install", "-D", "-m", "0644", &from, &format!("{R}/{doc}")])?;
+            }
         }
         fs::write(self.out.join("debian.txt"), debs)?;
 
@@ -356,7 +352,7 @@ impl Builder {
             ")",
             "!",
             "-name",
-            "copyright",
+            "copyright*",
             "-delete",
         ])?;
         c.run(&[
@@ -423,13 +419,19 @@ impl Builder {
             &format!("{R}/usr/bin/sr-vaultd"),
         ])?;
         self.put("version", format!("{version}\n").as_bytes())?;
+        // Links in the image are absolute and point nowhere in the container.
+        let there = |p: &str| {
+            ["-e", "-L"]
+                .iter()
+                .any(|t| c.succeeds(&["test", t, &format!("{R}/{p}")]))
+        };
         for p in NEEDED {
-            if !c.succeeds(&["test", "-e", &format!("{R}/{p}")]) {
+            if !there(p) {
                 return Err(format!("{p} is missing in the image").into());
             }
         }
         for p in FORBIDDEN {
-            if c.succeeds(&["test", "-e", &format!("{R}/{p}")]) {
+            if there(p) {
                 return Err(format!("{p} must not be in the image").into());
             }
         }

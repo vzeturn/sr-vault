@@ -20,7 +20,8 @@ menuentry "SR Vault - install over serial port COM1" --unrestricted {
 	initrd /live/initrd.img
 }
 "#;
-/// The signed GRUB reads /EFI/debian/grub.cfg from the small EFI image; it goes on with the file on the ISO itself.
+/// The signed GRUB reads /EFI/debian/grub.cfg from the device it was started from. From a CD that is the ISO itself, from a USB stick the
+/// small EFI image. The same file is on both and goes on with the menu on the ISO.
 const EFI_GRUB: &str = "search --no-floppy --set=root --file /live/manifest.sig\nset prefix=($root)/boot/grub\nconfigfile ($root)/boot/grub/grub.cfg\n";
 const BIOS_MODULES: &[&str] = &[
     "biosdisk",
@@ -74,7 +75,13 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
     let c = &b.box_;
     let work = root().join("build");
     c.run(&["rm", "-rf", "/w/iso", "/w/efi.img"])?;
-    c.run(&["mkdir", "-p", "/w/iso/live", "/w/iso/boot/grub"])?;
+    c.run(&[
+        "mkdir",
+        "-p",
+        "/w/iso/live",
+        "/w/iso/boot/grub",
+        "/w/iso/EFI/debian",
+    ])?;
     for part in sv_appliance::bundle::ORDER {
         // Saves two copies of large files between the machines. The hashes prove that this is still the same image.
         c.run(&[
@@ -97,6 +104,7 @@ pub fn make(b: &Builder, image: &Image) -> Res<PathBuf> {
     for (name, text, to) in [
         ("iso-grub.cfg", GRUB, "/w/iso/boot/grub/grub.cfg"),
         ("efi-grub.cfg", EFI_GRUB, "/w/efi-grub.cfg"),
+        ("efi-grub.cfg", EFI_GRUB, "/w/iso/EFI/debian/grub.cfg"),
     ] {
         fs::write(work.join(name), text)?;
         c.copy_in(&work.join(name), to)?;

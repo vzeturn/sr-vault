@@ -89,6 +89,14 @@ pub const UNPACKED: &[(&str, &[(&str, &str)])] = &[
             "usr/lib/sv/console.psf.gz",
         )],
     ),
+    // Copyright of the font. The package of the font only has a link to this folder.
+    (
+        "keyboard-configuration",
+        &[(
+            "usr/share/doc/keyboard-configuration/copyright.fonts.gz",
+            "usr/share/doc/console-setup-linux/copyright.fonts.gz",
+        )],
+    ),
 ];
 
 /// Kernel modules that a virtual machine without screen sound, radio or cameras never needs.
@@ -147,6 +155,8 @@ pub const MASKED: &[&str] = &[
     "systemd-networkd-wait-online.service",
     "systemd-ask-password-wall.service",
     "systemd-ask-password-console.service",
+    "systemd-ask-password-wall.path",
+    "systemd-ask-password-console.path",
 ];
 
 /// Removed after the packages are set up. The copyright files stay, the licences ask for that.
@@ -229,6 +239,7 @@ pub const NEEDED: &[&str] = &[
     "usr/lib/sv/version",
     "usr/lib/sv/closed.nft",
     "usr/lib/sv/console.psf.gz",
+    "usr/share/doc/console-setup-linux/copyright.fonts.gz",
     "usr/lib/shim/shimx64.efi.signed",
     "usr/lib/shim/mmx64.efi.signed",
     "usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed",
