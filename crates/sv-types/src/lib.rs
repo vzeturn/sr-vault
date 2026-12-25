@@ -11,6 +11,18 @@ pub type TimeMs = i64;
 macro_rules! dto { ($(#[$m:meta])* $v:vis struct $n:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? }) => {
     $(#[$m])* #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] $v struct $n { $($(#[$fm])* pub $f: $t),* }
 }; }
+/// Like `dto!` for types that carry a secret: they have no derived Debug, see `shown!`.
+macro_rules! secret_dto { ($(#[$m:meta])* $v:vis struct $n:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? }) => {
+    $(#[$m])* #[derive(Clone, PartialEq, Serialize, Deserialize)] $v struct $n { $($(#[$fm])* pub $f: $t),* }
+}; }
+/// Debug that shows only the fields that are named.
+macro_rules! shown { ($n:ident $(, $f:ident)*) => {
+    impl std::fmt::Debug for $n {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct(stringify!($n))$(.field(stringify!($f), &self.$f))*.finish_non_exhaustive()
+        }
+    }
+}; }
 macro_rules! tags { ($(#[$m:meta])* $n:ident { $($v:ident),* $(,)? }) => {
     $(#[$m])* #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")] pub enum $n { $($v),* }
@@ -155,7 +167,7 @@ dto!(
         allowed: Vec<Capability>,
     }
 );
-dto!(
+secret_dto!(
     pub struct SecretInput {
         name: String,
         kind: SecretKind,
@@ -169,6 +181,7 @@ dto!(
         values: Option<BTreeMap<String, String>>,
     }
 );
+shown!(SecretInput, name, kind, sensitivity);
 dto!(
     pub struct RevealRequest {
         fields: Vec<String>,
@@ -176,12 +189,13 @@ dto!(
         version: Option<u32>,
     }
 );
-dto!(
+secret_dto!(
     pub struct Revealed {
         version: u32,
         values: BTreeMap<String, String>,
     }
 );
+shown!(Revealed, version);
 dto!(
     pub struct VersionInfo {
         version: u32,
@@ -224,7 +238,7 @@ dto!(
     }
 );
 
-dto!(
+secret_dto!(
     pub struct Me {
         id: Id,
         display: String,
@@ -236,6 +250,7 @@ dto!(
         step_up_until: Option<TimeMs>,
     }
 );
+shown!(Me, id, method, roles, expires_at, step_up_until);
 dto!(
     pub struct AuthMethods {
         saml: bool,
@@ -244,25 +259,28 @@ dto!(
         sso_label: String,
     }
 );
-dto!(
+secret_dto!(
     pub struct PasswordSignIn {
         username: String,
         password: String,
     }
 );
-dto!(
+shown!(PasswordSignIn, username);
+secret_dto!(
     pub struct TotpAnswer {
         ticket: String,
         code: String,
     }
 );
-/// Answer of a first factor: the caller must continue with TOTP or enrolment.
-dto!(
+shown!(TotpAnswer);
+secret_dto!(
+    /// Answer of a first factor: the caller must continue with TOTP or enrolment.
     pub struct NextFactor {
         ticket: String,
         enrolled: bool,
     }
 );
+shown!(NextFactor, enrolled);
 dto!(
     pub struct Grant {
         id: Id,
@@ -287,8 +305,8 @@ dto!(
         last_used: Option<TimeMs>,
     }
 );
-/// Shown exactly once, at creation.
-dto!(
+secret_dto!(
+    /// Shown exactly once, at creation.
     pub struct MachineCredentials {
         role_id: String,
         secret_id: String,
@@ -296,6 +314,7 @@ dto!(
         secret_access_key: String,
     }
 );
+shown!(MachineCredentials, role_id, access_key_id);
 dto!(
     pub struct Approval {
         id: Id,
@@ -370,10 +389,14 @@ dto!(
         acs_url: String,
         idp_metadata_xml: String,
         group_attribute: String,
+        /// Name of the claim that holds the objectGUID of the directory account, as GUID text or as
+        /// base64 (ImmutableId). Empty: accounts of the two sources are linked by hand only.
+        #[serde(default)]
+        object_guid_claim: String,
         idp_cert_expiry: Vec<TimeMs>,
     }
 );
-dto!(
+secret_dto!(
     pub struct LdapSettings {
         mode: LdapMode,
         urls: Vec<String>,
@@ -385,6 +408,16 @@ dto!(
         user_filter: String,
         group_base_dn: String,
     }
+);
+shown!(
+    LdapSettings,
+    mode,
+    urls,
+    start_tls,
+    bind_dn,
+    base_dn,
+    user_filter,
+    group_base_dn
 );
 dto!(
     pub struct SyslogSettings {
@@ -425,3 +458,99 @@ dto!(
         recent: Vec<AuditRecord>,
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R26 of docs/tests/sv-auth.md.
+    #[test]
+    fn debug_output_shows_no_secret() {
+        const HIDDEN: &str = "hide-me";
+        let hidden = || HIDDEN.to_owned();
+        let values = || BTreeMap::from([("password".to_owned(), hidden())]);
+        let all = [
+            format!(
+                "{:?}",
+                MachineCredentials {
+                    role_id: "shown".into(),
+                    secret_id: hidden(),
+                    access_key_id: "id".into(),
+                    secret_access_key: hidden(),
+                }
+            ),
+            format!(
+                "{:?}",
+                LdapSettings {
+                    mode: LdapMode::Always,
+                    urls: vec!["shown".into()],
+                    start_tls: false,
+                    ca_pem: String::new(),
+                    bind_dn: String::new(),
+                    bind_password: Some(hidden()),
+                    base_dn: String::new(),
+                    user_filter: String::new(),
+                    group_base_dn: String::new(),
+                }
+            ),
+            format!(
+                "{:?}",
+                PasswordSignIn {
+                    username: "shown".into(),
+                    password: hidden(),
+                }
+            ),
+            format!(
+                "{:?} shown",
+                TotpAnswer {
+                    ticket: hidden(),
+                    code: hidden(),
+                }
+            ),
+            format!(
+                "{:?} shown",
+                NextFactor {
+                    ticket: hidden(),
+                    enrolled: true,
+                }
+            ),
+            format!(
+                "{:?}",
+                Me {
+                    id: "shown".into(),
+                    display: String::new(),
+                    method: AuthMethod::Saml,
+                    roles: vec![],
+                    groups: vec![],
+                    csrf: hidden(),
+                    expires_at: 0,
+                    step_up_until: None,
+                }
+            ),
+            format!(
+                "{:?}",
+                SecretInput {
+                    name: "shown".into(),
+                    kind: SecretKind::Login,
+                    sensitivity: Sensitivity::Normal,
+                    description: String::new(),
+                    tags: BTreeMap::new(),
+                    expires_at: None,
+                    require_reason: false,
+                    require_approval: false,
+                    values: Some(values()),
+                }
+            ),
+            format!(
+                "{:?} shown",
+                Revealed {
+                    version: 1,
+                    values: values(),
+                }
+            ),
+        ];
+        for text in all {
+            assert!(!text.contains(HIDDEN) && text.contains("shown"), "{text}");
+        }
+    }
+}

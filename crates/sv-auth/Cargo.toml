@@ -7,6 +7,32 @@ publish.workspace = true
 
 [dependencies]
 sv-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+uuid = { workspace = true }
+aws-lc-rs = { workspace = true }
+rustls = { workspace = true }
+# No "sha1" feature: SHA-1 signatures are not even compiled in.
+samael = { workspace = true, features = ["sp"] }
+ldap3 = { workspace = true, features = ["tls-rustls-aws-lc-rs"] }
+totp-rs = { workspace = true, features = ["otpauth", "zeroize"] }
+argon2 = { workspace = true, features = ["zeroize"] }
+# Same version as samael, for the independent structure check of SAML responses.
+quick-xml = { version = "0.43", default-features = false }
+base64 = "0.23"
+url = "2.5"
+x509-parser = "0.18"
+
+[dev-dependencies]
+rcgen = { workspace = true }
+# Only to make a SHA-1 signed fixture that the server must refuse.
+rsa = "0.10"
+sha1 = { version = "0.11", features = ["oid"] }
+flate2 = "1"
 
 [lints]
 workspace = true

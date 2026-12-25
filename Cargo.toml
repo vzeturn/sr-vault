@@ -25,7 +25,7 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 axum = "0.8.9"
 redb = "5.0.1"
-samael = "0.1.0"
+samael = { version = "0.1.0", default-features = false }
 ldap3 = { version = "0.12.1", default-features = false }
 tiberius = { version = "0.13.0", default-features = false }
 tokio-postgres = "0.7.19"
