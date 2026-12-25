@@ -58,6 +58,8 @@ strip = "symbols"
 
 # The browser UI: small instead of fast.
 [profile.wasm-release]
+# No paths of the build machine in the file that every browser loads.
+trim-paths = "all"
 inherits = "release"
 opt-level = "z"
 lto = "fat"
