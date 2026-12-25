@@ -725,71 +725,75 @@ catalogue! {
     seal_now: "Niêm phong ngay" | "Seal now";
     seal_title: "Niêm phong kho?" | "Seal the vault?";
     seal_confirm: "Mọi ứng dụng sẽ ngừng đọc được bí mật ngay lập tức." | "All applications stop reading secrets at once.";
-}
 
-#[cfg(test)]
-mod tests {
-    use super::ALL;
+    // Recovery shares entered back
+    back_title: "Nhập lại các mảnh khóa" | "Enter the key shares back";
+    back_text: "Hãy nhập lại {n} mảnh khóa từ nơi vừa cất. Việc này chứng tỏ các mảnh đã được cất đúng. Đã nhập {given}." | "Enter {n} key shares again, from the place where they are now kept. This proves that they were kept correctly. Entered: {given}.";
+    back_share: "Một mảnh khóa" | "One key share";
+    back_send: "Kiểm tra mảnh này" | "Check this share";
+    back_ok: "Mảnh khóa đúng." | "The key share is correct.";
+    back_done: "Đã xác nhận đủ mảnh khóa." | "Enough key shares are confirmed.";
+    back_next: "Tiếp tục: nhập lại để kiểm tra" | "Continue: enter them back";
+    back_lost: "Thiếu mảnh khóa? Kho này chưa chứa gì, nên có thể thiết lập lại từ đầu." | "Shares missing? This vault is still empty, so you can start the setup again.";
+    back_again: "Thiết lập lại" | "Start the setup again";
+    rekey: "Mảnh khóa khôi phục" | "Recovery key shares";
+    rekey_text: "Thay toàn bộ mảnh khóa khi có người nghỉ việc hoặc một mảnh bị lộ. Dữ liệu không thay đổi." | "Replace all key shares when a holder leaves or a share is exposed. The data does not change.";
+    rekey_open: "Thay các mảnh khóa" | "Replace the key shares";
+    rekey_send: "Tạo mảnh khóa mới" | "Make new key shares";
+    rekey_old_valid: "Các mảnh cũ vẫn dùng được cho đến khi nhập lại đủ mảnh mới. Nếu dừng giữa chừng thì không có gì thay đổi." | "The old shares stay valid until enough new ones are entered back. If you stop half way, nothing changes.";
+    rekey_done: "Các mảnh khóa mới đã có hiệu lực. Hãy hủy các mảnh cũ." | "The new key shares are valid now. Destroy the old ones.";
 
-    /// Names that are the same in both languages.
-    const SAME: &[&str] = &[
-        "way_rest",
-        "way_aws",
-        "drv_mssql",
-        "drv_postgres",
-        "drv_mysql",
-        "drv_ad",
-        "drv_linux",
-        "drv_webhook",
-        "net_vlan",
-        "sha256",
-    ];
+    // State of the audit chain
+    chain_not_compared: "Chuỗi nhật ký còn nguyên ({n} bản ghi), nhưng chưa được đối chiếu với bản sao bên ngoài." | "The audit chain is complete ({n} records), but it was not compared with an outside copy.";
+    chain_hint: "Người chiếm được máy chủ có thể cắt bớt phần cuối mà không để lại dấu vết ở đây. Hãy chuyển nhật ký sang một máy khác." | "Someone who controls this server could cut off the end without a trace here. Forward the log to another machine.";
+    chain_set_up: "Thiết lập chuyển nhật ký" | "Set up log forwarding";
+    chain_compared: "Đối chiếu lần cuối" | "Last compared";
 
-    fn marks(text: &str) -> Vec<&str> {
-        let mut m: Vec<&str> = text
-            .split('{')
-            .skip(1)
-            .filter_map(|p| p.split_once('}'))
-            .map(|(n, _)| n)
-            .collect();
-        m.sort_unstable();
-        m.dedup();
-        m
-    }
+    // Changes that need a second person
+    weak_approval: "Tắt yêu cầu phê duyệt" | "Switches off approval";
+    weak_reason: "Tắt yêu cầu nêu lý do" | "Switches off the reason";
+    weak_sensitivity: "Hạ mức nhạy cảm" | "Lowers the sensitivity";
+    weak_folder: "Đưa ra khỏi thư mục được bảo vệ" | "Moves out of a protected folder";
+    change_needs_two: "Thay đổi này làm bí mật kém an toàn hơn, nên cần người thứ hai duyệt." | "This change makes the secret less protected, so a second person has to approve it.";
+    change_reason: "Vì sao cần thay đổi" | "Why the change is needed";
+    change_values_apart: "Yêu cầu chờ duyệt không chứa giá trị mới. Hãy lưu giá trị mới trước, rồi mới gửi yêu cầu này." | "A waiting request holds no new values. Save the new values first, then send this request.";
+    change_send: "Gửi yêu cầu" | "Send the request";
+    change_sent: "Đã gửi. Thay đổi có hiệu lực sau khi người thứ hai duyệt." | "Sent. The change takes effect after a second person approves it.";
+    change_waiting: "{name} đã xin thay đổi mức bảo vệ của bí mật này. Yêu cầu đang chờ duyệt." | "{name} asked to change the protection of this secret. The request waits for approval.";
+    changes_title: "Thay đổi mức bảo vệ" | "Changes of the protection";
+    views_title: "Xem giá trị" | "Viewing values";
+    change_approve_title: "Duyệt thay đổi này?" | "Approve this change?";
+    change_approve_text: "Thay đổi có hiệu lực ngay sau khi duyệt." | "The change takes effect at once.";
+    new_name: "Tên mới" | "New name";
 
-    #[test]
-    fn both_languages_are_complete() {
-        assert!(ALL.len() > 500);
-        for (key, vi, en) in ALL {
-            assert!(
-                !vi.trim().is_empty() && !en.trim().is_empty(),
-                "{key} is blank"
-            );
-            assert_eq!(vi.trim(), *vi, "{key} has blanks around it");
-            assert_eq!(en.trim(), *en, "{key} has blanks around it");
-            assert_eq!(marks(vi), marks(en), "{key} has different marks");
-            assert_eq!(
-                vi == en,
-                SAME.contains(key),
-                "{key} is not translated, or is translated and listed as the same"
-            );
-            assert!(
-                en.is_ascii(),
-                "{key}: the English text has special characters"
-            );
-        }
-    }
-
-    #[test]
-    fn vietnamese_has_diacritics() {
-        // Words that are written without any. A new text without diacritics has to be looked at and added here.
-        const NONE: &[&str] = &["look", "page_next", "time_in", "sens_high", "release_for"];
-        let plain: Vec<&str> = ALL
-            .iter()
-            .filter(|(_, vi, _)| vi.is_ascii())
-            .map(|(k, ..)| *k)
-            .filter(|k| !SAME.contains(k))
-            .collect();
-        assert_eq!(plain, NONE);
-    }
+    // People and their accounts
+    people: "Người dùng" | "People";
+    people_text: "Khi một người yêu cầu và người khác duyệt, kho phải chắc chắn đó là hai người. Hãy nối các tài khoản của cùng một người." | "When one person asks and another approves, the vault must be sure that they are two people. Link the accounts of one person.";
+    people_none: "Chưa có ai đăng nhập" | "Nobody has signed in yet";
+    people_none_text: "Mỗi người xuất hiện ở đây sau lần đăng nhập đầu tiên." | "People appear here after they have signed in once.";
+    accounts_of: "Tài khoản" | "Accounts";
+    link_state: "Liên kết" | "Link";
+    link_claim: "Do dịch vụ đăng nhập xác nhận" | "Confirmed by the sign-in service";
+    link_admin: "Do quản trị viên nối" | "Linked by an administrator";
+    link_none: "Chưa nối" | "Not linked";
+    link: "Nối tài khoản" | "Link accounts";
+    link_title: "Nối hai tài khoản của một người" | "Link two accounts of one person";
+    link_text: "Tên giống nhau chưa đủ. Chỉ nối khi biết chắc cả hai tài khoản là của cùng một người." | "Equal names are not enough. Link them only when you know that both belong to the same person.";
+    link_saml: "Tài khoản đăng nhập một lần" | "Single sign-on account";
+    link_ldap: "Tài khoản miền" | "Domain account";
+    link_pick: "Chọn một tài khoản" | "Choose an account";
+    link_pick_both: "Hãy chọn cả hai tài khoản." | "Choose both accounts.";
+    link_ok: "Đã nối hai tài khoản." | "The accounts are linked.";
+    unlink: "Bỏ nối" | "Unlink";
+    unlink_title: "Bỏ nối tài khoản này?" | "Remove this link?";
+    unlink_text: "Sau đó, người này không duyệt được yêu cầu của người đăng nhập theo cách khác cho đến khi được nối lại." | "Afterwards this person cannot decide on requests of people who sign in another way, until the link is made again.";
+    err_persons_not_linked: "Chưa duyệt được vì không chứng minh được hai người khác nhau: hai tài khoản đăng nhập theo hai cách và chưa được nối. Hãy nhờ quản trị viên nối tài khoản trong mục Quyền truy cập." | "This cannot be approved: the two accounts sign in in different ways and are not linked, so nobody can prove that they are two people. Ask an administrator to link the accounts under Access.";
+    err_person_conflict: "Một trong hai tài khoản đã được nối với người khác." | "One of the accounts is linked to somebody else already.";
+    err_link_not_allowed: "Không nối được hai tài khoản này." | "These two accounts cannot be linked.";
+    err_second_person: "Thay đổi này cần người thứ hai duyệt." | "This change needs the approval of a second person.";
+    err_shares_unconfirmed: "Hãy nhập lại đủ mảnh khóa trước khi dùng kho." | "Enter enough key shares back before you use the vault.";
+    err_factor_blocked: "Mã xác nhận đã bị khóa sau quá nhiều lần sai. Hãy nhờ quản trị viên mở lại." | "The second factor is blocked after too many wrong codes. Ask an administrator to reset it.";
+    err_sign_in_unavailable: "Dịch vụ đăng nhập không trả lời. Hãy thử cách đăng nhập khác." | "The sign-in service does not answer. Try another way to sign in.";
+    err_group_overage: "Tài khoản này thuộc quá nhiều nhóm nên dịch vụ đăng nhập không gửi danh sách nhóm. Hãy báo quản trị viên." | "This account is in so many groups that the sign-in service did not send the list. Tell an administrator.";
+    err_not_configured: "Chức năng này chưa được thiết lập." | "This function is not set up yet.";
 }

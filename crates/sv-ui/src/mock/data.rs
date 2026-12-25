@@ -1,7 +1,9 @@
 //! Made-up data. No name, address or value here belongs to a real system.
 use super::extra::{audit, network, settings};
+use super::second::Second;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use sv_types::admin::BackupInfo;
 use sv_types::*;
 
 pub const MINUTE: i64 = 60_000;
@@ -24,6 +26,7 @@ pub struct Store {
     pub audit: Vec<AuditRecord>,
     pub backups: Vec<BackupInfo>,
     pub brand: Brand,
+    pub second: Second,
     pub settings: BTreeMap<String, Value>,
     pub network: NetworkState,
     pub tls: TlsInfo,
@@ -270,6 +273,7 @@ impl Store {
             audit: if empty { vec![] } else { audit(now) },
             backups: if empty { vec![] } else { backups(now) },
             brand: Brand::default(),
+            second: Second::default(),
             settings: settings(now),
             network: NetworkState {
                 current: network(),
@@ -310,6 +314,10 @@ impl Store {
                     },
                 );
             }
+        }
+        s.second = Second::new(empty, &s.secrets, now);
+        if scene == "confirm" && s.issue(5, 3).is_ok() {
+            s.second.blocked = true;
         }
         if !matches!(scene, "setup" | "sealed" | "signin") {
             s.sign_in(now, scene == "noperm");

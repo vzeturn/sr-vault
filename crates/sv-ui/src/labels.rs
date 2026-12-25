@@ -21,6 +21,8 @@ labels! {
     sensitivity(Sensitivity) { Normal => sens_normal, High => sens_high, Critical => sens_critical }
     capability(Capability) { List => cap_list, Reveal => cap_reveal, Use => cap_use, Write => cap_write, Rotate => cap_rotate,
         Manage => cap_manage }
+    weakening(Weakening) { ApprovalOff => weak_approval, ReasonOff => weak_reason, SensitivityDown => weak_sensitivity,
+        LeavesProtectedFolder => weak_folder }
     role(SystemRole) { Owner => role_owner, Admin => role_admin, Operator => role_operator, Auditor => role_auditor }
     method(AuthMethod) { Saml => auth_saml, Ldap => auth_ldap, BreakGlass => auth_break_glass, MachineSecret => auth_machine_secret,
         MachineCert => auth_machine_cert, SigV4 => auth_sigv4, Console => auth_console }

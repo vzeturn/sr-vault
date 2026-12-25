@@ -1,6 +1,6 @@
 //! Rules that decide what the page does. No browser calls here, so all of it is tested on the host.
 use std::net::{IpAddr, Ipv4Addr};
-use sv_types::NetworkSettings;
+use sv_types::*;
 
 /// How long a value stays on the page and in the clipboard.
 pub const SHOW_MS: i64 = 30_000;
@@ -166,9 +166,92 @@ pub fn secret_name_ok(name: &str) -> bool {
         })
 }
 
+/// What an edit makes weaker, as far as this page can know. Protected folders are known to the server only;
+/// it answers "second_person_required" to the edit.
+pub fn weakened(old: &SecretMeta, new: &SecretInput) -> Vec<Weakening> {
+    let level = |s| match s {
+        Sensitivity::Normal => 0,
+        Sensitivity::High => 1,
+        Sensitivity::Critical => 2,
+    };
+    [
+        (
+            old.require_approval && !new.require_approval,
+            Weakening::ApprovalOff,
+        ),
+        (
+            old.require_reason && !new.require_reason,
+            Weakening::ReasonOff,
+        ),
+        (
+            level(new.sensitivity) < level(old.sensitivity),
+            Weakening::SensitivityDown,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(yes, w)| yes.then_some(w))
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_weaker_secret_is_noticed() {
+        let old = |s, approval, reason| SecretMeta {
+            id: "s".into(),
+            name: "a/b".into(),
+            kind: SecretKind::Note,
+            sensitivity: s,
+            description: String::new(),
+            fields: vec![],
+            tags: Default::default(),
+            current_version: 1,
+            created_at: 0,
+            updated_at: 0,
+            expires_at: None,
+            deleted_at: None,
+            require_reason: reason,
+            require_approval: approval,
+            rotation: None,
+            allowed: vec![],
+        };
+        let new = |s, approval, reason| SecretInput {
+            name: "a/b".into(),
+            kind: SecretKind::Note,
+            sensitivity: s,
+            description: String::new(),
+            tags: Default::default(),
+            expires_at: None,
+            require_reason: reason,
+            require_approval: approval,
+            values: None,
+        };
+        use Sensitivity::{Critical, High, Normal};
+        use Weakening::{ApprovalOff, ReasonOff, SensitivityDown};
+        for (from, to, want) in [
+            ((High, true, true), (High, true, true), vec![]),
+            ((Normal, false, false), (Critical, true, true), vec![]),
+            ((High, true, true), (High, false, true), vec![ApprovalOff]),
+            ((High, true, true), (High, true, false), vec![ReasonOff]),
+            (
+                (Critical, false, false),
+                (High, true, true),
+                vec![SensitivityDown],
+            ),
+            (
+                (High, true, true),
+                (Normal, false, false),
+                vec![ApprovalOff, ReasonOff, SensitivityDown],
+            ),
+        ] {
+            assert_eq!(
+                weakened(&old(from.0, from.1, from.2), &new(to.0, to.1, to.2)),
+                want
+            );
+        }
+    }
 
     fn net(address: &str, gateway: &str) -> NetworkSettings {
         NetworkSettings {

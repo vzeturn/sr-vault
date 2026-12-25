@@ -182,24 +182,47 @@ pub fn page() -> impl IntoView {
 }
 
 fn chain() -> impl IntoView {
-    let state = fetch::<ChainStatus>(|| "/audit/verify".into());
+    let state = fetch::<ChainReport>(|| "/audit/verify".into());
     view! {
         <div class="chain">
             {move || match state.data.get() {
                 crate::ui::Load::Wait => skeleton().into_any(),
                 crate::ui::Load::Fail(e) => notice("warn", crate::ui::fail_text(e)).into_any(),
-                crate::ui::Load::Ready(c) => {
-                    let (n, bad) = (c.checked.to_string(), c.first_bad_seq.map(|b| b.to_string()).unwrap_or_default());
-                    let text = move || if c.ok { fill(tx().chain_ok, &[("n", &n)]) } else { fill(tx().chain_bad, &[("n", &bad)]) };
-                    view! {
-                        <p class=if c.ok { "chain-ok" } else { "chain-bad" } role=if c.ok { "status" } else { "alert" }>
-                            {icon(if c.ok { Icon::Check } else { Icon::Alert })}<span>{text}</span>
-                            {c.last_checkpoint.map(|c| view! { <small>{t!(last_checkpoint)}" "{when(c)}</small> })}
-                        </p>
-                    }.into_any()
-                }
+                crate::ui::Load::Ready(c) => chain_state(c).into_any(),
             }}
             {icon_text("btn small", Icon::Rotate, k!(chain_check), move || state.reload())}
+        </div>
+    }
+}
+
+/// Complete, damaged, or complete without the comparison that would show a cut-off end.
+fn chain_state(c: ChainReport) -> impl IntoView {
+    let (class, sign, text, n) = match c.state {
+        ChainState::Complete => ("chain-ok", Icon::Check, k!(chain_ok), Some(c.checked)),
+        ChainState::Damaged => ("chain-bad", Icon::Alert, k!(chain_bad), c.first_bad_seq),
+        ChainState::NotCompared => (
+            "chain-half",
+            Icon::Alert,
+            k!(chain_not_compared),
+            Some(c.checked),
+        ),
+    };
+    let n = n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let role = if c.state == ChainState::Damaged {
+        "alert"
+    } else {
+        "status"
+    };
+    view! {
+        <div class=class role=role>
+            <p>{icon(sign)}<span>{move || fill(text(tx()), &[("n", &n)])}</span></p>
+            {(c.state == ChainState::NotCompared).then(|| view! {
+                <p class="hint">{t!(chain_hint)}" "<a href="#/settings/syslog">{t!(chain_set_up)}</a></p>
+            })}
+            <p class="hint">
+                {c.last_checkpoint.map(|c| view! { <span>{t!(last_checkpoint)}" "{when(c)}</span> })}
+                {c.compared_at.map(|c| view! { <span>{t!(chain_compared)}" "{when(c)}</span> })}
+            </p>
         </div>
     }
 }

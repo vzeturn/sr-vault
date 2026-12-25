@@ -1,23 +1,97 @@
 //! Seal, backup, restore and update.
 use crate::api::{self, Verb};
-use crate::forms::{field, problem};
+use crate::forms::{dialog_end, field, problem};
 use crate::i18n::{L, fill, tx};
 use crate::icons::Icon;
+use crate::shares::{Counts, enter_back, shown};
 use crate::shell::admin_only;
 use crate::state::app;
-use crate::ui::{Job, blank, confirm, fetch, icon_text, notice, page_head, show, table, when};
+use crate::ui::{
+    Job, blank, confirm, dialog, fetch, icon_text, notice, page_head, show, table, when,
+};
 use crate::util::{bytes, enc};
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use send_wrapper::SendWrapper;
+use sv_types::admin::BackupInfo;
 use sv_types::*;
 use wasm_bindgen::JsCast;
+use zeroize::Zeroize;
 
 pub fn page() -> impl IntoView {
     view! {
         {page_head(k!(nav_system), k!(system_lead), ())}
-        {admin_only(|| view! { <div class="system">{update()}{backup()}{seal()}</div> })}
+        {admin_only(|| view! { <div class="system">{update()}{backup()}{rekey()}{seal()}</div> })}
     }
+}
+
+/// New recovery shares. The old ones stay valid until enough new ones were entered back.
+fn rekey() -> impl IntoView {
+    let open = RwSignal::new(false);
+    view! {
+        <section class="sheet">
+            <h2>{t!(rekey)}</h2>
+            <p class="lead">{t!(rekey_text)}</p>
+            <footer>{icon_text("btn", Icon::Key, k!(rekey_open), move || open.set(true))}</footer>
+        </section>
+        {move || open.get().then(|| rekey_dialog(Callback::new(move |()| open.set(false))))}
+    }
+}
+
+enum RekeyStep {
+    Ask,
+    Shown(Vec<String>),
+    Back,
+}
+
+fn rekey_dialog(close: Callback<()>) -> impl IntoView {
+    let step = RwSignal::new(RekeyStep::Ask);
+    let counts = Counts::new();
+    let job = Job::new();
+    let state = RwSignal::new(None::<ShareCheck>);
+    let wipe = move |next: RekeyStep| {
+        step.try_update(|s| {
+            if let RekeyStep::Shown(list) = s {
+                list.zeroize();
+            }
+            *s = next;
+        });
+    };
+    on_cleanup(move || wipe(RekeyStep::Ask));
+    let send = move |e: leptos::ev::SubmitEvent| {
+        e.prevent_default();
+        let Some((shares, threshold)) = counts.get() else {
+            return;
+        };
+        job.run(
+            move || async move {
+                api::post::<_, InitResult>("/rekey", &RekeyRequest { shares, threshold }).await
+            },
+            move |r| step.set(RekeyStep::Shown(r.shares)),
+        );
+    };
+    let next = Callback::new(move |()| wipe(RekeyStep::Back));
+    let done = Callback::new(move |()| {
+        app().say(true, k!(rekey_done));
+        close.run(());
+    });
+    dialog(
+        k!(rekey_open),
+        "wide",
+        close,
+        view! {
+            <div class="stack">
+                {notice("info", t!(rekey_old_valid))}
+                {move || step.with(|s| match s {
+                    RekeyStep::Ask => view! {
+                        <form on:submit=send>{counts.fields()}{dialog_end(job, k!(rekey_send), close)}</form>
+                    }.into_any(),
+                    RekeyStep::Shown(list) => shown(list.clone(), next).into_any(),
+                    RekeyStep::Back => enter_back("/rekey/confirm", state, done).into_any(),
+                })}
+            </div>
+        },
+    )
 }
 
 fn seal() -> impl IntoView {

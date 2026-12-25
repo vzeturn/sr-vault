@@ -17,6 +17,7 @@ pub mod mock;
 mod pages;
 pub mod route;
 pub mod samples;
+mod shares;
 mod shell;
 mod signin;
 mod state;

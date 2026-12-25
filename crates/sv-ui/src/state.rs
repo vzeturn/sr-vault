@@ -43,10 +43,15 @@ pub struct App {
     pub status: RwSignal<Option<Status>>,
     pub unreachable: RwSignal<bool>,
     pub me: RwSignal<Option<Me>>,
+    /// Changes only when the roles do. Each refresh of the session brings a new `me`, and a page that
+    /// depends on that would be built again and lose what was typed.
+    pub roles: Memo<Vec<SystemRole>>,
     /// True once GET /auth/me has been answered.
     pub asked_me: RwSignal<bool>,
     /// Set during first setup, so the shares stay on the page after the server is ready.
     pub in_setup: RwSignal<bool>,
+    /// The recovery shares were made but not yet entered back.
+    pub confirming: RwSignal<bool>,
     pub brand: RwSignal<Brand>,
     pub toasts: RwSignal<Vec<Toast>>,
     /// The call to repeat after a fresh second factor.
@@ -73,15 +78,20 @@ pub fn app() -> App {
 impl App {
     fn new() -> Self {
         let now = pc_now();
+        let me = RwSignal::new(None::<Me>);
         App {
             lang: RwSignal::new(Lang::Vi),
             look: RwSignal::new(Look::System),
             route: RwSignal::new(Route::Dashboard),
             status: RwSignal::new(None),
             unreachable: RwSignal::new(false),
-            me: RwSignal::new(None),
+            me,
+            roles: Memo::new(move |_| {
+                me.with(|m| m.as_ref().map(|m| m.roles.clone()).unwrap_or_default())
+            }),
             asked_me: RwSignal::new(false),
             in_setup: RwSignal::new(false),
+            confirming: RwSignal::new(false),
             brand: RwSignal::new(Brand::default()),
             toasts: RwSignal::new(vec![]),
             step_up: RwSignal::new(None),
@@ -109,6 +119,8 @@ impl App {
             Phase::Setup
         } else if sealed {
             Phase::Sealed
+        } else if self.confirming.get() {
+            Phase::Setup
         } else if self.me.with(Option::is_some) {
             Phase::Open
         } else if self.asked_me.get() {
@@ -129,10 +141,8 @@ impl App {
     }
 
     pub fn has_role(self, roles: &[SystemRole]) -> bool {
-        self.me.with(|m| {
-            m.as_ref()
-                .is_some_and(|m| m.roles.iter().any(|r| roles.contains(r)))
-        })
+        self.roles
+            .with(|mine| mine.iter().any(|r| roles.contains(r)))
     }
     /// Owner or admin: may change settings. The server decides; this only hides what would be refused.
     pub fn is_admin(self) -> bool {
@@ -152,7 +162,9 @@ impl App {
 
     /// Any failed call: an ended session or a sealed vault changes the whole window.
     pub fn saw_failure(self, fail: &Fail) {
-        if fail.is("sealed") {
+        if fail.is("shares_unconfirmed") {
+            self.confirming.set(true);
+        } else if fail.is("sealed") {
             self.load_status();
         } else if fail.is("unauthenticated") && self.me.with_untracked(Option::is_some) {
             self.drop_session(k!(signed_out_ended));

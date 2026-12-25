@@ -1,11 +1,13 @@
 //! Create and edit. On an edit the stored values stay unless the user chooses to replace them.
-use crate::forms::{check, choice, dialog_end, field, problem};
+use crate::forms::{check, choice, field, problem};
+use crate::i18n::tx;
 use crate::icons::Icon;
 use crate::labels;
-use crate::logic::{password_from, secret_name_ok};
+use crate::logic::{password_from, secret_name_ok, weakened};
+use crate::pages::changes;
 use crate::pages::secret_panel::save;
 use crate::state::app;
-use crate::ui::{Job, dialog, icon_button, icon_text, notice};
+use crate::ui::{Job, button, dialog, icon_button, icon_text, notice};
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use std::collections::BTreeMap;
@@ -150,10 +152,66 @@ pub fn editor(
                 !r.is_empty() && names.len() == r.len() && filled
             })
     };
+    // Everything but the values.
+    let input = move || SecretInput {
+        name: name.get().trim().to_owned(),
+        kind: kind.get(),
+        sensitivity: sensitivity.get(),
+        description: description.get().trim().to_owned(),
+        tags: tags_of(&tags.get()),
+        expires_at: day_end(&expires.get()),
+        require_reason: reason.get(),
+        require_approval: approval.get(),
+        values: None,
+    };
+    let before = StoredValue::new(old.clone());
+    let weak = Memo::new(move |_| {
+        before.with_value(|o| o.as_ref().map_or_else(Vec::new, |o| weakened(o, &input())))
+    });
+    // The server knows more reasons, for example a protected folder.
+    let refused = RwSignal::new(false);
+    Effect::new(move |_| {
+        if job
+            .err
+            .with(|e| e.as_ref().is_some_and(|e| e.is("second_person_required")))
+        {
+            job.err.set(None);
+            refused.set(true);
+        }
+    });
+    let second = Memo::new(move |_| !is_new && (refused.get() || weak.with(|w| !w.is_empty())));
+    let why = RwSignal::new(String::new());
+    let why_ok = move || why.with(|w| w.trim().chars().count() >= 5);
+    let ask = move || {
+        let Some(old) = before.get_value() else {
+            return;
+        };
+        let body = Arc::new(ChangeInput {
+            secret_id: old.id.clone(),
+            reason: why.get_untracked().trim().to_owned(),
+            change: input(),
+        });
+        job.run(
+            move || {
+                let body = body.clone();
+                async move { crate::api::post::<_, ChangeRequest>("/changes", &*body).await }
+            },
+            move |_| {
+                app().say(true, k!(change_sent));
+                done.run(old.clone());
+            },
+        );
+    };
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         tried.set(true);
         if !(name_ok() && rows_ok()) {
+            return;
+        }
+        if second.get_untracked() {
+            if !replace.get_untracked() && why_ok() {
+                ask();
+            }
             return;
         }
         let values = replace.get_untracked().then(|| {
@@ -168,17 +226,7 @@ pub fn editor(
                     .collect()
             })
         });
-        let body = Arc::new(SecretInput {
-            name: name.get_untracked().trim().to_owned(),
-            kind: kind.get_untracked(),
-            sensitivity: sensitivity.get_untracked(),
-            description: description.get_untracked().trim().to_owned(),
-            tags: tags_of(&tags.get_untracked()),
-            expires_at: day_end(&expires.get_untracked()),
-            require_reason: reason.get_untracked(),
-            require_approval: approval.get_untracked(),
-            values,
-        });
+        let body = Arc::new(SecretInput { values, ..input() });
         job.run(
             move || save(id.get_value(), body.clone()),
             move |m| {
@@ -220,7 +268,23 @@ pub fn editor(
                 {check("s-reason", k!(need_reason), reason, None)}
                 {check("s-approval", k!(need_approval), approval, Some(k!(need_approval_hint)))}
                 {move || (sensitivity.get() == Sensitivity::Critical).then(|| notice("info", t!(critical_note)))}
-                {dialog_end(job, k!(save), close)}
+                {move || second.get().then(|| view! {
+                    {changes::explain(weak.get())}
+                    {field("s-why", k!(change_reason), why).required().view()}
+                    {problem(move || (tried.get() && !why_ok()).then_some(k!(reason_short)))}
+                    {problem(move || replace.get().then_some(k!(change_values_apart)))}
+                })}
+                {job.error_line()}
+                <footer>
+                    {button("btn", k!(cancel), move || close.run(()))}
+                    <button type="submit" class="btn primary" disabled=move || job.busy.get()>
+                        {move || match (job.busy.get(), second.get()) {
+                            (true, _) => tx().working,
+                            (false, true) => tx().change_send,
+                            (false, false) => tx().save,
+                        }}
+                    </button>
+                </footer>
             </form>
         },
     )

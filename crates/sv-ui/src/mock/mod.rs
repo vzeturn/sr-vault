@@ -1,8 +1,9 @@
 //! In-memory API with made-up data, for work on the screens and for screenshots. Never part of a release build.
-//! ?mock=setup | sealed | signin | empty | error | noperm | offline in the address chooses the situation.
+//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared in the address chooses the situation.
 mod answer;
 mod data;
 mod extra;
+mod second;
 
 use crate::api::{Answer, Fail, Verb};
 use data::Store;
@@ -51,6 +52,7 @@ pub async fn exchange(verb: Verb, path: &str, json: &str) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sv_types::admin::BackupInfo;
     use sv_types::*;
 
     const NOW: i64 = 1_800_000_000_000;
@@ -83,7 +85,9 @@ mod tests {
         get::<Page<Machine>>(s, "/machines")?;
         get::<Page<RotationTarget>>(s, "/rotation-targets")?;
         get::<Page<AuditRecord>>(s, "/audit?action=secret.reveal")?;
-        get::<ChainStatus>(s, "/audit/verify")?;
+        get::<ChainReport>(s, "/audit/verify")?;
+        get::<Page<ChangeRequest>>(s, "/changes")?;
+        get::<Page<Person>>(s, "/people")?;
         get::<Page<Grant>>(s, "/grants")?;
         get::<Page<LocalAccount>>(s, "/local-accounts")?;
         get::<UpdateInfo>(s, "/update")?;

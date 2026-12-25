@@ -58,7 +58,7 @@ pub fn page() -> impl IntoView {
             icon_text("btn primary", Icon::Plus, k!(secret_add), move || adding.set(true)))}
         <div class=move || if open.get().is_some() { "split with-panel" } else { "split" }>
             <nav class="tree" aria-label=t!(folders)>{show(folders, move |f| tree(f, folder))}</nav>
-            <section class="list" aria-label=t!(nav_secrets)>
+            <section class="list">
                 <div class="filters">
                     <label class="search">
                         <span class="sr-only">{t!(filter_text)}</span>{icon(Icon::Search)}

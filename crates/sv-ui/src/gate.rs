@@ -5,9 +5,10 @@ use crate::forms::{check, field, problem};
 use crate::i18n::{fill, tx};
 use crate::icons::{Icon, icon, ring};
 use crate::route::Route;
+use crate::shares::{Counts, enter_back, shown};
 use crate::shell::preferences;
 use crate::state::app;
-use crate::ui::{Job, blank, button, icon_text, notice, submit};
+use crate::ui::{Job, blank, button, notice, submit};
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use sv_types::*;
@@ -109,54 +110,79 @@ pub fn unseal() -> impl IntoView {
 }
 
 pub fn setup() -> impl IntoView {
-    app().in_setup.set(true);
+    let confirming = Memo::new(|_| app().confirming.get());
+    if !confirming.get_untracked() {
+        app().in_setup.set(true);
+    }
     let shares = RwSignal::new(None::<Vec<String>>);
-    on_cleanup(move || shares.update(|s| s.zeroize()));
+    let again = RwSignal::new(false);
+    let back = RwSignal::new(None::<ShareCheck>);
+    on_cleanup(move || {
+        shares.try_update(|s| s.zeroize());
+    });
+    let kept = Callback::new(move |()| {
+        // The vault works for nobody until enough shares were entered back.
+        app().confirming.set(true);
+        app().in_setup.set(false);
+        again.set(false);
+        shares.update(|s| s.zeroize());
+        app().load_status();
+    });
+    let done = Callback::new(move |()| {
+        app().say(true, k!(back_done));
+        app().confirming.set(false);
+        app().asked_me.set(false);
+        app().load_status();
+    });
     frame(
-        view! {
-            {share_ring(5, 3)}
-            <h2>{t!(setup_side_title)}</h2>
-            <p>{t!(setup_side_text)}</p>
+        move || {
+            let (needed, given) = back.with(|b| b.as_ref().map_or((5, 3), |b| (b.needed, b.given)));
+            view! {
+                {share_ring(needed, given)}
+                <h2>{t!(setup_side_title)}</h2>
+                <p>{t!(setup_side_text)}</p>
+            }
         },
-        move || match shares.get() {
-            None => setup_form(shares).into_any(),
-            Some(list) => setup_shares(list, shares).into_any(),
+        move || {
+            if let Some(list) = shares.get() {
+                view! { <div class="stack"><h1>{t!(shares_title)}</h1>{shown(list, kept)}</div> }
+                    .into_any()
+            } else if confirming.get() && !again.get() {
+                view! {
+                    <div class="stack">
+                        <h1>{t!(back_title)}</h1>
+                        {enter_back("/init/confirm", back, done)}
+                        <p class="hint">{t!(back_lost)}" "
+                            <button type="button" class="link" on:click=move |_| { back.set(None); again.set(true) }>{t!(back_again)}</button>
+                        </p>
+                    </div>
+                }
+                .into_any()
+            } else {
+                setup_form(shares).into_any()
+            }
         },
     )
 }
 
 fn setup_form(out: RwSignal<Option<Vec<String>>>) -> impl IntoView {
     let code = RwSignal::new(String::new());
-    let (total, need) = (RwSignal::new("5".to_owned()), RwSignal::new("3".to_owned()));
+    let counts = Counts::new();
     let auto = RwSignal::new(false);
     let user = RwSignal::new("owner".to_owned());
     let (pass, again) = (RwSignal::new(String::new()), RwSignal::new(String::new()));
     let tried = RwSignal::new(false);
     let job = Job::new();
-    let counts = move || {
-        (
-            total.get().parse::<u8>().unwrap_or(0),
-            need.get().parse::<u8>().unwrap_or(0),
-        )
-    };
-    let counts_ok = move || {
-        let (n, k) = counts();
-        (2..=16).contains(&n) && (2..=n).contains(&k)
-    };
     let pass_ok = move || pass.with(|p| p.chars().count() >= 14);
     let same = move || pass.with(|p| again.with(|a| a == p));
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         tried.set(true);
-        if !(counts_ok() && pass_ok() && same()) {
+        let (Some((shares, threshold)), true, true) = (counts.get(), pass_ok(), same()) else {
             return;
-        }
+        };
         job.run(
             move || {
-                let (shares, threshold) = (
-                    total.get_untracked().parse().unwrap_or(0),
-                    need.get_untracked().parse().unwrap_or(0),
-                );
                 let body = InitRequest {
                     setup_code: code.get_untracked().trim().to_owned(),
                     shares,
@@ -179,11 +205,7 @@ fn setup_form(out: RwSignal<Option<Vec<String>>>) -> impl IntoView {
             <h1>{t!(setup_title)}</h1>
             <p class="lead">{t!(setup_text)}</p>
             {field("setup-code", k!(setup_code), code).mono().hint(k!(setup_code_hint)).required().focus().view()}
-            <div class="row">
-                {field("shares", k!(setup_shares), total).number().required().view()}
-                {field("threshold", k!(setup_threshold), need).number().required().view()}
-            </div>
-            {problem(move || (!counts_ok()).then_some(k!(setup_counts_bad)))}
+            {counts.fields()}
             {check("auto-unseal", k!(setup_auto), auto, Some(k!(setup_auto_hint)))}
             <h2>{t!(setup_owner)}</h2>
             <p class="hint">{t!(setup_owner_hint)}</p>
@@ -195,32 +217,6 @@ fn setup_form(out: RwSignal<Option<Vec<String>>>) -> impl IntoView {
             {job.error_line()}
             <footer>{submit("btn primary wide", k!(setup_send), job)}</footer>
         </form>
-    }
-}
-
-fn setup_shares(list: Vec<String>, out: RwSignal<Option<Vec<String>>>) -> impl IntoView {
-    let kept = RwSignal::new(false);
-    view! {
-        <div class="stack">
-            <h1>{t!(shares_title)}</h1>
-            <p class="lead">{t!(shares_text)}</p>
-            {notice("warn", t!(shares_once))}
-            <ol class="shares">
-                {list.into_iter().map(|s| {
-                    let value = StoredValue::new(s.clone());
-                    on_cleanup(move || { value.try_update_value(|v| v.zeroize()); });
-                    view! { <li><code>{s}</code>{icon_text("btn small", Icon::Copy, k!(copy), move || value.with_value(|v| app().copy(v)))}</li> }
-                }).collect_view()}
-            </ol>
-            {check("kept", k!(shares_kept), kept, None)}
-            <footer>
-                <button type="button" class="btn primary wide" disabled=move || !kept.get() on:click=move |_| {
-                    out.update(|s| s.zeroize());
-                    app().in_setup.set(false);
-                    app().load_status();
-                }>{t!(shares_done)}</button>
-            </footer>
-        </div>
     }
 }
 

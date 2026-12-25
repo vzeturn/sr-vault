@@ -3,7 +3,7 @@ use crate::api::{self, Verb};
 use crate::i18n::{fill, tx};
 use crate::icons::Icon;
 use crate::labels;
-use crate::pages::{reveal, rotation_edit, secret_edit};
+use crate::pages::{changes, reveal, rotation_edit, secret_edit};
 use crate::route::Route;
 use crate::state::{app, may};
 use crate::ui::{
@@ -90,6 +90,7 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
             </p>
             {(!m.description.is_empty()).then(|| view! { <p>{m.description.clone()}</p> })}
         </header>
+        {m.deleted_at.is_none().then(|| changes::waiting_for(&m.id))}
         {m.deleted_at.map(|_| view! {
             {notice("warn", t!(secret_is_removed))}
             {icon_text("btn", Icon::Rotate, k!(restore), restore)}

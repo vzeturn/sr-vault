@@ -36,4 +36,10 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = Playwright 
 | 30 | Uploaded SVG with a script: shown through `<img>` only, the script does not run, the markup is not in the page | browser |
 | 31 | Logo slot keeps half the logo height free; without a logo the product name stands there | browser |
 | 32 | Back to default removes colours, logos and fonts from the page | browser |
+| 34 | Setup: the vault stays closed until enough different shares came back; a wrong or repeated share does not count; a reload asks again | mock test, browser |
+| 35 | Replaced shares: old ones stay valid until enough new ones came back; the values leave the page before the entry | browser |
+| 36 | Audit chain: complete, damaged, and complete without comparison (with the way to log forwarding) | mock test, browser |
+| 37 | An edit that weakens a secret becomes a request; a protected folder is known to the server only; new values are not sent with it; nobody decides on an own request | logic test, mock test, browser |
+| 38 | Two accounts without a link cannot approve each other; the sentence says why; link and unlink; a link of the sign-in service cannot be removed | mock test, browser |
+| 39 | Typed text and open dialogs survive a refresh of the session and a repeated confirmation of identity | browser |
 | 33 | Automatic accessibility rules (axe-core, WCAG 2.2 A and AA) on all screens, three widths, light and dark | browser |

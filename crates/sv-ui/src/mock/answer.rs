@@ -4,23 +4,24 @@ use crate::api::Verb::{self, Delete, Get, Post, Put};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use sv_types::admin::BackupInfo;
 use sv_types::*;
 
-type Out = Result<String, (u16, &'static str)>;
+pub type Out = Result<String, (u16, &'static str)>;
 
-fn ok<T: Serialize>(v: &T) -> Out {
+pub fn ok<T: Serialize>(v: &T) -> Out {
     serde_json::to_string(v).map_err(|_| (500, "internal"))
 }
-fn page<T: Serialize>(items: &[T]) -> Out {
+pub fn page<T: Serialize>(items: &[T]) -> Out {
     ok(&json!({ "items": items, "next_cursor": null }))
 }
-fn body<T: DeserializeOwned>(json: &str) -> Result<T, (u16, &'static str)> {
+pub fn body<T: DeserializeOwned>(json: &str) -> Result<T, (u16, &'static str)> {
     serde_json::from_str(json).map_err(|_| (400, "invalid"))
 }
-const NONE: Out = Ok(String::new());
-const MISSING: (u16, &str) = (404, "not_found");
+pub const NONE: Out = Ok(String::new());
+pub const MISSING: (u16, &str) = (404, "not_found");
 
-fn at<T>(list: &mut [T], id: &str, key: fn(&T) -> &str) -> Result<usize, (u16, &'static str)> {
+pub fn at<T>(list: &mut [T], id: &str, key: fn(&T) -> &str) -> Result<usize, (u16, &'static str)> {
     list.iter().position(|x| key(x) == id).ok_or(MISSING)
 }
 
@@ -70,7 +71,19 @@ impl Store {
         }
     }
 
+    fn stepped_up(&self, now: i64) -> Result<(), (u16, &'static str)> {
+        let until = self.me.as_ref().and_then(|m| m.step_up_until);
+        if until.is_some_and(|u| u > now) {
+            Ok(())
+        } else {
+            Err((403, "step_up_required"))
+        }
+    }
+
     fn allowed(&self, parts: &[&str]) -> Result<(), (u16, &'static str)> {
+        if self.second.blocked && !matches!(parts[0], "status" | "brand" | "init") {
+            return Err((409, "shares_unconfirmed"));
+        }
         let open = matches!(parts[0], "status" | "brand" | "init" | "unseal" | "auth")
             || parts.last() == Some(&"confirm");
         if open {
@@ -116,9 +129,21 @@ impl Store {
                 let r: InitRequest = body(json)?;
                 self.initialised = true;
                 self.sealed = false;
-                ok(&InitResult {
-                    shares: (0..r.shares).map(|_| self.made_up(44)).collect(),
-                })
+                self.second.blocked = true;
+                self.issue(r.shares, r.threshold)
+            }
+            (_, ["init" | "rekey", "confirm"]) => self.share_back(verb, json),
+            (Post, ["rekey"]) => {
+                self.stepped_up(now)?;
+                let r: RekeyRequest = body(json)?;
+                self.issue(r.shares, r.threshold)
+            }
+            (_, ["changes", rest @ ..]) => self.change_routes(verb, rest, query, json, now),
+            (_, ["people", rest @ ..]) => {
+                if verb != Get {
+                    self.stepped_up(now)?;
+                }
+                self.people_routes(verb, rest, json)
             }
             (Post, ["unseal"]) => {
                 if body::<UnsealRequest>(json)?.share.trim().len() < 8 {
@@ -267,7 +292,7 @@ impl Store {
         }
     }
 
-    fn my_name(&self) -> String {
+    pub fn my_name(&self) -> String {
         self.me
             .as_ref()
             .map(|m| m.display.clone())
@@ -484,7 +509,9 @@ impl Store {
                 match (verb, rest) {
                     (Get, []) => ok(&self.secrets[i]),
                     (Put, []) => {
-                        change(&mut self.secrets[i], body(json)?, now);
+                        let new: SecretInput = body(json)?;
+                        self.may_edit(&self.secrets[i], &new)?;
+                        change(&mut self.secrets[i], new, now);
                         ok(&self.secrets[i])
                     }
                     (Delete, []) => {
@@ -658,13 +685,20 @@ impl Store {
                     .collect();
                 page(&found)
             }
-            (Get, ["verify"]) => ok(&ChainStatus {
-                ok: true,
-                checked: 18_255,
-                first_bad_seq: None,
-                last_checkpoint: Some(now - 12 * MINUTE),
-                message: String::new(),
-            }),
+            (Get, ["verify"]) => {
+                let state = match self.scene.as_str() {
+                    "damaged" => ChainState::Damaged,
+                    "compared" => ChainState::Complete,
+                    _ => ChainState::NotCompared,
+                };
+                ok(&ChainReport {
+                    state,
+                    checked: 18_255,
+                    first_bad_seq: (state == ChainState::Damaged).then_some(9_120),
+                    last_checkpoint: Some(now - 12 * MINUTE),
+                    compared_at: (state == ChainState::Complete).then_some(now - 3 * MINUTE),
+                })
+            }
             (Post, ["export"]) => Ok(self
                 .audit
                 .iter()
@@ -742,7 +776,7 @@ impl Store {
     }
 }
 
-fn change(s: &mut SecretMeta, r: SecretInput, now: i64) {
+pub fn change(s: &mut SecretMeta, r: SecretInput, now: i64) {
     (s.name, s.kind, s.sensitivity, s.description, s.tags) =
         (r.name, r.kind, r.sensitivity, r.description, r.tags);
     (

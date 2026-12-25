@@ -103,6 +103,10 @@ main > section { margin-bottom: var(--s6); }
 .requests a { text-decoration: none; }
 .requests .path b { color: var(--text); }
 .quote { max-width: 68ch; }
+.changes { margin-bottom: var(--s6); }
+.changes h2, .views-title { margin-bottom: var(--s3); }
+.accounts { display: grid; gap: var(--s1); }
+.link-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
 .row-error { color: var(--danger); font-size: var(--fs-s); }
 .run-now { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s3); background: var(--raised); }
 
@@ -118,8 +122,11 @@ main > section { margin-bottom: var(--s6); }
 .chain { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s4); padding: 10px var(--s4); background: var(--surface); }
 .chain > .notice, .chain > .skeleton { flex: 1; }
 .chain p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); font-weight: 500; }
-.chain small { color: var(--text-2); font-weight: 400; }
+.chain > div { display: grid; gap: var(--s1); max-width: 90ch; }
+.chain .hint { display: block; font-weight: 400; }
+.chain .hint span { margin-right: var(--s4); }
 .chain-ok .icon { color: var(--ok); }
+.chain-half .icon { color: var(--warn); }
 .chain-bad { color: var(--danger); }
 
 /* Settings */
