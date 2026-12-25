@@ -1,4 +1,4 @@
-# ADR 0004: a recovery trusts only the audit chain
+# ADR 0005: a recovery trusts only the audit chain
 
 Status: accepted. Extends sections 3 and 4 of the specification.
 
