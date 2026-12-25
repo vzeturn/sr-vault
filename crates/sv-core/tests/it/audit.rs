@@ -308,7 +308,10 @@ fn query_filters_and_pages() {
         21
     );
     let counts = v.audit_counts(&sys(), now).unwrap();
-    assert_eq!(counts[&("secret.reveal".to_owned(), Outcome::Success)], 1);
+    assert_eq!(
+        counts.counts[&("secret.reveal".to_owned(), Outcome::Success)],
+        1
+    );
 
     // Who may read it.
     assert_eq!(

@@ -102,12 +102,8 @@ impl Vault {
         Ok(out)
     }
 
-    /// Number of records per action and outcome since a time.
-    pub fn audit_counts(
-        &self,
-        ctx: &Context,
-        since: TimeMs,
-    ) -> Result<BTreeMap<(String, Outcome), u64>> {
+    /// Number of records per action and outcome since a time. Looks at the newest 200,000 records at most.
+    pub fn audit_counts(&self, ctx: &Context, since: TimeMs) -> Result<AuditCounts> {
         use SystemRole::*;
         self.authorize(ctx, &[Owner, Admin, Operator, Auditor], "audit.counts")?;
         let mut counts = BTreeMap::new();
@@ -119,7 +115,10 @@ impl Vault {
             // Events from the sealed time are older than their neighbours.
             r.details.contains_key("spooled")
         })?;
-        Ok(counts)
+        Ok(AuditCounts {
+            counts,
+            complete: true,
+        })
     }
 
     pub fn audit_head(&self) -> Result<AuditAnchor> {
@@ -244,6 +243,7 @@ impl Vault {
             first_bad_seq: bad.map(|(s, _)| s),
             last_checkpoint,
             message: bad.map_or("the chain is complete", |(_, m)| m).to_owned(),
+            compared: known.is_some(),
         })
     }
 

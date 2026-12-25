@@ -59,6 +59,21 @@ pub enum Error {
     AutoUnseal,
     #[error("cryptographic failure")]
     Crypto,
+    /// Nobody proved yet that the recovery shares were written down: no secret can be stored. See
+    /// `Vault::confirm_share`.
+    #[error("the recovery shares are not confirmed yet")]
+    SharesNotConfirmed,
+    /// The stored state cannot be proven. Secrets, grants and approvals are closed until
+    /// `Vault::accept_state`.
+    #[error("the stored state must be confirmed with recovery shares")]
+    Recovery,
+    /// Too many refused attempts of this caller in a short time.
+    #[error("too many refused attempts, try again later")]
+    Limited,
+    /// Almost no space left. Seal, unseal, export and prune still work; nothing else is recorded, so
+    /// nothing else is answered.
+    #[error("the disk is full")]
+    DiskFull,
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -90,6 +105,10 @@ impl Error {
             Error::NewerSchema => "newer_schema",
             Error::AutoUnseal => "auto_unseal",
             Error::Crypto => "crypto",
+            Error::SharesNotConfirmed => "shares_not_confirmed",
+            Error::Recovery => "recovery",
+            Error::Limited => "limited",
+            Error::DiskFull => "disk_full",
         }
     }
 }

@@ -326,6 +326,19 @@ dto!(
         created_at: TimeMs,
         release_until: Option<TimeMs>,
         decided_by: Option<String>,
+        /// Set when the request is not for a value but for less protection of the secret.
+        #[serde(default)]
+        change: Option<ProtectionChange>,
+    }
+);
+dto!(
+    /// Name and protection of a secret as they shall be. Less protection than now needs a second person.
+    #[derive(Eq)]
+    pub struct ProtectionChange {
+        name: String,
+        sensitivity: Sensitivity,
+        require_reason: bool,
+        require_approval: bool,
     }
 );
 
@@ -358,6 +371,10 @@ dto!(
         first_bad_seq: Option<u64>,
         last_checkpoint: Option<TimeMs>,
         message: String,
+        /// Compared with a record that was kept outside. Without it an older copy of the whole file
+        /// cannot be told from the newest one.
+        #[serde(default)]
+        compared: bool,
     }
 );
 

@@ -108,4 +108,35 @@ Written before the code. Attack cases are marked (A). "Where" names the test fil
 | C1 | Put, get, list, delete, revision check, create-only (one winner of many), expiry and purge | collection |
 | C2 | Several operations at once are all or nothing, together with their audit records | collection |
 
+## Cases from the independent security review
+Written before the fixes. The number is the finding. Every test fails on the version that was reviewed. Where = review_*.rs.
+| # | Case | Where |
+|---|---|---|
+| H1 | (A) An old row put back (removed grant, protection switched off, old value, old setting, old automatic unseal), a row removed or added: not used, recorded with table and id; the other rows keep working. All proofs or the head changed: closed until accepted with shares | review_state |
+| H1 | (A) Same after a root key rotation, a restore and a power loss at every sync (state root always fits the rows) | review_state, crash |
+| H2 | (A) A token of another actor: same conflict for the right and for a wrong value, recorded; after 10 conflicts refused without looking | review_versions |
+| H3 | (A) 100 writes in a day never remove a version; labelled, younger than 24 h or belonging to a running rotation: kept, the write is refused and recorded; what is pruned is named in the record | review_versions |
+| H4 | The answer of init or rekey_shares is lost, before and after a restart: init again, old shares still open, new set can be made again; no secret before the confirmation | review_shares |
+| H5 | (A) A damaged page anywhere: no panic leaves the core, seal() always leaves no key, also with a dead or blocked writer and poisoned locks | review_failure |
+| H6 | (A) Export and prune refuse a broken chain; an outside copy older than the oldest record is named as not compared | review_audit |
+| M1 | (A) Many stages or fields: all are in the record, AWS stages first; repeated stages and more than 20 changes refused; a cut record says so | review_audit |
+| M2 | (A) Tail, head and checkpoints put back together: the answer says "not compared", and differs with the outside copy | review_audit |
+| M3 | (A) Old shares with an old seal row or an old backup header do not open today's file | review_shares |
+| M4 | Disk fills up: changes stop first, then the reserve is given up, then nothing but unseal, seal, export and prune works; opening writes nothing; misses of one caller are merged. Also on a real small file system | review_disk |
+| M5 | (A) Damaged head or audit key row: opens in the marked recovery state, chain rebuilt, recorded, nothing trusted before the shares accept it | review_state |
+| M6 | (A) Manage plus reveal cannot switch protection off alone, by no way (switches, sensitivity, move); approval works once and only for the same change; one person only: refused with explanation; shares on the console work | review_protection |
+| M7 | (A) Only one request or approval per person and secret at a time; taking one back leaves none | review_protection |
+| M8 | Backup, export and verification stop after seal() and after the time limit | review_failure |
+| M9 | Same token with other stages is a conflict | review_versions |
+| L1 | (A) Clock set back, also over a restart: ended rights stay ended | review_protection |
+| L2 | (A) Junk while sealed is merged, real events stay | review_audit |
+| L3 | seal() of the async facade works while all places are taken | review_failure |
+| L4 | The signing key does not follow from the audit key or root key; archives carry the public keys | audit unit, review_audit |
+| L5 | More waiting bytes than allowed: Busy at once | review_disk |
+| L6 | audit_counts looks at a limited number of records and says when it was not all | review_audit |
+| L7 | Two prunes at once: the base never goes back | review_audit |
+| L8 | New automatic unseal data that does not open again: refused before anything changes | review_shares |
+| L9 | (A) A forged share spoils only the set of its own session; the number of open sets is limited | review_shares |
+| L10 | (A) The record of a restore is in the chain itself, not in the plain spool | review_audit |
+
 Cannot happen, no test: two processes on one file (redb takes an exclusive lock on the file; tested only as "second open fails" in seal).

@@ -72,7 +72,9 @@ impl Vault {
         })
     }
 
-    /// New shares; the old ones stop working. Needs enough old shares. Owner only.
+    /// Makes a new set of shares. Needs enough old shares. Owner only. The old set stays the valid one, also
+    /// after a restart, until enough new shares came back through `confirm_share`. Calling it again
+    /// replaces a set that was not confirmed.
     pub fn rekey_shares(
         &self,
         ctx: &Context,

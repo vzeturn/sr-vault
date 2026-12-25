@@ -172,6 +172,10 @@ pub struct VersionRecord {
     pub fields: Vec<String>,
     /// Client request token (the AWS VersionId); a random UUID if the caller gave none.
     pub token: String,
+    /// Only the actor who made a version may repeat its request.
+    pub created_by_kind: ActorKind,
+    /// Labels named in the request that made this version. `stages` are the labels it has now.
+    pub asked_stages: Vec<String>,
 }
 impl VersionRecord {
     pub fn info(&self) -> VersionInfo {
@@ -214,7 +218,8 @@ pub enum VersionSelector {
 pub struct NewVersion {
     pub values: SecretValues,
     pub stages: Vec<String>,
-    /// Same token and same values again: the stored version is returned, nothing is written.
+    /// The same actor with the same token, values and stages again: the stored version is returned and
+    /// the repeat is recorded. Any other use of the token is one and the same conflict.
     pub token: Option<String>,
 }
 
@@ -251,6 +256,8 @@ pub struct ApprovalRecord {
     pub release_until: Option<TimeMs>,
     pub decided_by_id: Option<String>,
     pub decided_by_display: Option<String>,
+    /// Less protection instead of a value. Whoever decides must see it.
+    pub change: Option<ProtectionChange>,
 }
 
 impl ApprovalRecord {
@@ -266,6 +273,7 @@ impl ApprovalRecord {
             created_at: self.created_at,
             release_until: self.release_until,
             decided_by: self.decided_by_display.clone(),
+            change: self.change.clone(),
         }
     }
 }
@@ -308,8 +316,47 @@ pub struct SealStatus {
     pub auto_unseal: bool,
     /// A root key rotation was started and is not finished: call `root_rotation_step`.
     pub root_rotation: bool,
-    /// The disk failed: the process must be restarted.
+    /// The disk failed or damaged data stopped a request: keys are wiped, the process must be restarted.
     pub failed: bool,
+    /// False after `init` until enough shares were given back with `confirm_share`.
+    pub shares_confirmed: bool,
+    /// `rekey_shares` made a new set that is not confirmed yet. The old set is still the valid one.
+    pub new_shares_waiting: bool,
+    /// Why the stored state cannot be proven. Only `accept_state` ends this.
+    pub recovery: Option<String>,
+    pub space: Space,
+    /// Result of the last `audit_verify` with a known record since the unseal.
+    pub outside_copy: OutsideCopy,
+    /// The clock is this much behind the newest time seen. Rights and end dates follow the newest time.
+    pub clock_behind_ms: i64,
+}
+
+/// Room on the disk of the database file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Space {
+    #[default]
+    Enough,
+    /// Changes are refused with `ReadOnly`; reveals and audit still work.
+    Low,
+    /// Only seal, unseal, export and prune work.
+    Full,
+}
+
+/// An older copy of the whole file is consistent in itself. Only a record kept outside can show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutsideCopy {
+    #[default]
+    NotCompared,
+    Matches,
+    Differs,
+}
+
+/// Answer of `audit_counts`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AuditCounts {
+    pub counts: BTreeMap<(String, Outcome), u64>,
+    /// False when there were more records than one call looks at.
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +454,8 @@ pub struct Stats {
 }
 
 pub type Clock = Arc<dyn Fn() -> TimeMs + Send + Sync>;
+/// Free bytes on the disk of the database file.
+pub type FreeSpace = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Options {
@@ -419,6 +468,16 @@ pub struct Options {
     pub checkpoint_ms: i64,
     /// Events kept while sealed; above it only their number is kept.
     pub max_spool: u64,
+    /// Values waiting for the disk, in bytes; above it callers get `Busy`.
+    pub queue_bytes: usize,
+    /// Size of the reserve file beside the database. It is given up when the disk gets full, so that
+    /// audit, unseal, export and prune still work. Below this much free space changes are refused.
+    /// 0 switches the watch off.
+    pub reserve_bytes: u64,
+    /// Asked before every commit. None: the file system of the database file.
+    pub free_space: Option<FreeSpace>,
+    /// Longest run of a backup, export or verification.
+    pub long_job_ms: u64,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -429,6 +488,10 @@ impl Default for Options {
             checkpoint_records: 1000,
             checkpoint_ms: 300_000,
             max_spool: 10_000,
+            queue_bytes: 64 << 20,
+            reserve_bytes: 64 << 20,
+            free_space: None,
+            long_job_ms: 3_600_000,
         }
     }
 }

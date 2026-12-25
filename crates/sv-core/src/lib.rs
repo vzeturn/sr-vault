@@ -16,6 +16,7 @@ mod audit;
 mod audit_read;
 mod backup;
 mod collection;
+mod confirm;
 pub mod crypto;
 mod engine;
 mod error;

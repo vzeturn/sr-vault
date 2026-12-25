@@ -73,10 +73,18 @@ impl Vault {
             auto_unseal: c.is_some_and(SealConfig::auto),
             root_rotation: c.is_some_and(|c| c.roots.len() > 1),
             failed: s.failed.load(Ordering::Acquire),
+            shares_confirmed: false,
+            new_shares_waiting: false,
+            recovery: None,
+            space: Space::Enough,
+            outside_copy: OutsideCopy::NotCompared,
+            clock_behind_ms: 0,
         }
     }
 
-    /// First setup, once. The vault is unsealed afterwards. The shares exist only in this answer.
+    /// First setup. The vault is unsealed afterwards. The shares exist only in this answer, so nothing
+    /// secret can be stored before enough of them came back through `confirm_share` (or opened the vault
+    /// after a restart). Until then `init` may be called again and starts from nothing.
     /// Next step of the server: `put_grant` for the first owner, with `Context::system`.
     pub fn init(&self, ctx: &Context, options: ShareOptions) -> Result<Vec<Share>> {
         seal::check_options(options)?;
@@ -87,8 +95,10 @@ impl Vault {
         })
     }
 
-    /// Gives one share. Unseals when enough are given. After `WrongShares` all must be given again.
-    /// Half given sets are forgotten after 15 minutes.
+    /// Gives one share. Unseals when enough are given. Shares are collected per `Context::session_id`
+    /// (none is one set of its own), so a forged share spoils only its own set: holders at different
+    /// places must work under one session id. After `WrongShares` this set must be given again. Half
+    /// given sets are forgotten after 15 minutes. The answer counts the shares of this set.
     pub fn unseal_share(&self, ctx: &Context, share: &str) -> Result<SealStatus> {
         let share = RawShare::parse(share);
         let ctx = ctx.clone();
@@ -399,6 +409,13 @@ impl AsyncVault {
     }
     pub fn vault(&self) -> &Arc<Vault> {
         &self.vault
+    }
+    /// Seals without waiting for a place: sealing must work during a flood.
+    pub async fn seal(&self, ctx: &Context) -> Result<()> {
+        let (vault, ctx) = (self.vault.clone(), ctx.clone());
+        tokio::task::spawn_blocking(move || vault.seal(&ctx))
+            .await
+            .map_err(|_| Error::Storage)?
     }
     /// `Busy` when all places are taken for more than a second. A call that started runs to its end even
     /// when the caller goes away, so its audit record is never lost.

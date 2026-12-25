@@ -282,6 +282,8 @@ impl Tx<'_> {
                 .token
                 .clone()
                 .unwrap_or_else(|| Uuid::new_v4().to_string()),
+            created_by_kind: ctx.actor.kind,
+            asked_stages: new.stages.clone(),
         });
         let default = [STAGE_CURRENT.to_owned()];
         let stages = match new.stages.is_empty() {

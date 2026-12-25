@@ -206,6 +206,7 @@ impl Vault {
                 release_until: None,
                 decided_by_id: None,
                 decided_by_display: None,
+                change: None,
             };
             tx.store_approval(id, &a)?;
             let e = AuditEvent::new(action, Outcome::Success)
