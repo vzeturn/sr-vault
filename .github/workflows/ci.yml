@@ -1,0 +1,169 @@
+# The checks of docs/ci.md. release.yml runs the same ones on the commit of a tag.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    secrets:
+      LEAK_WORDS:
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: UI for the browser
+        run: cargo check -p sv-ui --target wasm32-unknown-unknown --locked
+
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: 0.22.3
+      SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Get cargo-deny
+        run: |
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tool.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/tool.tar.gz" | sha256sum -c --strict
+          mkdir "$RUNNER_TEMP/tool"
+          tar -xzf "$RUNNER_TEMP/tool.tar.gz" -C "$RUNNER_TEMP/tool" --strip-components=1
+          echo "$RUNNER_TEMP/tool" >> "$GITHUB_PATH"
+      - name: Licences, advisories, banned crates, sources
+        run: cargo-deny --locked check
+
+  leaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: 8.30.1
+      SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install
+      - name: Get gitleaks
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tool.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/tool.tar.gz" | sha256sum -c --strict
+          mkdir "$RUNNER_TEMP/tool"
+          tar -xzf "$RUNNER_TEMP/tool.tar.gz" -C "$RUNNER_TEMP/tool" gitleaks
+          echo "$RUNNER_TEMP/tool" >> "$GITHUB_PATH"
+      - name: The search finds planted examples
+        run: cargo test --locked -p sv-ci leaks -- --ignored
+      # A pull request gets no secret, so there only the public rules look.
+      - name: Private word list
+        if: github.event_name == 'push'
+        env:
+          WORDS: ${{ secrets.LEAK_WORDS }}
+        run: |
+          if [ -n "$WORDS" ]; then
+            printf '%s\n' "$WORDS" > "$RUNNER_TEMP/words"
+            echo "SV_LEAK_WORDS=$RUNNER_TEMP/words" >> "$GITHUB_ENV"
+          else
+            echo "::notice::The secret LEAK_WORDS is not set, see docs/ci.md"
+          fi
+      - run: cargo run --locked -q -p sv-ci -- leaks
+
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      VERSION: 1.7.12
+      SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tool.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/tool.tar.gz" | sha256sum -c --strict
+          tar -xzf "$RUNNER_TEMP/tool.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  # One line for every test that is marked "needs Docker". crates/sv-ci/tests/repository.rs fails when a file is missing here.
+  containers:
+    name: containers (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Active Directory
+            file: crates/sv-auth/tests/ldap_ad.rs
+            image: docker build -t sv-test-samba crates/sv-auth/tests/samba
+            test: cargo test --locked -p sv-auth --test ldap_ad -- --ignored
+          - name: AWS CLI
+            file: crates/sv-auth/tests/sigv4_cli.rs
+            image: docker pull -q amazon/aws-cli:latest
+            test: cargo test --locked -p sv-auth --test sigv4_cli -- --ignored
+    env:
+      IMAGE: ${{ matrix.image }}
+      TEST: ${{ matrix.test }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Image
+        run: bash -euo pipefail -c "$IMAGE"
+      - name: Test
+        run: bash -euo pipefail -c "$TEST"
+
+  # The one check that a rule for main has to ask for.
+  all:
+    if: always()
+    needs: [rust, dependencies, leaks, workflows, containers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      RESULTS: ${{ join(needs.*.result, ' ') }}
+    steps:
+      - run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ]; done
