@@ -154,6 +154,14 @@ pub fn password_from(random: &[u8], len: usize) -> Option<String> {
     (out.len() == len).then_some(out)
 }
 
+/// The page goes only to a web address with TLS, never to a script or to a file.
+pub fn provider_address_ok(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| {
+        rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '[')
+            && !rest.contains(|c: char| c.is_control() || c.is_whitespace() || c == '\\')
+    })
+}
+
 /// Names of machines and secrets: parts of letters, digits, dot, dash and underscore, separated by slashes.
 pub fn secret_name_ok(name: &str) -> bool {
     name.len() <= 256
@@ -196,6 +204,28 @@ pub fn weakened(old: &SecretMeta, new: &SecretInput) -> Vec<Weakening> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_tls_addresses_are_followed() {
+        assert!(provider_address_ok(
+            "https://idp.example.test/saml2?SAMLRequest=a%2Bb"
+        ));
+        for bad in [
+            "",
+            "https://",
+            "https:///x",
+            "http://idp.example.test/",
+            "//idp.example.test/",
+            "/local",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            " https://idp.example.test/",
+            "https://idp.example.test/\n",
+            "https://idp\\x",
+        ] {
+            assert!(!provider_address_ok(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn a_weaker_secret_is_noticed() {

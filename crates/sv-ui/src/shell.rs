@@ -301,6 +301,23 @@ fn palette() -> impl IntoView {
     )
 }
 
+/// Asks the identity provider for a fresh confirmation. The server hands out the address only for a POST with the
+/// CSRF token, so a link of a stranger cannot start it.
+fn at_provider(job: Job) {
+    #[derive(serde::Deserialize)]
+    struct Go {
+        url: String,
+    }
+    job.run(
+        || async { api::post::<_, Go>("/auth/saml/step-up", &serde_json::json!({})).await },
+        move |go| {
+            if !browser::leave_for(&go.url) {
+                job.err.set(Some(api::Fail::new("sign_in_unavailable")));
+            }
+        },
+    );
+}
+
 /// A fresh second factor, then the waiting call runs again.
 fn step_up(again: Callback<()>) -> impl IntoView {
     let code = RwSignal::new(String::new());
@@ -336,7 +353,10 @@ fn step_up(again: Callback<()>) -> impl IntoView {
                 <p>{t!(step_up_text)}</p>
                 {field("step-up-code", k!(totp_code), code).auto("one-time-code").mono().required().focus().view()}
                 {move || sso().then(|| view! {
-                    <p class="quiet">{t!(step_up_sso)}" "<a href="/api/v1/auth/saml/start?step_up=1">{t!(step_up_sso_link)}</a></p>
+                    <p class="quiet">
+                        {t!(step_up_sso)}" "
+                        <button type="button" class="link" on:click=move |_| at_provider(job)>{t!(step_up_sso_link)}</button>
+                    </p>
                 })}
                 {crate::forms::dialog_end(job, k!(go_on), close)}
             </form>

@@ -42,4 +42,5 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = Playwright 
 | 37 | An edit that weakens a secret becomes a request; a protected folder is known to the server only; new values are not sent with it; nobody decides on an own request | logic test, mock test, browser |
 | 38 | Two accounts without a link cannot approve each other; the sentence says why; link and unlink; a link of the sign-in service cannot be removed | mock test, browser |
 | 39 | Typed text and open dialogs survive a refresh of the session and a repeated confirmation of identity | browser |
+| 40 | Confirming identity at the identity provider starts by a POST with the CSRF token; the page follows only an https address | logic test, browser |
 | 33 | Automatic accessibility rules (axe-core, WCAG 2.2 A and AA) on all screens, three widths, light and dark | browser |

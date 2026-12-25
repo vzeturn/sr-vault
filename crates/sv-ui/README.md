@@ -8,10 +8,11 @@ Browser UI of SR Vault: Rust and Leptos, compiled to WebAssembly. The only JavaS
 cargo install trunk --version 0.22.3 --locked
 rustup target add wasm32-unknown-unknown
 cd crates/sv-ui
-trunk build --release                              # static files in dist/, for the server to embed
+RUSTFLAGS="--remap-path-prefix=$HOME=/build" trunk build --release    # static files in dist/, for the server to embed
 trunk build --features mock --dist dist-mock       # with a made-up API in memory, development only
 ```
 
+The `RUSTFLAGS` keep the paths of the build machine out of the file that every browser loads.
 On its first run trunk downloads the matching `wasm-bindgen` and `wasm-opt`; without internet put both on the PATH.
 After the build, `sv-ui-dist` moves the start script out of `index.html` and stops the build if a file breaks the CSP.
 

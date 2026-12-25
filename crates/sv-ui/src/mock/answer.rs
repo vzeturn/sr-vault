@@ -377,6 +377,9 @@ impl Store {
                 me.step_up_until = Some(now + 5 * MINUTE);
                 ok(me)
             }
+            (Post, ["saml", "step-up"]) => {
+                ok(&serde_json::json!({"url": "https://idp.example.test/again"}))
+            }
             (Post, ["logout"]) => {
                 self.me = None;
                 NONE

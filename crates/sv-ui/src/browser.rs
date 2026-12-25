@@ -33,6 +33,12 @@ pub fn go(href: &str) {
     }
 }
 
+/// Leaves the page for the identity provider. False when the address is not a web address or the browser refuses.
+pub fn leave_for(url: &str) -> bool {
+    crate::logic::provider_address_ok(url)
+        && window().is_some_and(|w| w.location().assign(url).is_ok())
+}
+
 /// Starts the write at once, so it still counts as part of the click. True when the browser did it.
 pub fn clipboard_write(text: &str) -> impl Future<Output = bool> + 'static {
     let promise = window().and_then(|w| {
