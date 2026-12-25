@@ -1,14 +1,16 @@
 //! The frame around the pages: navigation, top bar, search, session warning, second factor, messages.
 use crate::api;
 use crate::brand_page::brand_slot;
-use crate::forms::field;
+use crate::entra::Entry;
 use crate::i18n::{L, Lang, fill, t, tx};
 use crate::icons::{Icon, countdown_ring, icon};
 use crate::logic::{SHOW_MS, WARN_MS, left, secs};
 use crate::route::Route;
 use crate::state::{Look, Phase, app};
-use crate::ui::{Job, Load, blank, button, dialog, fetch, icon_button, secret_name};
-use crate::{browser, gate, k, pages, signin, t};
+use crate::ui::{
+    Job, Load, blank, button, dialog, fetch, icon_button, notice, secret_name, submit,
+};
+use crate::{browser, gate, k, microsoft, pages, signin, t};
 use leptos::prelude::*;
 use sv_types::*;
 
@@ -36,7 +38,7 @@ fn items() -> Vec<Item> {
         item(Route::Audit, Icon::List, k!(nav_audit)),
         item(Route::Access, Icon::People, k!(nav_access)),
         item(
-            Route::Settings("saml".into()),
+            Route::Settings("microsoft".into()),
             Icon::Sliders,
             k!(nav_settings),
         ),
@@ -58,8 +60,17 @@ pub fn title(r: &Route) -> L {
 pub fn window() -> impl IntoView {
     let phase = Memo::new(move |_| app().phase());
     let screen = Memo::new(move |_| app().route.with(Route::screen));
+    let from_microsoft = Memo::new(move |_| {
+        app().entry.with(|e| match e {
+            Entry::Microsoft(a) => Some(a.clone()),
+            _ => None,
+        })
+    });
     view! {
         {move || {
+            if let Some(arrival) = from_microsoft.get() {
+                return microsoft::page(arrival).into_any();
+            }
             if screen.get() == "network-confirm" {
                 return gate::network_confirm().into_any();
             }
@@ -99,6 +110,14 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
         }
         s
     });
+    // The identity provider sent the browser back without a fresh confirmation; the session is still there.
+    if app()
+        .entry
+        .with_untracked(|e| matches!(e, Entry::Refused(_)))
+    {
+        app().entry.set(Entry::Usual);
+        app().say(false, k!(ms.refused_again));
+    }
     let waiting = fetch::<Dashboard>(|| "/dashboard".into());
     let count = move || {
         waiting.data.with(|d| {
@@ -135,6 +154,7 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
             <div class="column">
                 {topbar(menu)}
                 <main id="main" tabindex="-1">
+                    {wrong_codes()}
                     {move || match screen.get() {
                         "secrets" => pages::secrets::page().into_any(),
                         "approvals" => pages::approvals::page().into_any(),
@@ -153,6 +173,23 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
         {move || app().palette.get().then(palette)}
         {move || app().step_up.get().map(step_up)}
         {idle_warning()}
+    }
+}
+
+/// Codes that the person did not type mean that somebody has the password.
+fn wrong_codes() -> impl IntoView {
+    move || {
+        let n = app().wrong_codes.get();
+        (n > 0).then(|| {
+            view! {
+                <div class="wrong-codes">
+                    {notice("bad", view! {
+                        <p><b>{move || fill(tx().ms.wrong_codes, &[("n", &n.to_string())])}</b>" "{t!(ms.wrong_codes_what)}</p>
+                    })}
+                    {button("btn", k!(ms.seen), || app().wrong_codes.set(0))}
+                </div>
+            }
+        })
     }
 }
 
@@ -308,9 +345,11 @@ fn palette() -> impl IntoView {
 fn at_provider(job: Job) {
     job.run(
         || async {
+            let page = app().route.with_untracked(Route::href);
+            let page = page.trim_start_matches('#');
             let body = SamlStepUpRequest {
                 purpose: StepUpPurpose::Critical,
-                return_to: None,
+                return_to: crate::entra::own_page(page).then(|| page.to_owned()),
             };
             api::post::<_, SamlStepUpStart>("/auth/saml/step-up", &body).await
         },
@@ -324,16 +363,19 @@ fn at_provider(job: Job) {
 
 /// A fresh second factor, then the waiting call runs again.
 fn step_up(again: Callback<()>) -> impl IntoView {
-    let code = RwSignal::new(String::new());
+    let codes = signin::Codes::new();
     let job = Job::new();
+    codes.follow(job);
     let close = Callback::new(|()| app().step_up.set(None));
+    // A Microsoft sign-in is never enough for this; only SAML can confirm a person again.
+    let methods = fetch::<AuthMethods>(|| "/auth/methods".into());
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         job.run(
             move || {
                 let body = StepUpRequest {
-                    code: code.get_untracked().trim().to_owned(),
-                    next_code: None,
+                    code: codes.first(),
+                    next_code: codes.later(),
                 };
                 async move { api::post::<_, Me>("/auth/step-up", &body).await }
             },
@@ -348,6 +390,7 @@ fn step_up(again: Callback<()>) -> impl IntoView {
         app()
             .me
             .with(|m| m.as_ref().is_some_and(|m| m.method == AuthMethod::Saml))
+            && methods.ready().is_some_and(|m| m.saml)
     };
     dialog(
         k!(step_up_title),
@@ -356,14 +399,17 @@ fn step_up(again: Callback<()>) -> impl IntoView {
         view! {
             <form on:submit=send>
                 <p>{t!(step_up_text)}</p>
-                {field("step-up-code", k!(totp_code), code).auto("one-time-code").mono().required().focus().view()}
+                {codes.view("step-up-code", "step-up-next", job)}
                 {move || sso().then(|| view! {
                     <p class="quiet">
                         {t!(step_up_sso)}" "
                         <button type="button" class="link" on:click=move |_| at_provider(job)>{t!(step_up_sso_link)}</button>
                     </p>
                 })}
-                {crate::forms::dialog_end(job, k!(go_on), close)}
+                <footer>
+                    {button("btn", k!(cancel), move || close.run(()))}
+                    {submit("btn primary", k!(go_on), job)}
+                </footer>
             </form>
         },
     )

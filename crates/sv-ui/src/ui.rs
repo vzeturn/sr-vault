@@ -169,10 +169,30 @@ fn fail_key(code: &str) -> L {
         "sign_in_unavailable" => k!(err_sign_in_unavailable),
         "saml_group_overage" => k!(err_group_overage),
         "not_configured" => k!(err_not_configured),
+        "two_codes_needed" => k!(ms.two_codes_why),
+        "ticket_invalid" | "oidc_expired" => k!(ms.err_ticket),
+        "oidc_key_unknown" => k!(ms.err_key),
+        "oidc_request_unknown" | "oidc_browser_mismatch" | "oidc_nonce" => k!(ms.err_browser),
+        "oidc_not_yet_valid" => k!(ms.err_clock),
+        "oidc_audience" | "oidc_issuer" => k!(ms.err_wrong_for),
+        "oidc_malformed" | "oidc_algorithm" | "oidc_signature" | "oidc_version" | "oidc_other" => {
+            k!(ms.not_known)
+        }
+        "oidc_consent_missing" => k!(ms.not_consent),
+        "oidc_not_assigned" => k!(ms.not_assigned),
+        "oidc_declined" => k!(ms.not_wanted),
+        "oidc_redirect_address" => k!(ms.not_address),
+        "oidc_application_unknown" => k!(ms.not_app),
+        "not_administrator" => k!(ms.err_not_admin),
         "audit_unavailable" => k!(err_audit),
         "disk_full" => k!(err_disk),
         _ => k!(err_other),
     }
+}
+
+/// Is there a sentence of its own for this code?
+pub fn is_known(code: &str) -> bool {
+    !std::ptr::eq(fail_key(code)(&crate::i18n::EN), crate::i18n::EN.err_other)
 }
 
 /// A plain sentence, and the request id to look up in the audit log.

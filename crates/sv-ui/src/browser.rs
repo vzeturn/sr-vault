@@ -33,10 +33,50 @@ pub fn go(href: &str) {
     }
 }
 
+/// Path and query of the address, as the browser shows them.
+pub fn address() -> (String, String) {
+    let l = window().map(|w| w.location());
+    let get = |f: fn(&web_sys::Location) -> Result<String, JsValue>| {
+        l.as_ref().and_then(|l| f(l).ok()).unwrap_or_default()
+    };
+    (
+        get(web_sys::Location::pathname),
+        get(web_sys::Location::search),
+    )
+}
+/// Shows another address without loading a page, and forgets the one before.
+pub fn rename(address: &str) {
+    let done = window().and_then(|w| w.history().ok()).is_some_and(|h| {
+        h.replace_state_with_url(&JsValue::NULL, "", Some(address))
+            .is_ok()
+    });
+    if !done {
+        leptos::logging::warn!("the address could not be changed");
+    }
+}
+/// Loads a page of this vault instead of the one that is shown. Anything else leads to the first page.
+pub fn load(page: &str) {
+    let page = if crate::entra::own_page(page) {
+        page
+    } else {
+        "/"
+    };
+    if window().is_none_or(|w| w.location().replace(page).is_err()) {
+        leptos::logging::warn!("the page could not be changed");
+    }
+}
+
 /// Leaves the page for the identity provider. False when the address is not a web address or the browser refuses.
 pub fn leave_for(url: &str) -> bool {
     crate::logic::provider_address_ok(url)
         && window().is_some_and(|w| w.location().assign(url).is_ok())
+}
+
+/// Goes to the server, which sends the browser on to the identity provider.
+pub fn leave_for_start(address: &str) {
+    if window().is_none_or(|w| w.location().assign(address).is_err()) {
+        leptos::logging::warn!("the page could not be changed");
+    }
 }
 
 /// Starts the write at once, so it still counts as part of the click. True when the browser did it.
@@ -92,6 +132,38 @@ pub fn store(key: &str, value: &str) {
         && s.set_item(key, value).is_err()
     {
         leptos::logging::warn!("the choice could not be stored");
+    }
+}
+
+/// True only when the browser really keeps it.
+pub fn store_for_sure(key: &str, value: &str) -> bool {
+    store(key, value);
+    stored(key).as_deref() == Some(value)
+}
+pub fn forget(key: &str) {
+    if let Some(Ok(Some(s))) = window().map(|w| w.local_storage())
+        && s.remove_item(key).is_err()
+    {
+        leptos::logging::warn!("the note could not be removed");
+    }
+}
+
+/// A yes or no for this tab only. It outlives a reload and the way to the identity provider and back.
+pub fn noted(key: &str) -> bool {
+    let store = window().and_then(|w| w.session_storage().ok().flatten());
+    store.is_some_and(|s| matches!(s.get_item(key), Ok(Some(_))))
+}
+pub fn note(key: &str, on: bool) {
+    let Some(s) = window().and_then(|w| w.session_storage().ok().flatten()) else {
+        return;
+    };
+    let done = if on {
+        s.set_item(key, "1")
+    } else {
+        s.remove_item(key)
+    };
+    if done.is_err() {
+        leptos::logging::warn!("a note of this tab could not be kept");
     }
 }
 

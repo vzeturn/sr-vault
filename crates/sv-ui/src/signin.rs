@@ -1,5 +1,6 @@
 //! Sign-in: single sign-on first, the domain account second, emergency access behind a small link.
 use crate::api;
+use crate::entra::{Auto, Entry, own_page};
 use crate::forms::field;
 use crate::gate::frame;
 use crate::i18n::{fill, t, tx};
@@ -7,6 +8,7 @@ use crate::icons::{Icon, icon};
 use crate::route::Route;
 use crate::state::app;
 use crate::ui::{Job, code_block, fetch, notice, show, submit};
+use crate::util::{pc_now, query};
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use sv_types::*;
@@ -18,34 +20,63 @@ enum Way {
     Emergency,
 }
 
-/// Remembers over the round trip to the identity provider that single sign-on was tried.
+/// Notes of this tab: single sign-on was tried, and the person was signed out here.
 const TRIED: &str = "sso-tried";
+const HELD: &str = "sso-held";
+/// Note of this browser: time of the last way to the identity provider, or of the last sign-out.
+const LAST: &str = "sso-last";
+/// Long enough to read where the page goes, and to stop it.
+const BEFORE_GOING: std::time::Duration = std::time::Duration::from_millis(900);
+/// Still here after so long: the other ways are shown.
+const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(10);
 
-fn sso_was_tried() -> bool {
-    let store = browser::window().and_then(|w| w.session_storage().ok().flatten());
-    store.is_some_and(|s| matches!(s.get_item(TRIED), Ok(Some(_))))
+/// After signing out the page stays: in this tab until the next sign-in, elsewhere for the usual pause.
+pub fn hold_auto() {
+    browser::note(HELD, true);
+    browser::store(LAST, &pc_now().to_string());
 }
-fn note_sso_try() {
-    // Without this note only the explanation is missing; the domain account form is always there.
-    if let Some(s) = browser::window().and_then(|w| w.session_storage().ok().flatten())
-        && s.set_item(TRIED, "1").is_err()
-    {
-        leptos::logging::warn!("the sign-in note could not be stored");
-    }
+pub fn allow_auto() {
+    browser::note(HELD, false);
+    browser::note(TRIED, false);
+    browser::forget(LAST);
 }
-pub fn forget_sso_try() {
-    if let Some(s) = browser::window().and_then(|w| w.session_storage().ok().flatten())
-        && s.remove_item(TRIED).is_err()
-    {
-        leptos::logging::warn!("the sign-in note could not be removed");
-    }
+
+/// Address that starts the sign-in and comes back to a page of the vault.
+pub fn provider_start(microsoft: bool, back: &str) -> String {
+    let way = if microsoft { "microsoft" } else { "saml" };
+    format!(
+        "{}/auth/{way}/start{}",
+        api::PREFIX,
+        query(&[("return", back)])
+    )
+}
+/// The page that was asked for, if the server can send the browser back to it.
+fn asked_for() -> String {
+    let page = app().route.with_untracked(Route::href);
+    let page = page.trim_start_matches('#');
+    if own_page(page) { page } else { "/" }.to_owned()
+}
+
+/// True once for every try. Without a note that stays, a broken identity provider could trap the person here.
+fn goes_by_itself(m: &AuthMethods) -> bool {
+    let a = app();
+    let auto = Auto {
+        allowed: m.auto_sign_in && (m.saml || m.microsoft),
+        stopped: a.entry.with_untracked(|e| *e != Entry::Usual)
+            || a.ended.with_untracked(Option::is_some)
+            || a.route.with_untracked(|r| *r == Route::SignInFailed)
+            || browser::noted(HELD),
+        last_try: browser::stored(LAST).map(|t| t.parse().unwrap_or(i64::MAX)),
+        now: pc_now(),
+    };
+    auto.goes() && browser::store_for_sure(LAST, &auto.now.to_string())
 }
 
 pub fn page() -> impl IntoView {
     let methods = fetch::<AuthMethods>(|| "/auth/methods".into());
     let way = RwSignal::new(Way::Usual);
     let next = RwSignal::new(None::<NextFactor>);
-    let failed = app().route.with_untracked(|r| *r == Route::SignInFailed) || sso_was_tried();
+    let failed = app().route.with_untracked(|r| *r == Route::SignInFailed) || browser::noted(TRIED);
     frame(
         view! { <h2>{t!(signin_side_title)}</h2><p>{t!(signin_side_text)}</p> },
         view! {
@@ -53,19 +84,94 @@ pub fn page() -> impl IntoView {
             {move || match next.get() {
                 Some(n) if n.enrolled => code_form(n.ticket, next, None).into_any(),
                 Some(n) => enrol(n.ticket, next).into_any(),
-                None => show(methods, move |m| choose(m, failed, way, next)).into_any(),
+                None => show(methods, move |m| first(m, failed, way, next)).into_any(),
             }}
         },
     )
 }
 
+/// Goes to the identity provider without a click where that is wanted, otherwise shows the ways in.
+fn first(
+    m: AuthMethods,
+    failed: bool,
+    way: RwSignal<Way>,
+    next: RwSignal<Option<NextFactor>>,
+) -> impl IntoView {
+    let going = RwSignal::new(goes_by_itself(&m));
+    let slow = RwSignal::new(false);
+    if going.get_untracked() {
+        let to = provider_start(m.microsoft, &asked_for());
+        set_timeout(
+            move || {
+                if going.try_get_untracked() == Some(true) {
+                    browser::note(TRIED, true);
+                    browser::leave_for_start(&to);
+                }
+            },
+            BEFORE_GOING,
+        );
+        set_timeout(
+            move || {
+                if going.try_get_untracked() == Some(true) {
+                    slow.set(true);
+                    going.set(false);
+                }
+            },
+            GIVE_UP,
+        );
+    }
+    let label = m.sso_label.clone();
+    move || {
+        if going.get() {
+            let label = label.clone();
+            view! {
+                <div class="stack">
+                    <div class="stack" role="status">
+                        <h1>{move || fill(tx().ms.going, &[("name", &label)])}</h1>
+                        <p class="lead">{
+                            let label = m.sso_label.clone();
+                            move || fill(tx().ms.going_text, &[("name", &label)])
+                        }</p>
+                    </div>
+                    <p><button type="button" class="link strong" on:click=move |_| going.set(false)>{t!(ms.other_way)}</button></p>
+                </div>
+            }
+            .into_any()
+        } else {
+            choose(
+                m.clone(),
+                failed && !slow.get_untracked(),
+                slow.get_untracked(),
+                way,
+                next,
+            )
+            .into_any()
+        }
+    }
+}
+
+/// Why the identity provider brought nobody in. The text says what to do instead.
+fn refused(label: &str) -> Option<AnyView> {
+    let Entry::Refused(code) = app().entry.get_untracked() else {
+        return None;
+    };
+    let label = label.to_owned();
+    Some(if crate::ui::is_known(&code) && code != "sign_in_refused" {
+        notice("warn", crate::ui::fail_text(api::Fail::new(&code))).into_any()
+    } else {
+        notice("warn", move || fill(tx().ms.refused, &[("name", &label)])).into_any()
+    })
+}
+
 fn choose(
     m: AuthMethods,
     sso_failed: bool,
+    slow: bool,
     way: RwSignal<Way>,
     next: RwSignal<Option<NextFactor>>,
 ) -> impl IntoView {
     let label = m.sso_label.clone();
+    let sso = m.saml || m.microsoft;
     move || {
         if way.get() == Way::Emergency {
             return view! {
@@ -79,25 +185,84 @@ fn choose(
             .into_any();
         }
         let label = label.clone();
+        let refused = refused(&label);
+        let said_why = refused.is_some() || slow;
+        let slow_label = label.clone();
         view! {
             <div class="stack">
                 <h1>{t!(signin_title)}</h1>
-                {(m.saml && sso_failed && m.ldap).then(|| notice("warn", t!(sso_failed_ldap)))}
-                {(m.saml && sso_failed && !m.ldap).then(|| notice("warn", t!(sso_failed_no_ldap)))}
-                {m.saml.then(|| view! {
-                    <a class="btn primary wide" href="/api/v1/auth/saml/start" on:click=|_| note_sso_try()>
+                {refused}
+                {slow.then(|| notice("warn", move || fill(tx().ms.going_slow, &[("name", &slow_label)])))}
+                {(sso && sso_failed && !said_why).then(|| notice("warn", t(if m.ldap { k!(sso_failed_ldap) } else { k!(sso_failed_no_ldap) })))}
+                {sso.then(|| view! {
+                    <a class="btn primary wide" href=provider_start(m.microsoft, &asked_for())
+                        on:click=|_| browser::note(TRIED, true)>
                         {move || fill(tx().signin_with, &[("name", &label)])}{icon(Icon::Arrow)}
                     </a>
                 })}
-                {(m.saml && m.ldap).then(|| view! { <div class="or"><span>{t!(or_domain)}</span></div> })}
+                {(sso && m.ldap).then(|| view! { <div class="or"><span>{t!(or_domain)}</span></div> })}
                 {m.ldap.then(|| password_form("/auth/ldap", k!(domain_user), next))}
-                {(!m.saml && !m.ldap).then(|| notice("info", t!(no_methods)))}
+                {(!sso && !m.ldap).then(|| notice("info", t!(no_methods)))}
                 {m.local.then(|| view! {
                     <p class="quiet"><button type="button" class="link" on:click=move |_| way.set(Way::Emergency)>{t!(emergency_link)}</button></p>
                 })}
             </div>
         }
         .into_any()
+    }
+}
+
+/// The code of the authenticator app. After many wrong codes the vault asks for two in a row; it never says which of
+/// them was wrong.
+#[derive(Clone, Copy)]
+pub struct Codes {
+    code: RwSignal<String>,
+    next: RwSignal<String>,
+    two: RwSignal<bool>,
+}
+impl Codes {
+    pub fn new() -> Self {
+        Codes {
+            code: RwSignal::new(String::new()),
+            next: RwSignal::new(String::new()),
+            two: RwSignal::new(false),
+        }
+    }
+    pub fn first(self) -> String {
+        self.code.get_untracked().trim().to_owned()
+    }
+    pub fn later(self) -> Option<String> {
+        self.two
+            .get_untracked()
+            .then(|| self.next.get_untracked().trim().to_owned())
+    }
+    /// Opens the second field when the server asks for it, and empties both when they were wrong.
+    pub fn follow(self, job: Job) {
+        Effect::new(move |_| {
+            let (asked, wrong) = job.err.with(|e| {
+                e.as_ref().map_or((false, false), |e| {
+                    (e.is("two_codes_needed"), e.is("bad_code"))
+                })
+            });
+            if asked {
+                self.two.set(true);
+            } else if wrong {
+                self.code.update(|c| c.zeroize());
+                self.next.update(|c| c.zeroize());
+            }
+        });
+    }
+    pub fn view(self, id: &'static str, next_id: &'static str, job: Job) -> impl IntoView {
+        view! {
+            {field(id, k!(totp_code), self.code).auto("one-time-code").mono().required().focus().view()}
+            {move || self.two.get().then(|| view! {
+                {field(next_id, k!(ms.next_code), self.next).auto("one-time-code").mono().hint(k!(ms.two_codes)).required().focus().view()}
+            })}
+            {move || job.err.get().map(|e| {
+                let kind = if e.is("two_codes_needed") { "warn" } else { "bad" };
+                notice(kind, crate::ui::fail_text(e))
+            })}
+        }
     }
 }
 
@@ -142,8 +307,9 @@ fn code_form(
     next: RwSignal<Option<NextFactor>>,
     heading: Option<crate::i18n::L>,
 ) -> impl IntoView {
-    let code = RwSignal::new(String::new());
+    let codes = Codes::new();
     let job = Job::new();
+    codes.follow(job);
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         let ticket = ticket.clone();
@@ -151,17 +317,18 @@ fn code_form(
             move || {
                 let body = TotpAnswer {
                     ticket: ticket.clone(),
-                    code: code.get_untracked().trim().to_owned(),
-                    next_code: None,
+                    code: codes.first(),
+                    next_code: codes.later(),
                 };
                 async move { api::post::<_, Me>("/auth/totp", &body).await }
             },
             |me| {
-                forget_sso_try();
                 if app().route.with_untracked(|r| *r == Route::SignInFailed) {
                     browser::go("#/");
                 }
+                app().entry.set(Entry::Usual);
                 app().set_me(me);
+                crate::microsoft::keys_now_and_then();
             },
         );
     };
@@ -169,8 +336,7 @@ fn code_form(
         <form on:submit=send>
             {heading.is_none().then(|| view! { <h1>{t!(totp_title)}</h1><p class="lead">{t!(totp_text)}</p> })}
             {heading.map(|h| view! { <h2>{t(h)}</h2> })}
-            {field("totp", k!(totp_code), code).auto("one-time-code").mono().required().focus().view()}
-            {job.error_line()}
+            {codes.view("totp", "totp-next", job)}
             <footer>{submit("btn primary wide", k!(signin_send), job)}</footer>
             <p class="quiet"><button type="button" class="link" on:click=move |_| next.set(None)>{t!(back_to_signin)}</button></p>
         </form>

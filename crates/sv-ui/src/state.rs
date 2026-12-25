@@ -1,5 +1,6 @@
 //! State of the whole app: language, look, route, session, messages.
 use crate::api::{self, Fail};
+use crate::entra::Entry;
 use crate::i18n::{L, Lang};
 use crate::logic::{SHOW_MS, SessionStep, session_step};
 use crate::route::Route;
@@ -67,6 +68,10 @@ pub struct App {
     pub clip_since: RwSignal<Option<i64>>,
     /// Why the sign-in page is shown again.
     pub ended: RwSignal<Option<L>>,
+    /// How the browser came to this page.
+    pub entry: RwSignal<Entry>,
+    /// Wrong codes since the sign-in before this one, until the person has seen the number.
+    pub wrong_codes: RwSignal<u32>,
     /// Settings that a recommendation filled in. Not saved yet.
     pub draft: RwSignal<Option<ReadinessDraft>>,
 }
@@ -104,6 +109,8 @@ impl App {
             refreshed: RwSignal::new(now),
             clip_since: RwSignal::new(None),
             ended: RwSignal::new(None),
+            entry: RwSignal::new(Entry::Usual),
+            wrong_codes: RwSignal::new(0),
             draft: RwSignal::new(None),
         }
     }
@@ -189,6 +196,10 @@ impl App {
         self.used.set(now);
         self.refreshed.set(now);
         self.ended.set(None);
+        if me.wrong_codes > 0 {
+            self.wrong_codes.set(me.wrong_codes);
+        }
+        crate::signin::allow_auto();
         self.me.set(Some(me));
     }
 
@@ -197,7 +208,9 @@ impl App {
         self.step_up.set(None);
         self.palette.set(false);
         self.ended.set(Some(why));
+        self.wrong_codes.set(0);
         self.draft.set(None);
+        crate::signin::hold_auto();
         self.me.set(None);
         self.clear_clipboard();
     }

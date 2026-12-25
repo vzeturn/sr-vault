@@ -13,8 +13,10 @@ pub mod i18n;
 mod icons;
 mod labels;
 pub mod logic;
+mod microsoft;
 #[cfg(feature = "mock")]
 pub mod mock;
+mod outside;
 mod pages;
 pub mod route;
 pub mod samples;
@@ -28,7 +30,28 @@ pub mod util;
 use i18n::Lang;
 use leptos::prelude::*;
 use route::Route;
-use state::{Look, app};
+use state::{App, Look, app};
+
+/// Reads the address once and takes out of it what must not stay there: the code of a sign-in, a reason.
+fn arrive(a: App) {
+    let (path, query) = browser::address();
+    #[cfg(feature = "mock")]
+    mock::open();
+    let entry = entra::entry(&path, &query);
+    match &entry {
+        entra::Entry::Microsoft(entra::Arrival::Code { .. } | entra::Arrival::Trouble(_)) => {
+            browser::rename(entra::PAGE);
+        }
+        entra::Entry::Refused(_) => browser::rename(&format!("/{}", browser::hash())),
+        entra::Entry::Usual => {
+            if let Some(to) = entra::as_hash(&path, &query) {
+                browser::rename(&to);
+            }
+        }
+        _ => {}
+    }
+    a.entry.set(entry);
+}
 
 pub fn start() {
     console_error_panic_hook::set_once();
@@ -43,6 +66,8 @@ pub fn start() {
             Some("dark") => Look::Dark,
             _ => Look::System,
         });
+        arrive(a);
+        outside::watch();
         a.route.set(Route::parse(&browser::hash()));
         window_event_listener(leptos::ev::hashchange, move |_| {
             a.route.set(Route::parse(&browser::hash()))
