@@ -468,7 +468,7 @@ impl Test {
 
         h.flip(ROOT_B, 0)?;
         let mut vm = h.boot(Kind::Uefi, Media::default(), &self.log("uefi-11-root"))?;
-        vm.expect("sv-root: the system image is damaged", 300)?;
+        vm.expect("dm-verity device corrupted", 300)?;
         self.ok("attack: a changed root file system does not start");
         vm.power_cut()?;
         h.flip(ROOT_B, 0)?;
@@ -515,8 +515,10 @@ impl Test {
         vm.pick("IP address", 1)?;
         vm.answer("IP address", "10.0.2.50/24")?;
         vm.answer("Gateway", "10.0.3.1")?;
-        vm.expect("! ", 10)?;
-        vm.answer("Gateway", "10.0.2.2")?;
+        // The screen comes again with the reason above the line.
+        vm.expect("! gateway: is not in the subnet of the address", 10)?;
+        vm.expect("> ", 10)?;
+        vm.send("10.0.2.2")?;
         vm.answer("VLAN", "0")?;
         vm.answer("DNS servers", "10.0.2.3")?;
         vm.answer("Time servers (NTP)", "-")?;
