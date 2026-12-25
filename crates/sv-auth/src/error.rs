@@ -88,6 +88,8 @@ refusals! {
     /// password was right.
     TwoCodesNeeded => "two_codes_needed",
     StepUpRequired => "step_up_required",
+    /// Only the TOTP code of the vault does here, no sign-in or step-up somewhere else.
+    VaultTotpRequired => "vault_totp_required",
     /// The identity provider did not ask the person again, or its clock is behind.
     StepUpTooOld => "step_up_too_old",
     /// The secret, key or token belongs to credentials that were renewed or withdrawn.
@@ -141,6 +143,7 @@ impl AuthError {
                 | Refusal::FactorBlocked
                 | Refusal::TwoCodesNeeded
                 | Refusal::StepUpRequired
+                | Refusal::VaultTotpRequired
                 | Refusal::PersonConflict
                 | Refusal::LinkNotAllowed
                 | Refusal::ApproverIsRequester

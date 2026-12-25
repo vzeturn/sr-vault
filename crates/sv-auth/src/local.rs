@@ -328,6 +328,7 @@ impl LocalAccounts {
                     Vec::new(),
                 ),
                 generation: r.generation,
+                link: None,
             }),
             (Some(_), _) if right => Err(Refusal::AccountDisabled.into()),
             (Some(_), _) => Err(Refusal::BadCredentials.into()),

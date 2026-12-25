@@ -17,7 +17,8 @@ const MAX_CHAIN: usize = 3;
 pub enum LinkSource {
     /// The identity provider named the directory account in a signed claim.
     Claim,
-    /// The person signed in at Microsoft and proved the directory account with its password.
+    /// The person signed in at Microsoft and proved the directory account with its password and
+    /// the TOTP of the vault.
     Password,
     Administrator,
 }

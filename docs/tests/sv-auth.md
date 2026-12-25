@@ -137,15 +137,21 @@ Made-up issuer keys, fake clock. "Test" names the file in tests/oidc/, if nothin
 | K7 | One administrator removes a key: without step-up, with | refused; gone at once, its sessions and tickets are closed, reports do not bring it back, a confirmation with TOTP does | keys.rs |
 | K8 | Two reports, and a report and a removal, at the same moment | nothing is lost | keys.rs |
 | K9 | Other client or tenant in the settings | no key of the old one counts | keys.rs |
-| P1 | First sign-in with a directory | no session, a ticket for the link | person.rs |
+| K10 | Report of an administrator who came through Microsoft, or with a step-up through SAML, without the TOTP of the vault; with a TOTP code of a while ago; confirmation with a step-up through SAML | refused and not noted, not for a key and not against one; counts; refused | keys.rs, saml/flow.rs, session.rs |
+| P1 | First sign-in with a directory; link with password and code | no session, a ticket for the link; a session of the directory account, and later Microsoft sign-ins without a step-up | person.rs |
 | P2 | Link with a wrong password, unknown name, disabled account, directory down, five wrong passwords | refused; a try that was not checked costs nothing | person.rs |
 | P3 | Link to an account that another Microsoft account has; two at once; an identity that is linked already | refused; at most one | person.rs |
 | P4 | Later sign-ins | groups as they are now in the directory, not those of before, not those of the token | person.rs |
 | P5 | Linked, then: account disabled, gone, directory down, directory switched off, other directory | refused, no cached rights | person.rs |
-| P6 | Link removed by an administrator | sessions closed, factor enrolled through it gone, next sign-in asks for the password again | person.rs |
+| P6 | Link removed by an administrator | sessions closed, factor enrolled through it gone, one of the directory account itself stays, next sign-in asks for the link again | person.rs |
 | P7 | No directory: own identity, app roles of the token | signed in without groups | person.rs |
 | P8 | Critical action after a Microsoft sign-in; TOTP; a second Microsoft sign-in | refused; accepted; does not count | person.rs |
 | P9 | Enrolment from a Microsoft session: without a code of an administrator, with it, account disabled meanwhile | refused; accepted; refused | person.rs |
 | P10 | Approval: Microsoft account and its directory account; two linked people | same person; different people | person.rs |
 | P11 | SAML and OIDC both switched on | neither signs in; keys can be prepared while OIDC is off | flow.rs |
 | P12 | Link, sign-in, groups, disabled account against a real directory | as P1 to P5 | ldap_ad.rs |
+| P13 | Link with the right password and: no factor, wrong code of an administrator, enrolment begun and not confirmed, wrong TOTP code | no link, no session, no alert; then with the right code both | person.rs |
+| P14 | Between password and code: Microsoft sign-in switched off, its key removed, factor reset, another Microsoft account was faster | no link, no session | person.rs |
+| P15 | An administrator links a Microsoft and a directory account by hand | refused in both orders; a break-glass account may be linked to the Microsoft account | person.rs |
+| P16 | The same while the link is being made: factor reset, key removed, another Microsoft account linked | no session, and the new link is gone again | person.rs |
+| P17 | Key removed while the directory answers; the directory answers about somebody else; key gone between password and code | no session, no link, no alert about a link | person.rs |

@@ -1,6 +1,7 @@
-//! Which signing keys count: K1 to K9.
+//! Which signing keys count: K1 to K10.
 use super::*;
 use serde_json::{Value, json};
+use sv_auth::machine::{MachineInput, Machines};
 use sv_auth::oidc::{KeyState, OidcSettings, REPORT_TTL_MS};
 use sv_auth::session::NewSession;
 use sv_auth::signin::Realm;
@@ -33,11 +34,11 @@ impl World {
         done.0
     }
 
-    /// A Microsoft account that is an administrator, without a directory.
+    /// A Microsoft account that is an administrator, without a directory, and gave the code of the vault.
     async fn microsoft_admin(&self, signer: &Signer, oid: &str) -> NewSession {
         let session = self.session(signer, oid).await;
         self.make_admin(&session);
-        session
+        self.with_totp(session).await
     }
 }
 
@@ -212,6 +213,7 @@ async fn k4_one_person_is_not_two_administrators() {
     assert_eq!(why(r), Some(Refusal::NotAdministrator));
     // Ann with her Microsoft account.
     let other_way = w.link(ANN, "ann", &d.password).await;
+    let other_way = w.with_totp(other_way).await;
     assert!(w.report(&other_way, &both()).accepted.is_empty());
     // Break-glass accounts prove nobody.
     let second = w.root("second").await;
@@ -235,6 +237,58 @@ async fn k4_a_machine_reports_nothing() {
     let (w, _) = World::ready(None, T0).await;
     let r = w.s.oidc_report_keys("no-session", &both());
     assert_eq!(why(r), Some(Refusal::SessionInvalid));
+    let machines = Machines::new(w.store.clone(), w.clock.clone());
+    let erp = MachineInput {
+        name: "ERP".into(),
+        allowed_cidrs: vec!["10.0.0.0/8".into()],
+        cert_fingerprints: vec![],
+        token_ttl_secs: 900,
+    };
+    let (_, given) = machines.create(&erp).unwrap();
+    let secret = Secret::from(given.secret_id.as_str());
+    let who = machines
+        .check_secret(&given.role_id, &secret, ip(9))
+        .unwrap();
+    let erp = w.s.sessions().open_machine(&who).unwrap();
+    w.make_admin(&erp);
+    let r = w.s.oidc_report_keys(erp.token.expose(), &both());
+    assert_eq!(why(r), Some(Refusal::NotAdministrator));
+    assert_eq!(w.state(&NEXT), None);
+}
+
+/// K10: others can get Microsoft sign-ins of administrators through the shared app registration.
+#[tokio::test]
+async fn k10_a_report_needs_a_session_with_the_code_of_the_vault() {
+    let d = Directory::new();
+    let (w, _) = World::ready(Some(d.clone()), T0).await;
+    let ann = w.link(ANN, "ann", &d.password).await;
+    let bob = w.link(BOB, "bob", &d.password).await;
+    let no = Some(Refusal::VaultTotpRequired);
+    let e = AuthError::from(Refusal::VaultTotpRequired);
+    assert_eq!(e.public_code(), "vault_totp_required");
+    // Both have a factor and gave it at the link, but not in these sessions.
+    for one in [&ann, &bob, &ann] {
+        w.make_admin(one);
+        assert_eq!(why(w.s.oidc_report_keys(one.token.expose(), &both())), no);
+    }
+    assert_eq!(w.state(&NEXT), None, "not even noted");
+    assert_eq!(w.alerts.count("signing_key_reported"), 0);
+    let ann = w.with_totp(ann).await;
+    assert_eq!(w.report(&ann, &both()).reported.len(), 1);
+    // The other one still does not count, for a key or against one.
+    let (more, less) = (both(), list(&[&NEXT]));
+    for text in [&more, &less] {
+        assert_eq!(why(w.s.oidc_report_keys(bob.token.expose(), text)), no);
+    }
+    assert_eq!(w.state(&NEXT), Some(KeyState::Reported));
+    let r = w.come_as(&NEXT, ANN, |_| {}).await;
+    assert_eq!(why(r), Some(Refusal::OidcKeyUnknown));
+    // The browser reports in the background, so the code may be older than a step-up.
+    let bob = w.with_totp(bob).await;
+    w.clock.advance(6 * 60_000);
+    let session = w.s.sessions().check(bob.token.expose(), false).unwrap();
+    assert!(session.step_up_until.is_none());
+    assert_eq!(w.report(&bob, &both()).accepted.len(), 1);
 }
 
 #[tokio::test]
@@ -309,14 +363,14 @@ async fn k6_two_administrators_let_a_key_go() {
     w.accept(&root, &[&NEXT]);
     let ann = w.microsoft_admin(&MAIN, ANN).await;
     let bob = w.microsoft_admin(&MAIN, BOB).await;
-    let on_next = w.session(&NEXT, ANN).await;
+    let on_next = w.microsoft_admin(&NEXT, ANN).await;
     let only = list(&[&NEXT]);
     // MAIN is gone, but both rest on it, so they say nothing about it.
     for one in [&ann, &bob] {
         assert!(w.report(one, &only).removed.is_empty());
     }
     let ann = on_next;
-    let bob = w.session(&NEXT, BOB).await;
+    let bob = w.microsoft_admin(&NEXT, BOB).await;
     for _ in 0..2 {
         assert!(w.report(&ann, &only).removed.is_empty());
     }

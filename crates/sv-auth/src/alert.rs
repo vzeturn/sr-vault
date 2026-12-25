@@ -34,7 +34,7 @@ pub enum Alert {
         identity: String,
         person: String,
         /// None: through the claim of the identity provider. The directory account itself: the person
-        /// linked it with its password. Tell the person.
+        /// linked it with a full sign-in. Tell the person.
         by: Option<String>,
     },
     PersonsUnlinked {

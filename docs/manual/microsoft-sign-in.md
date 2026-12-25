@@ -13,20 +13,21 @@ If the registration requires assignment, assign the people who use the vault.
 The registration is shared. Whoever controls one of its other redirect addresses can get sign-ins that are meant for the vault. That is why a Microsoft sign-in alone never opens critical secrets or settings. A registration that only the vault uses is safer; take one where you can.
 
 ## The first sign-in of a person
-The person signs in at Microsoft and then types name and password of their directory account once. From then on the two belong together, and the Microsoft sign-in is enough. The rights come from the directory groups at each sign-in, so a change of a group counts from the next sign-in.
+The person signs in at Microsoft and then once with their directory account: name, password and the TOTP code of the vault. Who has no code yet needs a one-time code from you and sets up the app on the way. From then on the two belong together, and the Microsoft sign-in is enough. The rights come from the directory groups at each sign-in, so a change of a group counts from the next sign-in.
 
 - A directory account belongs to one Microsoft account only. If the person got a new Microsoft account, remove the old link first.
+- You cannot make this link for somebody else. The person has to do it, because the Microsoft account gets the rights of the directory account.
 - If a link looks wrong, remove it. The sessions of both sides are closed.
-- If the directory password of a person was stolen, look at the link of that person as well. It stays when the password is changed.
+- A stolen password alone links nothing. If password **and** phone of a person were stolen, look at the link of that person as well: it stays when the password is changed and the code is reset.
 - People who have no directory account cannot sign in this way while a directory is set up.
 
 ## Critical secrets and settings
 They ask for the TOTP code of the vault. Who has none yet enrols it with a one-time code from an administrator.
 
 ## Signing keys
-Microsoft changes its signing keys at times that nobody knows before. The vault has no internet, so the browsers of the administrators read the keys once a day and report them.
+Microsoft changes its signing keys at times that nobody knows before. The vault has no internet, so the browsers of the administrators read the keys once a day and report them. This works only in a session in which the administrator gave the TOTP code of the vault. After a Microsoft sign-in that is not so: confirm something with the code, or sign in with the directory account.
 
-A new key is accepted when two different administrators have reported it within 7 days, or when one administrator confirms it with a TOTP code. A key that Microsoft no longer lists is removed in the same way. Two break-glass accounts do not count as two administrators.
+A new key is accepted when two different administrators have reported it within 7 days, or when one administrator confirms it with a TOTP code. Both need the code of the vault; a step-up through SAML does not count. A key that Microsoft no longer lists is removed in the same way. Two break-glass accounts do not count as two administrators.
 
 - **Alert "a new key was reported":** compare the fingerprint with the one that you see at Microsoft, then confirm it.
 - **Alert "sign-in with an unknown key":** Microsoft may have changed the key. Open the key page as an administrator and read the keys again. Until then people sign in with the directory account.

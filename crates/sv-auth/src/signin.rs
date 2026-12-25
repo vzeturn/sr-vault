@@ -174,10 +174,7 @@ impl SignIn {
             }
             (Realm::Directory, Some(d)) => {
                 let found = d.check(username, password, &gate).await;
-                found.map(|principal| Holder {
-                    principal,
-                    generation: 0,
-                })
+                found.map(Holder::new)
             }
             (Realm::Directory, None) => Err(AuthError::Config("the directory is off".into())),
         };
@@ -195,8 +192,12 @@ impl SignIn {
         password: &Secret,
         ip: IpAddr,
     ) -> Result<FirstFactor, AuthError> {
+        let holder = self.check_password(realm, username, password, ip).await?;
+        self.first_factor(holder)
+    }
+
+    fn first_factor(&self, mut holder: Holder) -> Result<FirstFactor, AuthError> {
         let p = &self.parts;
-        let mut holder = self.check_password(realm, username, password, ip).await?;
         holder.principal.person = p.people.person_of(&holder.principal.id)?;
         let enrolled = p.totp.is_enrolled(holder.principal.factor_key())?;
         let purpose = if enrolled {
@@ -306,7 +307,7 @@ impl SignIn {
         let wrong_codes = p.totp.take_wrong_codes(who.factor_key())?;
         Ok(NewSession {
             wrong_codes,
-            ..self.open(holder, true, true)?
+            ..self.complete(holder)?
         })
     }
 
@@ -336,10 +337,7 @@ impl SignIn {
         if session.enrol_until.is_none() {
             return Err(Refusal::StepUpRequired.into());
         }
-        self.enrol(&Holder {
-            principal: session.principal.clone(),
-            generation: 0,
-        })
+        self.enrol(&Holder::new(session.principal.clone()))
     }
 
     fn enrol(&self, holder: &Holder) -> Result<EnrolStart, AuthError> {
@@ -368,7 +366,7 @@ impl SignIn {
             login: holder.principal.login.clone(),
         });
         let key = holder.principal.factor_key().to_owned();
-        let opened = self.open(holder, true, true);
+        let opened = self.complete(holder);
         if let Err(AuthError::Refused(_)) = opened {
             // The account or its link was taken away in the meantime. The new factor must not stay.
             self.parts.totp.reset(&key)?;
@@ -384,8 +382,30 @@ impl SignIn {
             (who.method != AuthMethod::BreakGlass || p.local.is_current(holder)?)
                 && p.people.person_of(&who.id)? == who.person
                 && self.key_still_accepted(who)?
+                && holder
+                    .link
+                    .as_ref()
+                    .map_or(Ok(true), |l| self.key_still_accepted(l))?
                 && (!needs_factor || p.totp.is_enrolled(who.factor_key())?),
         )
+    }
+
+    /// Both factors were given just now: makes the link that was asked for, if any, and opens the session.
+    fn complete(&self, holder: Holder) -> Result<NewSession, AuthError> {
+        let Some(microsoft) = holder.link.clone() else {
+            return self.open(holder, true, true);
+        };
+        if !self.still_valid(&holder, true)? {
+            return Err(Refusal::TicketInvalid.into());
+        }
+        let is_new = self.link_proved(&microsoft.id, &holder.principal.id)?;
+        let opened = self.open(holder, true, true);
+        if opened.is_err() && is_new {
+            // Something was taken away in the meantime. The link must not stay.
+            self.parts.people.unlink(&microsoft.id)?;
+            self.end_all(&microsoft.id)?;
+        }
+        opened
     }
 
     /// Opens the session and looks once more. A change by an administrator ends the sessions that it
@@ -396,7 +416,12 @@ impl SignIn {
             return Err(gone());
         }
         let sessions = &self.parts.sessions;
-        let new = sessions.open_browser(holder.principal.clone(), fresh)?;
+        let who = holder.principal.clone();
+        let new = if factor {
+            sessions.open_with_totp(who)?
+        } else {
+            sessions.open_browser(who, fresh)?
+        };
         match self.still_valid(&holder, factor) {
             Ok(true) => Ok(new),
             other => {
@@ -418,7 +443,7 @@ impl SignIn {
         let session = sessions.check(token, false)?;
         let (who, codes) = (&session.principal, codes.into());
         self.guess_code(who, codes, ip, |key| self.parts.totp.verify(key, codes))?;
-        sessions.step_up(&sessions.handle(token), who, StepUpPurpose::Critical)
+        sessions.step_up_totp(&sessions.handle(token), who)
     }
 
     fn saml(&self) -> Result<&SamlService, AuthError> {
@@ -466,17 +491,11 @@ impl SignIn {
         }
         who.person = self.parts.people.person_of(&who.id)?;
         match done.purpose {
-            SamlPurpose::SignIn => {
-                let holder = Holder {
-                    principal: who,
-                    generation: 0,
-                };
-                Ok(SamlOutcome::SignedIn {
-                    session: Box::new(self.open(holder, false, done.fresh)?),
-                    signer,
-                    clock,
-                })
-            }
+            SamlPurpose::SignIn => Ok(SamlOutcome::SignedIn {
+                session: Box::new(self.open(Holder::new(who), false, done.fresh)?),
+                signer,
+                clock,
+            }),
             SamlPurpose::StepUp { session, purpose } => Ok(SamlOutcome::SteppedUp {
                 session: Box::new(self.parts.sessions.step_up(&session, &who, purpose)?),
                 purpose,
@@ -525,6 +544,10 @@ impl SignIn {
     /// approving their own request is [`People::same_or_unlinked_person`]: for it a link by hand never
     /// proves that two accounts belong to different people.
     fn admin(&self, token: &str, concerned: &[&str]) -> Result<Principal, AuthError> {
+        Ok(self.admin_session(token, concerned)?.principal)
+    }
+
+    fn admin_session(&self, token: &str, concerned: &[&str]) -> Result<Session, AuthError> {
         let session = self.parts.sessions.check(token, true)?;
         if session.kind != SessionKind::Browser || session.step_up_until.is_none() {
             return Err(Refusal::StepUpRequired.into());
@@ -535,12 +558,18 @@ impl SignIn {
                 return Err(Refusal::LinkNotAllowed.into());
             }
         }
-        Ok(session.principal)
+        Ok(session)
     }
 
-    /// States that two identities are one person. Takes the token of the administrator's session.
+    /// States that two identities are one person. Takes the token of the administrator's session. Refused
+    /// for a Microsoft and a directory account: whoever has the one gets the rights of the other, so only
+    /// a full sign-in of the person joins them, see [`Self::oidc_link`].
     pub fn link_persons(&self, admin_token: &str, a: &str, b: &str) -> Result<(), AuthError> {
         let admin = self.admin(admin_token, &[a, b])?;
+        let one_is = |kind: &str| a.starts_with(kind) || b.starts_with(kind);
+        if one_is("oidc:") && one_is("ldap:") {
+            return Err(Refusal::LinkNotAllowed.into());
+        }
         self.link(a, b, LinkSource::Administrator, Some(&admin.id))
     }
 

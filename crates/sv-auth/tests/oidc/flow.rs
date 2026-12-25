@@ -184,6 +184,7 @@ async fn o12_the_return_path_stays_here() {
         ("/\\evil.test", "/"),
         ("/\t/evil.test", "/"),
         ("/.//evil.test", "/"),
+        ("/../audit", "/"),
         ("/a/..//evil.test", "/"),
         ("https://evil.test", "/"),
         ("javascript:alert(1)", "/"),

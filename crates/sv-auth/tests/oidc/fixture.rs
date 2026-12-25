@@ -5,7 +5,7 @@ use aws_lc_rs::signature::{KeyPair as _, RsaEncoding, RsaKeyPair};
 use aws_lc_rs::{hmac, rand, rsa, signature};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, LazyLock, Mutex};
 use sv_auth::alert::{Alert, AlertSink};
@@ -16,7 +16,7 @@ use sv_auth::local::{HashCost, LocalAccounts};
 use sv_auth::oidc::{Administrators, OidcService, OidcSettings, SigningKey};
 use sv_auth::person::People;
 use sv_auth::session::{NewSession, SessionPolicy, Sessions};
-use sv_auth::signin::{OidcOutcome, Realm, SignIn, SignInParts};
+use sv_auth::signin::{EnrolStart, FirstFactor, OidcOutcome, Realm, SignIn, SignInParts};
 use sv_auth::store::MemoryStore;
 use sv_auth::throttle::{Throttle, ThrottleConfig};
 use sv_auth::ticket::Tickets;
@@ -111,12 +111,24 @@ pub fn list(keys: &[&Signer]) -> String {
     json!({ "keys": keys }).to_string()
 }
 
+type Hook = Box<dyn FnOnce() + Send>;
+
+/// The second one runs at the next alert of this code: a way to do something in the middle of a call.
 #[derive(Default)]
-pub struct Alerts(pub Mutex<Vec<Alert>>);
+pub struct Alerts(
+    pub Mutex<Vec<Alert>>,
+    pub Mutex<Option<(&'static str, Hook)>>,
+);
 
 impl AlertSink for Alerts {
     fn raise(&self, alert: Alert) {
+        let mut hook = self.1.lock().unwrap();
+        let now = hook.take_if(|(code, _)| *code == alert.code());
+        drop(hook);
         self.0.lock().unwrap().push(alert);
+        if let Some((_, run)) = now {
+            run();
+        }
     }
 }
 
@@ -156,6 +168,8 @@ pub struct World {
     pub store: Arc<MemoryStore>,
     pub alerts: Arc<Alerts>,
     pub admins: Arc<Admins>,
+    /// The TOTP apps of the people.
+    pub apps: Mutex<HashMap<String, Secret>>,
 }
 
 pub fn settings() -> OidcSettings {
@@ -228,6 +242,7 @@ impl World {
             store,
             alerts,
             admins,
+            apps: Mutex::default(),
         }
     }
 
@@ -298,10 +313,50 @@ impl World {
         }
     }
 
+    /// Links with password and code and signs in at Microsoft once more.
     pub async fn link(&self, oid: &str, name: &str, password: &Secret) -> NewSession {
         let ticket = self.ticket(oid).await;
-        let done = self.s.oidc_link(ticket.expose(), name, password, ip(1));
-        done.await.unwrap()
+        let first = self.s.oidc_link(ticket.expose(), name, password, ip(1));
+        self.second(&first.await.unwrap()).unwrap();
+        self.session(&MAIN, oid).await
+    }
+
+    /// The rest of a sign-in with a password: a code, or the enrolment with the code of an administrator.
+    pub fn second(&self, first: &FirstFactor) -> Result<NewSession, AuthError> {
+        let (ticket, key) = (first.ticket.expose(), first.principal.factor_key());
+        if first.enrolled {
+            return self.s.second_factor(ticket, &self.code_of(key), ip(1));
+        }
+        let admin = self.s.issue_enrol_code(key)?;
+        let start = self.s.enrol_begin(ticket, admin.expose(), ip(1))?;
+        self.confirm(key, &start)
+    }
+
+    /// The person puts the new secret into the app and types the first code.
+    pub fn confirm(&self, key: &str, start: &EnrolStart) -> Result<NewSession, AuthError> {
+        let secret = start.enrolment.secret_base32.clone();
+        self.apps.lock().unwrap().insert(key.to_owned(), secret);
+        let code = self.code_of(key);
+        self.s.enrol_confirm(start.ticket.expose(), &code, ip(1))
+    }
+
+    /// The same Microsoft session with a code of the vault, or a new one after the first enrolment.
+    pub async fn with_totp(&self, new: NewSession) -> NewSession {
+        let key = new.session.principal.factor_key().to_owned();
+        let token = new.token.expose();
+        if self.s.totp().is_enrolled(&key).unwrap() {
+            let done = self.s.step_up_totp(token, &self.code_of(&key), ip(1));
+            let session = done.unwrap();
+            return NewSession { session, ..new };
+        }
+        let admin = self.s.issue_enrol_code(&key).unwrap();
+        let start = self.s.oidc_enrol_begin(token, admin.expose(), ip(1));
+        self.confirm(&key, &start.await.unwrap()).unwrap()
+    }
+
+    pub fn code_of(&self, key: &str) -> String {
+        let secret = self.apps.lock().unwrap()[key].clone();
+        self.code(secret.expose())
     }
 
     /// Code of the TOTP app, each time from a new time step.
@@ -310,7 +365,7 @@ impl World {
         code_for_tests(secret, self.clock.now_ms()).unwrap()
     }
 
-    /// First sign-in with name and password: a session with a fresh step-up, and the TOTP secret.
+    /// Sign-in with name, password and code: a session with a fresh step-up, and the TOTP secret.
     pub async fn with_password(
         &self,
         realm: Realm,
@@ -318,20 +373,17 @@ impl World {
         password: &Secret,
     ) -> (NewSession, String) {
         let first = self.s.password(realm, name, password, ip(1)).await.unwrap();
-        let admin = self.s.issue_enrol_code(&first.principal.id).unwrap();
-        let begun = self
-            .s
-            .enrol_begin(first.ticket.expose(), admin.expose(), ip(1));
-        let start = begun.unwrap();
-        let secret = start.enrolment.secret_base32.expose().to_owned();
-        let code = self.code(&secret);
-        let session = self.s.enrol_confirm(start.ticket.expose(), &code, ip(1));
-        (session.unwrap(), secret)
+        let session = self.second(&first).unwrap();
+        let secret = self.apps.lock().unwrap()[first.principal.factor_key()].clone();
+        (session, secret.expose().to_owned())
     }
 
     /// An administrator with a break-glass account and a fresh step-up.
     pub async fn root(&self, name: &str) -> NewSession {
-        let password = random_token().unwrap();
+        // Digits only: the password must not hold the name, not even by chance.
+        let random = random_token().unwrap();
+        let digits = random.expose().bytes().map(|b| b.to_string());
+        let password = Secret::new(digits.collect());
         self.local.create(name, password.clone()).await.unwrap();
         let (session, _) = self.with_password(Realm::BreakGlass, name, &password).await;
         self.make_admin(&session);

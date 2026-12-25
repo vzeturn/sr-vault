@@ -59,6 +59,9 @@ struct Record {
     /// Last step-up that was made for an enrolment.
     #[serde(default)]
     enrol_at: Option<i64>,
+    /// Last TOTP code of the vault in this session.
+    #[serde(default)]
+    totp_at: Option<i64>,
     #[serde(default)]
     generation: u64,
 }
@@ -75,6 +78,11 @@ pub struct Session {
     pub step_up_until: Option<i64>,
     /// Until then a second factor may be enrolled. Signing in and other step-ups do not count.
     pub enrol_until: Option<i64>,
+    /// The TOTP of the vault was given in this session, at the sign-in or later. A sign-in or step-up at
+    /// an identity provider never counts.
+    pub used_totp: bool,
+    /// Like `step_up_until`, but only for the TOTP of the vault.
+    pub totp_until: Option<i64>,
     /// State of the machine credentials at the sign-in, see [`crate::machine::Machines::check_session`].
     pub(crate) generation: u64,
 }
@@ -143,8 +151,15 @@ impl Sessions {
             SessionKind::Browser,
             self.policy.absolute_ms,
             fresh,
+            false,
             0,
         )
+    }
+
+    /// The same after the TOTP of the vault was given just now, which is always fresh.
+    pub(crate) fn open_with_totp(&self, principal: Principal) -> Result<NewSession, AuthError> {
+        let ttl = self.policy.absolute_ms;
+        self.open(principal, SessionKind::Browser, ttl, true, true, 0)
     }
 
     /// Token for a machine that showed its permanent credentials. A token or a temporary key cannot be
@@ -159,6 +174,7 @@ impl Sessions {
             SessionKind::Machine,
             ttl,
             false,
+            false,
             who.generation,
         )
     }
@@ -169,6 +185,7 @@ impl Sessions {
         kind: SessionKind,
         ttl_ms: i64,
         fresh: bool,
+        totp: bool,
         generation: u64,
     ) -> Result<NewSession, AuthError> {
         let now = self.clock.now_ms();
@@ -183,6 +200,7 @@ impl Sessions {
             ends_at: now + ttl_ms,
             fresh_at: fresh.then_some(now),
             enrol_at: None,
+            totp_at: totp.then_some(now),
             generation,
         };
         let key = key_of(token.expose());
@@ -215,6 +233,8 @@ impl Sessions {
             created_at: r.created_at,
             step_up_until: until(r.fresh_at),
             enrol_until: until(r.enrol_at),
+            used_totp: r.totp_at.is_some(),
+            totp_until: until(r.totp_at),
             generation: r.generation,
         }
     }
@@ -244,22 +264,43 @@ impl Sessions {
         SessionHandle(key_of(token))
     }
 
-    /// Notes a fresh sign-in or TOTP for one purpose. The person must be the one of the session.
+    /// Notes a fresh sign-in for one purpose. The person must be the one of the session.
     pub fn step_up(
         &self,
         handle: &SessionHandle,
         who: &Principal,
         purpose: StepUpPurpose,
     ) -> Result<Session, AuthError> {
+        self.confirmed(handle, who, |r, now| match purpose {
+            StepUpPurpose::Critical => r.fresh_at = Some(now),
+            StepUpPurpose::Enrol => r.enrol_at = Some(now),
+        })
+    }
+
+    /// Notes a TOTP code of the vault that was found good just now. A step-up for critical actions.
+    pub(crate) fn step_up_totp(
+        &self,
+        handle: &SessionHandle,
+        who: &Principal,
+    ) -> Result<Session, AuthError> {
+        self.confirmed(handle, who, |r, now| {
+            r.fresh_at = Some(now);
+            r.totp_at = Some(now);
+        })
+    }
+
+    fn confirmed(
+        &self,
+        handle: &SessionHandle,
+        who: &Principal,
+        note: impl Fn(&mut Record, i64),
+    ) -> Result<Session, AuthError> {
         let now = self.clock.now_ms();
         self.change(&handle.0, now, |r| {
             if r.kind != SessionKind::Browser || r.principal.person != who.person {
                 return Err(Refusal::StepUpMismatch.into());
             }
-            match purpose {
-                StepUpPurpose::Critical => r.fresh_at = Some(now),
-                StepUpPurpose::Enrol => r.enrol_at = Some(now),
-            }
+            note(r, now);
             r.last_seen = now;
             Ok(())
         })
@@ -413,6 +454,26 @@ mod tests {
         );
         let after = s.step_up(&h, &person("a"), Critical).unwrap();
         assert!(after.step_up_until.is_some());
+    }
+
+    /// K10.
+    #[test]
+    fn only_a_code_of_the_vault_counts_as_one() {
+        let (s, clock, _) = setup();
+        let n = s.open_browser(person("a"), true).unwrap();
+        let h = s.handle(n.token.expose());
+        let after = s.step_up(&h, &person("a"), Critical).unwrap();
+        assert!(after.step_up_until.is_some());
+        assert!(!after.used_totp && after.totp_until.is_none());
+        assert!(s.step_up_totp(&h, &person("b")).is_err());
+        assert!(!s.check(n.token.expose(), true).unwrap().used_totp);
+        let after = s.step_up_totp(&h, &person("a")).unwrap();
+        assert!(after.used_totp && after.totp_until.is_some() && after.step_up_until.is_some());
+        clock.advance(5 * MIN);
+        let after = s.step_up(&h, &person("a"), Critical).unwrap();
+        assert!(after.used_totp && after.totp_until.is_none());
+        let n = s.open_with_totp(person("a")).unwrap().session;
+        assert!(n.used_totp && n.totp_until.is_some() && n.step_up_until.is_some());
     }
 
     #[test]

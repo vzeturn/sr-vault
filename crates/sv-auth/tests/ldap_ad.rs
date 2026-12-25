@@ -486,8 +486,12 @@ async fn microsoft_sign_ins(c: &Controller) {
     assert_eq!(why(r), Some(Refusal::AccountDisabled));
     let r = link("carol", person.clone(), 3).await;
     assert_eq!(why(r), Some(Refusal::AccountExpired));
-    let new = link("frank", person.clone(), 4).await.unwrap();
-    let first = new.session.principal;
+    // Password and code, with a Microsoft sign-in afterwards.
+    let begun = link("frank", person.clone(), 4).await.unwrap();
+    assert!(!begun.enrolled && w.s.people().list().unwrap().is_empty());
+    let new = w.second(&begun).unwrap().session.principal;
+    assert!(new.microsoft.is_none() && new.id.starts_with("ldap:vault.test|"));
+    let first = w.session(&MAIN, ANN).await.session.principal;
     let group = |cn: &str| format!("cn={cn},cn=users,{}", BASE.to_ascii_lowercase());
     assert_eq!(first.groups, [group("vault-other")]);
     assert!(first.person.starts_with("ldap:vault.test|"));

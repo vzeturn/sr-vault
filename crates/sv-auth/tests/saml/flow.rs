@@ -282,36 +282,68 @@ fn r23_r35_enrolment_needs_a_step_up_made_for_it() {
     refused(f.enrol(token));
 }
 
-struct Nobody;
+struct Everybody;
 
-impl Administrators for Nobody {
+impl Administrators for Everybody {
     fn is_administrator(&self, _: &Principal) -> bool {
-        false
+        true
     }
+}
+
+/// SAML is on, and the Microsoft sign-in is set up beside it.
+fn flow_beside(enabled: bool) -> Flow {
+    flow_with(|w| {
+        let settings = OidcSettings {
+            enabled,
+            tenant_id: "11111111-2222-4333-8444-555555555555".into(),
+            client_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".into(),
+            redirect_uri: "https://vault.example.test/signin/microsoft".into(),
+        };
+        let (store, clock) = (w.store.clone(), w.clock.clone());
+        let alerts = Arc::new(Alerts::default());
+        let new = OidcService::new(&settings, store, clock, Arc::new(Everybody), alerts);
+        Some(Arc::new(new.unwrap()))
+    })
+}
+
+/// K10: a step-up at the identity provider is not the TOTP of the vault, for the report of a Microsoft
+/// key as little as for the confirmation.
+#[test]
+fn k10_keys_need_the_code_of_the_vault() {
+    let f = flow_beside(false);
+    // Gets as far as reading the list, which holds nothing.
+    let through = Some(Refusal::InvalidInput);
+    let no = Some(Refusal::VaultTotpRequired);
+    let report = |t: &str| f.signin.oidc_report_keys(t, "{}").unwrap_err().refusal();
+    let accept = |t: &str| {
+        let r = f.signin.oidc_accept_keys(t, &[], Some("{}"));
+        r.unwrap_err().refusal()
+    };
+    let new = f.sign_in();
+    let token = new.token.expose();
+    f.step_up(token, |_| {}).unwrap();
+    assert!(f.is_fresh(token));
+    assert_eq!((report(token), accept(token)), (no, no));
+    f.step_up_for(StepUpPurpose::Enrol, token, |_| {}).unwrap();
+    assert_eq!((report(token), accept(token)), (no, no));
+    let new = f.enrol(token).unwrap();
+    let token = new.token.expose();
+    assert_eq!((report(token), accept(token)), (through, through));
+    // The code of a while ago is no confirmation, and a step-up elsewhere does not renew it.
+    f.clock.advance(5 * 60_000);
+    assert_eq!(accept(token), Some(Refusal::StepUpRequired));
+    f.step_up(token, |_| {}).unwrap();
+    assert_eq!((report(token), accept(token)), (through, no));
 }
 
 /// P11: SAML and Microsoft sign-in are never on together, and nothing decides silently for one of them.
 #[test]
 fn p11_only_one_single_sign_on() {
-    let with = |enabled: bool| {
-        flow_with(|w| {
-            let settings = OidcSettings {
-                enabled,
-                tenant_id: "11111111-2222-4333-8444-555555555555".into(),
-                client_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".into(),
-                redirect_uri: "https://vault.example.test/signin/microsoft".into(),
-            };
-            let (store, clock) = (w.store.clone(), w.clock.clone());
-            let alerts = Arc::new(Alerts::default());
-            let new = OidcService::new(&settings, store, clock, Arc::new(Nobody), alerts);
-            Some(Arc::new(new.unwrap()))
-        })
-    };
-    let f = with(false);
+    let f = flow_beside(false);
     f.sign_in();
     assert!(f.signin.oidc_start(ip(), None, None).is_err());
     assert!(f.signin.oidc_keys().unwrap().is_empty());
-    let f = with(true);
+    let f = flow_beside(true);
     let both = |e: AuthError| matches!(e, AuthError::Config(t) if t.contains("both"));
     assert!(both(f.signin.saml_start(ip(), None).unwrap_err()));
     assert!(both(f.signin.saml_finish("x", "x", "x").unwrap_err()));

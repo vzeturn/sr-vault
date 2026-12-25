@@ -31,7 +31,11 @@ pub struct Directory {
     pub accounts: Mutex<HashMap<String, Account>>,
     pub down: AtomicBool,
     pub password: Secret,
+    /// Runs once while the directory is asked for an account, and may change the answer.
+    pub meanwhile: Mutex<Option<Meanwhile>>,
 }
+
+type Meanwhile = Box<dyn FnOnce(&mut Principal) + Send>;
 
 impl Directory {
     pub fn new() -> Arc<Self> {
@@ -46,6 +50,7 @@ impl Directory {
             accounts: Mutex::new(names.map(|n| (n.to_owned(), account(n))).into()),
             down: AtomicBool::new(false),
             password: random_token().unwrap(),
+            meanwhile: Mutex::default(),
         })
     }
 
@@ -102,7 +107,12 @@ impl PasswordDirectory for Directory {
     fn look_up<'a>(&'a self, identity: &'a str) -> Answer<'a> {
         let accounts = self.accounts.lock().unwrap();
         let found = accounts.iter().find(|(_, a)| a.id == identity);
-        let answer = self.answer(found.map(|(n, a)| (n.clone(), a.clone())));
+        let mut answer = self.answer(found.map(|(n, a)| (n.clone(), a.clone())));
+        if let Ok(who) = &mut answer
+            && let Some(run) = self.meanwhile.lock().unwrap().take()
+        {
+            run(who);
+        }
         Box::pin(async move { answer })
     }
 }
