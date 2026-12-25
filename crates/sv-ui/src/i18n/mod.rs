@@ -1,14 +1,29 @@
 //! One typed catalogue. A key without a text in both languages does not compile.
+//! An area with many texts has a file of its own: its keys are `area.key`, for example `t!(ready.title)`.
+
+/// First the areas that are part of this list, then one line per key.
+macro_rules! catalogue { ([$($m:ident)*] $($k:ident: $vi:literal | $en:literal;)*) => {
+    pub struct Texts { $(pub $m: super::$m::Texts,)* $(pub $k: &'static str),* }
+    pub const VI: Texts = Texts { $($m: super::$m::VI,)* $($k: $vi),* };
+    pub const EN: Texts = Texts { $($m: super::$m::EN,)* $($k: $en),* };
+    /// Key, Vietnamese, English. For the tests.
+    pub const ALL: &[(&str, &str, &str)] = &[$((stringify!($k), $vi, $en)),*];
+}; }
+
+mod ms;
+mod ready;
 mod texts;
 pub use texts::{EN, Texts, VI};
 
 /// Key, Vietnamese, English of every text.
 pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
-    texts::ALL
+    static ALL: OnceLock<Vec<(&str, &str, &str)>> = OnceLock::new();
+    ALL.get_or_init(|| [texts::ALL, ms::ALL, ready::ALL].concat())
 }
 
 use crate::state::app;
 use leptos::prelude::*;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -69,13 +84,13 @@ pub fn fill(text: &str, parts: &[(&str, &str)]) -> String {
 /// `t!(key)`: a reactive text for a view. `k!(key)`: the key itself, to hand to a function.
 #[macro_export]
 macro_rules! t {
-    ($k:ident) => {
-        (move || $crate::i18n::tx().$k)
+    ($($k:ident).+) => {
+        (move || $crate::i18n::tx().$($k).+)
     };
 }
 #[macro_export]
 macro_rules! k {
-    ($k:ident) => {
-        (|x: &'static $crate::i18n::Texts| x.$k) as $crate::i18n::L
+    ($($k:ident).+) => {
+        (|x: &'static $crate::i18n::Texts| x.$($k).+) as $crate::i18n::L
     };
 }

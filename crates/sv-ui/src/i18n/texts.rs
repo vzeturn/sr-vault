@@ -1,14 +1,7 @@
 //! All texts. One line per key: Vietnamese | English. "{name}" marks are filled in by `fill`.
 
-macro_rules! catalogue { ($($k:ident: $vi:literal | $en:literal;)*) => {
-    pub struct Texts { $(pub $k: &'static str),* }
-    pub static VI: Texts = Texts { $($k: $vi),* };
-    pub static EN: Texts = Texts { $($k: $en),* };
-    /// Key, Vietnamese, English. For the tests.
-    pub static ALL: &[(&str, &str, &str)] = &[$((stringify!($k), $vi, $en)),*];
-}; }
-
 catalogue! {
+    [ms ready]
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";

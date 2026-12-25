@@ -6,6 +6,7 @@ pub mod api;
 pub mod brand;
 mod brand_page;
 mod browser;
+pub mod entra;
 mod forms;
 mod gate;
 pub mod i18n;

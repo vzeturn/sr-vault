@@ -1,0 +1,121 @@
+//! Texts of the sign-in at an identity provider, and of its settings.
+catalogue! {
+    []
+    going: "Đang chuyển tới {name}" | "Going to {name}";
+    going_text: "Bạn đã đăng nhập {name} trên máy này thì không cần làm gì thêm." | "If you are signed in to {name} on this PC, there is nothing to do.";
+    other_way: "Đăng nhập cách khác" | "Sign in another way";
+    going_slow: "{name} chưa trả lời. Hãy thử lại hoặc đăng nhập bằng cách khác bên dưới." | "{name} has not answered. Try again, or sign in another way below.";
+    refused: "{name} đã xác nhận bạn, nhưng kho không cho vào. Hãy báo quản trị viên, hoặc đăng nhập bằng cách khác bên dưới." | "{name} confirmed who you are, but the vault did not let you in. Tell an administrator, or sign in another way below.";
+    refused_again: "Chưa xác nhận lại được danh tính của bạn. Hãy làm lại thao tác vừa rồi." | "Your identity was not confirmed again. Repeat what you were doing.";
+    two_codes: "Nhập thêm mã kế tiếp, sau khoảng 30 giây" | "Enter the next code as well, after about 30 seconds";
+    two_codes_why: "Đã có nhiều mã sai với tài khoản này. Vì vậy kho cần hai mã liên tiếp từ ứng dụng của bạn." | "There were many wrong codes for this account, so the vault needs two codes in a row from your app.";
+    next_code: "Mã kế tiếp" | "Next code";
+    wrong_codes: "Từ lần đăng nhập trước đã có {n} lần nhập sai mã với tài khoản của bạn." | "Since your last sign-in, a wrong code was entered {n} times for your account.";
+    wrong_codes_what: "Nếu không phải bạn nhập, có người đang biết mật khẩu của bạn. Hãy báo quản trị viên và đổi mật khẩu ngay." | "If it was not you, somebody knows your password. Tell an administrator and change it at once.";
+    seen: "Đã hiểu" | "Got it";
+
+    finishing: "Đang hoàn tất đăng nhập" | "Finishing the sign-in";
+    finishing_text: "Kho đang kiểm tra xác nhận từ Microsoft." | "The vault is checking the confirmation from Microsoft.";
+    retry: "Thử lại với Microsoft" | "Try Microsoft again";
+    side_title: "Đăng nhập bằng Microsoft" | "Sign-in with Microsoft";
+    side_text: "Kho chỉ nhận xác nhận bạn là ai. Quyền trong kho lấy từ nhóm của tài khoản miền." | "The vault only learns who you are. What you may do comes from the groups of your domain account.";
+    failed_title: "Chưa đăng nhập được bằng Microsoft" | "The sign-in with Microsoft did not work";
+    number: "Mã tham chiếu của Microsoft: AADSTS{n}" | "Reference number of Microsoft: AADSTS{n}";
+    not_consent: "Chưa ai cho phép ứng dụng này đọc tên của bạn. Nhờ quản trị viên Microsoft Entra cấp quyền (consent) cho openid và profile." | "Nobody has allowed this app to read your name yet. Ask the administrator of Microsoft Entra to give consent for openid and profile.";
+    not_assigned: "Tài khoản của bạn chưa được gán vào ứng dụng này. Nhờ quản trị viên Microsoft Entra gán cho bạn, hoặc đăng nhập bằng tài khoản miền." | "Your account is not assigned to this app. Ask the administrator of Microsoft Entra to assign you, or sign in with your domain account.";
+    not_address: "Địa chỉ của kho chưa có trong đăng ký ứng dụng với loại Single-page application. Nhờ quản trị viên Microsoft Entra thêm địa chỉ đó." | "The address of this vault is not in the app registration as a Single-page application. Ask the administrator of Microsoft Entra to add it.";
+    not_app: "Microsoft không tìm thấy ứng dụng này. Quản trị viên của kho cần kiểm tra Client ID và Tenant ID." | "Microsoft does not know this app. An administrator of the vault has to check the client id and the tenant id.";
+    not_tenant: "Microsoft không tìm thấy tổ chức này. Quản trị viên của kho cần kiểm tra Tenant ID." | "Microsoft does not know this organisation. An administrator of the vault has to check the tenant id.";
+    not_in_time: "Lần đăng nhập này đã quá hạn. Hãy thử lại." | "This sign-in took too long. Try again.";
+    not_wanted: "Bạn đã hủy đăng nhập ở Microsoft." | "You cancelled the sign-in at Microsoft.";
+    not_reached: "Trình duyệt này không kết nối được tới Microsoft. Hãy kiểm tra Internet, hoặc đăng nhập bằng tài khoản miền." | "This browser cannot reach Microsoft. Check the internet connection, or sign in with your domain account.";
+    not_started: "Trang này chỉ dùng khi Microsoft đưa bạn trở lại. Hãy bắt đầu từ trang đăng nhập." | "This page only works when Microsoft sends you back. Start from the sign-in page.";
+    not_known: "Microsoft không hoàn tất đăng nhập. Hãy thử lại, hoặc đăng nhập bằng tài khoản miền." | "Microsoft did not finish the sign-in. Try again, or sign in with your domain account.";
+    err_key: "Microsoft ký bằng một khóa mà kho chưa chấp nhận. Hãy đăng nhập bằng tài khoản miền; quản trị viên đã được báo." | "Microsoft signed with a key that this vault has not accepted yet. Sign in with your domain account; the administrators have been told.";
+    err_browser: "Lần đăng nhập này không bắt đầu từ trình duyệt này, hoặc đã dùng rồi. Hãy thử lại." | "This sign-in did not start in this browser, or was used already. Try again.";
+    err_clock: "Giờ của kho và của Microsoft lệch nhau. Nhờ quản trị viên kiểm tra giờ của kho." | "The clocks of the vault and of Microsoft differ. Ask an administrator to check the clock of the vault.";
+    err_wrong_for: "Xác nhận này không dành cho kho. Quản trị viên cần kiểm tra Tenant ID và Client ID." | "This confirmation is not meant for the vault. An administrator has to check the tenant id and the client id.";
+    err_ticket: "Bước này đã quá hạn. Hãy đăng nhập lại từ đầu." | "This step took too long. Start the sign-in again.";
+    err_not_admin: "Chỉ quản trị viên làm được việc này." | "Only an administrator can do this.";
+
+    link_title: "Xác nhận tài khoản miền" | "Confirm your domain account";
+    link_text: "Microsoft đã xác nhận bạn. Chỉ lần đầu, hãy nhập mật khẩu tài khoản miền để kho biết quyền của bạn. Từ lần sau chỉ cần Microsoft." | "Microsoft has confirmed you. This one time, enter the password of your domain account, so the vault knows what you may do. From then on Microsoft is enough.";
+    link_send: "Xác nhận và vào kho" | "Confirm and open the vault";
+
+    check_title: "Kiểm tra kết nối tới Microsoft" | "Check the connection to Microsoft";
+    check_lead: "Trình duyệt này thử, không phải kho: kho không kết nối ra Internet. Kết quả chỉ đúng cho mạng của máy này." | "This browser is testing, not the vault: the vault does not connect to the internet. The result holds for the network of this PC only.";
+    check_running: "Đang kiểm tra" | "Checking";
+    check_back: "Quay lại" | "Back";
+    check_again: "Kiểm tra lại" | "Check again";
+    check_not_saved: "Kết quả chưa gửi được về kho. Hãy thử lại." | "The result did not get to the vault. Try again.";
+    check_saved: "Đã gửi kết quả về kho." | "The result was sent to the vault.";
+    c_page: "Địa chỉ đăng nhập của Microsoft" | "Sign-in address of Microsoft";
+    c_page_ok: "Trình duyệt này tới được Microsoft." | "This browser reaches Microsoft.";
+    c_page_bad: "Trình duyệt này không tới được login.microsoftonline.com. Hãy mở tường lửa hoặc proxy cho địa chỉ đó." | "This browser cannot reach login.microsoftonline.com. Allow that address in the firewall or proxy.";
+    c_tenant: "Tổ chức (tenant)" | "Organisation (tenant)";
+    c_tenant_ok: "Microsoft biết tổ chức này." | "Microsoft knows this organisation.";
+    c_tenant_bad: "Microsoft không biết Tenant ID này. Hãy so lại với trang Overview của ứng dụng trong Entra." | "Microsoft does not know this tenant id. Compare it with the Overview page of the app in Entra.";
+    c_keys: "Khóa ký của Microsoft" | "Signing keys of Microsoft";
+    c_keys_ok: "Đọc được {n} khóa và đã gửi về kho." | "{n} keys were read and sent to the vault.";
+    c_keys_bad: "Không đọc được danh sách khóa." | "The list of keys could not be read.";
+    c_clock: "Giờ của máy này so với kho" | "Clock of this PC compared with the vault";
+    c_clock_ok: "Lệch {n} giây." | "{n} seconds apart.";
+    c_clock_bad: "Lệch {n} giây. Lệch quá 30 giây thì mã xác thực và Microsoft không dùng được. Hãy chỉnh giờ trước." | "{n} seconds apart. With more than 30 seconds, codes and Microsoft sign-in stop working. Set the clock first.";
+    c_blocked: "Trang này không được phép kết nối tới Microsoft, nên chưa kiểm tra được." | "This page is not allowed to connect to Microsoft, so nothing was tested.";
+    c_no_ids: "Chưa kiểm tra được: chưa lưu Tenant ID và Client ID." | "Not tested: no tenant id and client id are saved.";
+    c_no_clock: "Chưa kiểm tra được: kho chưa trả lời." | "Not tested: the vault did not answer.";
+    c_skipped: "Chưa kiểm tra được vì bước trước không đạt." | "Not tested, because the step before did not work.";
+
+    tab: "Đăng nhập Microsoft" | "Microsoft sign-in";
+    lead: "Dùng một đăng ký ứng dụng (app registration) đã có trong Microsoft Entra. Kho không cần và không hỏi client secret." | "Uses an app registration that exists already in Microsoft Entra. The vault needs no client secret and never asks for one.";
+    on: "Bật đăng nhập bằng Microsoft" | "Turn on sign-in with Microsoft";
+    on_hint: "Chỉ dùng được một trong hai cách: Microsoft hoặc SAML." | "Only one of the two can be on: Microsoft or SAML.";
+    tenant: "Tenant ID" | "Tenant ID";
+    client: "Client ID" | "Client ID";
+    tenant_hint: "Trong Entra: App registrations, chọn ứng dụng, trang Overview, dòng Directory (tenant) ID." | "In Entra: App registrations, your app, page Overview, line Directory (tenant) ID.";
+    client_hint: "Cùng trang đó, dòng Application (client) ID." | "On the same page, line Application (client) ID.";
+    id_bad: "Mỗi ID có dạng 8-4-4-4-12 ký tự, ví dụ 1b2c3d4e-0000-4000-8000-0123456789ab." | "Each id has the form 8-4-4-4-12 characters, for example 1b2c3d4e-0000-4000-8000-0123456789ab.";
+    redirect: "Địa chỉ cần thêm vào Entra" | "Address to add in Entra";
+    redirect_1: "Trong Entra mở Authentication, chọn Add a platform, chọn Single-page application." | "In Entra open Authentication, choose Add a platform, choose Single-page application.";
+    redirect_2: "Dán địa chỉ trên rồi lưu. Loại Web không dùng được." | "Paste the address above and save. The type Web does not work.";
+    redirect_3: "Không sửa gì khác: các secret, địa chỉ và quyền đang có của ứng dụng giữ nguyên." | "Change nothing else: existing secrets, addresses and permissions of the app stay as they are.";
+    shared: "Ứng dụng này dùng chung với hệ thống khác? Ai kiểm soát một địa chỉ của nó có thể giả đăng nhập vào kho. Vì vậy bí mật quan trọng và cài đặt luôn cần thêm mã xác thực. Nếu được, hãy tạo ứng dụng riêng cho kho." | "Is this app shared with other systems? Whoever controls one of its addresses could sign in to the vault. That is why critical secrets and settings always need a code as well. If you can, make an app of its own for the vault.";
+    fetch: "Kho tự tải khóa của Microsoft" | "The vault fetches the keys of Microsoft itself";
+    fetch_hint: "Cần mở tường lửa hoặc proxy tới login.microsoftonline.com. Khi tắt, trình duyệt của quản trị viên gửi khóa về kho." | "Needs a firewall or proxy opening to login.microsoftonline.com. When off, the browsers of administrators report the keys.";
+    try_page: "Kiểm tra kết nối" | "Check the connection";
+    try_signin: "Thử đăng nhập" | "Test sign-in";
+    try_text: "Lưu trước rồi mới thử. Thử đăng nhập sẽ mở Microsoft và đưa bạn trở lại trang này." | "Save first, then test. The test sign-in opens Microsoft and brings you back to this page.";
+
+    auto_title: "Vào kho không cần bấm" | "Open the vault without a click";
+    auto: "Tự chuyển tới trang đăng nhập của công ty" | "Go to the company sign-in automatically";
+    auto_hint: "Ai đã đăng nhập Microsoft trên máy thì vào thẳng kho. Khi Microsoft hỏng, trang đăng nhập hiện đủ các cách, hoặc mở /signin?manual=1." | "Whoever is signed in to Microsoft on the PC goes straight into the vault. When Microsoft is down, the sign-in page shows all ways, or open /signin?manual=1.";
+
+    keys: "Khóa ký của Microsoft" | "Signing keys of Microsoft";
+    keys_text: "Kho chỉ tin những khóa đã được chấp nhận: khi hai quản trị viên cùng gửi một khóa, hoặc khi một quản trị viên xác nhận tại đây." | "The vault trusts accepted keys only: when two administrators report the same key, or when one administrator confirms it here.";
+    keys_none: "Chưa có khóa nào" | "No keys yet";
+    keys_none_text: "Hãy bấm Kiểm tra kết nối để trình duyệt này đọc khóa từ Microsoft." | "Choose Check the connection, so this browser reads the keys from Microsoft.";
+    k_print: "Dấu vân tay" | "Fingerprint";
+    k_by: "Người gửi" | "Reported by";
+    k_seen: "Thấy lần cuối" | "Last seen";
+    k_reported: "Chờ xác nhận" | "Waiting for confirmation";
+    k_accepted: "Đã chấp nhận" | "Accepted";
+    k_leaving: "Microsoft không còn dùng" | "No longer listed by Microsoft";
+    k_accept: "Chấp nhận" | "Accept";
+    k_remove: "Gỡ" | "Remove";
+    k_accept_title: "Chấp nhận khóa này?" | "Accept this key?";
+    k_accept_text: "Ai giữ khóa này có thể đăng nhập thay bất kỳ ai. Chỉ chấp nhận khi dấu vân tay trùng với dấu trên một máy khác." | "Whoever holds this key can sign in as anybody. Accept it only if the fingerprint is the same on another PC.";
+    k_remove_title: "Gỡ khóa này?" | "Remove this key?";
+    k_remove_text: "Từ bây giờ kho từ chối mọi đăng nhập Microsoft ký bằng khóa này." | "From now on the vault refuses every Microsoft sign-in that was signed with this key.";
+    k_done: "Đã cập nhật khóa." | "The keys were updated.";
+
+    saml_lead: "Cách khác nếu công ty muốn dùng ứng dụng doanh nghiệp (enterprise application) riêng. Không cần secret nào." | "Another way, if the company prefers an enterprise application of its own. No secret is needed.";
+    saml_copy: "Hai giá trị cần chép vào Entra" | "Two values to copy into Entra";
+    saml_file: "Chọn tệp Federation Metadata XML" | "Choose the file Federation Metadata XML";
+    saml_file_bad: "Tệp này không phải metadata của nhà cung cấp đăng nhập." | "This file is not the metadata of an identity provider.";
+    saml_file_ok: "Đã đọc tệp. Hãy lưu để dùng." | "The file was read. Save to use it.";
+    saml_read: "Đọc từ tệp" | "Read from the file";
+    saml_tenant: "Tổ chức (tenant)" | "Organisation (tenant)";
+    saml_no_tenant: "Không có trong tệp" | "Not in the file";
+    saml_expiry_later: "Kho đọc ngày hết hạn sau khi lưu" | "The vault reads the end date after saving";
+    saml_by_hand: "Xem hoặc sửa nội dung XML và các giá trị khác" | "Show or change the XML and the other values";
+}

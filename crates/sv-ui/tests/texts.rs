@@ -13,6 +13,10 @@ const SAME: &[&str] = &[
     "drv_webhook",
     "net_vlan",
     "sha256",
+    // Written like this in Microsoft Entra.
+    "tenant",
+    "client",
+    "a_microsoft",
 ];
 
 fn marks(text: &str) -> Vec<&str> {
