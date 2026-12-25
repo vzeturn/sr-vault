@@ -96,6 +96,21 @@ pub fn first_grants(v: &Vault) {
         .unwrap();
 }
 
+/// First setup with confirmed shares and the first grants.
+pub fn set_up(v: &Vault) -> Vec<Share> {
+    let shares = v.init(&sys(), ShareOptions::default()).unwrap();
+    confirm(v, &shares);
+    first_grants(v);
+    shares
+}
+/// Gives three shares back.
+pub fn confirm(v: &Vault, shares: &[Share]) {
+    for s in &shares[..3] {
+        v.confirm_share(&sys(), s.expose(), None).unwrap();
+    }
+    assert!(v.status().shares_confirmed);
+}
+
 pub struct Rig {
     pub dir: tempfile::TempDir,
     pub time: Arc<AtomicI64>,
@@ -108,6 +123,7 @@ impl Rig {
         let (clock, time) = clock();
         let mut options = Options {
             clock,
+            reserve_bytes: 0,
             ..Options::default()
         };
         change(&mut options);
@@ -124,8 +140,7 @@ impl Rig {
     }
     pub fn with(change: impl FnOnce(&mut Options)) -> Self {
         let mut rig = Self::empty(change);
-        rig.shares = rig.v().init(&sys(), ShareOptions::default()).unwrap();
-        first_grants(rig.v());
+        rig.shares = set_up(rig.v());
         rig
     }
     pub fn new() -> Self {
@@ -193,6 +208,21 @@ pub fn unseal(v: &Vault, shares: &[Share]) {
         v.unseal_share(&sys(), s.expose()).unwrap();
     }
     assert!(!v.status().sealed);
+}
+
+/// A share of the same set with a right checksum and a wrong value, as an attacker could print it.
+pub fn forged(share: &Share) -> String {
+    let mut spec = data_encoding::Specification::new();
+    spec.symbols.push_str("0123456789ABCDEFGHJKMNPQRSTVWXYZ");
+    let base32 = spec.encoding().unwrap();
+    let letters = share.expose()[5..].replace('-', "");
+    let mut raw = base32.decode(letters.as_bytes()).unwrap();
+    raw.truncate(raw.len() - 4);
+    raw[20] ^= 1;
+    let all = [&b"sv/v1/share"[..], &raw].concat();
+    let sum = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &all);
+    raw.extend(&sum.as_ref()[..4]);
+    format!("SRV1-{}", base32.encode(&raw))
 }
 
 pub fn rows(path: &Path, table: &'static str) -> Vec<(Vec<u8>, Vec<u8>)> {
@@ -267,6 +297,15 @@ impl Disk {
     pub fn vault(&self, options: Options) -> Result<Vault> {
         let db = Database::builder().create_with_backend(self.clone());
         Vault::from_database(db.map_err(|_| Error::Storage)?, options)
+    }
+    /// Destroys the start of some pages, as a dying disk does.
+    pub fn damage(&self, round: usize) {
+        let mut s = self.0.lock().unwrap();
+        let pages = s.live.len() / 4096;
+        for k in 0..12 {
+            let at = (1 + (round * 101 + k * 977) % (pages - 1)) * 4096;
+            s.live[at..at + 32].fill(0xff);
+        }
     }
     fn change(&self, c: Change) -> std::result::Result<(), BackendError> {
         let mut s = self.0.lock().unwrap();

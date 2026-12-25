@@ -1,6 +1,6 @@
 //! Recovery shares: Shamir split of the unseal key, printable form, and the plain seal record.
 use crate::{
-    crypto::{Key, Place, hex, open_box, seal_box, sha256, unhex},
+    crypto::{Key, Place, hex, open_box, root_check, seal_box, sha256, unhex},
     error::{Error, Result},
     model::{Share, ShareOptions},
 };
@@ -19,12 +19,18 @@ pub(crate) struct SealConfig {
     pub shares: u8,
     /// Newest last. Two entries while a root key rotation is not finished.
     pub roots: Vec<WrappedRoot>,
+    /// Enough shares of this set were entered back once.
+    pub confirmed: bool,
+    /// The next set, printed but not entered back yet. It opens nothing before that.
+    pub pending: Option<Box<SealConfig>>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct WrappedRoot {
     pub epoch: u32,
     pub by_shares: String,
     pub by_auto: Option<String>,
+    /// Tells whether the machine gave back this root key.
+    pub check: String,
 }
 
 const PREFIX: &str = "SRV1-";
@@ -122,6 +128,8 @@ pub(crate) fn new_config(
         threshold: options.threshold,
         shares: options.shares,
         roots: Vec::new(),
+        confirmed: false,
+        pending: None,
     };
     for (epoch, root, by_auto) in roots {
         config.add_root(&unseal, *epoch, root, by_auto.clone())?;
@@ -184,6 +192,7 @@ impl SealConfig {
             epoch,
             by_shares: hex(&seal_box(unseal, epoch, place, root.bytes())?),
             by_auto,
+            check: root_check(root, &self.vault_id, epoch)?,
         });
         Ok(())
     }

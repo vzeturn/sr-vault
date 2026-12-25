@@ -1,29 +1,32 @@
 //! The single writer. Jobs queue up, run one after the other in one redb transaction, and are answered
 //! after the commit reached the disk (group commit). Each job sees the effects of the jobs before it.
-//! A job that fails leaves no change, but its audit records stay.
+//! A job that fails leaves no change, but its audit records stay. When the storage fails or anything
+//! panics, the vault goes to a failed state: the keys are wiped and nothing answers until it is reopened.
 use crate::{
-    audit::Chain,
+    audit::{Base, Chain, Spooled},
+    ceremony::Sets,
     crypto::{KeyRing, Place},
     error::{Error, Result},
+    limits::{Counters, Newest, Room, Waiting},
     model::*,
-    seal::{RawShare, SealConfig},
+    seal::SealConfig,
     secrets::SecretRec,
-    store::{self, T},
+    state::{self, State},
+    store::{self, Db, T, border},
 };
-use redb::{Database, WriteTransaction};
+use redb::WriteTransaction;
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
-    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel},
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
-use sv_types::{Grant, TimeMs};
+use sv_types::{Grant, Outcome, TimeMs};
 use uuid::Uuid;
 
 pub(crate) type Map<K, V> = Arc<BTreeMap<K, V>>;
@@ -46,22 +49,25 @@ pub(crate) struct KvIndex {
 pub(crate) type KvMap = BTreeMap<(String, String), KvIndex>;
 type KvChanges = BTreeMap<(String, String), Option<KvIndex>>;
 
-#[derive(Default)]
-pub(crate) struct Collected {
-    pub shares: Vec<RawShare>,
-    pub since: TimeMs,
-}
-
 pub(crate) struct Shared {
-    pub db: Database,
+    pub db: Db,
     pub options: Options,
     pub cache: RwLock<Cache>,
     pub kv: RwLock<KvMap>,
     pub keys: RwLock<Option<Arc<KeyRing>>>,
     pub config: RwLock<Option<SealConfig>>,
-    pub collected: Mutex<Collected>,
+    /// Shares given to unseal, and new shares given back.
+    pub unsealing: Mutex<Sets>,
+    pub confirming: Mutex<Sets>,
     /// Last durable audit record.
     pub head: RwLock<Option<Chain>>,
+    pub counters: Mutex<Counters>,
+    pub newest: Mutex<Newest>,
+    pub space: RwLock<Space>,
+    pub outside_copy: RwLock<OutsideCopy>,
+    pub waiting: Arc<AtomicUsize>,
+    /// Changes when the keys are wiped, so that long work can stop.
+    pub session: AtomicU64,
     pub read_only: AtomicBool,
     pub failed: AtomicBool,
 }
@@ -78,8 +84,35 @@ pub(crate) fn lock<V>(l: &Mutex<V>) -> MutexGuard<'_, V> {
 }
 
 impl Shared {
-    pub fn now(&self) -> TimeMs {
+    pub fn new(db: Db, options: Options, config: Option<SealConfig>) -> Self {
+        Self {
+            db,
+            options,
+            cache: RwLock::default(),
+            kv: RwLock::default(),
+            keys: RwLock::default(),
+            config: RwLock::new(config),
+            unsealing: Mutex::default(),
+            confirming: Mutex::default(),
+            head: RwLock::default(),
+            counters: Mutex::default(),
+            newest: Mutex::default(),
+            space: RwLock::default(),
+            outside_copy: RwLock::default(),
+            waiting: Arc::default(),
+            session: AtomicU64::new(0),
+            read_only: false.into(),
+            failed: false.into(),
+        }
+    }
+    /// The clock as it is, for the time of a record.
+    pub fn seen(&self) -> TimeMs {
         (self.options.clock)()
+    }
+    /// For every decision about an end date: never before the newest time seen.
+    pub fn now(&self) -> TimeMs {
+        let seen = self.seen();
+        lock(&self.newest).now(seen)
     }
     pub fn ring(&self) -> Result<Arc<KeyRing>> {
         if self.failed.load(Ordering::Acquire) {
@@ -93,10 +126,47 @@ impl Shared {
             None => Error::NotInitialised,
         })
     }
+    pub fn recovery(&self) -> Option<String> {
+        rd(&self.head).as_ref().and_then(|c| c.recovery.clone())
+    }
+    /// The keys, when the stored state is proven too.
+    pub fn trusted_ring(&self) -> Result<Arc<KeyRing>> {
+        let ring = self.ring()?;
+        match self.recovery() {
+            Some(_) => Err(Error::Recovery),
+            None => Ok(ring),
+        }
+    }
     /// Metadata of the last commit. Fails while sealed.
     pub fn view(&self) -> Result<Cache> {
-        self.ring()?;
+        self.trusted_ring()?;
         Ok(rd(&self.cache).clone())
+    }
+    /// Takes keys and decrypted data away from everybody, whatever else is broken.
+    pub fn wipe(&self) {
+        self.session.fetch_add(1, Ordering::AcqRel);
+        *wr(&self.keys) = None;
+        *wr(&self.head) = None;
+        *wr(&self.cache) = Cache::default();
+        *wr(&self.kv) = KvMap::new();
+        *lock(&self.unsealing) = Sets::default();
+        *lock(&self.confirming) = Sets::default();
+        *wr(&self.outside_copy) = OutsideCopy::NotCompared;
+    }
+    /// For work that reads the database on the thread of the caller: a panic of the storage library ends
+    /// here, and the vault with it.
+    pub fn guarded<R>(&self, f: impl FnOnce() -> Result<R>) -> Result<R> {
+        store::caught(f).unwrap_or_else(|| {
+            self.fail();
+            Err(Error::Storage)
+        })
+    }
+    /// Nothing answers any more until the file is opened again.
+    pub fn fail(&self) {
+        if !self.failed.swap(true, Ordering::AcqRel) {
+            tracing::error!("storage failure: the vault answers nothing until it is opened again");
+        }
+        self.wipe();
     }
 }
 
@@ -105,8 +175,12 @@ pub(crate) struct Tx<'a> {
     pub txn: &'a WriteTransaction,
     pub shared: &'a Shared,
     pub ring: &'a KeyRing,
+    pub state: &'a State,
     pub now: TimeMs,
     pub cache: Cache,
+    pub base: Base,
+    pub exported: u64,
+    recovery: bool,
     staged: BTreeMap<(T, Vec<u8>), Option<Vec<u8>>>,
     kv_batch: &'a KvChanges,
     kv_staged: KvChanges,
@@ -115,11 +189,19 @@ pub(crate) struct Tx<'a> {
 }
 
 impl Tx<'_> {
+    /// The row as this vault wrote it last. An older one put back is an `Integrity` error.
     pub fn get(&self, t: T, key: &[u8]) -> Result<Option<Vec<u8>>> {
-        match self.staged.get(&(t, key.to_vec())) {
-            Some(v) => Ok(v.clone()),
-            None => store::read(self.txn, t, key),
+        if let Some(v) = self.staged.get(&(t, key.to_vec())) {
+            return Ok(v.clone());
         }
+        let found = store::read(self.txn, t, key)?;
+        if state::covered(t, key) {
+            match &found {
+                Some(v) => self.state.check(t, key, v)?,
+                None => self.state.check_absent(t, key)?,
+            }
+        }
+        Ok(found)
     }
     pub fn put(&mut self, t: T, key: &[u8], value: Vec<u8>) {
         self.staged.insert((t, key.to_vec()), Some(value));
@@ -137,12 +219,27 @@ impl Tx<'_> {
         self.put(t, key, sealed);
         Ok(())
     }
+    /// Secrets, grants and approvals are closed while the stored state is not proven.
+    pub fn trusted(&self) -> Result<()> {
+        match self.recovery {
+            true => Err(Error::Recovery),
+            false => Ok(()),
+        }
+    }
     /// Refuses changes while the disk is almost full.
     pub fn writable(&self) -> Result<()> {
-        if self.shared.read_only.load(Ordering::Acquire) {
+        self.trusted()?;
+        let low = *rd(&self.shared.space) != Space::Enough;
+        if low || self.shared.read_only.load(Ordering::Acquire) {
             return Err(Error::ReadOnly);
         }
         Ok(())
+    }
+    /// Records a refusal. Many of one actor are merged into one record.
+    pub fn refused(&mut self, ctx: &Context, event: AuditEvent) {
+        if self.shared.refusal(ctx) {
+            self.log(ctx, event);
+        }
     }
     /// Adds an audit record. It is kept also when the job fails. Returns its number.
     pub fn log(&mut self, ctx: &Context, event: AuditEvent) -> u64 {
@@ -170,7 +267,7 @@ pub(crate) fn place(t: T, key: &[u8]) -> Place<'_> {
 }
 
 type Finish = Box<dyn FnOnce(Option<Error>) + Send>;
-type Work = Box<dyn FnOnce(Result<&mut Tx<'_>>) -> (bool, Finish) + Send>;
+type Work = Box<dyn FnOnce(Result<&mut Tx<'_>>) -> (Option<Error>, Finish) + Send>;
 type Alone = Box<dyn FnOnce(&mut Engine) + Send>;
 pub(crate) enum Job {
     /// May share a commit with others.
@@ -181,20 +278,28 @@ pub(crate) enum Job {
 
 /// The answer leaves only through the returned receiver, after the commit.
 fn wrap<R: Send + 'static>(
+    urgent: bool,
+    waiting: Option<Waiting>,
     f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
 ) -> (Work, Receiver<Result<R>>) {
     let (tx, rx) = sync_channel(1);
     let work: Work = Box::new(move |t| {
-        let result = t.and_then(f);
-        let ok = result.is_ok();
+        let result = t.and_then(|t| {
+            if !urgent && *rd(&t.shared.space) == Space::Full {
+                return Err(Error::DiskFull);
+            }
+            f(t)
+        });
+        let error = result.as_ref().err().copied();
         let finish: Finish = Box::new(move |failure| {
             // The caller may be gone; then the result is dropped and wiped.
             let _ = tx.send(match failure {
                 None => result,
                 Some(e) => Err(e),
             });
+            drop(waiting);
         });
-        (ok, finish)
+        (error, finish)
     });
     (work, rx)
 }
@@ -202,23 +307,42 @@ fn wrap<R: Send + 'static>(
 pub(crate) struct Engine {
     pub shared: Arc<Shared>,
     pub chain: Option<Chain>,
+    pub state: Option<State>,
+    pub spooled: Spooled,
+    pub room: Room,
+    /// Room on the disk as it was recorded last.
+    space_told: Space,
     /// Where the root key rotation is: table number and last key.
     pub cursor: (usize, Vec<u8>),
 }
 
 impl Engine {
+    pub fn wipe(&mut self) {
+        self.chain = None;
+        self.state = None;
+        self.shared.wipe();
+    }
+    pub fn fail(&mut self) {
+        self.shared.fail();
+        self.wipe();
+    }
+
     fn batch(&mut self, jobs: Vec<Work>) {
         let mut finishes = Vec::with_capacity(jobs.len());
-        let failure = self.commit(jobs, &mut finishes, false).err();
-        if failure == Some(Error::Storage) {
-            tracing::error!("disk failure: the vault answers nothing until it is opened again");
-            self.shared.failed.store(true, Ordering::Release);
+        self.look_at_space();
+        let done = border(|| self.commit(jobs, &mut finishes, false));
+        let failed = self.shared.failed.load(Ordering::Acquire);
+        if done.is_err() || (failed && self.chain.is_some()) {
+            // Also when somebody else gave up on this thread while it waited for the disk.
+            self.fail();
         }
+        let failure = done.err().map(|_| Error::Storage);
         for f in finishes {
             f(failure);
         }
     }
 
+    /// An error means: the vault must fail.
     fn commit(
         &mut self,
         jobs: Vec<Work>,
@@ -226,16 +350,15 @@ impl Engine {
         checkpoint: bool,
     ) -> Result<()> {
         let shared = self.shared.clone();
-        let (ring, old) = match (shared.ring(), &self.chain) {
-            (Ok(r), Some(c)) => (r, c.clone()),
-            (r, _) => {
+        let (ring, mut chain, state) = match (shared.ring(), &self.chain, &mut self.state) {
+            (Ok(r), Some(c), Some(s)) => (r, c.clone(), s),
+            (r, ..) => {
                 let e = r.err().unwrap_or(Error::Sealed);
                 finishes.extend(jobs.into_iter().map(|j| j(Err(e)).1));
                 return Ok(());
             }
         };
-        let now = shared.now();
-        let mut chain = old;
+        let (now, seen) = (shared.now(), shared.seen());
         let mut cache = rd(&shared.cache).clone();
         let mut kv = KvChanges::new();
         let txn = shared.db.begin_write()?;
@@ -246,45 +369,55 @@ impl Engine {
                 txn: &txn,
                 shared: &shared,
                 ring: &ring,
+                state,
                 now,
                 cache: cache.clone(),
+                base: chain.base,
+                exported: chain.exported,
+                recovery: chain.recovery.is_some(),
                 staged: BTreeMap::new(),
                 kv_batch: &kv,
                 kv_staged: KvChanges::new(),
                 events: Vec::new(),
                 base_seq: chain.seq,
             };
-            // A fault in one request must not stop the writer. Its sender is dropped: no answer.
-            let Ok((ok, finish)) = catch_unwind(AssertUnwindSafe(|| job(Ok(&mut tx)))) else {
-                tracing::error!("a request failed inside the writer");
-                continue;
-            };
+            let (error, finish) = job(Ok(&mut tx));
             finishes.push(finish);
             let Tx {
                 cache: new_cache,
+                base,
+                exported,
                 staged,
                 kv_staged,
                 events,
                 ..
             } = tx;
-            if ok {
-                cache = new_cache;
-                kv.extend(kv_staged);
-                changed |= !staged.is_empty();
-                for ((t, key), value) in staged {
-                    store::write(&txn, t, &key, value.as_deref())?;
+            match error {
+                None => {
+                    cache = new_cache;
+                    kv.extend(kv_staged);
+                    changed |=
+                        !staged.is_empty() || (base, exported) != (chain.base, chain.exported);
+                    (chain.base, chain.exported) = (base, exported);
+                    for ((t, key), value) in staged {
+                        state.put(&txn, t, &key, value.as_deref())?;
+                    }
                 }
+                // The pages under this request cannot be read: nothing here is safe to go on with.
+                Some(Error::Storage) => return Err(Error::Storage),
+                Some(_) => {}
             }
             for (ctx, event) in &events {
-                rows.push(chain.append(ctx, event, now)?);
+                rows.push(chain.append(ctx, event, seen)?);
             }
         }
         if !changed && rows.is_empty() && !checkpoint {
-            // Nothing to make durable, for example a repeated request.
+            // Nothing to make durable.
             txn.abort()?;
             return Ok(());
         }
-        chain.finish(&txn, &ring, rows, now, &shared.options, checkpoint)?;
+        let due = checkpoint || chain.checkpoint_due(now, &shared.options);
+        chain.finish(&txn, &ring, state, rows, now, due)?;
         txn.commit()?;
         *wr(&shared.cache) = cache;
         let mut index = wr(&shared.kv);
@@ -300,10 +433,30 @@ impl Engine {
         Ok(())
     }
 
-    /// Remembers a disk failure.
-    pub fn guard<R>(&self, done: Result<R>) -> Result<R> {
+    /// One transaction of key work. Chain and state tree are changed in place, so an error half way
+    /// ends in the failed state: what can be refused must be refused before.
+    pub fn transact<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &WriteTransaction) -> Result<R>,
+    ) -> Result<R> {
+        let shared = self.shared.clone();
+        let done = border(|| {
+            let txn = shared.db.begin_write()?;
+            let out = f(self, &txn)?;
+            txn.commit()?;
+            Ok(out)
+        });
+        if done.is_err() {
+            self.fail();
+        }
+        done.map_err(|_| Error::Storage)
+    }
+
+    /// Reads for key work. Only a fault of the storage ends in the failed state.
+    pub fn reading<R>(&mut self, f: impl FnOnce(&redb::ReadTransaction) -> Result<R>) -> Result<R> {
+        let done = border(|| f(&store::begin_read(&self.shared.db)?));
         if matches!(done, Err(Error::Storage)) {
-            self.shared.failed.store(true, Ordering::Release);
+            self.fail();
         }
         done
     }
@@ -313,18 +466,34 @@ impl Engine {
         &mut self,
         f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        let (work, answer) = wrap(f);
+        let (work, answer) = wrap(true, None, f);
         self.batch(vec![work]);
         answer.recv().map_err(|_| Error::Storage)?
     }
 
     /// Writes a checkpoint now.
     pub fn checkpoint(&mut self) -> Result<()> {
-        let done = self.commit(Vec::new(), &mut Vec::new(), true);
-        self.guard(done)
+        let done = border(|| self.commit(Vec::new(), &mut Vec::new(), true));
+        if done.is_err() {
+            self.fail();
+        }
+        done
     }
 
+    fn look_at_space(&mut self) {
+        let space = self.room.look();
+        if *rd(&self.shared.space) != space {
+            *wr(&self.shared.space) = space;
+        }
+    }
+
+    /// Records merged refusals and a change of the free space, and signs what waited long enough.
     fn tick(&mut self) {
+        self.look_at_space();
+        if self.chain.is_none() || self.shared.failed.load(Ordering::Acquire) {
+            return;
+        }
+        self.write_waiting(false);
         let now = self.shared.now();
         let due = |c: &Chain| c.checkpoint_due(now, &self.shared.options);
         if self.chain.as_ref().is_some_and(due) {
@@ -332,27 +501,58 @@ impl Engine {
             let _ = self.checkpoint();
         }
     }
+    pub fn write_waiting(&mut self, all: bool) {
+        let now = self.shared.now();
+        let mut events = lock(&self.shared.counters).merged(now, all);
+        let space = *rd(&self.shared.space);
+        if space != self.space_told {
+            self.space_told = space;
+            let outcome = match space {
+                Space::Enough => Outcome::Success,
+                _ => Outcome::Failure,
+            };
+            let event =
+                AuditEvent::new("store.space", outcome).detail("space", format!("{space:?}"));
+            events.push((Context::system("store"), event));
+        }
+        if !events.is_empty() {
+            // As above.
+            let _ = self.run_now(move |tx| {
+                for (ctx, event) in events {
+                    tx.log(&ctx, event);
+                }
+                Ok(())
+            });
+        }
+    }
 
     fn run(mut self, jobs: Receiver<Job>) {
+        const PAUSE: Duration = Duration::from_millis(500);
         let max = self.shared.options.max_batch.max(1);
         let mut next: Option<Job> = None;
+        let mut ticked = Instant::now();
         loop {
+            // Also under load: a flood must not hold back signatures and merged records.
+            if ticked.elapsed() >= PAUSE {
+                self.tick();
+                ticked = Instant::now();
+            }
             let job = match next.take() {
                 Some(j) => j,
-                None => match jobs.recv_timeout(Duration::from_millis(500)) {
+                None => match jobs.recv_timeout(PAUSE) {
                     Ok(j) => j,
-                    Err(RecvTimeoutError::Timeout) => {
-                        self.tick();
-                        continue;
-                    }
+                    Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => return,
                 },
             };
             match job {
                 Job::Alone(f) => {
-                    if catch_unwind(AssertUnwindSafe(|| f(&mut self))).is_err() {
-                        // Half done key work: stop answering instead of guessing.
-                        self.shared.failed.store(true, Ordering::Release);
+                    let done = border(|| {
+                        f(&mut self);
+                        Ok(())
+                    });
+                    if done.is_err() {
+                        self.fail();
                     }
                 }
                 Job::Shared(first) => {
@@ -380,11 +580,15 @@ pub(crate) struct Writer {
     thread: Option<JoinHandle<()>>,
 }
 impl Writer {
-    pub fn start(shared: Arc<Shared>) -> Result<Self> {
+    pub fn start(shared: Arc<Shared>, room: Room) -> Result<Self> {
         let (jobs, queue) = sync_channel(shared.options.queue.max(1));
         let engine = Engine {
             shared,
             chain: None,
+            state: None,
+            spooled: Spooled::default(),
+            room,
+            space_told: Space::Enough,
             cursor: (0, Vec::new()),
         };
         let thread = std::thread::Builder::new()
@@ -395,30 +599,80 @@ impl Writer {
             thread: Some(thread),
         })
     }
-    pub fn submit<R: Send + 'static>(
+    fn queue(&self) -> Result<&SyncSender<Job>> {
+        self.jobs.as_ref().ok_or(Error::Storage)
+    }
+    fn send<R: Send + 'static>(
         &self,
+        urgent: bool,
+        waiting: Option<Waiting>,
         f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        let (work, answer) = wrap(f);
-        let jobs = self.jobs.as_ref().ok_or(Error::Storage)?;
-        jobs.try_send(Job::Shared(work)).map_err(|e| match e {
+        let (work, answer) = wrap(urgent, waiting, f);
+        let sent = self.queue()?.try_send(Job::Shared(work));
+        sent.map_err(|e| match e {
             TrySendError::Full(_) => Error::Busy,
             TrySendError::Disconnected(_) => Error::Storage,
         })?;
         answer.recv().map_err(|_| Error::Storage)?
     }
-    /// Waits for a place in the queue: sealing must work during a flood.
+    pub fn submit<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.send(false, None, f)
+    }
+    /// For work that frees space: it runs on a full disk too.
+    pub fn submit_urgent<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.send(true, None, f)
+    }
+    /// For work that carries `size` bytes from outside. The bytes that wait are limited too.
+    pub fn submit_sized<R: Send + 'static>(
+        &self,
+        shared: &Shared,
+        size: usize,
+        f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        let waiting = Waiting::take(&shared.waiting, size, shared.options.queue_bytes)?;
+        self.send(false, Some(waiting), f)
+    }
+    /// Waits for a place in the queue.
     pub fn alone<R: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Engine) -> Result<R> + Send + 'static,
     ) -> Result<R> {
         let (tx, answer) = sync_channel(1);
-        let jobs = self.jobs.as_ref().ok_or(Error::Storage)?;
-        jobs.send(Job::Alone(Box::new(move |e| {
+        let job = Job::Alone(Box::new(move |e| {
             let _ = tx.send(f(e));
-        })))
-        .map_err(|_| Error::Storage)?;
+        }));
+        self.queue()?.send(job).map_err(|_| Error::Storage)?;
         answer.recv().map_err(|_| Error::Storage)?
+    }
+    /// The same, but gives up after `limit`: None when the thread did not answer.
+    pub fn alone_within<R: Send + 'static>(
+        &self,
+        limit: Duration,
+        f: impl FnOnce(&mut Engine) -> R + Send + 'static,
+    ) -> Option<R> {
+        let start = Instant::now();
+        let (tx, answer) = sync_channel(1);
+        let mut job = Job::Alone(Box::new(move |e| {
+            let _ = tx.send(f(e));
+        }));
+        let queue = self.queue().ok()?;
+        while let Err(e) = queue.try_send(job) {
+            job = match e {
+                TrySendError::Full(j) if start.elapsed() < limit => j,
+                _ => return None,
+            };
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        answer
+            .recv_timeout(limit.saturating_sub(start.elapsed()))
+            .ok()
     }
 }
 impl Drop for Writer {

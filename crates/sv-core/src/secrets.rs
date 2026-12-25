@@ -1,13 +1,14 @@
-//! Secrets: metadata, versions, stages, soft delete. Values are only read in `reveal.rs`.
+//! Secrets: metadata and soft delete. Values are only read in `reveal.rs`.
 use crate::{
     access::parse_id,
-    crypto::SecretBytes,
     engine::Tx,
     error::{Error, Result},
     model::*,
     policy::{self, Rights},
+    protect::change_of,
     store::T,
     vault::Vault,
+    versions::{USED_TOKEN, check_new, version_key},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -18,9 +19,6 @@ use std::{
 use sv_types::*;
 use uuid::Uuid;
 
-const MAX_VERSIONS: usize = 100;
-const MAX_STAGES: usize = 20;
-const MAX_VALUES: usize = 128 * 1024;
 const MIN_PURGE_AGE: i64 = 7 * 86_400_000;
 
 /// Stored form of the metadata.
@@ -42,6 +40,8 @@ pub(crate) struct SecretRec {
     pub revision: u64,
     pub next_version: u32,
     pub versions: Vec<VersionRecord>,
+    /// Versions that were AWSPENDING in the rotation that runs now.
+    pub rotated: Vec<u32>,
 }
 
 impl SecretRec {
@@ -82,109 +82,6 @@ impl SecretRec {
             },
         }
     }
-    /// Puts or removes one label. A label is on one version at most; the old CURRENT becomes PREVIOUS.
-    fn move_stage(&mut self, stage: &str, to: Option<u32>) -> Result<()> {
-        if let Some(n) = to
-            && !self.versions.iter().any(|v| v.version == n)
-        {
-            return Err(Error::NotFound);
-        }
-        if to.is_none() && stage == STAGE_CURRENT {
-            return Err(Error::Conflict("AWSCURRENT must stay on a version"));
-        }
-        let old = self.with_stage(stage).map(|v| v.version);
-        if old == to {
-            return Ok(());
-        }
-        for v in &mut self.versions {
-            v.stages.retain(|s| s != stage);
-            if Some(v.version) == to {
-                v.stages.push(stage.to_owned());
-                if v.stages.len() > MAX_STAGES {
-                    return Err(Error::Invalid("too many stages on one version"));
-                }
-            }
-        }
-        if stage == STAGE_CURRENT && old.is_some() {
-            self.move_stage(STAGE_PREVIOUS, old)?;
-        }
-        Ok(())
-    }
-}
-
-impl SecretValues {
-    /// Number of fields, then length and bytes of each name and value. No JSON, because its parser and
-    /// printer leave copies in buffers that are not wiped.
-    pub(crate) fn encode(&self) -> SecretBytes {
-        let size = self
-            .iter()
-            .map(|(k, v)| k.len() + v.len() + 8)
-            .sum::<usize>();
-        let mut out = Vec::with_capacity(size + 4);
-        out.extend((self.iter().count() as u32).to_be_bytes());
-        for part in self.iter().flat_map(|(k, v)| [k, v]) {
-            out.extend((part.len() as u32).to_be_bytes());
-            out.extend(part.as_bytes());
-        }
-        SecretBytes::new(out)
-    }
-    pub(crate) fn decode(mut b: &[u8]) -> Result<Self> {
-        fn number(b: &mut &[u8]) -> Result<usize> {
-            let (n, rest) = b.split_first_chunk::<4>().ok_or(Error::Integrity)?;
-            *b = rest;
-            Ok(u32::from_be_bytes(*n) as usize)
-        }
-        fn text(b: &mut &[u8]) -> Result<String> {
-            let n = number(b)?;
-            let (t, rest) = b.split_at_checked(n).ok_or(Error::Integrity)?;
-            *b = rest;
-            Ok(std::str::from_utf8(t)
-                .map_err(|_| Error::Integrity)?
-                .to_owned())
-        }
-        let mut out = BTreeMap::new();
-        for _ in 0..number(&mut b)? {
-            out.insert(text(&mut b)?, text(&mut b)?);
-        }
-        Ok(Self::new(out))
-    }
-    fn check(&self) -> Result<()> {
-        let fields = self.fields();
-        if fields.is_empty() || fields.len() > 64 {
-            return Err(Error::Invalid("1 to 64 fields"));
-        }
-        if fields
-            .iter()
-            .any(|f| f.trim().is_empty() || f.len() > 128 || f.chars().any(char::is_control))
-        {
-            return Err(Error::Invalid("field name"));
-        }
-        if self.encode().expose().len() > MAX_VALUES {
-            return Err(Error::Invalid("values are over 128 KiB"));
-        }
-        Ok(())
-    }
-}
-
-/// Key of a version row: secret id | version.
-pub(crate) fn version_key(id: &Uuid, version: u32) -> Vec<u8> {
-    let mut k = id.as_bytes().to_vec();
-    k.extend(version.to_be_bytes());
-    k
-}
-
-fn check_stage(stage: &str) -> Result<()> {
-    let known = [STAGE_CURRENT, STAGE_PENDING, STAGE_PREVIOUS].contains(&stage);
-    let custom = !stage.is_empty()
-        && stage.len() <= 256
-        && !stage.to_ascii_uppercase().starts_with("AWS")
-        && stage
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/_+=.@-".contains(&b));
-    match known || custom {
-        true => Ok(()),
-        false => Err(Error::Invalid("stage")),
-    }
 }
 
 fn check_meta(i: &SecretInput) -> Result<()> {
@@ -214,6 +111,7 @@ impl Tx<'_> {
         any_of: &[Capability],
         action: &str,
     ) -> Result<(Uuid, Arc<SecretRec>)> {
+        self.trusted()?;
         let id = match target {
             SecretRef::Id(id) => parse_id(id).ok(),
             SecretRef::Name(name) => self.cache.names.get(name).copied(),
@@ -225,7 +123,7 @@ impl Tx<'_> {
                 SecretRef::Id(id) => e.target_id = Some(id.clone()),
                 SecretRef::Name(name) => e.target_name = Some(name.clone()),
             }
-            self.log(ctx, e);
+            self.refused(ctx, e);
             return Err(Error::NotFound);
         };
         let have = self.rights(&ctx.actor).on(&rec.name);
@@ -242,13 +140,13 @@ impl Tx<'_> {
         let e = AuditEvent::new(action, Outcome::Denied)
             .target(&rec.id, Some(&rec.name))
             .detail("why", why);
-        self.log(ctx, e);
+        self.refused(ctx, e);
     }
-    fn view_of(&self, ctx: &Context, rec: &SecretRec) -> Secret {
+    pub fn view_of(&self, ctx: &Context, rec: &SecretRec) -> Secret {
         rec.view(self.rights(&ctx.actor).on(&rec.name))
     }
     /// Stores changed metadata with the next revision.
-    fn save(&mut self, id: Uuid, mut rec: SecretRec) -> Result<Arc<SecretRec>> {
+    pub fn save(&mut self, id: Uuid, mut rec: SecretRec) -> Result<Arc<SecretRec>> {
         rec.revision += 1;
         rec.updated_at = self.now;
         self.put_record(T::Secrets, &id, &rec)?;
@@ -256,106 +154,24 @@ impl Tx<'_> {
         Arc::make_mut(&mut self.cache.secrets).insert(id, rec.clone());
         Ok(rec)
     }
-    /// Adds a version with its labels and returns its number.
-    fn add_version(
-        &mut self,
-        ctx: &Context,
-        id: &Uuid,
-        rec: &mut SecretRec,
-        new: &NewVersion,
-    ) -> Result<VersionRecord> {
-        let version = rec.next_version;
-        rec.next_version = version
-            .checked_add(1)
-            .ok_or(Error::Conflict("no version number left"))?;
-        let row = self
-            .ring
-            .seal_value(id.as_bytes(), version, new.values.encode().expose())?;
-        self.put(T::Versions, &version_key(id, version), row);
-        rec.versions.push(VersionRecord {
-            version,
-            created_at: self.now,
-            created_by: ctx.actor.id.clone(),
-            stages: Vec::new(),
-            fields: new.values.fields(),
-            token: new
-                .token
-                .clone()
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
-            created_by_kind: ctx.actor.kind,
-            asked_stages: new.stages.clone(),
-        });
-        let default = [STAGE_CURRENT.to_owned()];
-        let stages = match new.stages.is_empty() {
-            true => &default[..],
-            false => &new.stages[..],
-        };
-        for s in stages {
-            rec.move_stage(s, Some(version))?;
-        }
-        while rec.versions.len() > MAX_VERSIONS {
-            // Only a version without any label may go: a labelled one can be live somewhere.
-            let old = rec.versions.iter().position(|v| v.stages.is_empty());
-            let old = old.ok_or(Error::Conflict("too many labelled versions"))?;
-            let gone = rec.versions.remove(old);
-            self.remove(T::Versions, &version_key(id, gone.version));
-        }
-        rec.select(&VersionSelector::Number(version))
-            .cloned()
-            .ok_or(Error::Crypto)
-    }
-    /// For a repeated request: the version with this token, if the values are the same.
-    fn repeated(
-        &self,
-        id: &Uuid,
-        rec: &SecretRec,
-        new: &NewVersion,
-    ) -> Result<Option<VersionRecord>> {
-        let Some(token) = &new.token else {
-            return Ok(None);
-        };
-        let Some(v) = rec.select(&VersionSelector::Token(token.clone())) else {
-            return Ok(None);
-        };
-        match self.open_version(id, v.version)?.encode() == new.values.encode() {
-            true => Ok(Some(v.clone())),
-            false => Err(Error::Conflict("this token was used for other values")),
-        }
-    }
-    pub fn open_version(&self, id: &Uuid, version: u32) -> Result<SecretValues> {
-        let row = self
-            .get(T::Versions, &version_key(id, version))?
-            .ok_or(Error::Integrity)?;
-        SecretValues::decode(&self.ring.open_value(id.as_bytes(), version, &row)?)
-    }
 }
 
-fn check_live(rec: &SecretRec, expected: Option<u64>) -> Result<()> {
+pub(crate) fn check_live(rec: &SecretRec, expected: Option<u64>) -> Result<()> {
     if rec.deleted_at.is_some() {
         return Err(Error::Conflict("the secret is deleted"));
     }
     check_revision(rec, expected)
 }
-fn check_revision(rec: &SecretRec, expected: Option<u64>) -> Result<()> {
+pub(crate) fn check_revision(rec: &SecretRec, expected: Option<u64>) -> Result<()> {
     match expected {
         Some(e) if e != rec.revision => Err(Error::StaleRevision),
         _ => Ok(()),
     }
 }
-fn done(action: &str, rec: &SecretRec) -> AuditEvent {
+pub(crate) fn done(action: &str, rec: &SecretRec) -> AuditEvent {
     AuditEvent::new(action, Outcome::Success).target(&rec.id, Some(&rec.name))
 }
-fn check_new(new: &NewVersion) -> Result<()> {
-    new.values.check()?;
-    new.stages.iter().try_for_each(|s| check_stage(s))?;
-    match &new.token {
-        Some(t) if t.is_empty() || t.len() > 64 || !t.bytes().all(|b| b.is_ascii_graphic()) => {
-            Err(Error::Invalid("token"))
-        }
-        _ => Ok(()),
-    }
-}
-fn by_id(id: &str) -> SecretRef {
+pub(crate) fn by_id(id: &str) -> SecretRef {
     SecretRef::Id(id.to_owned())
 }
 
@@ -374,9 +190,11 @@ impl Vault {
         });
         check_meta(&input)?;
         new.as_ref().map_or(Ok(()), check_new)?;
+        let size = new.as_ref().map_or(0, |n| n.values.size());
         let ctx = ctx.clone();
-        self.writer.submit(move |tx| {
+        self.writer.submit_sized(&self.shared, size, move |tx| {
             let action = "secret.create";
+            tx.trusted()?;
             if !tx
                 .rights(&ctx.actor)
                 .on(&input.name)
@@ -384,16 +202,20 @@ impl Vault {
             {
                 let mut e = AuditEvent::new(action, Outcome::Denied);
                 e.target_name = Some(input.name.clone());
-                tx.log(&ctx, e);
+                tx.refused(&ctx, e);
                 return Err(Error::Denied);
             }
             if let Some(id) = tx.cache.names.get(&input.name).copied() {
                 let rec = tx.cache.secrets.get(&id).cloned().ok_or(Error::Integrity)?;
-                if let (None, Some(n)) = (rec.deleted_at, &new)
-                    && tx.repeated(&id, &rec, n)?.is_some()
-                {
-                    return Ok(tx.view_of(&ctx, &rec));
+                if let (None, Some(n)) = (rec.deleted_at, &new) {
+                    // Only the request that made the secret counts as a repeat.
+                    match tx.used_token(&ctx, &id, &rec, n, action) {
+                        Ok(Some(v)) if v.version == 1 => return Ok(tx.view_of(&ctx, &rec)),
+                        Err(e) if e != USED_TOKEN => return Err(e),
+                        _ => {}
+                    }
                 }
+                tx.deny(&ctx, &rec, action, "name_taken");
                 return Err(Error::Conflict("the name is taken"));
             }
             tx.writable()?;
@@ -415,9 +237,10 @@ impl Vault {
                 revision: 0,
                 next_version: 1,
                 versions: Vec::new(),
+                rotated: Vec::new(),
             };
             if let Some(n) = &new {
-                tx.add_version(&ctx, &id, &mut rec, n)?;
+                tx.add_version(&ctx, &id, &mut rec, n, action)?;
             }
             Arc::make_mut(&mut tx.cache.names).insert(rec.name.clone(), id);
             let rec = tx.save(id, rec)?;
@@ -508,7 +331,9 @@ impl Vault {
     }
 
     /// `write` for description, tags, kind, end date and values; `manage` as well for name, sensitivity and
-    /// the reason and approval switches. A move that gives the mover new rights is refused.
+    /// the reason and approval switches. A move that gives the mover new rights is refused. Less protection
+    /// (a switch off, a lower sensitivity, or a protected secret into another folder) also needs an approved
+    /// `request_protection_change` with the same change; it is used up by this call.
     pub fn update_secret(
         &self,
         ctx: &Context,
@@ -522,8 +347,9 @@ impl Vault {
         });
         check_meta(&input)?;
         new.as_ref().map_or(Ok(()), check_new)?;
+        let size = new.as_ref().map_or(0, |n| n.values.size());
         let (ctx, target) = (ctx.clone(), by_id(id));
-        self.writer.submit(move |tx| {
+        self.writer.submit_sized(&self.shared, size, move |tx| {
             use Capability::{Manage, Write};
             let action = "secret.update";
             let (id, old) = tx.secret_for(&ctx, &target, &[Write, Manage], action)?;
@@ -542,118 +368,33 @@ impl Vault {
                 tx.deny(&ctx, &old, action, "no_capability");
                 return Err(Error::Denied);
             }
+            let change = change_of(&input);
             if moved {
-                let there = tx.rights(&ctx.actor).on(&input.name);
-                if !there.contains(&Manage) || !there.is_subset(&have) {
-                    tx.deny(&ctx, &old, action, "move_would_give_rights");
-                    return Err(Error::Denied);
-                }
+                tx.may_move(&ctx, &old, &change, action)?;
             }
             tx.writable()?;
             check_live(&old, expected)?;
+            let approved_by = tx.second_person(&ctx, &old, &change, action)?;
             let mut rec = old.as_ref().clone();
-            if moved {
-                if tx.cache.names.contains_key(&input.name) {
-                    return Err(Error::Conflict("the name is taken"));
-                }
-                let names = Arc::make_mut(&mut tx.cache.names);
-                names.remove(&old.name);
-                names.insert(input.name.clone(), id);
-            }
-            rec.name = input.name;
+            tx.protect(id, &mut rec, change)?;
             rec.kind = input.kind;
-            rec.sensitivity = input.sensitivity;
             rec.description = input.description;
             rec.tags = input.tags;
             rec.expires_at = input.expires_at;
-            rec.require_reason = input.require_reason;
-            rec.require_approval = input.require_approval;
-            if let Some(n) = &new {
-                tx.add_version(&ctx, &id, &mut rec, n)?;
-            }
-            let rec = tx.save(id, rec)?;
-            let mut e = done(action, &rec)
-                .detail("values_changed", new.is_some())
-                .detail("require_reason", rec.require_reason)
-                .detail("require_approval", rec.require_approval);
-            if moved {
-                e = e.detail("old_name", &old.name);
-            }
-            tx.log(&ctx, e);
-            Ok(tx.view_of(&ctx, &rec))
-        })
-    }
-
-    /// `write`, or `rotate` when the only stage is AWSPENDING.
-    pub fn put_version(
-        &self,
-        ctx: &Context,
-        id: &str,
-        new: NewVersion,
-        expected: Option<u64>,
-    ) -> Result<VersionRecord> {
-        check_new(&new)?;
-        let (ctx, target) = (ctx.clone(), by_id(id));
-        self.writer.submit(move |tx| {
-            let action = "secret.put_version";
-            let pending = new.stages.len() == 1 && new.stages[0] == STAGE_PENDING;
-            let caps = match pending {
-                true => &[Capability::Write, Capability::Rotate][..],
-                false => &[Capability::Write][..],
+            let gone = match &new {
+                Some(n) => tx.add_version(&ctx, &id, &mut rec, n, action)?.1,
+                None => Vec::new(),
             };
-            let (id, old) = tx.secret_for(&ctx, &target, caps, action)?;
-            if let Some(v) = tx.repeated(&id, &old, &new)? {
-                return Ok(v);
-            }
-            tx.writable()?;
-            check_live(&old, expected)?;
-            let mut rec = old.as_ref().clone();
-            let v = tx.add_version(&ctx, &id, &mut rec, &new)?;
             let rec = tx.save(id, rec)?;
-            let e = done(action, &rec)
-                .detail("version", v.version)
-                .detail("stages", v.stages.join(","));
-            tx.log(&ctx, e);
-            Ok(v)
-        })
-    }
-
-    /// Moves labels, all or nothing. Moving AWSCURRENT puts AWSPREVIOUS on the old one. `write` or `rotate`.
-    pub fn change_stages(
-        &self,
-        ctx: &Context,
-        id: &str,
-        changes: &[StageChange],
-        expected: Option<u64>,
-    ) -> Result<Secret> {
-        changes.iter().try_for_each(|c| check_stage(&c.stage))?;
-        let (ctx, target, changes) = (ctx.clone(), by_id(id), changes.to_vec());
-        self.writer.submit(move |tx| {
-            let action = "secret.change_stages";
-            let caps = [Capability::Write, Capability::Rotate];
-            let (id, old) = tx.secret_for(&ctx, &target, &caps, action)?;
-            tx.writable()?;
-            check_live(&old, expected)?;
-            let mut rec = old.as_ref().clone();
-            for c in &changes {
-                rec.move_stage(&c.stage, c.to)?;
-            }
-            let rec = tx.save(id, rec)?;
-            let mut e = done(action, &rec);
-            for c in &changes {
-                let to = c.to.map_or("removed".to_owned(), |v| v.to_string());
-                e = e.detail(&c.stage, to);
+            let mut e = crate::protect::describe(done(action, &rec), &old, &rec)
+                .detail("values_changed", new.is_some())
+                .list("pruned", &gone);
+            if let Some(by) = approved_by {
+                e = e.detail("approved_by", by);
             }
             tx.log(&ctx, e);
             Ok(tx.view_of(&ctx, &rec))
         })
-    }
-
-    pub fn versions(&self, ctx: &Context, id: &str) -> Result<Vec<VersionRecord>> {
-        self.get_secret(ctx, &by_id(id))?;
-        let view = self.shared.view()?;
-        let rec = view.secrets.get(&parse_id(id)?).ok_or(Error::NotFound)?;
-        Ok(rec.versions.clone())
     }
 
     /// Soft delete, `manage`. The name stays taken until the purge.
@@ -726,7 +467,8 @@ impl Vault {
             return Err(Error::Invalid("deleted secrets stay for 7 days"));
         }
         let ctx = ctx.clone();
-        self.writer.submit(move |tx| {
+        self.writer.submit_urgent(move |tx| {
+            tx.trusted()?;
             tx.need_role(&ctx, &[SystemRole::Owner], "secret.purge")?;
             let limit = tx.now - older_than_ms;
             let old: Vec<_> = tx

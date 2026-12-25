@@ -62,6 +62,14 @@ pub(crate) fn decode(plain: &[u8]) -> Result<KvRow> {
     parse().ok_or(Error::Integrity)
 }
 
+/// Bytes that a waiting record holds.
+pub(crate) fn size_of_event(e: &AuditEvent) -> usize {
+    let texts = [&e.target_id, &e.target_name, &e.reason];
+    let texts: usize = texts.into_iter().flatten().map(String::len).sum();
+    let details: usize = e.details.iter().map(|(k, v)| k.len() + v.len()).sum();
+    e.action.len() + texts + details
+}
+
 fn over(end: Option<TimeMs>, now: TimeMs) -> bool {
     end.is_some_and(|t| now >= t)
 }
@@ -74,7 +82,7 @@ fn check_names(collection: &str, key: &str) -> Result<()> {
 
 impl Vault {
     pub fn kv_get(&self, collection: &str, key: &str) -> Result<Option<KvItem>> {
-        self.shared.ring()?;
+        self.shared.trusted_ring()?;
         let id = (collection.to_owned(), key.to_owned());
         let index = rd(&self.shared.kv).get(&id).copied();
         match index {
@@ -83,6 +91,9 @@ impl Vault {
         }
     }
     fn kv_open(&self, id: &(String, String), i: KvIndex) -> Result<Option<KvItem>> {
+        self.shared.guarded(|| self.kv_read(id, i))
+    }
+    fn kv_read(&self, id: &(String, String), i: KvIndex) -> Result<Option<KvItem>> {
         // The transaction first, then the keys: the keys then always cover it.
         let txn = store::begin_read(&self.shared.db)?;
         let ring = self.shared.ring()?;
@@ -90,7 +101,8 @@ impl Vault {
             return Ok(None); // deleted in between
         };
         let r = decode(&ring.open_meta(place(T::Kv, i.row.as_bytes()), &sealed)?)?;
-        if (&r.collection, &r.key) != (&id.0, &id.1) {
+        // Revisions only go up, so a lower one is an old row put back while the vault runs.
+        if (&r.collection, &r.key) != (&id.0, &id.1) || r.revision < i.revision {
             return Err(Error::Integrity);
         }
         if over(r.expires_at, self.shared.now()) {
@@ -111,7 +123,7 @@ impl Vault {
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<KvItem>> {
-        self.shared.ring()?;
+        self.shared.trusted_ring()?;
         let now = self.shared.now();
         let start = (collection.to_owned(), after.unwrap_or_default().to_owned());
         let found: Vec<_> = rd(&self.shared.kv)
@@ -155,7 +167,14 @@ impl Vault {
             }
         }
         let ctx = ctx.clone();
-        self.writer.submit(move |tx| {
+        let mut size = events.iter().map(size_of_event).sum();
+        for op in &ops {
+            if let KvOp::Put { value, .. } = op {
+                size += value.expose().len();
+            }
+        }
+        self.writer.submit_sized(&self.shared, size, move |tx| {
+            tx.trusted()?;
             let mut out = Vec::with_capacity(ops.len());
             for op in ops {
                 let (collection, key, expected, put) = match op {
@@ -219,13 +238,13 @@ impl Vault {
     pub fn kv_purge_expired(&self) -> Result<u64> {
         let mut removed = 0;
         loop {
-            self.shared.ring()?;
+            self.shared.trusted_ring()?;
             let now = self.shared.now();
             let old: Vec<_> = expired(&rd(&self.shared.kv), now);
             if old.is_empty() {
                 return Ok(removed);
             }
-            removed += self.writer.submit(move |tx| {
+            removed += self.writer.submit_urgent(move |tx| {
                 let mut n = 0;
                 for id in old {
                     // It may have been written again in between.

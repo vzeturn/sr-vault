@@ -235,6 +235,7 @@ fn only_versions_without_a_label_are_pruned() {
     moves(&rig, &id, &[("keep", Some(1))]).unwrap();
     for n in 0..110 {
         put(&rig, &id, &format!("v{n}"), &[]).unwrap();
+        rig.pass(HOUR);
     }
     let all = rig.v().versions(&user("ann"), &id).unwrap();
     assert_eq!(all.len(), 100);

@@ -20,9 +20,16 @@ impl Tx<'_> {
         if has_role(&self.rights(&ctx.actor), &ctx.actor, roles) {
             return Ok(());
         }
-        self.log(ctx, AuditEvent::new(action, Outcome::Denied));
+        self.refused(ctx, AuditEvent::new(action, Outcome::Denied));
         Err(Error::Denied)
     }
+}
+
+/// Records why something is refused, and gives the error for it.
+pub(crate) fn denied(tx: &mut Tx<'_>, ctx: &Context, action: &str, why: &str) -> Error {
+    let event = AuditEvent::new(action, Outcome::Denied).detail("why", why);
+    tx.refused(ctx, event);
+    Error::Denied
 }
 
 fn has_role(rights: &Rights<'_>, actor: &Actor, roles: &[SystemRole]) -> bool {
@@ -50,13 +57,19 @@ impl Vault {
     }
     /// Ok for the system and for holders of one of the roles; otherwise records the denial under `action`.
     pub fn authorize(&self, ctx: &Context, roles: &[SystemRole], action: &str) -> Result<()> {
+        if ctx.actor.kind == ActorKind::System {
+            // Audit and backup of the system go on while the stored state is not proven.
+            return self.shared.ring().map(|_| ());
+        }
         let view = self.shared.view()?;
         let grants = view.grants.values().map(Arc::as_ref);
         let rights = Rights::new(grants, &ctx.actor, self.shared.now());
         if has_role(&rights, &ctx.actor, roles) {
             return Ok(());
         }
-        self.record(ctx, AuditEvent::new(action, Outcome::Denied))?;
+        if self.shared.refusal(ctx) {
+            self.record(ctx, AuditEvent::new(action, Outcome::Denied))?;
+        }
         Err(Error::Denied)
     }
 
@@ -86,6 +99,7 @@ impl Vault {
         let ctx = ctx.clone();
         self.writer.submit(move |tx| {
             let action = if new { "grant.create" } else { "grant.update" };
+            tx.trusted()?;
             may_change(tx, &ctx, &grant, action)?;
             tx.writable()?;
             if !new {
@@ -106,6 +120,7 @@ impl Vault {
         let id = parse_id(id)?;
         let ctx = ctx.clone();
         self.writer.submit(move |tx| {
+            tx.trusted()?;
             // Role first, so that a stranger cannot find out which ids exist.
             tx.need_role(
                 &ctx,
@@ -157,7 +172,7 @@ fn may_change(tx: &mut Tx<'_>, ctx: &Context, g: &Grant, action: &str) -> Result
     if owner || admin {
         return Ok(());
     }
-    tx.log(ctx, describe(g, action, Outcome::Denied));
+    tx.refused(ctx, describe(g, action, Outcome::Denied));
     Err(Error::Denied)
 }
 

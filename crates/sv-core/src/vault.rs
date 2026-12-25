@@ -1,25 +1,26 @@
 //! Opening, first setup, sealing and unsealing. The other parts of the API are in their own modules.
 use crate::{
     audit::{AuditEpoch, Chain, absorb_spool},
-    collection,
-    crypto::{Key, KeyRing, SecretBytes, Subkeys, unhex},
-    engine::{Cache, Collected, Engine, KvIndex, KvMap, Map, Shared, Writer, lock, place, rd, wr},
+    crypto::{Key, SecretBytes, root_check, unhex},
+    engine::{Cache, Engine, KvMap, Shared, Writer, lock, rd, wr},
     error::{Error, Result},
+    limits::Room,
     model::*,
     seal::{self, RawShare, SealConfig},
-    store::{self, T, row},
+    state::State,
+    store::{self, Db, T, border, row},
+    unlock::ring_of,
 };
-use redb::ReadTransaction;
-use serde::de::DeserializeOwned;
+use redb::ReadableTableMetadata;
 use std::{
-    collections::BTreeMap,
     path::Path,
-    sync::{Arc, Mutex, RwLock, atomic::Ordering},
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
 };
 use uuid::Uuid;
 
-/// Half given sets of shares are forgotten after this time.
-const SHARES_KEPT: i64 = 15 * 60_000;
+/// Sealing waits this long for the audit record. Then the keys go without it.
+const SEAL_WAIT: Duration = Duration::from_secs(10);
 
 /// The open database with its writer thread. Dropping it wipes the keys and closes the file.
 pub struct Vault {
@@ -29,56 +30,64 @@ pub struct Vault {
 }
 
 impl Vault {
-    /// Opens or creates the file (mode 0600). A second open of the same file fails.
+    /// Opens or creates the file (mode 0600). A second open of the same file fails. An existing file is
+    /// only read, so this works on a full disk.
     pub fn open(path: &Path, options: Options) -> Result<Self> {
-        Self::from_database(store::open_file(path)?, options)
+        let mut room = Room::new(&options, Some(path));
+        room.before_open();
+        Self::start(border(|| store::open_file(path))?, options, room)
     }
 
     /// For special storage and for tests that inject disk failures.
     pub fn from_database(db: redb::Database, options: Options) -> Result<Self> {
-        store::prepare(&db)?;
-        let config = match store::fetch(&store::begin_read(&db)?, T::Meta, row::SEAL)? {
-            Some(v) => Some(serde_json::from_slice(&v).map_err(|_| Error::Integrity)?),
-            None => None,
-        };
-        let shared = Arc::new(Shared {
-            db,
-            options,
-            cache: RwLock::default(),
-            kv: RwLock::default(),
-            keys: RwLock::default(),
-            config: RwLock::new(config),
-            collected: Mutex::default(),
-            head: RwLock::default(),
-            read_only: false.into(),
-            failed: false.into(),
-        });
+        let room = Room::new(&options, None);
+        Self::start(db, options, room)
+    }
+
+    fn start(db: redb::Database, options: Options, room: Room) -> Result<Self> {
+        let db = Db::new(db);
+        let config = border(|| {
+            store::prepare(&db)?;
+            store::fetch(&store::begin_read(&db)?, T::Meta, row::SEAL)
+        })?;
+        let config = config.map(|v| serde_json::from_slice(&v).map_err(|_| Error::Integrity));
+        let shared = Arc::new(Shared::new(db, options, config.transpose()?));
         Ok(Self {
-            writer: Writer::start(shared.clone())?,
+            writer: Writer::start(shared.clone(), room)?,
             shared,
         })
     }
 
+    /// While sealed `shares_given` counts the fullest set of shares for the unseal, afterwards the fullest
+    /// set of new shares given back.
     pub fn status(&self) -> SealStatus {
+        self.status_for(None)
+    }
+    pub(crate) fn status_for(&self, ctx: Option<&Context>) -> SealStatus {
         let s = &self.shared;
-        let config = rd(&s.config);
+        let config = rd(&s.config).clone();
         let c = config.as_ref();
-        let given = lock(&s.collected);
-        let fresh = s.now() - given.since < SHARES_KEPT;
+        let pending = c.and_then(|c| c.pending.as_deref());
+        let now = s.now();
+        let sealed = rd(&s.keys).is_none();
+        let (sets, needed) = match sealed {
+            true => (&s.unsealing, c),
+            false => (&s.confirming, pending.or(c)),
+        };
         SealStatus {
             initialised: c.is_some(),
-            sealed: rd(&s.keys).is_none(),
-            shares_needed: c.map_or(0, |c| c.threshold),
-            shares_given: if fresh { given.shares.len() as u8 } else { 0 },
+            sealed,
+            shares_needed: needed.map_or(0, |c| c.threshold),
+            shares_given: lock(sets).given(ctx, now),
             auto_unseal: c.is_some_and(SealConfig::auto),
             root_rotation: c.is_some_and(|c| c.roots.len() > 1),
             failed: s.failed.load(Ordering::Acquire),
-            shares_confirmed: false,
-            new_shares_waiting: false,
-            recovery: None,
-            space: Space::Enough,
-            outside_copy: OutsideCopy::NotCompared,
-            clock_behind_ms: 0,
+            shares_confirmed: c.is_some_and(|c| c.confirmed),
+            new_shares_waiting: pending.is_some(),
+            recovery: s.recovery(),
+            space: *rd(&s.space),
+            outside_copy: *rd(&s.outside_copy),
+            clock_behind_ms: (now - s.seen()).max(0),
         }
     }
 
@@ -89,10 +98,7 @@ impl Vault {
     pub fn init(&self, ctx: &Context, options: ShareOptions) -> Result<Vec<Share>> {
         seal::check_options(options)?;
         let ctx = ctx.clone();
-        self.writer.alone(move |e| {
-            let done = e.init(&ctx, options);
-            e.guard(done)
-        })
+        self.writer.alone(move |e| e.init(&ctx, options))
     }
 
     /// Gives one share. Unseals when enough are given. Shares are collected per `Context::session_id`
@@ -101,12 +107,9 @@ impl Vault {
     /// given sets are forgotten after 15 minutes. The answer counts the shares of this set.
     pub fn unseal_share(&self, ctx: &Context, share: &str) -> Result<SealStatus> {
         let share = RawShare::parse(share);
-        let ctx = ctx.clone();
-        self.writer.alone(move |e| {
-            let done = e.unseal_share(&ctx, share);
-            e.guard(done)
-        })?;
-        Ok(self.status())
+        let c = ctx.clone();
+        self.writer.alone(move |e| e.unseal_share(&c, share))?;
+        Ok(self.status_for(Some(ctx)))
     }
 
     /// Unseals with the machine bound key. On failure the shares still work.
@@ -117,7 +120,12 @@ impl Vault {
             let blob = unhex(r.by_auto.as_ref().ok_or(Error::AutoUnseal)?)?;
             let root = auto.unseal(&blob).map_err(|_| Error::AutoUnseal)?;
             let root = Key::from_slice(root.expose()).map_err(|_| Error::AutoUnseal)?;
-            Ok((r.epoch, root))
+            let check =
+                SecretBytes::new(root_check(&root, &config.vault_id, r.epoch)?.into_bytes());
+            match check == SecretBytes::new(r.check.clone().into_bytes()) {
+                true => Ok((r.epoch, root)),
+                false => Err(Error::AutoUnseal),
+            }
         };
         let roots: Result<Vec<_>> = config.roots.iter().map(open).collect();
         let ctx = ctx.clone();
@@ -126,14 +134,11 @@ impl Vault {
                 return Err(Error::AlreadyUnsealed);
             }
             // Data that does not open means that the machine gave back a wrong key.
-            let done = roots.and_then(|r| e.unlock(&ctx, r, "auto")).map_err(|e| {
-                if e == Error::Integrity {
-                    Error::AutoUnseal
-                } else {
-                    e
-                }
+            let done = roots.and_then(|r| e.unlock(&ctx, r, false));
+            let done = done.map_err(|e| match e {
+                Error::Integrity => Error::AutoUnseal,
+                e => e,
             });
-            let done = e.guard(done);
             if let Err(why) = done {
                 let event = AuditEvent::new("vault.unseal", sv_types::Outcome::Failure)
                     .detail("how", "auto")
@@ -144,15 +149,21 @@ impl Vault {
         })
     }
 
-    /// Wipes the keys. They are wiped even when the audit record cannot be written (then an error is
-    /// returned). Not checked against roles: use `authorize` first for people.
+    /// Wipes the keys, whatever else is broken: also when the audit record cannot be written or the disk
+    /// does not answer for 10 seconds (then an error is returned and the vault must be opened again).
+    /// Not checked against roles: use `authorize` first for people.
     pub fn seal(&self, ctx: &Context) -> Result<()> {
         let ctx = ctx.clone();
-        self.writer.alone(move |e| {
+        let done = self.writer.alone_within(SEAL_WAIT, move |e| {
+            e.write_waiting(true);
             let event = AuditEvent::new("vault.seal", sv_types::Outcome::Success);
             let logged = e.run_now(move |tx| Ok(tx.log(&ctx, event)));
             e.wipe();
             logged.map(|_| ())
+        });
+        done.unwrap_or_else(|| {
+            self.shared.fail();
+            Err(Error::Storage)
         })
     }
 
@@ -169,128 +180,58 @@ impl Vault {
     }
 }
 
-/// Keys from the root keys of one or two epochs, newest last.
-pub(crate) fn ring_of(mut roots: Vec<(u32, Key)>) -> Result<KeyRing> {
-    roots.sort_by_key(|(epoch, _)| *epoch);
-    let mut keys = roots
-        .into_iter()
-        .rev()
-        .map(|(epoch, root)| Subkeys::new(epoch, root));
-    Ok(KeyRing {
-        current: keys.next().ok_or(Error::Integrity)??,
-        older: keys.next().transpose()?,
-    })
-}
-
-struct Loaded {
-    cache: Cache,
-    kv: KvMap,
-    /// Rows that did not open: they are left out and named in the audit chain.
-    damaged: Vec<String>,
-}
-
-/// Decrypts all metadata. One damaged row must not lock everybody out of the other secrets. A damaged
-/// grant or approval that is left out only takes rights away.
-fn load(txn: &ReadTransaction, ring: &KeyRing) -> Result<Loaded> {
-    let mut damaged = Vec::new();
-    let mut cache = Cache {
-        secrets: load_table(
-            txn,
-            ring,
-            T::Secrets,
-            |r: &crate::secrets::SecretRec| &r.id,
-            &mut damaged,
-        )?,
-        grants: load_table(
-            txn,
-            ring,
-            T::Grants,
-            |g: &sv_types::Grant| &g.id,
-            &mut damaged,
-        )?,
-        approvals: load_table(
-            txn,
-            ring,
-            T::Approvals,
-            |a: &ApprovalRecord| &a.id,
-            &mut damaged,
-        )?,
-        ..Cache::default()
-    };
-    let names = cache.secrets.iter().map(|(id, r)| (r.name.clone(), *id));
-    cache.names = Arc::new(names.collect());
-    let mut kv = KvMap::new();
-    store::scan(txn, T::Kv, |k, v| {
-        let row = Uuid::from_slice(k).ok();
-        let open = || collection::decode(&ring.open_meta(place(T::Kv, k), v)?);
-        match (row, open()) {
-            (Some(row), Ok(r)) => {
-                let index = KvIndex {
-                    row,
-                    revision: r.revision,
-                    expires_at: r.expires_at,
-                };
-                kv.insert((r.collection, r.key), index);
-            }
-            _ => damaged.push(format!("{} {}", T::Kv.name(), crate::crypto::hex(k))),
-        }
-        Ok(())
-    })?;
-    Ok(Loaded { cache, kv, damaged })
-}
-
-fn load_table<R: DeserializeOwned>(
-    txn: &ReadTransaction,
-    ring: &KeyRing,
-    t: T,
-    id_of: impl Fn(&R) -> &String,
-    damaged: &mut Vec<String>,
-) -> Result<Map<Uuid, Arc<R>>> {
-    let mut out = BTreeMap::new();
-    store::scan(txn, t, |k, v| {
-        let id = Uuid::from_slice(k).ok();
-        let r = ring
-            .open_meta(place(t, k), v)
-            .ok()
-            .and_then(|p| serde_json::from_slice::<R>(&p).ok());
-        match (id, r) {
-            (Some(id), Some(r)) if *id_of(&r) == id.to_string() => {
-                out.insert(id, Arc::new(r));
-            }
-            _ => damaged.push(format!("{} {}", t.name(), crate::crypto::hex(k))),
-        }
-        Ok(())
-    })?;
-    Ok(Arc::new(out))
-}
-
 impl Engine {
     fn init(&mut self, ctx: &Context, options: ShareOptions) -> Result<Vec<Share>> {
-        if rd(&self.shared.config).is_some() {
+        let shared = self.shared.clone();
+        if shared.failed.load(Ordering::Acquire) {
+            return Err(Error::Storage);
+        }
+        if rd(&shared.config).as_ref().is_some_and(|c| c.confirmed) {
             return Err(Error::AlreadyInitialised);
         }
-        let now = self.shared.now();
+        // Before the shares are confirmed no secret can be stored. If there is one, the seal record lies.
+        let (dropped, secrets) = self.reading(|txn| {
+            Ok((
+                txn.open_table(T::Audit.def())?.len()?,
+                txn.open_table(T::Secrets.def())?.len()?,
+            ))
+        })?;
+        if secrets > 0 {
+            return Err(Error::AlreadyInitialised);
+        }
         let root = Key::random()?;
         let id = Uuid::new_v4().to_string();
         let (config, shares) = seal::new_config(id, options, &[(1, &root, None)])?;
         let ring = ring_of(vec![(1, root)])?;
+        let (now, seen) = (shared.now(), shared.seen());
         let mut chain = Chain::new(vec![AuditEpoch::new(1, 1, &ring.current.audit)?], now);
+        let mut state = State::new(&ring.current.state);
         let json = serde_json::to_vec(&config).map_err(|_| Error::Crypto)?;
-
-        let shared = self.shared.clone();
-        let txn = shared.db.begin_write()?;
-        store::write(&txn, T::Meta, row::SEAL, Some(&json))?;
-        chain.write_epochs(&txn, &ring)?;
-        let mut rows = absorb_spool(&txn, &mut chain, now)?;
-        let event = AuditEvent::new("vault.init", sv_types::Outcome::Success)
+        let mut event = AuditEvent::new("vault.init", sv_types::Outcome::Success)
             .detail("shares", options.shares)
             .detail("threshold", options.threshold);
-        rows.push(chain.append(ctx, &event, now)?);
-        chain.finish(&txn, &ring, rows, now, &shared.options, false)?;
-        txn.commit()?;
-
+        if dropped > 0 {
+            event = event.detail("dropped_records", dropped);
+        }
+        let (chain, state) = self.transact(|_, txn| {
+            for t in T::ALL {
+                // The spool goes into the new chain.
+                let stays = |k: &[u8]| k == row::SCHEMA || k == row::SPOOL_DROPPED;
+                if t != T::Spool {
+                    txn.open_table(t.def())?
+                        .retain(|k, _| t == T::Meta && stays(k))?;
+                }
+            }
+            state.put(txn, T::Meta, row::SEAL, Some(&json))?;
+            chain.write_epochs(txn, &ring, &mut state)?;
+            let mut rows = absorb_spool(txn, &mut chain, seen)?;
+            rows.push(chain.append(ctx, &event, seen)?);
+            let due = chain.checkpoint_due(now, &shared.options);
+            chain.finish(txn, &ring, &mut state, rows, now, due)?;
+            Ok((chain, state))
+        })?;
         *wr(&shared.config) = Some(config);
-        self.publish(ring, chain, Cache::default(), KvMap::new());
+        self.publish(ring, chain, state, Cache::default(), KvMap::new());
         Ok(shares)
     }
 
@@ -303,93 +244,25 @@ impl Engine {
         }
         let now = shared.now();
         let add = || {
-            let share = share?;
-            let mut given = lock(&shared.collected);
-            if now - given.since >= SHARES_KEPT {
-                given.shares.clear();
-            }
-            config.accept(&given.shares, &share)?;
-            if given.shares.is_empty() {
-                given.since = now;
-            }
-            given.shares.push(share);
-            if given.shares.len() < usize::from(config.threshold) {
-                return Ok(None);
-            }
-            // Right or wrong, these shares are used up now.
-            let all = std::mem::take(&mut given.shares);
-            config.open(&all).map(|(_, roots)| Some(roots))
+            let all = lock(&shared.unsealing).add(ctx, now, &config, share?)?;
+            all.map(|all| config.open(&all)).transpose()
         };
+        let event = |outcome| AuditEvent::new("vault.unseal_share", outcome);
         match add() {
-            Ok(Some(roots)) => self.unlock(ctx, roots, "shares"),
+            Ok(Some((_, roots))) => self.unlock(ctx, roots, true),
             Ok(None) => {
-                let given = lock(&shared.collected).shares.len();
-                let event = AuditEvent::new("vault.unseal_share", sv_types::Outcome::Success)
+                let given = lock(&shared.unsealing).given(Some(ctx), now);
+                let event = event(sv_types::Outcome::Success)
                     .detail("given", given)
                     .detail("needed", config.threshold);
                 self.spool(ctx, event)
             }
             Err(e) => {
-                let event = AuditEvent::new("vault.unseal_share", sv_types::Outcome::Denied)
-                    .detail("why", e.code());
+                let event = event(sv_types::Outcome::Denied).detail("why", e.code());
                 self.spool(ctx, event)?;
                 Err(e)
             }
         }
-    }
-
-    fn unlock(&mut self, ctx: &Context, roots: Vec<(u32, Key)>, how: &str) -> Result<()> {
-        let shared = self.shared.clone();
-        if shared.failed.load(Ordering::Acquire) {
-            return Err(Error::Storage);
-        }
-        let ring = ring_of(roots)?;
-        let txn = store::begin_read(&shared.db)?;
-        let mut chain = Chain::load(&txn, &ring)?;
-        let loaded = load(&txn, &ring)?;
-        drop(txn);
-
-        let now = shared.now();
-        let txn = shared.db.begin_write()?;
-        let mut rows = absorb_spool(&txn, &mut chain, now)?;
-        let event = AuditEvent::new("vault.unseal", sv_types::Outcome::Success)
-            .detail("how", how)
-            .detail("damaged_rows", loaded.damaged.len());
-        rows.push(chain.append(ctx, &event, now)?);
-        for d in loaded.damaged.iter().take(100) {
-            tracing::error!(row = %d, "a stored record failed its integrity check");
-            let event =
-                AuditEvent::new("store.damaged_row", sv_types::Outcome::Failure).detail("row", d);
-            rows.push(chain.append(&Context::system("store"), &event, now)?);
-        }
-        chain.finish(&txn, &ring, rows, now, &shared.options, false)?;
-        txn.commit()?;
-        self.publish(ring, chain, loaded.cache, loaded.kv);
-        Ok(())
-    }
-
-    fn publish(&mut self, ring: KeyRing, chain: Chain, cache: Cache, kv: KvMap) {
-        let s = self.shared.clone();
-        *wr(&s.cache) = cache;
-        *wr(&s.kv) = kv;
-        self.set_keys(ring, chain);
-        *lock(&s.collected) = Collected::default();
-    }
-    /// New keys and chain, same data.
-    pub fn set_keys(&mut self, ring: KeyRing, chain: Chain) {
-        *wr(&self.shared.head) = Some(chain.clone());
-        self.chain = Some(chain);
-        self.cursor = (0, Vec::new());
-        *wr(&self.shared.keys) = Some(Arc::new(ring));
-    }
-    fn wipe(&mut self) {
-        let s = self.shared.clone();
-        *wr(&s.keys) = None;
-        *wr(&s.head) = None;
-        *wr(&s.cache) = Cache::default();
-        *wr(&s.kv) = KvMap::new();
-        *lock(&s.collected) = Collected::default();
-        self.chain = None;
     }
 }
 

@@ -1,11 +1,12 @@
 //! Signed export of old audit records, its check, and removal after an export.
 use crate::{
-    audit::{Row, seq_of, verify_signature},
-    audit_read::Base,
+    audit::{Base, Row, seq_of, verify_signature},
+    audit_read::Snapshot,
     crypto::hex,
     error::{Error, Result},
+    limits::LongJob,
     model::*,
-    store::{T, row},
+    store::T,
     vault::Vault,
 };
 use aws_lc_rs::digest::{Context as Sha, SHA256};
@@ -24,6 +25,14 @@ struct First {
     format: String,
     first_seq: u64,
     prev_hash: String,
+    /// Signs this file.
+    public_key: String,
+    /// All keys of the checkpoints, oldest first: each checkpoint can be checked without the vault.
+    public_keys: Vec<Signer>,
+}
+#[derive(Serialize, Deserialize)]
+struct Signer {
+    from_seq: u64,
     public_key: String,
 }
 #[derive(Serialize, Deserialize)]
@@ -34,16 +43,30 @@ struct Last {
     sha256: String,
     signature: String,
 }
-#[derive(Serialize, Deserialize)]
-struct Exported {
-    through: u64,
-}
-
 fn message(sha: &str) -> Vec<u8> {
     [b"sv/v1/audit/archive", sha.as_bytes()].concat()
 }
 
 impl Vault {
+    /// A signature or a removal must not cover up a fault, so the whole chain is checked first.
+    fn sound(
+        &self,
+        ctx: &Context,
+        action: &str,
+        snapshot: &Snapshot,
+        long: &LongJob<'_>,
+    ) -> Result<()> {
+        let (status, _) = snapshot.check(None, long)?;
+        if status.ok {
+            return Ok(());
+        }
+        let event = AuditEvent::new(action, Outcome::Failure)
+            .detail("why", status.message)
+            .detail("record", status.first_bad_seq.unwrap_or(0));
+        self.note(ctx, event)?;
+        Err(Error::Integrity)
+    }
+
     /// Signed JSON lines from the oldest record up to `through`. Owner, auditor or system.
     pub fn audit_export(
         &self,
@@ -51,16 +74,29 @@ impl Vault {
         through: u64,
         out: &mut dyn Write,
     ) -> Result<ArchiveInfo> {
+        self.shared.guarded(|| self.export(ctx, through, out))
+    }
+    fn export(&self, ctx: &Context, through: u64, out: &mut dyn Write) -> Result<ArchiveInfo> {
         self.authorize(
             ctx,
             &[SystemRole::Owner, SystemRole::Auditor],
             "audit.export",
         )?;
         let start = AuditEvent::new("audit.export", Outcome::Success).detail("through", through);
-        self.record(ctx, start)?;
+        self.note(ctx, start)?;
 
-        let (txn, epochs) = self.audit_snapshot()?;
-        let base = self.base(&txn)?;
+        let long = self.shared.long_job();
+        let snapshot = self.audit_snapshot()?;
+        self.sound(ctx, "audit.export", &snapshot, &long)?;
+        let Snapshot {
+            txn, epochs, base, ..
+        } = snapshot;
+        let keys = epochs.iter().map(|e| {
+            Ok(Signer {
+                from_seq: e.from_seq,
+                public_key: e.public_key()?,
+            })
+        });
         let signer = epochs.last().ok_or(Error::Integrity)?;
         let public_key = signer.public_key()?;
         let table = txn.open_table(T::Audit.def())?;
@@ -79,12 +115,14 @@ impl Vault {
         line(&json(&First {
             format: FORMAT.into(),
             first_seq: base.seq + 1,
-            prev_hash: base.hash,
+            prev_hash: hex(&base.hash),
             public_key: public_key.clone(),
+            public_keys: keys.collect::<Result<_>>()?,
         })?)?;
         let mut records = 0;
         for item in table.range(..=through.to_be_bytes().as_slice())? {
             let (k, v) = item?;
+            long.check()?;
             line(&json(&Row::open(&epochs, k.value(), v.value())?.record()?)?)?;
             records += 1;
         }
@@ -107,9 +145,8 @@ impl Vault {
             public_key,
         };
         let ctx = ctx.clone();
-        self.writer.submit(move |tx| {
-            let mark = json(&Exported { through })?;
-            tx.put_sealed(T::Meta, row::EXPORTED, &mark)?;
+        self.writer.submit_urgent(move |tx| {
+            tx.exported = tx.exported.max(through);
             let done = AuditEvent::new("audit.exported", Outcome::Success)
                 .detail("through", through)
                 .detail("sha256", sha256);
@@ -122,42 +159,60 @@ impl Vault {
     /// Removes records up to `through`, only when an export covered them and they are older than
     /// `older_than_ms` (at least 7 days). Owner or system.
     pub fn audit_prune(&self, ctx: &Context, through: u64, older_than_ms: i64) -> Result<u64> {
+        self.shared
+            .guarded(|| self.prune(ctx, through, older_than_ms))
+    }
+    fn prune(&self, ctx: &Context, through: u64, older_than_ms: i64) -> Result<u64> {
         self.authorize(ctx, &[SystemRole::Owner], "audit.prune")?;
         if older_than_ms < 7 * DAY {
             return Err(Error::Invalid("records of the last 7 days stay"));
         }
+        let long = self.shared.long_job();
+        let mut snapshot = self.audit_snapshot()?;
+        if through <= snapshot.base.seq {
+            return Ok(0);
+        }
+        self.sound(ctx, "audit.prune", &snapshot, &long)?;
         let mut removed = 0;
-        loop {
-            let (txn, epochs) = self.audit_snapshot()?;
-            let base = self.base(&txn)?;
-            if through <= base.seq {
-                return Ok(removed);
-            }
-            let exported: Option<Exported> = self.meta_row(&txn, row::EXPORTED)?;
-            if exported.is_none_or(|e| e.through < through) {
+        while through > snapshot.base.seq {
+            let Snapshot {
+                txn,
+                epochs,
+                base,
+                exported,
+                ..
+            } = snapshot;
+            if exported < through {
                 return Err(Error::Conflict("export these records first"));
             }
             let end = through.min(base.seq + PRUNE_CHUNK);
             let table = txn.open_table(T::Audit.def())?;
-            let limit = self.shared.now() - older_than_ms;
-            let mut hash = String::new();
+            let limit = self.shared.seen() - older_than_ms;
+            let mut last = None;
             for item in table.range(..=end.to_be_bytes().as_slice())? {
                 let (k, v) = item?;
-                let r = Row::open(&epochs, k.value(), v.value())?.record()?;
-                if r.time > limit {
+                long.check()?;
+                let r = Row::open(&epochs, k.value(), v.value())?;
+                if r.body()?.time > limit {
                     return Err(Error::Conflict("some of these records are too new"));
                 }
-                hash = r.hash;
+                last = Some(Base {
+                    seq: seq_of(k.value())?,
+                    hash: r.hash().try_into().map_err(|_| Error::Integrity)?,
+                });
             }
+            let new_base = last.filter(|b| b.seq == end).ok_or(Error::Integrity)?;
             let first = base.seq + 1;
-            let new_base = Base { seq: end, hash };
             let ctx = ctx.clone();
-            self.writer.submit(move |tx| {
+            self.writer.submit_urgent(move |tx| {
+                // Somebody else may have pruned in between.
+                if tx.base != base || tx.exported < end {
+                    return Err(Error::Busy);
+                }
                 for seq in first..=end {
                     tx.remove(T::Audit, &seq.to_be_bytes());
                 }
-                let mark = json(&new_base)?;
-                tx.put_sealed(T::Meta, row::BASE, &mark)?;
+                tx.base = new_base;
                 let event = AuditEvent::new("audit.prune", Outcome::Success)
                     .detail("first", first)
                     .detail("last", end);
@@ -165,7 +220,9 @@ impl Vault {
                 Ok(())
             })?;
             removed += end + 1 - first;
+            snapshot = self.audit_snapshot()?;
         }
+        Ok(removed)
     }
 }
 

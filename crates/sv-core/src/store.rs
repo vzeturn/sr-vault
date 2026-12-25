@@ -3,7 +3,53 @@ use crate::error::{Error, Result};
 use redb::{
     Database, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction,
 };
-use std::{fs, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    fs,
+    ops::Deref,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+};
+
+/// redb panics on some damaged pages. No such panic may pass this line.
+pub(crate) fn border<R>(f: impl FnOnce() -> Result<R>) -> Result<R> {
+    caught(f).unwrap_or(Err(Error::Storage))
+}
+/// None after a panic.
+pub(crate) fn caught<R>(f: impl FnOnce() -> R) -> Option<R> {
+    let done = catch_unwind(AssertUnwindSafe(f)).ok();
+    if done.is_none() {
+        tracing::error!("the storage library stopped on damaged data");
+    }
+    done
+}
+
+/// The database; closing it may touch damaged pages as well.
+pub(crate) struct Db(Option<Database>);
+impl Db {
+    pub fn new(db: Database) -> Self {
+        Self(Some(db))
+    }
+}
+impl Deref for Db {
+    type Target = Database;
+    fn deref(&self) -> &Database {
+        match &self.0 {
+            Some(db) => db,
+            None => unreachable!("only empty while it is dropped"),
+        }
+    }
+}
+impl Drop for Db {
+    fn drop(&mut self) {
+        let db = self.0.take();
+        // The failure is logged in `border`; there is nobody left to tell.
+        let _ = border(move || {
+            drop(db);
+            Ok(())
+        });
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum T {
@@ -16,9 +62,11 @@ pub(crate) enum T {
     Audit,
     Checkpoints,
     Spool,
+    Proofs,
 }
 impl T {
-    pub const ALL: [T; 9] = [
+    /// The place in this list is the number of the table in backups and proofs: only append.
+    pub const ALL: [T; 10] = [
         T::Meta,
         T::Secrets,
         T::Versions,
@@ -28,6 +76,7 @@ impl T {
         T::Audit,
         T::Checkpoints,
         T::Spool,
+        T::Proofs,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -40,6 +89,7 @@ impl T {
             T::Audit => "audit",
             T::Checkpoints => "checkpoints",
             T::Spool => "spool",
+            T::Proofs => "proofs",
         }
     }
     pub fn def(self) -> TableDefinition<'static, &'static [u8], &'static [u8]> {
@@ -54,9 +104,7 @@ pub(crate) mod row {
     pub const SPOOL_DROPPED: &[u8] = b"spool_dropped";
     pub const HEAD: &[u8] = b"audit_head";
     pub const EPOCHS: &[u8] = b"audit_epochs";
-    pub const BASE: &[u8] = b"audit_base";
-    pub const EXPORTED: &[u8] = b"audit_exported";
-    pub const ENCRYPTED: [&[u8]; 4] = [HEAD, EPOCHS, BASE, EXPORTED];
+    pub const ENCRYPTED: [&[u8]; 2] = [HEAD, EPOCHS];
 }
 
 pub(crate) const SCHEMA: u32 = 1;
@@ -98,6 +146,10 @@ pub(crate) fn prepare(db: &Database) -> Result<()> {
 
 /// Creates the tables of an empty file, or migrates an older one, in one transaction.
 fn prepare_with(db: &Database, target: u32, steps: &[Step]) -> Result<()> {
+    // An up to date file is only read: opening must work on a full disk.
+    if up_to_date(db, target)? {
+        return Ok(());
+    }
     let txn = db.begin_write()?;
     for t in T::ALL {
         txn.open_table(t.def())?;
@@ -123,6 +175,17 @@ fn prepare_with(db: &Database, target: u32, steps: &[Step]) -> Result<()> {
         .insert(row::SCHEMA, target.to_be_bytes().as_slice())?;
     txn.commit()?;
     Ok(())
+}
+
+fn up_to_date(db: &Database, target: u32) -> Result<bool> {
+    let txn = db.begin_read()?;
+    for t in T::ALL {
+        match txn.open_table(t.def()) {
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
+            other => drop(other?),
+        }
+    }
+    Ok(fetch(&txn, T::Meta, row::SCHEMA)?.is_some_and(|v| v == target.to_be_bytes()))
 }
 
 pub(crate) fn read(txn: &WriteTransaction, t: T, key: &[u8]) -> Result<Option<Vec<u8>>> {

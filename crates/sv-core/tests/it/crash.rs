@@ -15,8 +15,7 @@ fn on_disk(images: bool) -> (Disk, Vault, Vec<Share>, Options) {
         ..Options::default()
     };
     let v = disk.vault(options.clone()).unwrap();
-    let shares = v.init(&sys(), ShareOptions::default()).unwrap();
-    first_grants(&v);
+    let shares = set_up(&v);
     if images {
         disk.0.lock().unwrap().images = Some(Vec::new());
     }
@@ -248,8 +247,7 @@ fn the_async_facade_keeps_the_record_of_a_caller_that_left() {
     let id = rig.secret("a", "x").meta.id;
     let shared =
         Arc::new(Vault::open(&rig.dir.path().join("two.db"), rig.options.clone()).unwrap());
-    shared.init(&sys(), ShareOptions::default()).unwrap();
-    first_grants(&shared);
+    set_up(&shared);
     let other = make(&shared, "b", "y").unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let facade = Arc::new(AsyncVault::new(shared.clone(), 4));

@@ -203,6 +203,7 @@ pub(crate) struct Subkeys {
     pub audit: Key,
     pub session: Key,
     pub backup: Key,
+    pub state: Key,
 }
 impl Subkeys {
     pub fn new(epoch: u32, root: Key) -> Result<Self> {
@@ -214,9 +215,16 @@ impl Subkeys {
             audit: sub(b"sv/v1/audit")?,
             session: sub(b"sv/v1/session")?,
             backup: sub(b"sv/v1/backup")?,
+            state: sub(b"sv/v1/state")?,
             root,
         })
     }
+}
+
+/// Tells a right root key from a wrong one before any data is opened. Safe in clear: the key is random.
+pub(crate) fn root_check(root: &Key, vault_id: &str, epoch: u32) -> Result<String> {
+    let key = root.derive(b"", b"sv/v1/check")?;
+    Ok(hex(&key.mac(&[&epoch.to_be_bytes(), vault_id.as_bytes()])))
 }
 
 /// Current keys, and the older ones while a root key rotation is not finished.

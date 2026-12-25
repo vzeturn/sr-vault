@@ -344,7 +344,9 @@ fn long_and_many_texts_are_cut() {
     rig.v().record(&user(&"u".repeat(100_000)), e).unwrap();
     let r = &rig.log("x")[0];
     assert_eq!(r.reason.as_ref().unwrap().chars().count(), 1024);
-    assert_eq!((r.details.len(), r.actor_id.len()), (32, 1024));
+    // 32, and the note that this is not all.
+    assert_eq!((r.details.len(), r.actor_id.len()), (33, 1024));
+    assert!(r.details["truncated"].ends_with("left out: 68"));
 }
 
 #[test]

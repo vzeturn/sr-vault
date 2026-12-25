@@ -139,8 +139,7 @@ fn power_loss_during_rotation() {
         ..Options::default()
     };
     let v = disk.vault(options.clone()).unwrap();
-    let shares = v.init(&sys(), ShareOptions::default()).unwrap();
-    first_grants(&v);
+    let shares = set_up(&v);
     for n in 0..6 {
         v.create_secret(&user("ann"), input(&format!("s{n}"), Some("x")), None)
             .unwrap();
@@ -236,11 +235,12 @@ fn a_damaged_row_does_not_stop_the_rotation() {
     to_the_end(&rig, 5);
     let good = ids.iter().filter(|id| rig.read(id).is_ok()).count();
     assert_eq!(good, 11);
-    assert_eq!(rig.log("store.damaged_row").len(), 1);
+    // Named by the unseal and by the rotation.
+    assert_eq!(rig.log("store.damaged_row").len(), 2);
 }
 
 #[test]
-fn auto_unseal_and_new_shares_during_the_rotation() {
+fn auto_unseal_during_the_rotation_and_no_new_shares() {
     let (mut rig, ids) = filled();
     let tpm = FakeTpm::default();
     let owner = user("owner");
@@ -252,11 +252,9 @@ fn auto_unseal_and_new_shares_during_the_rotation() {
     rig.v().root_rotation_step(4).unwrap();
     rig.open();
     rig.v().unseal_auto(&sys(), &tpm).unwrap();
-    rig.shares = rig
-        .v()
-        .rekey_shares(&owner, &texts(&s)[2..], ShareOptions::default())
-        .unwrap();
-    rig.reopen();
+    let options = ShareOptions::default();
+    let early = rig.v().rekey_shares(&owner, &texts(&s)[2..], options);
+    assert!(matches!(early.err(), Some(Error::Conflict(_))));
     to_the_end(&rig, 4);
     rig.open();
     rig.v().unseal_auto(&sys(), &tpm).unwrap();

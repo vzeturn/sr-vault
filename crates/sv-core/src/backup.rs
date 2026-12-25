@@ -5,7 +5,7 @@
 //! header, so chunks cannot be cut, moved, or put under another header. The stream key is random, wrapped
 //! by the backup subkey of the root key, which the header holds wrapped for the recovery shares.
 use crate::{
-    audit::{Chain, spool_event},
+    audit::{Chain, Head},
     crypto::{
         Key, Place, Subkeys, chunk_nonce_limit, hex, open_box, open_chunk, seal_box, seal_chunk,
         sha256, unhex,
@@ -13,8 +13,10 @@ use crate::{
     error::{Error, Result},
     model::*,
     seal::SealConfig,
-    store::{self, T, row},
-    vault::{Vault, ring_of},
+    state::State,
+    store::{self, T, border, row},
+    unlock::ring_of,
+    vault::Vault,
 };
 use aws_lc_rs::digest::{Context as Sha, SHA256};
 use redb::{Database, WriteTransaction};
@@ -161,17 +163,22 @@ fn exact(input: &mut dyn Read, buf: &mut [u8]) -> Result<()> {
 impl Vault {
     /// Consistent encrypted copy. Restoring needs the recovery shares. Owner, admin, operator or system.
     pub fn backup(&self, ctx: &Context, out: &mut dyn Write) -> Result<BackupInfo> {
+        self.shared.guarded(|| self.write_backup(ctx, out))
+    }
+    fn write_backup(&self, ctx: &Context, out: &mut dyn Write) -> Result<BackupInfo> {
         use SystemRole::*;
         self.authorize(ctx, &[Owner, Admin, Operator], "backup.create")?;
         let id = Uuid::new_v4().to_string();
         let start = AuditEvent::new("backup.create", Outcome::Success).target(&id, None);
         self.record(ctx, start)?;
 
+        let long = self.shared.long_job();
         let txn = store::begin_read(&self.shared.db)?;
         let ring = self.shared.ring()?;
         let config = store::fetch(&txn, T::Meta, row::SEAL)?.ok_or(Error::Integrity)?;
         let mut seal: SealConfig = serde_json::from_slice(&config).map_err(|_| Error::Integrity)?;
         seal.roots.iter_mut().for_each(|r| r.by_auto = None);
+        seal.pending = None;
         let keys = &ring.current;
         if !seal.roots.iter().any(|r| r.epoch == keys.epoch) {
             // The root key changed between the two lines above.
@@ -192,6 +199,8 @@ impl Vault {
             header.place(),
             key.bytes(),
         )?);
+        // A long copy must not keep the root key in memory after a seal.
+        drop(ring);
         let json = serde_json::to_vec(&header).map_err(|_| Error::Crypto)?;
         let mut w = Writer {
             out,
@@ -208,6 +217,7 @@ impl Vault {
         let mut rows = 0;
         for (number, t) in T::ALL.into_iter().enumerate() {
             store::scan(&txn, t, |k, v| {
+                long.check()?;
                 if t == T::Meta && k == row::SEAL {
                     return Ok(());
                 }
@@ -287,7 +297,7 @@ pub fn restore_backup(input: &mut dyn Read, shares: &[&str], file: &Path) -> Res
     part.push(".restoring");
     let part = file.with_file_name(part);
     remove_if_there(&part)?; // left by an interrupted restore
-    let done = fill(&part, &mut reader, &header, roots).and_then(|rows| {
+    let done = border(|| fill(&part, &mut reader, &header, roots)).and_then(|rows| {
         // A hard link fails when the target exists, so a vault is never overwritten.
         fs::hard_link(&part, file)?;
         Ok(rows)
@@ -325,19 +335,34 @@ fn fill(path: &Path, r: &mut Reader<'_>, header: &Header, roots: Vec<(u32, Key)>
     if !r.last || r.pos != r.buf.len() || r.input.read(&mut [0; 1])? != 0 {
         return Err(Error::Integrity);
     }
-    let txn = db.begin_write()?;
-    let config = serde_json::to_vec(&header.seal).map_err(|_| Error::Crypto)?;
-    store::write(&txn, T::Meta, row::SEAL, Some(&config))?;
+    // The restored chain and state must open with these keys, otherwise the file is of no use.
+    let ring = ring_of(roots)?;
+    let read = store::begin_read(&db)?;
+    let head = Head::read(&read, &ring)?;
+    let root = head.as_ref().and_then(Head::root);
+    let (mut state, whole) = State::load(&read, &ring.current.state, root)?;
+    let proven = |v: &[u8]| state.check(T::Meta, row::EPOCHS, v).is_ok();
+    let loaded = Chain::load(&read, &ring, head, proven)?;
+    if !whole || !loaded.head_good || loaded.keys_lost {
+        return Err(Error::Integrity);
+    }
+    drop(read);
+    let mut chain = loaded.chain;
+    let mut seal = header.seal.clone();
+    // These shares have just opened it.
+    seal.confirmed = true;
+    let seal = serde_json::to_vec(&seal).map_err(|_| Error::Crypto)?;
     let event = AuditEvent::new("backup.restored", Outcome::Success)
         .target(&header.id, None)
         .detail("backup_time", header.created_at)
         .detail("rows", rows);
     let options = Options::default();
     let now = (options.clock)();
-    spool_event(&txn, &Context::system("restore"), &event, now, &options)?;
+    let txn = db.begin_write()?;
+    state.put(&txn, T::Meta, row::SEAL, Some(&seal))?;
+    let record = vec![chain.append(&Context::system("restore"), &event, now)?];
+    chain.finish(&txn, &ring, &mut state, record, now, true)?;
     txn.commit()?;
-    // The restored chain must open with these keys, otherwise the file is of no use.
-    Chain::load(&store::begin_read(&db)?, &ring_of(roots)?)?;
     db.close()?;
     fs::File::open(path)?.sync_all()?;
     Ok(rows)

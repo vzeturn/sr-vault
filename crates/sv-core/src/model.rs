@@ -111,6 +111,29 @@ impl AuditEvent {
         self.details.insert(key.to_owned(), value.to_string());
         self
     }
+    /// A list with commas. A long one goes into several details ("fields", "fields.2", ...), because a
+    /// text that is too long would be cut. An empty one is left out.
+    pub(crate) fn list(mut self, key: &str, items: &[impl ToString]) -> Self {
+        const PART: usize = 1000;
+        let mut parts: Vec<String> = Vec::new();
+        for item in items.iter().map(ToString::to_string) {
+            match parts.last_mut() {
+                Some(p) if p.chars().count() + item.chars().count() < PART => {
+                    p.push(',');
+                    p.push_str(&item);
+                }
+                _ => parts.push(item),
+            }
+        }
+        for (i, part) in parts.into_iter().enumerate() {
+            let key = match i {
+                0 => key.to_owned(),
+                _ => format!("{key}.{}", i + 1),
+            };
+            self.details.insert(key, part);
+        }
+        self
+    }
 }
 
 /// Field values of one version. Wiped on drop, no Debug output of the content.

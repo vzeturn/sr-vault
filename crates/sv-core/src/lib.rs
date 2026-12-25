@@ -13,21 +13,28 @@
 mod access;
 mod archive;
 mod audit;
+mod audit_check;
 mod audit_read;
 mod backup;
+mod ceremony;
 mod collection;
 mod confirm;
 pub mod crypto;
 mod engine;
 mod error;
+mod limits;
 mod model;
 pub mod policy;
+mod protect;
 mod rekey;
 mod reveal;
 mod seal;
 mod secrets;
+mod state;
 mod store;
+mod unlock;
 mod vault;
+mod versions;
 
 pub use archive::verify_archive;
 pub use backup::restore_backup;

@@ -1937,6 +1937,7 @@ dependencies = [
  "data-encoding",
  "proptest",
  "redb",
+ "rustix",
  "serde",
  "serde_json",
  "sv-types",

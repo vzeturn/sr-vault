@@ -1,15 +1,17 @@
 //! Changing the keys: automatic unseal, new shares, new root key.
 use crate::{
-    audit::{AuditEpoch, epoch_of},
-    crypto::{Key, box_epoch, hex, split_value},
+    audit::{AuditEpoch, Chain},
+    crypto::{Key, SecretBytes, box_epoch, hex, split_value},
     engine::{Engine, Tx, place, rd, wr},
     error::{Error, Result},
     model::*,
     seal::{self, SealConfig},
-    store::{self, T, row},
-    vault::{Vault, ring_of},
+    state::{self, State},
+    store::{T, row},
+    unlock::ring_of,
+    vault::Vault,
 };
-use redb::ReadableTable;
+use redb::{ReadableTable, WriteTransaction};
 use std::{ops::Bound, sync::Arc};
 use sv_types::*;
 use zeroize::Zeroizing;
@@ -30,6 +32,17 @@ fn put_config(tx: &mut Tx<'_>, config: &SealConfig) -> Result<()> {
     Ok(())
 }
 
+/// Lets the machine seal a root key. A blob that does not open again would only be noticed after the next
+/// restart, so it is opened at once.
+pub(crate) fn sealed_by(auto: &dyn AutoUnseal, root: &Key) -> Result<String> {
+    let blob = auto.seal(root.bytes()).map_err(|_| Error::AutoUnseal)?;
+    let back = auto.unseal(&blob).map_err(|_| Error::AutoUnseal)?;
+    match back == SecretBytes::new(root.bytes().to_vec()) {
+        true => Ok(hex(&blob)),
+        false => Err(Error::AutoUnseal),
+    }
+}
+
 impl Vault {
     /// Owner or system.
     pub fn enable_auto_unseal(&self, ctx: &Context, auto: &dyn AutoUnseal) -> Result<()> {
@@ -37,13 +50,7 @@ impl Vault {
         let ring = self.shared.ring()?;
         let mut blobs = Vec::new();
         for k in std::iter::once(&ring.current).chain(&ring.older) {
-            let blob = auto.seal(k.root.bytes()).map_err(|_| Error::AutoUnseal)?;
-            // A blob that does not open again would only be noticed after the next restart.
-            let back = auto.unseal(&blob).map_err(|_| Error::AutoUnseal)?;
-            if back != crate::crypto::SecretBytes::new(k.root.bytes().to_vec()) {
-                return Err(Error::AutoUnseal);
-            }
-            blobs.push((k.epoch, hex(&blob)));
+            blobs.push((k.epoch, sealed_by(auto, &k.root)?));
         }
         self.set_auto(ctx, blobs, "enabled")
     }
@@ -86,15 +93,17 @@ impl Vault {
         let ctx = ctx.clone();
         self.writer.alone(move |e| {
             let action = "vault.rekey_shares";
-            let old = e.config()?;
-            let (_, roots) = e.prove(&ctx, &old, &shares, action)?;
-            let roots: Vec<_> = roots
-                .iter()
-                .zip(&old.roots)
-                .map(|((epoch, root), r)| (*epoch, root, r.by_auto.clone()))
-                .collect();
-            let (config, printed) = seal::new_config(old.vault_id.clone(), options, &roots)?;
+            let mut config = e.config()?;
+            if !config.confirmed {
+                return Err(Error::SharesNotConfirmed);
+            }
+            e.only_one_root(&config)?;
+            let (_, roots) = e.prove(&ctx, &config, &shares, action)?;
+            let roots: Vec<_> = roots.iter().map(|(n, root)| (*n, root, None)).collect();
+            let (new, printed) = seal::new_config(config.vault_id.clone(), options, &roots)?;
+            config.pending = Some(Box::new(new));
             let event = AuditEvent::new(action, Outcome::Success)
+                .detail("state", "waiting for the new shares")
                 .detail("shares", options.shares)
                 .detail("threshold", options.threshold);
             e.save_config(ctx, config, event)?;
@@ -104,7 +113,7 @@ impl Vault {
 
     /// Starts a new root key. Needs enough shares, Owner only. Then call `root_rotation_step` until
     /// `finished`; it may be stopped and resumed at any point, also after a restart. Give `auto` when
-    /// automatic unseal is on, otherwise it is switched off.
+    /// automatic unseal is on, otherwise it is switched off. New shares that were not confirmed are dropped.
     pub fn start_root_rotation(
         &self,
         ctx: &Context,
@@ -113,28 +122,30 @@ impl Vault {
     ) -> Result<()> {
         self.authorize(ctx, &[SystemRole::Owner], "vault.root_rotation")?;
         let root = Key::random()?;
-        let blob = match auto {
-            Some(a) => Some(hex(&a.seal(root.bytes()).map_err(|_| Error::AutoUnseal)?)),
-            None => None,
-        };
+        let blob = auto.map(|a| sealed_by(a, &root)).transpose()?;
         let shares = own(shares);
         let ctx = ctx.clone();
         self.writer.alone(move |e| {
-            let done = e.start_rotation(ctx, &shares, root, blob);
-            e.guard(done)
+            let action = "vault.root_rotation";
+            let mut config = e.config()?;
+            if !config.confirmed {
+                return Err(Error::SharesNotConfirmed);
+            }
+            e.only_one_root(&config)?;
+            let (unseal, _) = e.prove(&ctx, &config, &shares, action)?;
+            config.pending = None;
+            let event = AuditEvent::new(action, Outcome::Success);
+            e.begin_rotation(ctx, config, &unseal, root, blob, event)
         })
     }
 
     /// Moves up to `max_rows` rows to the new key in one transaction.
     pub fn root_rotation_step(&self, max_rows: usize) -> Result<RotationProgress> {
-        self.writer.alone(move |e| {
-            let done = e.rotation_step(max_rows.max(1));
-            e.guard(done)
-        })
+        self.writer.alone(move |e| e.rotation_step(max_rows.max(1)))
     }
 }
 
-fn own(shares: &[&str]) -> Vec<Zeroizing<String>> {
+pub(crate) fn own(shares: &[&str]) -> Vec<Zeroizing<String>> {
     shares
         .iter()
         .map(|s| Zeroizing::new((*s).to_owned()))
@@ -142,11 +153,25 @@ fn own(shares: &[&str]) -> Vec<Zeroizing<String>> {
 }
 
 impl Engine {
-    fn config(&self) -> Result<SealConfig> {
-        self.shared.ring()?;
+    /// The seal record, for key work on a proven state.
+    pub fn config(&self) -> Result<SealConfig> {
+        self.shared.trusted_ring()?;
         rd(&self.shared.config).clone().ok_or(Error::NotInitialised)
     }
-    fn save_config(&mut self, ctx: Context, config: SealConfig, event: AuditEvent) -> Result<()> {
+    fn only_one_root(&self, config: &SealConfig) -> Result<()> {
+        match config.roots.len() {
+            1 => Ok(()),
+            _ => Err(Error::Conflict(
+                "a root key rotation is running, finish it first",
+            )),
+        }
+    }
+    pub fn save_config(
+        &mut self,
+        ctx: Context,
+        config: SealConfig,
+        event: AuditEvent,
+    ) -> Result<()> {
         let new = config.clone();
         self.run_now(move |tx| {
             put_config(tx, &new)?;
@@ -158,7 +183,7 @@ impl Engine {
     }
 
     /// Owner with enough right shares. Both refusals are recorded.
-    fn prove(
+    pub fn prove(
         &mut self,
         ctx: &Context,
         config: &SealConfig,
@@ -177,57 +202,68 @@ impl Engine {
         opened
     }
 
-    fn start_rotation(
+    /// Adds a new root key. `config` holds one root key, and `unseal` is the key that its shares give. The
+    /// seal record, the proofs and the audit keys change in one transaction; the rows follow in steps.
+    pub fn begin_rotation(
         &mut self,
         ctx: Context,
-        shares: &[Zeroizing<String>],
+        mut config: SealConfig,
+        unseal: &Key,
         root: Key,
         by_auto: Option<String>,
+        event: AuditEvent,
     ) -> Result<()> {
-        let action = "vault.root_rotation";
-        let mut config = self.config()?;
-        if config.roots.len() != 1 {
-            return Err(Error::Conflict("a root key rotation is already running"));
-        }
-        let (unseal, mut roots) = self.prove(&ctx, &config, shares, action)?;
-        let epoch = roots[0]
-            .0
-            .checked_add(1)
-            .ok_or(Error::Conflict("no key number left"))?;
+        let shared = self.shared.clone();
+        let old = shared.trusted_ring()?;
+        let epoch = old.current.epoch.checked_add(1);
+        let epoch = epoch.ok_or(Error::Conflict("no key number left"))?;
         if by_auto.is_none() {
-            config.roots[0].by_auto = None;
+            config.roots.iter_mut().for_each(|r| r.by_auto = None);
         }
-        config.add_root(&unseal, epoch, &root, by_auto)?;
-        roots.push((epoch, root));
+        config.add_root(unseal, epoch, &root, by_auto)?;
+        let json = serde_json::to_vec(&config).map_err(|_| Error::Crypto)?;
+        let ring = ring_of(vec![
+            (old.current.epoch, old.current.root.clone()),
+            (epoch, root),
+        ])?;
 
-        let event = AuditEvent::new(action, Outcome::Success).detail("state", "started");
+        let event = event.detail("state", "started").detail("key", epoch);
         self.run_now(move |tx| Ok(tx.log(&ctx, event)))?;
         // The last record under the old audit key gets its signature.
         self.checkpoint()?;
 
-        let ring = ring_of(roots)?;
-        let mut chain = self.chain.clone().ok_or(Error::Sealed)?;
-        let mut epochs = chain.epochs.as_ref().clone();
-        epochs.push(AuditEpoch::new(epoch, chain.seq + 1, &ring.current.audit)?);
-        chain.epochs = Arc::new(epochs);
-        let json = serde_json::to_vec(&config).map_err(|_| Error::Crypto)?;
-        let shared = self.shared.clone();
-        let txn = shared.db.begin_write()?;
-        store::write(&txn, T::Meta, row::SEAL, Some(&json))?;
-        chain.write_epochs(&txn, &ring)?;
-        chain.write_head(&txn, &ring)?;
-        txn.commit()?;
+        let now = shared.now();
+        let (chain, state) = self.transact(|e, txn| {
+            let (mut chain, old) = e.parts()?;
+            let mut state = old.with_key(txn, &ring.current.state)?;
+            let mut epochs = chain.epochs.as_ref().clone();
+            epochs.push(AuditEpoch::new(epoch, chain.seq + 1, &ring.current.audit)?);
+            chain.epochs = Arc::new(epochs);
+            state.put(txn, T::Meta, row::SEAL, Some(&json))?;
+            chain.write_epochs(txn, &ring, &mut state)?;
+            let due = chain.checkpoint_due(now, &shared.options);
+            chain.finish(txn, &ring, &mut state, Vec::new(), now, due)?;
+            Ok((chain, state))
+        })?;
         *wr(&shared.config) = Some(config);
-        self.set_keys(ring, chain);
+        self.set_keys(ring, chain, state);
         Ok(())
+    }
+
+    /// Takes chain and state tree out for a transaction. Whoever takes them puts them back.
+    pub fn parts(&mut self) -> Result<(Chain, State)> {
+        self.chain
+            .take()
+            .zip(self.state.take())
+            .ok_or(Error::Sealed)
     }
 
     /// One pass over all tables is enough: everything written since the start uses the new key.
     /// The place in the pass is only in memory; after a restart the pass starts again and skips finished rows.
     fn rotation_step(&mut self, max_rows: usize) -> Result<RotationProgress> {
         let shared = self.shared.clone();
-        let ring = shared.ring()?;
-        let mut chain = self.chain.clone().ok_or(Error::Sealed)?;
+        let ring = shared.trusted_ring()?;
+        let mut config = self.config()?;
         if ring.older.is_none() {
             return Ok(RotationProgress {
                 finished: true,
@@ -235,105 +271,111 @@ impl Engine {
             });
         }
         let new_epoch = ring.current.epoch;
-        let txn = shared.db.begin_write()?;
-        let mut cursor = self.cursor.clone();
-        let mut rows: Vec<(T, Vec<u8>, Vec<u8>)> = Vec::new();
-        while cursor.0 < TABLES.len() && rows.len() < max_rows {
-            let t = TABLES[cursor.0];
-            let table = txn.open_table(t.def())?;
-            let from = match cursor.1.is_empty() {
-                true => Bound::Unbounded,
-                false => Bound::Excluded(cursor.1.as_slice()),
-            };
-            let mut at_end = true;
-            for item in table.range((from, Bound::Unbounded))? {
-                let (k, v) = item?;
-                if rows.len() == max_rows {
-                    at_end = false;
-                    break;
-                }
-                cursor.1 = k.value().to_vec();
-                if t == T::Meta && !row::ENCRYPTED.contains(&k.value()) {
-                    continue;
-                }
-                let sealed = match t {
-                    T::Versions => split_value(v.value()).map_or(&[][..], |(key, _)| key),
-                    _ => v.value(),
-                };
-                if box_epoch(sealed) != Some(new_epoch) {
-                    rows.push((t, k.value().to_vec(), v.value().to_vec()));
-                }
-            }
-            if at_end {
-                cursor = (cursor.0 + 1, Vec::new());
-            }
-        }
-        let mut damaged = 0u64;
-        for (t, key, old) in &rows {
-            let new = match t {
-                T::Versions => key
-                    .split_last_chunk::<4>()
-                    .ok_or(Error::Integrity)
-                    .and_then(|(id, n)| ring.rewrap_value(id, u32::from_be_bytes(*n), old)),
-                _ => ring
-                    .open_meta(place(*t, key), old)
-                    .and_then(|plain| ring.seal_meta(place(*t, key), &plain)),
-            };
-            match new {
-                Ok(new) => store::write(&txn, *t, key, Some(&new))?,
-                Err(Error::Integrity) => {
-                    // It opens under no key, so nothing is lost by leaving it.
-                    tracing::error!(table = t.name(), row = %hex(key), "a stored record failed its integrity check");
-                    damaged += 1;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        let changed = rows.len() as u64 - damaged;
-        if damaged > 0 {
-            let event = AuditEvent::new("store.damaged_row", Outcome::Failure)
-                .detail("found_by", "root key rotation")
-                .detail("rows", damaged);
-            self.append_now(&mut chain, &txn, &ring, &event)?;
-        }
-        if cursor.0 < TABLES.len() {
-            txn.commit()?;
-            self.cursor = cursor;
-            *wr(&shared.head) = Some(chain.clone());
-            self.chain = Some(chain);
-            return Ok(RotationProgress {
-                finished: false,
-                changed,
-            });
-        }
-
-        let mut config = self.config()?;
         config.roots.retain(|r| r.epoch == new_epoch);
         let json = serde_json::to_vec(&config).map_err(|_| Error::Crypto)?;
-        store::write(&txn, T::Meta, row::SEAL, Some(&json))?;
-        let event =
-            AuditEvent::new("vault.root_rotation", Outcome::Success).detail("state", "finished");
-        self.append_now(&mut chain, &txn, &ring, &event)?;
-        txn.commit()?;
-        *wr(&shared.config) = Some(config);
         let only_new = ring_of(vec![(new_epoch, ring.current.root.clone())])?;
-        self.set_keys(only_new, chain);
-        Ok(RotationProgress {
-            finished: true,
-            changed,
-        })
-    }
+        let mut cursor = self.cursor.clone();
+        let (now, seen) = (shared.now(), shared.seen());
 
-    fn append_now(
-        &self,
-        chain: &mut crate::audit::Chain,
-        txn: &redb::WriteTransaction,
-        ring: &crate::crypto::KeyRing,
-        event: &AuditEvent,
-    ) -> Result<()> {
-        let now = self.shared.now();
-        debug_assert!(epoch_of(&chain.epochs, chain.seq + 1).is_ok());
-        let rows = vec![chain.append(&Context::system("root_rotation"), event, now)?];
-        chain.finish(txn, ring, rows, now, &self.shared.options, false)
+        let (chain, state, changed) = self.transact(|e, txn| {
+            let (mut chain, mut state) = e.parts()?;
+            let mut work = Vec::new();
+            while cursor.0 < TABLES.len() && work.len() < max_rows {
+                next_rows(txn, &mut cursor, new_epoch, max_rows, &mut work)?;
+            }
+            let mut damaged = 0u64;
+            for (t, key, old) in &work {
+                let good = match state::covered(*t, key) {
+                    true => state.check(*t, key, old),
+                    false => Ok(()),
+                };
+                let new = good.and_then(|()| match t {
+                    T::Versions => key
+                        .split_last_chunk::<4>()
+                        .ok_or(Error::Integrity)
+                        .and_then(|(id, n)| ring.rewrap_value(id, u32::from_be_bytes(*n), old)),
+                    _ => ring
+                        .open_meta(place(*t, key), old)
+                        .and_then(|plain| ring.seal_meta(place(*t, key), &plain)),
+                });
+                match new {
+                    Ok(new) => state.put(txn, *t, key, Some(&new))?,
+                    Err(Error::Integrity) => {
+                        // It is not the row that was written here, so nothing is lost by leaving it.
+                        tracing::error!(table = t.name(), row = %hex(key), "a stored record failed its integrity check");
+                        damaged += 1;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            let mut events = Vec::new();
+            if damaged > 0 {
+                events.push(
+                    AuditEvent::new("store.damaged_row", Outcome::Failure)
+                        .detail("found_by", "root key rotation")
+                        .detail("rows", damaged),
+                );
+            }
+            if cursor.0 == TABLES.len() {
+                state.put(txn, T::Meta, row::SEAL, Some(&json))?;
+                events.push(
+                    AuditEvent::new("vault.root_rotation", Outcome::Success)
+                        .detail("state", "finished"),
+                );
+            }
+            let by = Context::system("root_rotation");
+            let rows = events.iter().map(|e| chain.append(&by, e, seen));
+            let rows = rows.collect::<Result<Vec<_>>>()?;
+            let due = chain.checkpoint_due(now, &shared.options);
+            chain.finish(txn, &ring, &mut state, rows, now, due)?;
+            Ok((chain, state, work.len() as u64 - damaged))
+        })?;
+        let finished = cursor.0 == TABLES.len();
+        if finished {
+            *wr(&shared.config) = Some(config);
+            self.set_keys(only_new, chain, state);
+        } else {
+            *wr(&shared.head) = Some(chain.clone());
+            (self.chain, self.state, self.cursor) = (Some(chain), Some(state), cursor);
+        }
+        Ok(RotationProgress { finished, changed })
     }
+}
+
+type Work = Vec<(T, Vec<u8>, Vec<u8>)>;
+
+/// Adds rows of one table that are still under the old key. Moves to the next table at its end.
+fn next_rows(
+    txn: &WriteTransaction,
+    cursor: &mut (usize, Vec<u8>),
+    new_epoch: u32,
+    max_rows: usize,
+    work: &mut Work,
+) -> Result<()> {
+    let t = TABLES[cursor.0];
+    let table = txn.open_table(t.def())?;
+    let after = cursor.1.clone();
+    let from = match after.is_empty() {
+        true => Bound::Unbounded,
+        false => Bound::Excluded(after.as_slice()),
+    };
+    for item in table.range((from, Bound::Unbounded))? {
+        let (k, v) = item?;
+        if work.len() == max_rows {
+            return Ok(());
+        }
+        cursor.1 = k.value().to_vec();
+        if t == T::Meta && !row::ENCRYPTED.contains(&k.value()) {
+            continue;
+        }
+        let sealed = match t {
+            T::Versions => split_value(v.value()).map_or(&[][..], |(key, _)| key),
+            _ => v.value(),
+        };
+        if box_epoch(sealed) != Some(new_epoch) {
+            work.push((t, k.value().to_vec(), v.value().to_vec()));
+        }
+    }
+    *cursor = (cursor.0 + 1, Vec::new());
+    Ok(())
 }

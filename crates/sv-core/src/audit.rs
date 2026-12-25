@@ -1,12 +1,14 @@
 //! The audit chain: building records, group commit, checkpoints, and the spool for sealed time.
+//! The head row also carries the root of the state tree (see `state.rs`), so both move together.
 //! hash = HMAC-SHA-256(audit key, previous hash || canonical JSON). The stored row keeps the exact JSON
 //! bytes that were hashed, encrypted, because names must not be on disk in clear.
 use crate::{
-    crypto::{Key, KeyRing, hex, open_box, seal_box, unhex},
+    crypto::{Key, KeyRing, box_epoch, hex, open_box, seal_box, unhex},
     engine::{Engine, place},
     error::{Error, Result},
     model::*,
-    store::{self, T, row},
+    state::{Mac, State},
+    store::{self, T, border, row},
 };
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use redb::{ReadTransaction, ReadableTable, ReadableTableMetadata, WriteTransaction};
@@ -26,12 +28,17 @@ pub(crate) struct AuditEpoch {
     sign_seed: Key,
 }
 impl AuditEpoch {
+    /// With a new random signing key. It does not follow from the audit key or the root key and is stored
+    /// only in the encrypted key row.
     pub fn new(epoch: u32, from_seq: u64, audit: &Key) -> Result<Self> {
+        Self::with_signer(epoch, from_seq, audit, Key::random()?)
+    }
+    fn with_signer(epoch: u32, from_seq: u64, audit: &Key, sign_seed: Key) -> Result<Self> {
         Ok(Self {
             epoch,
             from_seq,
             boxed: audit.derive(b"", b"sv/v1/audit/box")?,
-            sign_seed: audit.derive(b"", b"sv/v1/audit/sign")?,
+            sign_seed,
             audit: audit.clone(),
         })
     }
@@ -52,13 +59,27 @@ pub(crate) fn epoch_of(epochs: &[AuditEpoch], seq: u64) -> Result<&AuditEpoch> {
         .ok_or(Error::Integrity)
 }
 
+/// The record before the oldest one still stored.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Base {
+    pub seq: u64,
+    pub hash: Mac,
+}
+
 #[derive(Clone)]
 pub(crate) struct Chain {
     pub seq: u64,
-    pub hash: [u8; 32],
+    pub hash: Mac,
     pub cp_index: u64,
     pub cp_seq: u64,
     pub cp_time: TimeMs,
+    pub base: Base,
+    /// Last record that an export covered.
+    pub exported: u64,
+    /// Newest time seen: end dates never look at an older one.
+    pub latest: TimeMs,
+    /// Why the stored state is not trusted. Stays until somebody accepts it with shares.
+    pub recovery: Option<String>,
     pub epochs: Arc<Vec<AuditEpoch>>,
 }
 
@@ -70,6 +91,34 @@ pub(crate) struct Head {
     pub cp_index: u64,
     pub cp_seq: u64,
     pub cp_time: TimeMs,
+    pub base_seq: u64,
+    pub base_hash: String,
+    pub exported: u64,
+    pub latest: TimeMs,
+    /// Root of the state tree.
+    pub root: String,
+    pub recovery: Option<String>,
+}
+impl Head {
+    pub fn root(&self) -> Option<Mac> {
+        mac_of(&self.root).ok()
+    }
+    pub fn base(&self) -> Result<Base> {
+        Ok(Base {
+            seq: self.base_seq,
+            hash: mac_of(&self.base_hash)?,
+        })
+    }
+    /// Reads the head of one snapshot. A row that does not open counts as missing.
+    pub fn read(txn: &ReadTransaction, ring: &KeyRing) -> Result<Option<Self>> {
+        let sealed = store::fetch(txn, T::Meta, row::HEAD)?;
+        Ok(sealed
+            .and_then(|s| ring.open_meta(place(T::Meta, row::HEAD), &s).ok())
+            .and_then(|p| serde_json::from_slice(&p).ok()))
+    }
+}
+fn mac_of(text: &str) -> Result<Mac> {
+    unhex(text)?.try_into().map_err(|_| Error::Integrity)
 }
 
 /// The hashed part of a record. Field order is the canonical order: never change it, only append.
@@ -92,44 +141,57 @@ pub(crate) struct Body {
     pub details: BTreeMap<String, String>,
 }
 
+const EPOCH_ROW: usize = 4 + 8 + 32 + 32;
 /// Longest text in a record: callers outside control some of them.
 const MAX_TEXT: usize = 1024;
 const MAX_DETAILS: usize = 32;
 
-fn clamp(s: &str) -> String {
-    match s.char_indices().nth(MAX_TEXT) {
-        Some((end, _)) => s[..end].to_owned(),
-        None => s.to_owned(),
+/// Cuts texts and remembers that it did.
+#[derive(Default)]
+struct Clamp(std::cell::Cell<bool>);
+impl Clamp {
+    fn text(&self, s: &str) -> String {
+        match s.char_indices().nth(MAX_TEXT) {
+            Some((end, _)) => {
+                self.0.set(true);
+                s[..end].to_owned()
+            }
+            None => s.to_owned(),
+        }
     }
-}
-fn clamp_opt(s: &Option<String>) -> Option<String> {
-    s.as_deref().map(clamp)
+    fn opt(&self, s: &Option<String>) -> Option<String> {
+        s.as_deref().map(|s| self.text(s))
+    }
 }
 
 impl Body {
     fn new(ctx: &Context, e: &AuditEvent, seq: u64, time: TimeMs) -> Self {
-        Self {
+        let c = Clamp::default();
+        let left_out = e.details.len().saturating_sub(MAX_DETAILS);
+        let kept = e.details.iter().take(MAX_DETAILS);
+        let mut body = Self {
             seq,
             time,
             actor_kind: ctx.actor.kind,
-            actor_id: clamp(&ctx.actor.id),
-            actor_display: clamp(&ctx.actor.display),
+            actor_id: c.text(&ctx.actor.id),
+            actor_display: c.text(&ctx.actor.display),
             method: ctx.actor.method,
-            source_ip: clamp_opt(&ctx.source_ip),
-            session_id: clamp_opt(&ctx.session_id),
-            request_id: clamp(&ctx.request_id),
-            action: clamp(&e.action),
-            target_id: clamp_opt(&e.target_id),
-            target_name: clamp_opt(&e.target_name),
+            source_ip: c.opt(&ctx.source_ip),
+            session_id: c.opt(&ctx.session_id),
+            request_id: c.text(&ctx.request_id),
+            action: c.text(&e.action),
+            target_id: c.opt(&e.target_id),
+            target_name: c.opt(&e.target_name),
             outcome: e.outcome,
-            reason: clamp_opt(&e.reason),
-            details: e
-                .details
-                .iter()
-                .take(MAX_DETAILS)
-                .map(|(k, v)| (clamp(k), clamp(v)))
-                .collect(),
+            reason: c.opt(&e.reason),
+            details: kept.map(|(k, v)| (c.text(k), c.text(v))).collect(),
+        };
+        // Never cut in silence.
+        if left_out > 0 || c.0.get() {
+            let what = format!("texts: {}, details left out: {left_out}", c.0.get());
+            body.details.insert("truncated".into(), what);
         }
+        body
     }
     pub fn record(self, prev: &[u8], hash: &[u8]) -> AuditRecord {
         AuditRecord {
@@ -229,6 +291,13 @@ impl Chain {
             cp_index: 0,
             cp_seq: 0,
             cp_time: now,
+            base: Base {
+                seq: 0,
+                hash: [0; 32],
+            },
+            exported: 0,
+            latest: now,
+            recovery: None,
             epochs: Arc::new(epochs),
         }
     }
@@ -274,15 +343,15 @@ impl Chain {
                 || now.abs_diff(self.cp_time) >= options.checkpoint_ms.unsigned_abs())
     }
 
-    /// Writes the rows of this commit, a checkpoint when it is due, and the head.
+    /// Writes the rows of this commit, a checkpoint when it is asked for and there is something new, and the head.
     pub fn finish(
         &mut self,
         txn: &WriteTransaction,
         ring: &KeyRing,
+        state: &mut State,
         rows: Vec<(u64, Vec<u8>)>,
         now: TimeMs,
-        options: &Options,
-        force: bool,
+        checkpoint: bool,
     ) -> Result<()> {
         {
             let mut table = txn.open_table(T::Audit.def())?;
@@ -290,7 +359,7 @@ impl Chain {
                 table.insert(seq.to_be_bytes().as_slice(), sealed.as_slice())?;
             }
         }
-        if self.checkpoint_due(now, options) || (force && self.seq > self.cp_seq) {
+        if checkpoint && self.seq > self.cp_seq {
             let keys = epoch_of(&self.epochs, self.seq)?;
             let signer = keys.signer()?;
             let mut cp = Checkpoint {
@@ -313,101 +382,222 @@ impl Chain {
             self.cp_seq = cp.seq;
             self.cp_time = now;
         }
-        self.write_head(txn, ring)
+        self.latest = self.latest.max(now);
+        self.write_head(txn, ring, &state.root())
     }
 
-    pub fn write_head(&self, txn: &WriteTransaction, ring: &KeyRing) -> Result<()> {
+    fn write_head(&self, txn: &WriteTransaction, ring: &KeyRing, root: &Mac) -> Result<()> {
         let head = Head {
             seq: self.seq,
             hash: hex(&self.hash),
             cp_index: self.cp_index,
             cp_seq: self.cp_seq,
             cp_time: self.cp_time,
+            base_seq: self.base.seq,
+            base_hash: hex(&self.base.hash),
+            exported: self.exported,
+            latest: self.latest,
+            root: hex(root),
+            recovery: self.recovery.clone(),
         };
         let json = serde_json::to_vec(&head).map_err(|_| Error::Crypto)?;
         let sealed = ring.seal_meta(place(T::Meta, row::HEAD), &json)?;
         store::write(txn, T::Meta, row::HEAD, Some(&sealed))
     }
 
-    /// epoch (4) | first record (8) | audit key (32), repeated; encrypted as one row.
-    pub fn write_epochs(&self, txn: &WriteTransaction, ring: &KeyRing) -> Result<()> {
-        let mut plain = Zeroizing::new(Vec::with_capacity(self.epochs.len() * 44));
+    /// epoch (4) | first record (8) | audit key (32) | signing key (32), repeated; encrypted as one row.
+    pub fn write_epochs(
+        &self,
+        txn: &WriteTransaction,
+        ring: &KeyRing,
+        state: &mut State,
+    ) -> Result<()> {
+        let mut plain = Zeroizing::new(Vec::with_capacity(self.epochs.len() * EPOCH_ROW));
         for e in self.epochs.iter() {
             plain.extend(e.epoch.to_be_bytes());
             plain.extend(e.from_seq.to_be_bytes());
             plain.extend_from_slice(e.audit.bytes());
+            plain.extend_from_slice(e.sign_seed.bytes());
         }
         let sealed = ring.seal_meta(place(T::Meta, row::EPOCHS), &plain)?;
-        store::write(txn, T::Meta, row::EPOCHS, Some(&sealed))
+        state.put(txn, T::Meta, row::EPOCHS, Some(&sealed))
     }
 
-    pub fn load(txn: &ReadTransaction, ring: &KeyRing) -> Result<Self> {
-        let open = |key: &'static [u8]| -> Result<Zeroizing<Vec<u8>>> {
-            let sealed = store::fetch(txn, T::Meta, key)?.ok_or(Error::Integrity)?;
-            ring.open_meta(place(T::Meta, key), &sealed)
+    fn read_epochs(
+        txn: &ReadTransaction,
+        ring: &KeyRing,
+        proven: impl Fn(&[u8]) -> bool,
+    ) -> Result<Option<Vec<AuditEpoch>>> {
+        let parse = |plain: &[u8]| -> Result<Vec<AuditEpoch>> {
+            let (parts, rest) = plain.as_chunks::<EPOCH_ROW>();
+            if parts.is_empty() || !rest.is_empty() {
+                return Err(Error::Integrity);
+            }
+            let one = |p: &[u8; EPOCH_ROW]| {
+                let epoch = u32::from_be_bytes([p[0], p[1], p[2], p[3]]);
+                let (audit, sign) = (Key::from_slice(&p[12..44])?, Key::from_slice(&p[44..])?);
+                AuditEpoch::with_signer(epoch, seq_of(&p[4..12])?, &audit, sign)
+            };
+            parts.iter().map(one).collect()
         };
-        let head: Head = serde_json::from_slice(&open(row::HEAD)?).map_err(|_| Error::Integrity)?;
-        let plain = open(row::EPOCHS)?;
-        let (parts, rest) = plain.as_chunks::<44>();
-        if parts.is_empty() || !rest.is_empty() {
-            return Err(Error::Integrity);
+        let sealed = store::fetch(txn, T::Meta, row::EPOCHS)?;
+        Ok(sealed
+            .filter(|s| proven(s))
+            .and_then(|s| ring.open_meta(place(T::Meta, row::EPOCHS), &s).ok())
+            .and_then(|p| parse(&p).ok())
+            .filter(|e| e.last().is_some_and(|e| e.epoch == ring.current.epoch)))
+    }
+
+    /// The chain as stored. A damaged head or key row must not lock everybody out: it is built again
+    /// from the records and the root key, and the chain is marked until somebody accepts it.
+    /// `proven` tells whether the key row is the newest one.
+    pub fn load(
+        txn: &ReadTransaction,
+        ring: &KeyRing,
+        head: Option<Head>,
+        proven: impl Fn(&[u8]) -> bool,
+    ) -> Result<Loaded> {
+        let table = txn.open_table(T::Audit.def())?;
+        let last = table.last()?.map_or(Ok(0), |(k, _)| seq_of(k.value()))?;
+        let mut recovery = None;
+        let mut keys_lost = false;
+        let epochs = match Self::read_epochs(txn, ring, proven)? {
+            Some(e) => e,
+            None => {
+                (keys_lost, recovery) = (true, Some("audit_keys"));
+                let now = ring.current.epoch;
+                let mut from = last + 1;
+                for item in table.iter()?.rev() {
+                    let (k, v) = item?;
+                    if box_epoch(v.value()) != Some(now) {
+                        break;
+                    }
+                    from = seq_of(k.value())?;
+                }
+                vec![AuditEpoch::new(now, from, &ring.current.audit)?]
+            }
+        };
+        let head = head.and_then(|h| Some((mac_of(&h.hash).ok()?, h.base().ok()?, h)));
+        let mut chain = Self::new(epochs, 0);
+        let head_good = match head {
+            // A head older than the records would write over them.
+            Some((hash, base, h)) if h.seq >= last => {
+                chain = Self {
+                    seq: h.seq,
+                    hash,
+                    cp_index: h.cp_index,
+                    cp_seq: h.cp_seq,
+                    cp_time: h.cp_time,
+                    base,
+                    exported: h.exported,
+                    latest: h.latest,
+                    recovery: h.recovery,
+                    ..chain
+                };
+                true
+            }
+            _ => {
+                recovery = recovery.or(Some("audit_head"));
+                chain.seq = last;
+                let open = |k: &[u8], v: &[u8]| Row::open(&chain.epochs, k, v).ok();
+                let base = table.first()?.map(|(k, v)| {
+                    let hash = open(k.value(), v.value()).and_then(|r| r.prev().try_into().ok());
+                    Ok::<_, Error>(Base {
+                        seq: seq_of(k.value())?.saturating_sub(1),
+                        hash: hash.unwrap_or_default(),
+                    })
+                });
+                let end = table.last()?.and_then(|(k, v)| open(k.value(), v.value()));
+                chain.base = base.transpose()?.unwrap_or(chain.base);
+                if let Some(r) = end {
+                    chain.hash = r.hash().try_into().map_err(|_| Error::Integrity)?;
+                    chain.latest = r.body().map_or(0, |b| b.time);
+                }
+                false
+            }
+        };
+        if !keys_lost && !head_good {
+            store::scan(txn, T::Checkpoints, |k, v| {
+                chain.cp_index = seq_of(k)?;
+                if let Ok(cp) = serde_json::from_slice::<Checkpoint>(v) {
+                    (chain.cp_seq, chain.cp_time) = (cp.seq.min(last), cp.time);
+                }
+                Ok(())
+            })?;
         }
-        let mut epochs = Vec::new();
-        for p in parts {
-            let epoch = u32::from_be_bytes([p[0], p[1], p[2], p[3]]);
-            epochs.push(AuditEpoch::new(
-                epoch,
-                seq_of(&p[4..12])?,
-                &Key::from_slice(&p[12..])?,
-            )?);
+        if keys_lost {
+            (chain.cp_index, chain.cp_seq) = (0, 0);
         }
-        Ok(Self {
-            seq: head.seq,
-            hash: unhex(&head.hash)?
-                .try_into()
-                .map_err(|_| Error::Integrity)?,
-            cp_index: head.cp_index,
-            cp_seq: head.cp_seq,
-            cp_time: head.cp_time,
-            epochs: Arc::new(epochs),
+        if let Some(why) = recovery {
+            chain.recovery.get_or_insert_with(|| why.to_owned());
+        }
+        Ok(Loaded {
+            chain,
+            head_good,
+            keys_lost,
         })
     }
 }
 
-impl Engine {
-    /// Keeps an event while there are no keys.
-    pub fn spool(&mut self, ctx: &Context, event: AuditEvent) -> Result<()> {
-        let write = || {
-            let txn = self.shared.db.begin_write()?;
-            spool_event(&txn, ctx, &event, self.shared.now(), &self.shared.options)?;
-            Ok(txn.commit()?)
-        };
-        let done = write();
-        self.guard(done)
-    }
+/// See `Chain::load`.
+pub(crate) struct Loaded {
+    pub chain: Chain,
+    /// The head row was good, so the root of the state tree in it counts.
+    pub head_good: bool,
+    /// The key row was built again: checkpoints of the lost signing key cannot be checked any more.
+    pub keys_lost: bool,
 }
 
-/// In clear, so names, display texts and reasons are left out.
-pub(crate) fn spool_event(
-    txn: &WriteTransaction,
-    ctx: &Context,
-    event: &AuditEvent,
-    now: TimeMs,
-    options: &Options,
-) -> Result<()> {
-    let mut body = Body::new(ctx, event, 0, now);
-    body.actor_display = String::new();
-    body.target_name = None;
-    body.reason = None;
-    let json = serde_json::to_vec(&body).map_err(|_| Error::Crypto)?;
-    let mut spool = txn.open_table(T::Spool.def())?;
-    if spool.len()? < options.max_spool {
-        let last = spool.last()?.map_or(Ok(0), |(k, _)| seq_of(k.value()))?;
-        spool.insert((last + 1).to_be_bytes().as_slice(), json.as_slice())?;
-        return Ok(());
+/// Events of one kind that get a row of their own while the vault is sealed.
+const SPOOL_EACH: u64 = 20;
+/// Number of events per action and outcome, and the row that stands for the rest.
+#[derive(Default)]
+pub(crate) struct Spooled(BTreeMap<(String, Outcome), (u64, Option<u64>)>);
+
+impl Engine {
+    /// Keeps an event while there are no keys. Many of one kind are merged, because everybody on the
+    /// network can cause them and must not push out the others.
+    pub fn spool(&mut self, ctx: &Context, event: AuditEvent) -> Result<()> {
+        let kind = (event.action.clone(), event.outcome);
+        let (n, merged) = self.spooled.0.entry(kind).or_default();
+        *n += 1;
+        let write = || {
+            let txn = self.shared.db.begin_write()?;
+            let mut body = Body::new(ctx, &event, 0, self.shared.seen());
+            // In clear, so names, display texts and reasons are left out.
+            body.actor_display = String::new();
+            body.target_name = None;
+            body.reason = None;
+            if *n > SPOOL_EACH {
+                body.details
+                    .insert("merged".into(), (*n - SPOOL_EACH).to_string());
+            }
+            let json = serde_json::to_vec(&body).map_err(|_| Error::Crypto)?;
+            {
+                let mut spool = txn.open_table(T::Spool.def())?;
+                let next = spool.last()?.map_or(Ok(0), |(k, _)| seq_of(k.value()))? + 1;
+                let old = merged.filter(|_| *n > SPOOL_EACH);
+                if old.is_some() || spool.len()? < self.shared.options.max_spool {
+                    let key = old.unwrap_or(next);
+                    spool.insert(key.to_be_bytes().as_slice(), json.as_slice())?;
+                    if *n > SPOOL_EACH {
+                        *merged = Some(key);
+                    }
+                } else {
+                    drop(spool);
+                    let lost = dropped(store::read(&txn, T::Meta, row::SPOOL_DROPPED)?);
+                    let lost = lost.saturating_add(1).to_be_bytes();
+                    store::write(&txn, T::Meta, row::SPOOL_DROPPED, Some(&lost))?;
+                }
+            }
+            Ok(txn.commit()?)
+        };
+        if border(write).is_err() {
+            self.fail();
+            return Err(Error::Storage);
+        }
+        Ok(())
     }
-    let n = dropped(store::read(txn, T::Meta, row::SPOOL_DROPPED)?).saturating_add(1);
-    store::write(txn, T::Meta, row::SPOOL_DROPPED, Some(&n.to_be_bytes()[..]))
 }
 
 fn dropped(stored: Option<Vec<u8>>) -> u64 {
@@ -447,4 +637,22 @@ pub(crate) fn absorb_spool(
         store::write(txn, T::Meta, row::SPOOL_DROPPED, None)?;
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn the_signing_key_does_not_follow_from_the_audit_key() {
+        let audit = Key::random().unwrap();
+        let [a, b] = [(); 2].map(|()| AuditEpoch::new(1, 1, &audit).unwrap());
+        assert_eq!(a.mac(&[b"x"]), b.mac(&[b"x"]));
+        assert_ne!(a.public_key().unwrap(), b.public_key().unwrap());
+        let sig = a.signer().unwrap().sign(b"m");
+        let sig = hex(sig.as_ref());
+        assert!(verify_signature(&a.public_key().unwrap(), b"m", &sig).is_ok());
+        assert!(verify_signature(&b.public_key().unwrap(), b"m", &sig).is_err());
+    }
 }

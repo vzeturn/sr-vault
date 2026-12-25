@@ -197,6 +197,8 @@ fn new_shares_replace_the_old_ones() {
     );
     let new = v.rekey_shares(&owner, &t[..3], four).unwrap();
     assert_eq!(new.len(), 4);
+    v.confirm_share(&owner, new[0].expose(), None).unwrap();
+    v.confirm_share(&owner, new[2].expose(), None).unwrap();
     rig.open();
     assert_eq!(
         rig.v().unseal_share(&sys(), t[0]).err(),

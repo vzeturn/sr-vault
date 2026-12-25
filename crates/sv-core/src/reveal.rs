@@ -6,7 +6,7 @@ use crate::{
     error::{Error, Result},
     model::*,
     policy::Rights,
-    secrets::SecretRec,
+    secrets::{SecretRec, check_live},
     store::T,
     vault::Vault,
 };
@@ -31,7 +31,11 @@ pub(crate) fn current_state(a: &ApprovalRecord, now: TimeMs) -> ApprovalState {
     }
 }
 
-fn clean_reason(reason: Option<&str>) -> Result<Option<String>> {
+pub(crate) fn is_requester(a: &ApprovalRecord, ctx: &Context) -> bool {
+    a.requester_id == ctx.actor.id && a.requester_kind == ctx.actor.kind
+}
+
+pub(crate) fn clean_reason(reason: Option<&str>) -> Result<Option<String>> {
     match reason.map(str::trim).filter(|r| !r.is_empty()) {
         Some(r) if r.chars().count() > 500 => Err(Error::Invalid("reason: at most 500 characters")),
         r => Ok(r.map(str::to_owned)),
@@ -42,8 +46,8 @@ impl Tx<'_> {
     fn has_approval(&self, ctx: &Context, rec: &SecretRec) -> bool {
         self.cache.approvals.values().any(|a| {
             a.secret_id == rec.id
-                && a.requester_id == ctx.actor.id
-                && a.requester_kind == ctx.actor.kind
+                && a.change.is_none()
+                && is_requester(a, ctx)
                 && current_state(a, self.now) == ApprovalState::Approved
         })
     }
@@ -89,7 +93,7 @@ impl Tx<'_> {
             .target(&rec.id, Some(&rec.name))
             .reason(reason.as_deref())
             .detail("version", v.version)
-            .detail("fields", shown.join(","));
+            .list("fields", shown);
         self.log(ctx, event);
         Ok(Opened {
             secret_id: rec.id.clone(),
@@ -105,6 +109,10 @@ impl Vault {
     /// values. Empty `fields` means all.
     pub fn reveal(&self, ctx: &Context, id: &str, request: &RevealRequest) -> Result<Opened> {
         let reason = clean_reason(request.reason.as_deref())?;
+        let size: usize = request.fields.iter().map(String::len).sum();
+        if request.fields.len() > 64 || size > 64 * 128 {
+            return Err(Error::Invalid("field"));
+        }
         let (ctx, target) = (ctx.clone(), SecretRef::Id(id.to_owned()));
         let fields = request.fields.clone();
         let version = match request.version {
@@ -166,55 +174,7 @@ impl Vault {
                 tx.deny(&ctx, &rec, action, "not_a_person");
                 return Err(Error::Denied);
             }
-            tx.writable()?;
-            if rec.deleted_at.is_some() {
-                return Err(Error::Conflict("the secret is deleted"));
-            }
-            let now = tx.now;
-            let old: Vec<Uuid> = tx
-                .cache
-                .approvals
-                .iter()
-                .filter(|(_, a)| a.release_until.unwrap_or(a.created_at) + KEEP < now)
-                .map(|(id, _)| *id)
-                .collect();
-            for id in old {
-                Arc::make_mut(&mut tx.cache.approvals).remove(&id);
-                tx.remove(T::Approvals, id.as_bytes());
-            }
-            let waiting = |a: &&Arc<ApprovalRecord>| {
-                a.requester_id == ctx.actor.id && current_state(a, now) == ApprovalState::Waiting
-            };
-            let mine = tx.cache.approvals.values().filter(waiting);
-            if mine.clone().any(|a| a.secret_id == rec.id) {
-                return Err(Error::Conflict("a request is already waiting"));
-            }
-            if mine.count() >= MAX_WAITING {
-                return Err(Error::Conflict("too many requests are waiting"));
-            }
-            let id = Uuid::new_v4();
-            let a = ApprovalRecord {
-                id: id.to_string(),
-                secret_id: rec.id.clone(),
-                secret_name: rec.name.clone(),
-                requester_id: ctx.actor.id.clone(),
-                requester_kind: ctx.actor.kind,
-                requester_display: ctx.actor.display.clone(),
-                reason,
-                state: ApprovalState::Waiting,
-                created_at: now,
-                release_until: None,
-                decided_by_id: None,
-                decided_by_display: None,
-                change: None,
-            };
-            tx.store_approval(id, &a)?;
-            let e = AuditEvent::new(action, Outcome::Success)
-                .target(&rec.id, Some(&rec.name))
-                .reason(Some(&a.reason))
-                .detail("approval", &a.id);
-            tx.log(&ctx, e);
-            Ok(a)
+            tx.new_approval(&ctx, &rec, reason, None, action)
         })
     }
 
@@ -234,9 +194,10 @@ impl Vault {
         let ctx = ctx.clone();
         self.writer.submit(move |tx| {
             let action = "approval.decide";
+            tx.trusted()?;
             let Some(a) = tx.cache.approvals.get(&id).cloned() else {
                 let e = AuditEvent::new(action, Outcome::Failure).target(&id.to_string(), None);
-                tx.log(&ctx, e.detail("why", "not_found"));
+                tx.refused(&ctx, e.detail("why", "not_found"));
                 return Err(Error::NotFound);
             };
             let secret = parse_id(&a.secret_id)?;
@@ -281,7 +242,7 @@ impl Vault {
             if let Some(t) = a.release_until {
                 e = e.detail("release_until", t);
             }
-            tx.log(&ctx, e);
+            tx.log(&ctx, with_change(e, &a));
             Ok(a)
         })
     }
@@ -314,12 +275,90 @@ impl Vault {
     }
 }
 
+fn with_change(e: AuditEvent, a: &ApprovalRecord) -> AuditEvent {
+    let Some(c) = &a.change else {
+        return e;
+    };
+    e.detail("new_name", &c.name)
+        .detail("new_sensitivity", format!("{:?}", c.sensitivity))
+        .detail("new_require_reason", c.require_reason)
+        .detail("new_require_approval", c.require_approval)
+}
+
 fn may_decide(rights: &Rights<'_>, name: &str) -> bool {
     rights.on(name).contains(&Capability::Manage) || rights.roles().contains(&SystemRole::Owner)
 }
 
 impl Tx<'_> {
-    fn store_approval(&mut self, id: Uuid, a: &ApprovalRecord) -> Result<()> {
+    /// One waiting or running approval per person, secret and kind: so a refusal always ends the right.
+    pub fn new_approval(
+        &mut self,
+        ctx: &Context,
+        rec: &SecretRec,
+        reason: String,
+        change: Option<ProtectionChange>,
+        action: &str,
+    ) -> Result<ApprovalRecord> {
+        self.writable()?;
+        check_live(rec, None)?;
+        let now = self.now;
+        let old: Vec<Uuid> = self
+            .cache
+            .approvals
+            .iter()
+            .filter(|(_, a)| a.release_until.unwrap_or(a.created_at) + KEEP < now)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in old {
+            Arc::make_mut(&mut self.cache.approvals).remove(&id);
+            self.remove(T::Approvals, id.as_bytes());
+        }
+        let mine: Vec<&Arc<ApprovalRecord>> = self
+            .cache
+            .approvals
+            .values()
+            .filter(|a| {
+                is_requester(a, ctx)
+                    && matches!(
+                        current_state(a, now),
+                        ApprovalState::Waiting | ApprovalState::Approved
+                    )
+            })
+            .collect();
+        let same = |a: &&Arc<ApprovalRecord>| {
+            a.secret_id == rec.id && a.change.is_some() == change.is_some()
+        };
+        if mine.iter().any(same) {
+            return Err(Error::Conflict("a request is already waiting or approved"));
+        }
+        if mine.len() >= MAX_WAITING {
+            return Err(Error::Conflict("too many requests are waiting"));
+        }
+        let id = Uuid::new_v4();
+        let a = ApprovalRecord {
+            id: id.to_string(),
+            secret_id: rec.id.clone(),
+            secret_name: rec.name.clone(),
+            requester_id: ctx.actor.id.clone(),
+            requester_kind: ctx.actor.kind,
+            requester_display: ctx.actor.display.clone(),
+            reason,
+            state: ApprovalState::Waiting,
+            created_at: now,
+            release_until: None,
+            decided_by_id: None,
+            decided_by_display: None,
+            change,
+        };
+        self.store_approval(id, &a)?;
+        let e = AuditEvent::new(action, Outcome::Success)
+            .target(&rec.id, Some(&rec.name))
+            .reason(Some(&a.reason))
+            .detail("approval", &a.id);
+        self.log(ctx, with_change(e, &a));
+        Ok(a)
+    }
+    pub fn store_approval(&mut self, id: Uuid, a: &ApprovalRecord) -> Result<()> {
         self.writable()?;
         self.put_record(T::Approvals, &id, a)?;
         Arc::make_mut(&mut self.cache.approvals).insert(id, Arc::new(a.clone()));
