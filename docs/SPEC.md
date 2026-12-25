@@ -63,6 +63,8 @@ Triggers: interval, window, manual, after reveal (check-in/check-out).
 
 Services: an administrator registers each system, prepares it with a guided script and passes a check and a trial rotation; only then may rotation be switched on for its credentials, and only for credentials that passed a real sign-in. Details: docs/services.md.
 
+Readiness: the vault checks its environment first, recommends the fitting options with the reason and keeps checking. Details: docs/readiness.md.
+
 ## 9. Defence in depth
 Kernel: nftables default drop, SYN cookies, per-source connection and new-connection limits, dynamic ban set with expiry, optional allow list of client subnets, admin subnet list separate from app subnet list.
 TLS: handshake timeout 5 s, limited concurrent handshakes, total and per IP.
