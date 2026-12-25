@@ -8,6 +8,7 @@ pub mod cidr;
 pub mod clock;
 pub mod crypto;
 pub mod error;
+pub mod ldap;
 pub mod local;
 pub mod machine;
 pub mod principal;
