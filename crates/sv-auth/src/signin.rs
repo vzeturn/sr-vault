@@ -142,14 +142,27 @@ impl SignIn {
             Realm::BreakGlass => "local",
         };
         let key = format!("{prefix}:{}", username.trim());
-        let attempt = p.throttle.begin(&key, ip)?;
+        let attempt = match realm {
+            Realm::Directory => p.throttle.begin(&key, ip)?,
+            Realm::BreakGlass => p.throttle.begin_per_address(&key, ip)?,
+        };
         let gate = Gate {
             throttle: &p.throttle,
             ip,
             asked: Mutex::default(),
         };
         let result = match (realm, &p.directory) {
-            (Realm::BreakGlass, _) => p.local.check_password(username, password).await,
+            (Realm::BreakGlass, _) => {
+                let found = p.local.check_password(username, password).await;
+                // Only for an account that exists. The answer to the caller stays the same.
+                if matches!(found, Err(AuthError::Refused(Refusal::BadCredentials)))
+                    && let Some(count) = p.throttle.wrong_password(&key)
+                {
+                    let account = username.trim().to_ascii_lowercase();
+                    p.alerts.raise(Alert::WrongPasswords { account, count });
+                }
+                found
+            }
             (Realm::Directory, Some(d)) => {
                 let found = d.check(username, password, &gate).await;
                 found.map(|principal| Holder {

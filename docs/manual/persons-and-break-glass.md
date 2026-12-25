@@ -18,10 +18,20 @@ One administrator can make two break-glass accounts alone, so two of them never 
 Plan for this: while the directory and the identity provider are both down, nobody can approve anything. Secrets that you need in such an emergency must not demand an approval, or the people who approve must have directory accounts that work when the identity provider does not.
 
 ## When the vault asks a break-glass account for two codes
-After 50 wrong codes in a row, or while somebody else is trying codes on the account, one code is not enough. Type the code that the app shows, wait up to 30 seconds for the next one, and type that too. The account is never closed and there is no waiting time, so nobody can keep you out this way. If the vault refuses, it does not say which code was wrong; start again with two new ones.
+After 50 wrong codes in a row, or while somebody else is trying codes on the account, one code is not enough. Type the code that the app shows, wait up to 30 seconds for the next one, and type that too. The account is never closed and there is no waiting time at this step. If the vault refuses, it does not say which code was wrong; start again with two new ones.
 
 Being asked for two codes, the alert after 10 wrong codes, or a number of wrong codes at the sign-in that you did not type means: somebody has the password of the account. Change it.
 
+## When somebody tries passwords of a break-glass account
+Wrong passwords count for the address they come from, not for the account. A stranger who knows only the name of the account does not make you wait at your own address.
+
+Two things can still stop you for a time:
+- **"Too many attempts".** Wrong passwords came from your own address: your own, or those of somebody behind the same router or proxy. The wait grows to 15 minutes at most. Sign in from another network, or at another computer with an address of its own.
+- **"Overloaded".** Very many sign-ins arrive at the same moment, more than the vault checks at once. Try again after some seconds. If it goes on, close the sign-in page to foreign networks at the firewall.
+
+The alert "wrong_passwords" comes after 10 wrong passwords for one break-glass account, counted over all addresses, and again each time the number has doubled. It does not mean that somebody has the password. Find out where the attempts come from and close that way at the firewall.
+
+## Other accounts
 Other accounts are blocked after 50 wrong codes in a row. An administrator unblocks the factor, or resets it if the phone is gone.
 
 ## Clock of the identity provider

@@ -17,7 +17,8 @@ pub struct ThrottleConfig {
     pub ip_free: u32,
     /// First delay; doubles with every further failure.
     pub base_ms: i64,
-    /// Ceiling for an account. Kept low, so strangers cannot keep a person out for long.
+    /// Ceiling for an account. Kept low, so strangers cannot keep a person out for long. A break-glass
+    /// account is counted per address, see [`Throttle::begin_per_address`].
     pub account_max_ms: i64,
     pub ip_max_ms: i64,
     /// Failures are forgotten after this time without another one.
@@ -43,7 +44,24 @@ impl Default for ThrottleConfig {
     }
 }
 
+/// Wrong passwords of a break-glass account, over all addresses, at the first alert. The next ones come
+/// each time the number has doubled.
+const WRONG_PASSWORDS_ALERT: u32 = 10;
+/// The number starts again after this time without a wrong password.
+const WRONG_PASSWORDS_FORGET_MS: i64 = 24 * 60 * 60_000;
+
 type Key = [u8; 16];
+
+/// What an attempt counts for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Counts {
+    /// The name, whatever the address, and the address.
+    NameAndAddress,
+    /// The name alone.
+    Name,
+    /// The name at this address, and the address.
+    NamePerAddress,
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Entry {
@@ -58,6 +76,8 @@ struct State {
     ips: HashMap<Key, Entry>,
     /// Account and address that had a good sign-in; `last` is the time of it.
     known: HashMap<Key, Entry>,
+    /// Wrong passwords per break-glass account. Makes nobody wait.
+    wrong_passwords: HashMap<Key, Entry>,
 }
 
 /// One running attempt. Dropping it leaves the attempt counted as a failure.
@@ -136,24 +156,60 @@ impl Throttle {
 
     /// Asks for permission to try. Refused attempts are not counted, so they do not make the wait longer.
     pub fn begin(&self, account: &str, ip: IpAddr) -> Result<Attempt, AuthError> {
-        self.start(account, ip, true)
+        self.start(account, ip, Counts::NameAndAddress)
+    }
+
+    /// For the password of a break-glass account, the last way in: strangers do not know the password,
+    /// so what they type must not make its owner wait at another address. Each address still has its own
+    /// limits, and the hashes that run at the same time are limited where they are made.
+    pub(crate) fn begin_per_address(
+        &self,
+        account: &str,
+        ip: IpAddr,
+    ) -> Result<Attempt, AuthError> {
+        self.start(account, ip, Counts::NamePerAddress)
+    }
+
+    /// Notes a wrong password of an account that exists. Returns the number of them over all addresses
+    /// when it is time for an alert.
+    pub(crate) fn wrong_password(&self, account: &str) -> Option<u32> {
+        let now = self.clock.now_ms();
+        let key = self.key(b'w', &account.trim().to_ascii_lowercase());
+        let mut guard = self.state();
+        let map = &mut guard.wrong_passwords;
+        let forget = WRONG_PASSWORDS_FORGET_MS;
+        make_room(map, &key, now, forget, self.config.capacity);
+        let e = map.entry(key).or_default();
+        if e.last.saturating_add(forget) < now {
+            *e = Entry::default();
+        }
+        e.failures = e.failures.saturating_add(1);
+        e.last = now;
+        let n = e.failures;
+        let due = n.is_multiple_of(WRONG_PASSWORDS_ALERT)
+            && (n / WRONG_PASSWORDS_ALERT).is_power_of_two();
+        due.then_some(n)
     }
 
     /// A second count inside a running attempt, for the account that the typed name led to. The address
     /// is counted already.
     pub(crate) fn begin_inner(&self, account: &str, ip: IpAddr) -> Result<Attempt, AuthError> {
-        self.start(account, ip, false)
+        self.start(account, ip, Counts::Name)
     }
 
-    fn start(&self, account: &str, ip: IpAddr, count_ip: bool) -> Result<Attempt, AuthError> {
+    fn start(&self, account: &str, ip: IpAddr, counts: Counts) -> Result<Attempt, AuthError> {
         let now = self.clock.now_ms();
         let c = &self.config;
         let name = account.trim().to_ascii_lowercase();
         let address = counted_address(ip).to_string();
+        let pair = self.key(b'p', &format!("{address} {name}"));
         let mut attempt = Attempt {
-            account: self.key(b'a', &name),
-            ip: count_ip.then(|| self.key(b'i', &address)),
-            pair: self.key(b'p', &format!("{address} {name}")),
+            account: match counts {
+                Counts::NamePerAddress => pair,
+                Counts::NameAndAddress | Counts::Name => self.key(b'a', &name),
+            },
+            ip: (counts != Counts::Name).then(|| self.key(b'i', &address)),
+            pair,
             known: false,
             account_delay: Delay::default(),
             ip_delay: Delay::default(),
@@ -274,7 +330,7 @@ impl Throttle {
     #[must_use]
     pub fn entries(&self) -> usize {
         let s = self.state();
-        s.accounts.len() + s.ips.len() + s.known.len()
+        s.accounts.len() + s.ips.len() + s.known.len() + s.wrong_passwords.len()
     }
 }
 
@@ -452,6 +508,56 @@ mod tests {
         }
         assert!(wait_of(t.begin_inner("alice", ip(1))) > 0);
         assert!(t.begin("other", ip(1)).is_ok(), "one count for the address");
+    }
+
+    /// R39: strangers at other addresses do not make the owner wait, and gain nothing from a good sign-in.
+    #[test]
+    fn a_break_glass_name_is_counted_per_address() {
+        let (t, clock) = make(ThrottleConfig::default());
+        let fill = |n: u32| {
+            while let Ok(a) = t.begin_per_address("local:root", ip(n)) {
+                drop(a);
+            }
+        };
+        for n in 0..200 {
+            fill(n);
+            assert!(wait_of(t.begin_per_address("local:ROOT ", ip(n))) > 0);
+        }
+        let own = t.begin_per_address("local:root", ip(999)).unwrap();
+        t.succeeded(own);
+        assert!(wait_of(t.begin_per_address("local:root", ip(7))) > 0);
+        // An undecided attempt gives back the count of its own address.
+        let before = t.state().accounts.clone();
+        for _ in 0..50 {
+            t.undecided(t.begin_per_address("local:root", ip(500)).unwrap());
+        }
+        for (key, e) in &before {
+            assert_eq!(t.state().accounts[key].failures, e.failures);
+        }
+        // The address has its limit over all names, now as before.
+        clock.advance(30_000);
+        for n in 0..40 {
+            let _ = t.begin_per_address(&format!("local:x{n}"), ip(3));
+        }
+        assert!(wait_of(t.begin_per_address("local:fresh", ip(3))) > 0);
+    }
+
+    /// R40.
+    #[test]
+    fn wrong_passwords_over_all_addresses_are_told_now_and_then() {
+        let (t, clock) = make(ThrottleConfig::default());
+        let told = |n: u32| -> Vec<u32> {
+            (0..n)
+                .filter_map(|_| t.wrong_password("local:root"))
+                .collect()
+        };
+        assert_eq!(told(100), [10, 20, 40, 80]);
+        assert_eq!(t.wrong_password("local:other"), None);
+        // Not forgotten while they go on, forgotten after a day without one.
+        clock.advance(WRONG_PASSWORDS_FORGET_MS);
+        assert_eq!(told(60), [160]);
+        clock.advance(WRONG_PASSWORDS_FORGET_MS + 1);
+        assert_eq!(told(10), [10]);
     }
 
     #[test]

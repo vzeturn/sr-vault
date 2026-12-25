@@ -98,6 +98,118 @@ async fn r30_a_thief_cannot_keep_the_owner_out() {
     assert!(two_codes > 0);
 }
 
+/// R39 and R40: a stranger who knows only the name of the account tries a wrong password from `thieves`
+/// addresses, each of them as often as it may, for 12 h.
+async fn a_stranger_without_the_password(thieves: u8) {
+    let w = world();
+    let (password, secret, _) = w.root().await;
+    let wrong = random_token().unwrap();
+    let thief = |n: u8| IpAddr::from([10, 0, 2, n]);
+    let before = w.local.hashes_done();
+    let mut visits = 0;
+    for tick in 0..12 * 120u32 {
+        w.clock.advance(30_000);
+        for n in 0..thieves {
+            let e = w.root_from(&wrong, thief(n)).await.unwrap_err();
+            let told = e.public_code();
+            assert!(
+                matches!(told, "sign_in_refused" | "too_many_attempts"),
+                "{told}"
+            );
+        }
+        if tick % 60 != 0 {
+            continue;
+        }
+        // Every half hour the owner comes, each time from an address that the vault has never seen.
+        let from = IpAddr::from([10, 0, 1, visits]);
+        let first = w.root_from(&password, from).await.unwrap();
+        let code = w.code(&secret);
+        let new = w.s.second_factor(first.ticket.expose(), &code, from);
+        assert_eq!(new.unwrap().wrong_codes, 0);
+        // At the address of the stranger the owner waits as well: this one is really closed.
+        if tick > 120 {
+            let r = w.root_from(&password, thief(0)).await;
+            assert!(matches!(r, Err(AuthError::Throttled { .. })), "{tick}");
+        }
+        visits += 1;
+    }
+    assert_eq!(visits, 24);
+    // The limit per address holds: 12 h of trying give each address few hashes.
+    let per_address = (w.local.hashes_done() - before) / u64::from(thieves);
+    assert!((20..120).contains(&per_address), "{per_address}");
+    let counts: Vec<_> = w
+        .alerts
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(count_of)
+        .collect();
+    let doubled: Vec<_> = (0..counts.len()).map(|n| 10 << n).collect();
+    assert!((4..=12).contains(&counts.len()), "{counts:?}");
+    assert_eq!(counts, doubled);
+}
+
+fn count_of(alert: &Alert) -> Option<u32> {
+    match alert {
+        Alert::WrongPasswords { account, count } if account == "root" => Some(*count),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn r39_a_stranger_at_3_addresses_does_not_keep_the_owner_out() {
+    a_stranger_without_the_password(3).await;
+}
+
+#[tokio::test]
+async fn r39_a_stranger_at_20_addresses_does_not_keep_the_owner_out() {
+    a_stranger_without_the_password(20).await;
+}
+
+#[tokio::test]
+async fn r39_a_stranger_at_200_addresses_does_not_keep_the_owner_out() {
+    a_stranger_without_the_password(200).await;
+}
+
+/// R40: the alert does not depend on the way the name is written, and there is none for a name that does
+/// not exist or for a directory account.
+#[tokio::test]
+async fn r40_wrong_passwords_raise_an_alert_only_for_an_account_that_exists() {
+    let w = world();
+    w.root().await;
+    let wrong = random_token().unwrap();
+    let alerts = || {
+        w.alerts
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.code() == "wrong_passwords")
+            .count()
+    };
+    for n in 0..30 {
+        let r =
+            w.s.password(Realm::BreakGlass, "nobody", &wrong, ip(100 + n))
+                .await;
+        assert_eq!(r.unwrap_err().public_code(), "sign_in_refused");
+        let r =
+            w.s.password(Realm::Directory, "ann", &wrong, ip(100 + n))
+                .await;
+        assert!(r.is_err());
+    }
+    assert_eq!(alerts(), 0);
+    for n in 0..10 {
+        assert_eq!(alerts(), 0);
+        let name = if n % 2 == 0 { "root" } else { " ROOT " };
+        let r =
+            w.s.password(Realm::BreakGlass, name, &wrong, ip(150 + n))
+                .await;
+        assert_eq!(r.unwrap_err().public_code(), "sign_in_refused");
+    }
+    assert_eq!(alerts(), 1);
+}
+
 /// R32 and R33.
 #[tokio::test]
 async fn r32_r33_a_code_that_nobody_checks_costs_nothing() {

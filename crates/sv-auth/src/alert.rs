@@ -17,6 +17,14 @@ pub enum Alert {
         /// Wrong codes since the last good one.
         count: u32,
     },
+    /// Many wrong passwords for a break-glass account, over all addresses together: somebody is guessing.
+    /// Raised again each time the number has doubled.
+    WrongPasswords {
+        /// Name of the account.
+        account: String,
+        /// Since the last day without a wrong password. Starts again when the server starts.
+        count: u32,
+    },
     /// Tell the person: if it was not they who enrolled, the account is in wrong hands.
     FactorEnrolled {
         person: String,
@@ -41,6 +49,7 @@ impl Alert {
             Self::FactorBlocked { .. } => "factor_blocked",
             Self::FactorSlowed { .. } => "factor_slowed",
             Self::WrongCodes { .. } => "wrong_codes",
+            Self::WrongPasswords { .. } => "wrong_passwords",
             Self::FactorEnrolled { .. } => "factor_enrolled",
             Self::PersonsLinked { .. } => "persons_linked",
             Self::PersonsUnlinked { .. } => "persons_unlinked",

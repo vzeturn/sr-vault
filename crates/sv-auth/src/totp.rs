@@ -114,7 +114,7 @@ fn build(secret: &[u8], label: &str, issuer: &str) -> Result<Totp, AuthError> {
         .map_err(|_| AuthError::Internal("totp"))
 }
 
-/// The step whose code equals `code`. Always works through the whole window.
+/// Six digits?
 fn is_code(text: &str) -> bool {
     text.len() == 6 && text.bytes().all(|b| b.is_ascii_digit())
 }
@@ -127,8 +127,9 @@ fn is_at(totp: &Totp, step: i64, code: &str) -> bool {
     })
 }
 
-/// Time step of the code, or of the second one of two. The first one of two must belong to the step
-/// directly before. Both are always compared, and the answer does not say which was wrong.
+/// The step whose code equals the code, or the second one of two. The first one of two must belong to
+/// the step directly before. Always works through the whole window and compares both, and the answer
+/// does not say which was wrong.
 fn matching_step(secret: &[u8], codes: Codes<'_>, now_ms: i64) -> Result<Option<i64>, AuthError> {
     let (last, before) = match codes.next {
         Some(next) => (next, Some(codes.code)),
