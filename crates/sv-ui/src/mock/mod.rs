@@ -4,18 +4,40 @@ mod answer;
 mod auth;
 mod data;
 mod extra;
+mod probe;
 mod ready;
 mod second;
 
 use crate::api::{Answer, Fail, Verb};
 use data::Store;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use zeroize::Zeroizing;
 
 thread_local! { static STORE: RefCell<Option<Store>> = const { RefCell::new(None) }; }
 
+thread_local! { static SENT: RefCell<Vec<(String, String)>> = const { RefCell::new(vec![]) }; }
+/// What the page sent to addresses that begin like this, one body a line. An empty one was sent without a body.
+fn sent(start: &str) -> String {
+    let bodies = |all: &Vec<(String, String)>| {
+        let found = all.iter().filter(|(path, _)| path.starts_with(start));
+        found.map(|(_, body)| format!("{body}\n")).collect()
+    };
+    SENT.with(|s| bodies(&s.borrow()))
+}
+
+thread_local! { static AHEAD: Cell<i64> = const { Cell::new(0) }; }
+
+/// How far the clock of the page was moved, so that a test need not wait for a countdown.
+pub fn ahead() -> i64 {
+    AHEAD.with(Cell::get)
+}
+fn later(ms: i64) {
+    AHEAD.with(|a| a.set(a.get() + ms));
+}
+
 /// Reads the situation before the page tidies its address.
 pub fn open() {
+    probe::open();
     let now = crate::util::pc_now();
     STORE.with(|s| *s.borrow_mut() = Some(Store::new(&scene(), now)));
 }
@@ -33,6 +55,7 @@ fn scene() -> String {
 }
 
 pub async fn exchange(verb: Verb, path: &str, json: &str) -> Answer {
+    SENT.with(|s| s.borrow_mut().push((path.to_owned(), json.to_owned())));
     // Long enough to see the loading state.
     let wait = js_sys::Promise::new(&mut |done, _| {
         if let Some(w) = web_sys::window()

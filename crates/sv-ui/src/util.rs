@@ -5,7 +5,7 @@ use crate::i18n::{Lang, fill, texts};
 pub fn pc_now() -> i64 {
     #[cfg(target_arch = "wasm32")]
     {
-        js_sys::Date::now() as i64
+        js_sys::Date::now() as i64 + ahead()
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -14,6 +14,13 @@ pub fn pc_now() -> i64 {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0)
     }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "mock"))]
+use crate::mock::ahead;
+#[cfg(all(target_arch = "wasm32", not(feature = "mock")))]
+const fn ahead() -> i64 {
+    0
 }
 
 /// Percent encoding of everything outside the RFC 3986 unreserved set.
