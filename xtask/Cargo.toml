@@ -6,6 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+sv-appliance = { path = "../crates/sv-appliance", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+aws-lc-rs = { workspace = true }
+semver = "1"
 
 [lints]
 workspace = true

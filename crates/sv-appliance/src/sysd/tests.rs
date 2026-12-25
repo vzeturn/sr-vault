@@ -1,0 +1,442 @@
+use super::host::Paths;
+use super::*;
+use crate::cmd::testing::Recorder;
+use crate::config::tests::sample;
+use crate::proto::{DataState, UpdateSource};
+use crate::secret::{SecretText, code, password};
+use crate::store::write_json;
+
+const LINKS: &str = r#"[{"ifname":"lo","link_type":"loopback"},{"ifname":"eth0","link_type":"ether","address":"02:00:00:00:00:01","flags":["UP","LOWER_UP"],"addr_info":[{"scope":"global","local":"10.0.0.20","prefixlen":24}]}]"#;
+
+struct T {
+    dir: tempfile::TempDir,
+    core: Mutex<Core<Recorder>>,
+    password: SecretText,
+}
+
+fn t(answer: fn(&str) -> Option<Result<String, i32>>) -> T {
+    let dir = tempfile::tempdir().unwrap();
+    let p = |n: &str| {
+        let d = dir.path().join(n);
+        fs::create_dir_all(&d).unwrap();
+        d.to_str().unwrap().to_owned()
+    };
+    let paths = Paths {
+        state: p("state"),
+        run: p("run"),
+        staging: p("staging"),
+        networkd: p("networkd"),
+        timesyncd: p("timesyncd"),
+        netif: p("x") + "/state",
+        zoneinfo: p("zone"),
+        esp: p("esp"),
+        update_key: p("x") + "/key",
+        version: p("x") + "/version",
+        boot_id: p("x") + "/boot_id",
+    };
+    fs::create_dir_all(dir.path().join("zone/Asia")).unwrap();
+    fs::write(dir.path().join("zone/Asia/Ho_Chi_Minh"), "z").unwrap();
+    fs::write(&paths.version, "1.0.0\n").unwrap();
+    fs::write(&paths.boot_id, "b1\n").unwrap();
+    let password = code(4).unwrap();
+    write_json(
+        &dir.path().join("state/config.json"),
+        &sample("10.0.0.20/24"),
+    )
+    .unwrap();
+    write_json(
+        &dir.path().join("state/console.json"),
+        &password::hash(password.expose()).unwrap(),
+    )
+    .unwrap();
+    let runner = Recorder {
+        answer: Some(Box::new(move |l| {
+            answer(l).or_else(|| l.starts_with("ip -json").then(|| Ok(LINKS.into())))
+        })),
+        ..Default::default()
+    };
+    let boot = Boot::from_cmdline("sv.id=0123abcd-1111-4222-8333-444455556660 sv.slot=a").unwrap();
+    let mut core = Core::new(runner, paths, boot);
+    core.live = false;
+    T {
+        dir,
+        core: Mutex::new(core),
+        password,
+    }
+}
+
+fn ask(t: &T, role: Role, login: &mut u64, r: Request) -> Response {
+    lock(&t.core).handle(role, login, r).0
+}
+fn code_of(r: &Response) -> Option<ErrorCode> {
+    if let Response::Error { code, .. } = r {
+        Some(*code)
+    } else {
+        None
+    }
+}
+
+#[test]
+fn locked_data_allows_only_the_way_out() {
+    let t = t(|_| None);
+    let mut login = u64::MAX;
+    let Response::Status(s) = ask(&t, Role::Console, &mut login, Request::Status) else {
+        panic!()
+    };
+    assert_eq!(s.data, DataState::Locked);
+    assert!(!s.setup_open);
+    for r in [
+        Request::GetConfig,
+        Request::PreviousSlot,
+        Request::SetupCode,
+        Request::Bans,
+    ] {
+        assert_eq!(
+            code_of(&ask(&t, Role::Console, &mut login, r)),
+            Some(ErrorCode::Locked)
+        );
+    }
+    assert_eq!(
+        code_of(&ask(&t, Role::Vault, &mut 0, Request::Events { after: 0 })),
+        Some(ErrorCode::Locked)
+    );
+}
+
+#[test]
+fn login_delay_and_rights() {
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let mut login = 0;
+    assert_eq!(
+        code_of(&ask(&t, Role::Console, &mut login, Request::Restart)),
+        Some(ErrorCode::LoginNeeded)
+    );
+    let wrong = Request::Login {
+        password: code(4).unwrap(),
+    };
+    assert_eq!(
+        code_of(&ask(&t, Role::Console, &mut login, wrong)),
+        Some(ErrorCode::WrongPassword)
+    );
+    let right = Request::Login {
+        password: t.password.clone(),
+    };
+    assert_eq!(
+        code_of(&ask(&t, Role::Console, &mut login, right.clone())),
+        Some(ErrorCode::Busy),
+        "no second try at once"
+    );
+    std::thread::sleep(Duration::from_millis(1100));
+    assert!(matches!(
+        ask(&t, Role::Console, &mut login, right),
+        Response::Done
+    ));
+    assert!(matches!(
+        ask(&t, Role::Console, &mut login, Request::GetConfig),
+        Response::Config(_)
+    ));
+    assert!(matches!(
+        ask(
+            &t,
+            Role::Console,
+            &mut login,
+            Request::BreakGlass { minutes: 10 }
+        ),
+        Response::Done
+    ));
+    assert!(t.dir.path().join("run/break-glass.json").exists());
+    assert_eq!(
+        code_of(&ask(
+            &t,
+            Role::Console,
+            &mut login,
+            Request::BreakGlass { minutes: 600 }
+        )),
+        Some(ErrorCode::Invalid)
+    );
+    login = 1; // long ago
+    assert_eq!(
+        code_of(&ask(&t, Role::Console, &mut login, Request::GetConfig)),
+        Some(ErrorCode::LoginNeeded)
+    );
+}
+
+#[test]
+fn network_change_from_the_server() {
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let change = Request::SetConfig {
+        config: Box::new(sample("10.0.0.99/24")),
+    };
+    let Response::Pending(p) = ask(&t, Role::Vault, &mut 0, change.clone()) else {
+        panic!()
+    };
+    let file = t.dir.path().join("networkd/30-sv.network");
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("Address=10.0.0.99/24")
+    );
+    assert_eq!(
+        code_of(&ask(&t, Role::Vault, &mut 0, change)),
+        Some(ErrorCode::Busy)
+    );
+    let confirm = |ip: &str| Request::Confirm {
+        change_id: p.change_id.clone(),
+        local_ip: Some(ip.parse().unwrap()),
+    };
+    assert_eq!(
+        code_of(&ask(&t, Role::Vault, &mut 0, confirm("10.0.0.20"))),
+        Some(ErrorCode::Invalid)
+    );
+    assert!(matches!(
+        ask(&t, Role::Vault, &mut 0, confirm("10.0.0.99")),
+        Response::Done
+    ));
+    let Response::Events(ev) = ask(&t, Role::Vault, &mut 0, Request::Events { after: 0 }) else {
+        panic!()
+    };
+    assert_eq!(
+        ev.iter().map(|e| e.action.as_str()).collect::<Vec<_>>(),
+        ["network.change", "network.change", "network.confirm"]
+    );
+}
+
+#[test]
+fn address_in_use_is_refused() {
+    let t = t(|l| l.starts_with("arping").then_some(Err(1)));
+    lock(&t.core).opened();
+    let r = ask(
+        &t,
+        Role::Vault,
+        &mut 0,
+        Request::SetConfig {
+            config: Box::new(sample("10.0.0.99/24")),
+        },
+    );
+    assert_eq!(code_of(&r), Some(ErrorCode::Invalid));
+    assert!(!t.dir.path().join("state/pending.json").exists());
+}
+
+#[test]
+fn firewall_change_leaves_the_links_alone() {
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let restarts = || {
+        lock(&t.core)
+            .runner
+            .lines
+            .borrow()
+            .iter()
+            .filter(|l| l.contains("restart systemd-networkd"))
+            .count()
+    };
+    let before = restarts();
+    let mut c = sample("10.0.0.20/24");
+    c.firewall.clients = vec!["10.0.0.0/24".parse().unwrap()];
+    assert!(matches!(
+        ask(
+            &t,
+            Role::Vault,
+            &mut 0,
+            Request::SetConfig {
+                config: Box::new(c)
+            }
+        ),
+        Response::Pending(_)
+    ));
+    assert_eq!(restarts(), before);
+    assert!(
+        lock(&t.core)
+            .runner
+            .inputs
+            .borrow()
+            .iter()
+            .any(|i| i.contains("@clients4"))
+    );
+}
+
+#[test]
+fn setup_code_until_setup_is_done() {
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let Response::SetupCode(Some(a)) = ask(&t, Role::Console, &mut 0, Request::SetupCode) else {
+        panic!()
+    };
+    lock(&t.core).opened();
+    let Response::SetupCode(Some(b)) = ask(&t, Role::Console, &mut 0, Request::SetupCode) else {
+        panic!()
+    };
+    assert_eq!(a, b, "the same code after a restart");
+    assert!(matches!(
+        ask(&t, Role::Vault, &mut 0, Request::SetupDone),
+        Response::Done
+    ));
+    lock(&t.core).opened();
+    assert!(matches!(
+        ask(&t, Role::Console, &mut 0, Request::SetupCode),
+        Response::SetupCode(None)
+    ));
+}
+
+#[test]
+fn damaged_settings_can_be_set_again_at_the_console() {
+    let t = t(|_| None);
+    fs::write(t.dir.path().join("state/config.json"), "x").unwrap();
+    lock(&t.core).opened();
+    let mut login = u64::MAX;
+    let Response::Status(s) = ask(&t, Role::Console, &mut login, Request::Status) else {
+        panic!()
+    };
+    assert_eq!(s.data, DataState::Damaged);
+    let set = Request::SetConfigNow {
+        config: Box::new(sample("10.0.0.30/24")),
+    };
+    assert!(matches!(
+        ask(&t, Role::Console, &mut login, set),
+        Response::Done
+    ));
+    assert!(lock(&t.core).data_open());
+}
+
+#[test]
+fn bans_and_updates() {
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let ban = |ip: &str| Request::Ban {
+        ip: ip.parse().unwrap(),
+        seconds: 60,
+    };
+    assert_eq!(
+        code_of(&ask(&t, Role::Vault, &mut 0, ban("10.0.0.20"))),
+        Some(ErrorCode::Invalid),
+        "own address"
+    );
+    assert_eq!(
+        code_of(&ask(&t, Role::Vault, &mut 0, ban("::ffff:127.0.0.1"))),
+        Some(ErrorCode::Invalid)
+    );
+    assert!(matches!(
+        ask(&t, Role::Vault, &mut 0, ban("::ffff:10.0.0.66")),
+        Response::Done
+    ));
+    let Response::Bans(l) = ask(&t, Role::Vault, &mut 0, Request::Bans) else {
+        panic!()
+    };
+    assert_eq!(l[0].0.to_string(), "10.0.0.66");
+    let up = |n: &str| Request::ApplyUpdate {
+        source: UpdateSource::Uploaded(n.into()),
+        allow_downgrade: false,
+    };
+    assert_eq!(
+        code_of(&ask(&t, Role::Vault, &mut 0, up("../x"))),
+        Some(ErrorCode::Invalid)
+    );
+    assert!(matches!(
+        ask(&t, Role::Vault, &mut 0, up("x.svu")),
+        Response::Done
+    ));
+    assert_eq!(
+        code_of(&ask(&t, Role::Vault, &mut 0, up("x.svu"))),
+        Some(ErrorCode::Busy)
+    );
+    assert_eq!(
+        code_of(&ask(&t, Role::Vault, &mut 0, Request::Restart)),
+        Some(ErrorCode::Busy),
+        "no restart while writing"
+    );
+    assert_eq!(
+        code_of(&ask(
+            &t,
+            Role::Console,
+            &mut u64::MAX.clone(),
+            Request::PreviousSlot
+        )),
+        Some(ErrorCode::Failed)
+    );
+}
+
+#[test]
+fn update_state_after_a_restart() {
+    let saved = |s: &str, slot_started: Slot| {
+        let t = t(|_| None);
+        write_json(
+            &t.dir.path().join("state/update.json"),
+            &serde_json::json!({ s: { "version": "1.1.0" } }),
+        )
+        .unwrap();
+        lock(&t.core).boot.slot = slot_started;
+        lock(&t.core).opened();
+        let Response::Status(st) = ask(&t, Role::Console, &mut 0, Request::Status) else {
+            panic!()
+        };
+        serde_json::to_value(&st.update)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone()
+    };
+    use crate::slots::Slot;
+    assert_eq!(saved("ready", Slot::B), "trial");
+    assert_eq!(saved("trial", Slot::A), "returned");
+    assert_eq!(saved("ready", Slot::A), "returned");
+    assert_eq!(saved("writing", Slot::A), "failed");
+    assert_eq!(saved("active", Slot::A), "active");
+}
+
+fn talk(role: Option<Role>, send: &[u8]) -> String {
+    let t = t(|_| None);
+    let (a, mut b) = UnixStream::pair().unwrap();
+    b.write_all(send).unwrap();
+    b.shutdown(std::net::Shutdown::Write).unwrap();
+    serve_one(&t.core, a, role, &|_| {}).ok();
+    let mut s = String::new();
+    b.read_to_string(&mut s).unwrap();
+    s
+}
+
+#[test]
+fn socket_input() {
+    assert!(talk(None, b"\"status\"\n").contains("denied"));
+    assert!(talk(Some(Role::Console), b"\"status\"\n").contains("hostname"));
+    let marker = code(4).unwrap();
+    let bad = format!(
+        "{{\"login\":{{\"password\":\"x\",\"{}\":1}}}}\n\"status\"\n",
+        marker.expose()
+    );
+    let out = talk(Some(Role::Console), bad.as_bytes());
+    assert!(
+        out.contains("bad_request") && out.contains("hostname") && !out.contains(marker.expose())
+    );
+    assert!(
+        talk(Some(Role::Console), b"\"status\"").contains("bad_request"),
+        "no end of line"
+    );
+    let long = vec![b' '; MAX_LINE as usize + 10];
+    let (a, mut b) = UnixStream::pair().unwrap();
+    let w = std::thread::spawn(move || {
+        let _ = b.write_all(&long);
+        let _ = b.shutdown(std::net::Shutdown::Write);
+        let mut s = String::new();
+        let _ = b.read_to_string(&mut s);
+        s
+    });
+    let t = t(|_| None);
+    serve_one(&t.core, a, Some(Role::Console), &|_| {}).unwrap();
+    drop(t);
+    let _ = w.join().unwrap();
+    assert_eq!(role_of(0), None);
+    assert_eq!(
+        (role_of(UID_VAULT), role_of(UID_CONSOLE), role_of(1000)),
+        (Some(Role::Vault), Some(Role::Console), None)
+    );
+}
+
+#[test]
+fn peer_is_read_from_the_socket() {
+    let (a, _b) = UnixStream::pair().unwrap();
+    assert_eq!(peer_uid(&a).unwrap(), nix::unistd::getuid().as_raw());
+}

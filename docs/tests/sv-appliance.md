@@ -1,0 +1,58 @@
+# Test cases: sv-appliance and xtask
+
+Unit = `cargo test -p sv-appliance -p xtask` (no VM). VM = `cargo xtask vm-test`.
+How a change can go wrong is listed first; the attack cases are marked (A).
+
+## Values from outside (unit)
+- Host name, interface, DNS name, time zone: normal values pass; empty, too long, spaces, quotes, new line, `;`, `../`, NUL, non-ASCII are refused (A).
+- Static address: network address, broadcast address, loopback, multicast, 0.0.0.0, prefix below 8 or above 30 are refused.
+- Gateway outside the subnet, equal to the address, or the broadcast address is refused. No gateway is allowed.
+- DNS and NTP: unspecified, multicast and too many values are refused. VLAN 0 and 4095 are refused.
+- IPv6: gateway in the subnet or link-local; multicast refused.
+- An unknown field or unknown command in a request is refused (A). A line over 64 KiB is refused (A).
+
+## Files written for the system (unit)
+- networkd files for static, DHCP, VLAN and IPv6; a value can never start a new line or section (A: every rendered line is checked).
+- Firewall: default drop in, out and forward; only port 443 is open; only configured destinations are reachable; DHCP rules only with DHCP;
+  an empty client list means any client, a list limits it; bans and their rest time survive a reload.
+- Bans: loopback and own address refused, time limited to 24 h, list limited to 10,000.
+
+## Commit-confirm (unit, fake clock)
+- Change, confirm: stays. Change, no confirmation: returns after 120 s, not before.
+- Confirm after the deadline, with a wrong id, twice, or from the old address is refused.
+- A second change while one waits is refused.
+- Helper crash in the window: goes on with the rest of the time. Crash and restart after the deadline: returns.
+- Power cut in the window (new boot id): returns at once. Clock changes do not matter (boot time is used).
+- Power cut between "write the new settings" and "delete the pending file": the confirmed settings stay.
+- Applying the new settings fails: the old ones return at once. Applying the old ones fails: tried again on every tick.
+- Damaged settings file: the previous copy is used; without one the network stays closed and the console says so.
+
+## Rights on the socket (unit)
+- Unknown user id: refused before a command is read (A). Server role: no permanent change, no downgrade, no previous slot, no setup code, no unlock (A).
+- Console role without the password: status only. Password: wrong refused, delay grows, expires after 5 minutes.
+- While the data partition is locked only unlock, status, restart and power off work.
+- Debug output of a request never contains a password, key or share (A).
+
+## Update (unit and VM)
+- Good bundle passes. Changed manifest, changed payload, other key, cut file, extra bytes, wrong architecture, sizes over the slot, sizes that overflow are refused (A).
+- The same or a lower version is refused; a downgrade needs the console (A).
+- The slot is marked for one trial start only after the written data was read back.
+- VM: healthy update stays. Update whose service never gets healthy returns to the old slot by itself.
+- grubenv: exact 1024 bytes, round trip, damaged content refused, unknown keys kept.
+
+## Disk choice and unattended file (unit and VM)
+- Name matches no disk, two disks, the installation medium, a read-only or too small disk: refused.
+- Disk not empty: refused without `erase`, or with `erase` that names something else.
+- The same setup file started again on a finished installation: refused, so a forgotten ISO never erases the vault (VM).
+- TPM present and no recovery key in the file: refused before anything is erased.
+- Every check comes before the first command that writes (unit: recorded command list).
+- Damaged system image on the medium: refused before anything is erased.
+
+## Installer and console screens (unit, scripted answers)
+- Wrong disk name typed: nothing starts. Wrong values are asked again. Passwords that differ are asked again.
+- Console: network change not confirmed returns; every action asks for the password.
+
+## Whole system (VM, no route to the internet)
+- UEFI with Secure Boot and TPM, and BIOS without TPM: unattended install, restart, status on the serial console.
+- Wrong static address returns by itself after 120 s; the same with the VM switched off in the window.
+- Services: sr-vaultd is started by its unit; no failed unit; no listening port but 443; no SSH server, compiler or package manager in the image.
