@@ -5,8 +5,8 @@ On-prem secrets vault, shipped as one ISO, for one VM on a network with no inter
 | # | Decision | Reason |
 |---|---|---|
 | D1 | All first-party code is Rust, including installer, console, UI (Leptos, WASM) and build tool (xtask). Not Rust: Linux kernel, systemd, GRUB/shim, AWS-LC (crypto primitives, has a FIPS 140-3 build). No first-party shell beyond one-line unit files. | Owner requirement; never hand-write crypto primitives |
-| D2 | SSO is SAML 2.0, SP-initiated, HTTP-POST response. IdP metadata is imported as a file. | The server never contacts Microsoft: only the user's browser does. OIDC code flow needs outbound calls, and OIDC keys roll without notice |
-| D3 | Sign-in order: SAML, then LDAPS + TOTP, then break-glass local account (Argon2id + TOTP). LDAP is offered at all times (setting `ldap.mode`: always / admin_enabled / off; default always). | The server cannot detect a Microsoft outage because it has no internet |
+| D2 | SSO is OpenID Connect with an existing app registration: tenant id and client id, no secret, code flow with PKCE in the browser. SAML 2.0 is an option. | The server never contacts Microsoft, and nobody has to create or change an application. Signing keys: docs/adr/0001-oidc-existing-app-registration.md |
+| D3 | Sign-in order: Microsoft (OIDC, or SAML), then LDAPS + TOTP, then break-glass local account (Argon2id + TOTP). LDAP is offered at all times (setting `ldap.mode`: always / admin_enabled / off; default always). | The server cannot detect a Microsoft outage because it has no internet |
 | D4 | Storage: redb, single node. Every value is encrypted before it reaches redb. | Embedded, ACID, pure Rust |
 | D5 | Seal: Shamir 3 of 5 by default; optional auto-unseal bound to a (v)TPM 2.0. Recovery shares exist in both modes. | Reboot at night without people is a site choice |
 | D6 | Apps: native REST and an AWS Secrets Manager compatible endpoint (JSON 1.1, SigV4), so existing AWS SDK code changes only the endpoint URL. | "Like AWS Secrets Manager" |
