@@ -256,8 +256,8 @@ dto!(
         code: String,
     }
 );
-/// Answer of a first factor: the caller must continue with TOTP or enrolment.
 dto!(
+    /// Answer of a first factor: the caller must continue with TOTP or enrolment.
     pub struct NextFactor {
         ticket: String,
         enrolled: bool,
@@ -287,8 +287,8 @@ dto!(
         last_used: Option<TimeMs>,
     }
 );
-/// Shown exactly once, at creation.
 dto!(
+    /// Shown exactly once, at creation.
     pub struct MachineCredentials {
         role_id: String,
         secret_id: String,
