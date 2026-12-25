@@ -7,6 +7,7 @@ use sv_auth::alert::{Alert, AlertSink};
 use sv_auth::crypto::sha256_hex;
 use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::local::{HashCost, LocalAccounts};
+use sv_auth::oidc::{Administrators, OidcService, OidcSettings};
 use sv_auth::person::People;
 use sv_auth::saml::SamlStart;
 use sv_auth::session::{NewSession, SessionPolicy, Sessions, StepUpPurpose};
@@ -41,6 +42,13 @@ impl PasswordDirectory for Directory {
     ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
         Box::pin(async { Err(Refusal::UnknownAccount.into()) })
     }
+
+    fn look_up<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
+        Box::pin(async { Err(Refusal::UnknownAccount.into()) })
+    }
 }
 
 pub struct Flow {
@@ -52,7 +60,13 @@ pub struct Flow {
 }
 
 pub fn flow() -> Flow {
+    flow_with(|_| None)
+}
+
+/// With Microsoft sign-in beside SAML.
+fn flow_with(oidc: impl FnOnce(&World) -> Option<Arc<OidcService>>) -> Flow {
     let world = World::new();
+    let oidc = oidc(&world);
     let (store, clock) = (world.store.clone(), world.clock.clone());
     let service = SamlService::new(
         &settings(metadata(&[&MAIN], SSO)),
@@ -70,6 +84,7 @@ pub fn flow() -> Flow {
         directory: Some(Arc::new(Directory)),
         local: Arc::new(LocalAccounts::new(store.clone(), clock.clone(), cost).unwrap()),
         saml: Some(Arc::new(service.unwrap())),
+        oidc,
         people: People::new(store.clone(), clock.clone()),
         tickets: Tickets::new(store.clone(), clock.clone()),
         totp: TotpService::new(
@@ -265,4 +280,40 @@ fn r23_r35_enrolment_needs_a_step_up_made_for_it() {
     f.step_up_for(StepUpPurpose::Enrol, token, |_| {}).unwrap();
     f.clock.advance(5 * 60_000);
     refused(f.enrol(token));
+}
+
+struct Nobody;
+
+impl Administrators for Nobody {
+    fn is_administrator(&self, _: &Principal) -> bool {
+        false
+    }
+}
+
+/// P11: SAML and Microsoft sign-in are never on together, and nothing decides silently for one of them.
+#[test]
+fn p11_only_one_single_sign_on() {
+    let with = |enabled: bool| {
+        flow_with(|w| {
+            let settings = OidcSettings {
+                enabled,
+                tenant_id: "11111111-2222-4333-8444-555555555555".into(),
+                client_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".into(),
+                redirect_uri: "https://vault.example.test/signin/microsoft".into(),
+            };
+            let (store, clock) = (w.store.clone(), w.clock.clone());
+            let alerts = Arc::new(Alerts::default());
+            let new = OidcService::new(&settings, store, clock, Arc::new(Nobody), alerts);
+            Some(Arc::new(new.unwrap()))
+        })
+    };
+    let f = with(false);
+    f.sign_in();
+    assert!(f.signin.oidc_start(ip(), None, None).is_err());
+    assert!(f.signin.oidc_keys().unwrap().is_empty());
+    let f = with(true);
+    let both = |e: AuthError| matches!(e, AuthError::Config(t) if t.contains("both"));
+    assert!(both(f.signin.saml_start(ip(), None).unwrap_err()));
+    assert!(both(f.signin.saml_finish("x", "x", "x").unwrap_err()));
+    assert!(both(f.signin.oidc_start(ip(), None, None).unwrap_err()));
 }

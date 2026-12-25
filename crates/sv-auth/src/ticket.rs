@@ -19,6 +19,8 @@ pub enum Purpose {
     EnrolProof,
     /// Proof given, secret shown: confirm it with a first code.
     EnrolConfirm,
+    /// Signed in at Microsoft for the first time: prove the directory account with its password.
+    Link,
 }
 
 #[derive(Serialize, Deserialize)]

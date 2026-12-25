@@ -33,12 +33,34 @@ pub enum Alert {
     PersonsLinked {
         identity: String,
         person: String,
-        /// None: through the claim of the identity provider.
+        /// None: through the claim of the identity provider. The directory account itself: the person
+        /// linked it with its password. Tell the person.
         by: Option<String>,
     },
     PersonsUnlinked {
         identity: String,
         by: String,
+    },
+    /// Microsoft has a key that is not accepted yet. An administrator should confirm it.
+    SigningKeyReported {
+        kid: String,
+        fingerprint: String,
+        by: String,
+    },
+    SigningKeyAccepted {
+        kid: String,
+        fingerprint: String,
+        /// One administrator who confirmed it, or the ones who reported it.
+        by: Vec<String>,
+    },
+    SigningKeyRemoved {
+        kid: String,
+        fingerprint: String,
+        by: Vec<String>,
+    },
+    /// Sign-ins with a key that is not accepted. Raised at most every ten minutes.
+    SigningKeyUnknown {
+        kid: String,
     },
 }
 
@@ -53,6 +75,10 @@ impl Alert {
             Self::FactorEnrolled { .. } => "factor_enrolled",
             Self::PersonsLinked { .. } => "persons_linked",
             Self::PersonsUnlinked { .. } => "persons_unlinked",
+            Self::SigningKeyReported { .. } => "signing_key_reported",
+            Self::SigningKeyAccepted { .. } => "signing_key_accepted",
+            Self::SigningKeyRemoved { .. } => "signing_key_removed",
+            Self::SigningKeyUnknown { .. } => "signing_key_unknown",
         }
     }
 }

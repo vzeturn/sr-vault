@@ -5,6 +5,7 @@ use crate::crypto::Secret;
 use crate::error::{AuthError, Refusal};
 use crate::ldap::{AccountGate, PasswordDirectory};
 use crate::local::LocalAccounts;
+use crate::oidc::OidcService;
 use crate::person::{LinkSource, People, ldap_identity};
 use crate::principal::Principal;
 use crate::saml::{SamlClock, SamlPurpose, SamlService, SamlStart};
@@ -15,6 +16,9 @@ use crate::totp::{Codes, Enrolment, TotpService};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use sv_types::AuthMethod;
+
+mod microsoft;
+pub use microsoft::OidcOutcome;
 
 /// Which list of accounts the person chose. The answer never says that a name is on the other one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,9 +63,14 @@ pub enum SamlOutcome {
 /// What [`SignIn`] is made of. `directory` and `saml` are None while they are switched off.
 pub struct SignInParts {
     pub throttle: Throttle,
+    /// A Microsoft sign-in takes its rights from here too. If only the sign-in with a password is switched
+    /// off, leave this in place and do not call [`SignIn::password`] with [`Realm::Directory`].
     pub directory: Option<Arc<dyn PasswordDirectory>>,
     pub local: Arc<LocalAccounts>,
     pub saml: Option<Arc<SamlService>>,
+    /// May be there while it is not enabled, so that its signing keys can be prepared. Once it is enabled,
+    /// `saml` must be None, or neither of the two signs anybody in.
+    pub oidc: Option<Arc<OidcService>>,
     pub people: People,
     pub tickets: Tickets,
     pub totp: TotpService,
@@ -128,14 +137,14 @@ impl SignIn {
         result
     }
 
-    /// First factor: name and password. Never opens a session.
-    pub async fn password(
+    /// Checks name and password, counted for the name, the account behind it and the address.
+    async fn check_password(
         &self,
         realm: Realm,
         username: &str,
         password: &Secret,
         ip: IpAddr,
-    ) -> Result<FirstFactor, AuthError> {
+    ) -> Result<Holder, AuthError> {
         let p = &self.parts;
         let prefix = match realm {
             Realm::Directory => "directory",
@@ -175,7 +184,19 @@ impl SignIn {
         let asked = gate.asked.into_inner();
         let inner = asked.unwrap_or_else(PoisonError::into_inner);
         let attempts = inner.into_iter().filter_map(|(_, a)| a);
-        let mut holder = self.settle(attempts.chain([attempt]), result)?;
+        self.settle(attempts.chain([attempt]), result)
+    }
+
+    /// First factor: name and password. Never opens a session.
+    pub async fn password(
+        &self,
+        realm: Realm,
+        username: &str,
+        password: &Secret,
+        ip: IpAddr,
+    ) -> Result<FirstFactor, AuthError> {
+        let p = &self.parts;
+        let mut holder = self.check_password(realm, username, password, ip).await?;
         holder.principal.person = p.people.person_of(&holder.principal.id)?;
         let enrolled = p.totp.is_enrolled(holder.principal.factor_key())?;
         let purpose = if enrolled {
@@ -307,7 +328,9 @@ impl SignIn {
     /// it, see [`StepUpPurpose::Enrol`]: a stolen cookie must not be enough for a second factor in strange
     /// hands, not even shortly after the owner signed in or confirmed something else.
     pub fn enrol_from_session(&self, session: &Session) -> Result<EnrolStart, AuthError> {
-        if session.principal.method != AuthMethod::Saml {
+        // A Microsoft session is no proof: others can get tokens through the shared app registration. It
+        // needs the code of an administrator, see [`Self::oidc_enrol_begin`].
+        if session.principal.method != AuthMethod::Saml || session.principal.microsoft.is_some() {
             return Err(Refusal::EnrolmentNotAllowed.into());
         }
         if session.enrol_until.is_none() {
@@ -360,6 +383,7 @@ impl SignIn {
         Ok(
             (who.method != AuthMethod::BreakGlass || p.local.is_current(holder)?)
                 && p.people.person_of(&who.id)? == who.person
+                && self.key_still_accepted(who)?
                 && (!needs_factor || p.totp.is_enrolled(who.factor_key())?),
         )
     }
@@ -398,6 +422,7 @@ impl SignIn {
     }
 
     fn saml(&self) -> Result<&SamlService, AuthError> {
+        self.one_sso()?;
         self.parts
             .saml
             .as_deref()

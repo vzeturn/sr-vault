@@ -21,6 +21,9 @@ pub enum Table {
     AwsKey,
     AwsReplay,
     PersonLink,
+    OidcRequest,
+    /// One record for each app registration, with all its signing keys.
+    OidcKeys,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]

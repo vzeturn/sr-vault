@@ -10,6 +10,8 @@ use crate::clock::Clock;
 use crate::crypto::{Secret, hex, random_token, same, sha256_hex};
 use crate::error::{AuthError, Refusal};
 use crate::principal::Principal;
+pub use crate::redirect::REQUEST_TTL_MS;
+use crate::redirect::{Starts, browser_value};
 use crate::session::{SessionHandle, StepUpPurpose};
 use crate::store::{Store, Table, decode, load, save_new};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -18,15 +20,12 @@ use samael::{
     Timestamp, ToXmlDocument,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use sv_types::SamlSettings;
 
 /// Clock difference that is accepted.
 pub const SKEW_MS: i64 = 120_000;
-/// Time a person has for the sign-in at the identity provider.
-pub const REQUEST_TTL_MS: i64 = 10 * 60_000;
 pub const CERT_WARNING_MS: i64 = 60 * 24 * 60 * 60_000;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_ISSUE_DELAY_SECS: i64 = 300;
@@ -36,15 +35,6 @@ pub const BROWSER_COOKIE: &str = "__Host-sv-saml";
 /// a sign-in that was made so shortly before the request counts as a fresh one.
 pub const STEP_UP_TOLERANCE_MS: i64 = 60_000;
 pub const MAX_STEP_UP_TOLERANCE_MS: i64 = 120_000;
-/// Starting needs no sign-in, so it is limited: open requests in total, starts per address and per
-/// IPv6 network in one window. A whole office can come from one address.
-const MAX_OPEN_REQUESTS: usize = 100_000;
-/// Left free for step-ups, which are limited per session.
-const STEP_UP_RESERVE: usize = 10_000;
-const MAX_STARTS_PER_ADDRESS: u32 = 1_000;
-const MAX_STARTS_PER_NETWORK: u32 = 5_000;
-const MAX_STARTS_PER_SESSION: u32 = 30;
-const MAX_ADDRESSES: usize = 100_000;
 
 /// Why the browser was sent to the identity provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,14 +99,6 @@ impl SamlStart {
     }
 }
 
-/// A value that this server could have made. Anything else is replaced, not stored.
-fn is_browser_value(text: &str) -> bool {
-    text.len() == 43
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamlSignIn {
     pub principal: Principal,
@@ -154,16 +136,7 @@ pub struct SamlService {
     store: Arc<dyn Store>,
     clock: Arc<dyn Clock>,
     step_up_tolerance_ms: i64,
-    starts: Mutex<HashMap<StartKey, (i64, u32)>>,
-}
-
-/// What the starts are counted for.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum StartKey {
-    Address(IpAddr),
-    /// IPv6 /64.
-    Network(IpAddr),
-    Session(String),
+    starts: Starts,
 }
 
 fn config_error(text: &str) -> AuthError {
@@ -241,7 +214,7 @@ impl SamlService {
             store,
             clock,
             step_up_tolerance_ms: STEP_UP_TOLERANCE_MS,
-            starts: Mutex::default(),
+            starts: Starts::new(Table::SamlRequest),
         })
     }
 
@@ -276,36 +249,6 @@ impl SamlService {
             .ok_or(AuthError::Internal("saml metadata"))
     }
 
-    /// Counts one start for every key, or none of them.
-    fn count_start(&self, keys: &[(StartKey, u32)], now: i64) -> Result<(), AuthError> {
-        let mut starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
-        let running = |e: &(i64, u32)| e.0 + REQUEST_TTL_MS > now;
-        for (key, limit) in keys {
-            let entry = starts.get(key).filter(|e| running(e));
-            if let Some((since, _)) = entry.filter(|e| e.1 >= *limit) {
-                return Err(AuthError::Throttled {
-                    retry_after_ms: (since + REQUEST_TTL_MS - now).unsigned_abs(),
-                });
-            }
-        }
-        if starts.len() + keys.len() > MAX_ADDRESSES {
-            starts.retain(|_, e| running(e));
-            // Sessions are few and belong to people who signed in: they are always let through.
-            let open = keys.iter().all(|k| matches!(k.0, StartKey::Session(_)));
-            if starts.len() + keys.len() > MAX_ADDRESSES && !open {
-                return Err(AuthError::Overloaded);
-            }
-        }
-        for (key, _) in keys {
-            let entry = starts.entry(key.clone()).or_insert((now, 0));
-            if !running(entry) {
-                *entry = (now, 0);
-            }
-            entry.1 += 1;
-        }
-        Ok(())
-    }
-
     /// `browser` is the value of [`BROWSER_COOKIE`] in the request, if there is one: a second tab must
     /// not make the first one useless. Send [`SamlStart::set_cookie`] with the redirect in any case.
     pub fn start(
@@ -315,35 +258,13 @@ impl SamlService {
         browser: Option<&str>,
     ) -> Result<SamlStart, AuthError> {
         let now = self.clock.now_ms();
-        let ip = ip.to_canonical();
-        let (keys, limit) = match &purpose {
-            SamlPurpose::StepUp { session, .. } => (
-                vec![(
-                    StartKey::Session(session.key().to_owned()),
-                    MAX_STARTS_PER_SESSION,
-                )],
-                MAX_OPEN_REQUESTS + STEP_UP_RESERVE,
-            ),
-            SamlPurpose::SignIn => {
-                let mut keys = vec![(StartKey::Address(ip), MAX_STARTS_PER_ADDRESS)];
-                if ip.is_ipv6() {
-                    let net = crate::throttle::counted_address(ip);
-                    keys.push((StartKey::Network(net), MAX_STARTS_PER_NETWORK));
-                }
-                (keys, MAX_OPEN_REQUESTS)
+        match &purpose {
+            SamlPurpose::StepUp { session, .. } => {
+                self.starts.step_up(&*self.store, session, now)?
             }
-        };
-        self.count_start(&keys, now)?;
-        if self.store.count(Table::SamlRequest)? >= limit {
-            self.store.purge_expired(now)?;
-            if self.store.count(Table::SamlRequest)? >= limit {
-                return Err(AuthError::Overloaded);
-            }
+            SamlPurpose::SignIn => self.starts.sign_in(&*self.store, ip, now)?,
         }
-        let browser = match browser.filter(|b| is_browser_value(b)) {
-            Some(b) => Secret::from(b),
-            None => random_token()?,
-        };
+        let browser = browser_value(browser)?;
         let internal = |_| AuthError::Internal("saml request");
         let mut request = self
             .sp

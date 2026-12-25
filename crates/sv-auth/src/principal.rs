@@ -2,11 +2,21 @@
 use serde::{Deserialize, Serialize};
 use sv_types::{AuthMethod, SubjectKind};
 
+/// What a Microsoft sign-in adds to a principal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MicrosoftSignIn {
+    /// Fingerprint of the signing key that this sign-in rests on.
+    pub key: String,
+    /// App roles of the token. They belong to the shared app registration, not to the directory.
+    pub app_roles: Vec<String>,
+}
+
 /// The result of a complete sign-in. Holds no secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Principal {
     /// Identity with its source in front, never reused for somebody else:
-    /// `saml:ISSUER|OBJECT-ID`, `ldap:DIRECTORY|OBJECTGUID`, `local:ACCOUNT-ID`, `machine:ID`.
+    /// `saml:ISSUER|OBJECT-ID`, `oidc:TENANT|OBJECT-ID`,
+    /// `ldap:DIRECTORY|OBJECTGUID`, `local:ACCOUNT-ID`, `machine:ID`.
     pub id: String,
     /// The person behind the identity. Equal to `id` until the identity is linked to another one, see
     /// [`crate::person::People`]. Compare this or `id`, never `login`.
@@ -16,8 +26,12 @@ pub struct Principal {
     /// given to somebody else, so nothing is decided with it.
     pub login: String,
     pub display: String,
-    /// SAML group or role values, or lower-case LDAP group DNs, depending on `method`.
+    /// SAML group or role values, or lower-case LDAP group DNs, see [`Self::group_kind`].
     pub groups: Vec<String>,
+    /// Some: signed in at Microsoft through OpenID Connect. `method` is then [`AuthMethod::Saml`], which
+    /// stands for single sign-on of both kinds.
+    #[serde(default)]
+    pub microsoft: Option<MicrosoftSignIn>,
 }
 
 impl Principal {
@@ -37,6 +51,7 @@ impl Principal {
             login,
             display,
             groups,
+            microsoft: None,
         }
     }
 
@@ -50,15 +65,20 @@ impl Principal {
         }
     }
 
-    /// `key` is the identity, the person or the factor key of this principal.
+    /// `key` is the identity, the person or the factor key of this principal, or the fingerprint of the
+    /// signing key that its sign-in rests on.
     pub(crate) fn answers_to(&self, key: &str) -> bool {
-        self.id == key || self.person == key
+        self.id == key
+            || self.person == key
+            || self.microsoft.as_ref().is_some_and(|m| m.key == key)
     }
 
     /// Kind of subject that `groups` are matched against in a grant.
     #[must_use]
     pub fn group_kind(&self) -> Option<SubjectKind> {
         match self.method {
+            // The groups come from the directory, never from the token.
+            _ if self.microsoft.is_some() => Some(SubjectKind::LdapGroup),
             AuthMethod::Saml => Some(SubjectKind::SamlGroup),
             AuthMethod::Ldap => Some(SubjectKind::LdapGroup),
             _ => None,

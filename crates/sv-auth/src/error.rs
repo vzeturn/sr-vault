@@ -59,6 +59,28 @@ refusals! {
     SamlOther => "saml_other",
     /// The answer came through another browser than the one that asked.
     SamlBrowserMismatch => "saml_browser_mismatch",
+    OidcRequestUnknown => "oidc_request_unknown",
+    OidcBrowserMismatch => "oidc_browser_mismatch",
+    OidcMalformed => "oidc_malformed",
+    /// Anything but RS256.
+    OidcAlgorithm => "oidc_algorithm",
+    /// Signed with a key that is not accepted here. The person can use the directory sign-in.
+    OidcKeyUnknown => "oidc_key_unknown",
+    OidcSignature => "oidc_signature",
+    OidcIssuer => "oidc_issuer",
+    OidcAudience => "oidc_audience",
+    OidcVersion => "oidc_version",
+    OidcExpired => "oidc_expired",
+    OidcNotYetValid => "oidc_not_yet_valid",
+    OidcNonce => "oidc_nonce",
+    // What Microsoft answered instead of a code, see [`crate::oidc::explain`].
+    OidcConsentMissing => "oidc_consent_missing",
+    OidcNotAssigned => "oidc_not_assigned",
+    OidcDeclined => "oidc_declined",
+    OidcRedirectAddress => "oidc_redirect_address",
+    OidcApplicationUnknown => "oidc_application_unknown",
+    OidcOther => "oidc_other",
+    NotAdministrator => "not_administrator",
     /// The directory account waits after wrong passwords, whatever spelling of the name was used.
     AccountThrottled => "account_throttled",
     FactorBlocked => "factor_blocked",
@@ -122,7 +144,16 @@ impl AuthError {
                 | Refusal::PersonConflict
                 | Refusal::LinkNotAllowed
                 | Refusal::ApproverIsRequester
-                | Refusal::PersonsNotLinked),
+                | Refusal::PersonsNotLinked
+                | Refusal::NotAdministrator
+                // Known to everybody whom Microsoft let in, or sent back.
+                | Refusal::OidcKeyUnknown
+                | Refusal::OidcConsentMissing
+                | Refusal::OidcNotAssigned
+                | Refusal::OidcDeclined
+                | Refusal::OidcRedirectAddress
+                | Refusal::OidcApplicationUnknown
+                | Refusal::OidcOther),
             ) => r.code(),
             Self::Refused(_) => "sign_in_refused",
             Self::StepUpTooOld { .. } => Refusal::StepUpTooOld.code(),
