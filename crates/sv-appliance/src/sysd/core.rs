@@ -136,11 +136,23 @@ impl<R: Runner> Core<R> {
             Ok(kind) => {
                 self.data_key = kind;
                 self.opened();
+                if kind == "tpm" {
+                    self.complete_policy();
+                }
             }
             Err((kind, e)) => {
                 self.data_key = kind;
                 note(&format!("the data partition stays closed: {e}"));
             }
+        }
+    }
+
+    /// The first start from the disk. A failure is tried again at the next start.
+    fn complete_policy(&mut self) {
+        match unlock::complete_policy(&self.runner, &self.boot.id) {
+            Ok(false) => {}
+            Ok(true) => self.event("tpm.bind", "system", true, "registers 4, 7 and 9".into()),
+            Err(e) => self.event("tpm.bind", "system", false, e),
         }
     }
 
@@ -230,6 +242,9 @@ impl<R: Runner> Core<R> {
     }
     pub fn in_trial(&self) -> bool {
         self.boot.slot != self.slot
+    }
+    pub fn uses_tpm(&self) -> bool {
+        self.data_key == "tpm"
     }
     pub fn data_open(&self) -> bool {
         self.data == DataState::Open
@@ -577,7 +592,10 @@ impl<R: Runner> Core<R> {
                     ));
                 }
                 self.slow_down()?;
-                if let Err(e) = unlock::with_recovery(&self.runner, &self.boot.id, &recovery_key) {
+                let trial = self.in_trial();
+                if let Err(e) =
+                    unlock::with_recovery(&self.runner, &self.boot.id, &recovery_key, trial)
+                {
                     note(&format!("recovery key: {e}"));
                     return Err(self.wrong_answer());
                 }

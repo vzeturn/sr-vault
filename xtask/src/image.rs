@@ -31,6 +31,8 @@ pub struct Image {
 }
 
 const R: &str = "/w/rootfs";
+/// The initramfs without the hash of the root file system, which is different in every image.
+const INITRD_BASE: &str = "/w/image/initrd.base";
 
 impl Builder {
     pub fn new() -> Res<Self> {
@@ -366,12 +368,8 @@ impl Builder {
             &r(&format!("boot/vmlinuz-{kernel}")),
             "/w/image/vmlinuz",
         ])?;
-        c.run(&[
-            "mv",
-            &r(&format!("boot/initrd.img-{kernel}")),
-            "/w/image/initrd.img",
-        ])?;
-        c.run(&["chmod", "0644", "/w/image/vmlinuz", "/w/image/initrd.img"])?;
+        c.run(&["mv", &r(&format!("boot/initrd.img-{kernel}")), INITRD_BASE])?;
+        c.run(&["chmod", "0644", "/w/image/vmlinuz", INITRD_BASE])?;
         let gone: Vec<String> = REMOVED.iter().map(|p| r(p)).collect();
         let mut a = vec!["rm", "-rf"];
         a.extend(gone.iter().map(String::as_str));
@@ -438,6 +436,52 @@ impl Builder {
         c.run(&["touch", &r("etc/machine-id")])
     }
 
+    /// Adds the hash tree of dm-verity behind the root file system, and its hash to the initramfs. The TPM holds the hash of the
+    /// initramfs, so a changed root file system cannot be started with the key of the data partition.
+    fn seal_root(&self, squash: &str) -> Res<()> {
+        let c = &self.box_;
+        let size = c.output(&["stat", "-c", "%s", squash])?.trim().to_owned();
+        c.quiet(
+            &[],
+            &[
+                "veritysetup",
+                "format",
+                "--hash=sha256",
+                "--data-block-size=4096",
+                "--hash-block-size=4096",
+                // Fixed, so that the same sources give the same image.
+                "--salt=-",
+                "--uuid=5afe0000-0000-4000-8000-000000000001",
+                "--root-hash-file=/w/image/root.hash",
+                &format!("--hash-offset={size}"),
+                squash,
+                squash,
+            ],
+        )?;
+        let hash = c.output(&["cat", "/w/image/root.hash"])?;
+        let hash = hash.trim();
+        if hash.len() != 64 || size.parse::<u64>()? % 4096 != 0 {
+            return Err(format!("unexpected root hash {hash:?} or size {size}").into());
+        }
+        let part = self.out.join("root.cpio");
+        fs::write(&part, cpio("sv", "root", &format!("{hash} {size}\n")))?;
+        c.copy_in(&part, "/w/image/root.cpio")?;
+        let initrd = format!("/w/image/{}", Part::Initrd.file_name());
+        c.run(&["cp", INITRD_BASE, &initrd])?;
+        // The kernel finds a further archive only at a multiple of four bytes.
+        c.run(&["truncate", "-s", "%4", &initrd])?;
+        c.quiet(
+            &[],
+            &[
+                "dd",
+                "if=/w/image/root.cpio",
+                &format!("of={initrd}"),
+                "oflag=append",
+                "conv=notrunc",
+            ],
+        )
+    }
+
     /// Writes the variable part (version, server program), packs the root and signs the manifest.
     pub fn image(&self, version: &Version, server: Server) -> Res<Image> {
         say(&format!("packing the system image {version}"));
@@ -497,6 +541,7 @@ impl Builder {
                 "-no-exports",
             ],
         )?;
+        self.seal_root(&squash)?;
 
         let dir = self.out.join(format!("image-{version}"));
         fs::create_dir_all(&dir)?;
@@ -549,6 +594,43 @@ impl Image {
     }
 }
 
+/// Archive for the kernel (cpio, "newc") with one folder and one file in it, owned by root and without times.
+fn cpio(folder: &str, name: &str, content: &str) -> Vec<u8> {
+    let mut o = Vec::new();
+    let file = format!("{folder}/{name}");
+    for (i, (path, mode, data)) in [
+        (folder, 0o040_755, ""),
+        (&file, 0o100_644, content),
+        ("TRAILER!!!", 0, ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fields = [
+            i + 1,
+            mode,
+            0,
+            0,
+            1,
+            0,
+            data.len(),
+            0,
+            0,
+            0,
+            0,
+            path.len() + 1,
+            0,
+        ];
+        o.extend(b"070701");
+        o.extend(fields.iter().flat_map(|f| format!("{f:08x}").into_bytes()));
+        for part in [&[path.as_bytes(), &[0]].concat(), data.as_bytes()] {
+            o.extend(part);
+            o.resize(o.len().next_multiple_of(4), 0);
+        }
+    }
+    o
+}
+
 fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) -> Res<()> {
     for e in fs::read_dir(dir)? {
         let p = e?.path();
@@ -565,4 +647,24 @@ fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) ->
     }
     out.sort();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cpio;
+
+    #[test]
+    fn archive_for_the_kernel() {
+        let a = cpio("sv", "root", "abc 1\n");
+        assert_eq!(a.len() % 4, 0);
+        let text = String::from_utf8_lossy(&a);
+        assert_eq!(text.matches("070701").count(), 3);
+        // Header of 110 bytes, name with a zero, content, each filled up to four bytes.
+        let file = &a[116..];
+        assert_eq!(&file[54..62], b"00000006");
+        assert_eq!(&file[94..102], b"00000008");
+        assert_eq!(&file[110..118], b"sv/root\0");
+        assert_eq!(&file[120..126], b"abc 1\n");
+        assert!(text[244..].starts_with("070701") && text.ends_with("TRAILER!!!\0\0\0\0"));
+    }
 }

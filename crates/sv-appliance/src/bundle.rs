@@ -62,6 +62,9 @@ pub enum BundleError {
     Damaged(&'static str),
     #[error("version {new} is not newer than the installed {installed}")]
     Downgrade { new: Version, installed: Version },
+    /// The new system could not open the data partition: it must not be started.
+    #[error("the new system cannot be entered in the TPM: {0}")]
+    Tpm(String),
     #[error("read or write error: {0}")]
     Io(#[from] io::Error),
 }

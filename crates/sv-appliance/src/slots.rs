@@ -164,24 +164,55 @@ impl GrubEnv {
 /// `import_credentials=no`: the hypervisor must not be able to add units or passwords through SMBIOS or fw_cfg.
 pub const HARDENING: &str = "systemd.import_credentials=no init_on_alloc=1 slab_nomerge page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none debugfs=off";
 
-/// /EFI/debian/grub.cfg and /grub/grub.cfg on the EFI partition. `fs_uuid` looks like ABCD-1234.
-pub fn grub_cfg(id: &DiskId, fs_uuid: &str, machine_id: &str, serial: bool) -> String {
+/// What GRUB gives to the kernel. `slot` is a letter or the GRUB variable that holds it.
+fn arguments(id: &DiskId, machine_id: &str, serial: bool, slot: &str) -> String {
     let console = if serial {
         "console=ttyS0,115200n8 console=tty0 sv.serial=1"
     } else {
         "console=tty0"
     };
-    // Under the kernel's 80 character limit nothing matters here; panic=30 also turns off the rescue shell of the initramfs.
-    let args = format!(
-        "root=PARTUUID={base}$part rootfstype=squashfs ro {console} quiet loglevel=4 panic=30 systemd.gpt_auto=0 systemd.show_status=0 systemd.machine_id={machine_id} sv.id={base}0 sv.slot=$boot {HARDENING}",
-        base = &id.as_str()[..35],
-    );
+    // panic=30 also turns off the rescue shell of the initramfs. The root file system is opened by the script sv-root in the initramfs,
+    // which finds the partition through sv.id and sv.slot; without that initramfs there is nothing to start.
+    format!(
+        "root=/dev/mapper/sv-root rootfstype=squashfs ro {console} quiet loglevel=4 panic=30 systemd.gpt_auto=0 systemd.show_status=0 systemd.machine_id={machine_id} sv.id={id} sv.slot={slot} {HARDENING}",
+        id = id.as_str(),
+    )
+}
+
+/// The whole command line as the kernel sees and measures it.
+pub fn cmdline(id: &DiskId, machine_id: &str, serial: bool, slot: Slot) -> String {
+    let s = slot.letter();
+    format!(
+        "BOOT_IMAGE=/sv/{s}/vmlinuz {}",
+        arguments(id, machine_id, serial, s)
+    )
+}
+
+/// The command line of a running system, changed to the other slot. None when it does not name the slot `from` exactly once in each place.
+pub fn other_cmdline(line: &str, from: Slot, to: Slot) -> Option<String> {
+    let mut out = line.to_owned();
+    for (before, after) in [("BOOT_IMAGE=/sv/", "/vmlinuz "), (" sv.slot=", " ")] {
+        let part = |s: Slot| format!("{before}{}{after}", s.letter());
+        if out.matches(before).count() != 1 || !out.contains(&part(from)) {
+            return None;
+        }
+        out = out.replace(&part(from), &part(to));
+    }
+    Some(out)
+}
+
+/// /EFI/debian/grub.cfg and /grub/grub.cfg on the EFI partition. `fs_uuid` looks like ABCD-1234.
+///
+/// The TPM holds the hash of this file, so it is written once by the installation and is the same for both slots. Everything that changes
+/// is in grubenv, which is read unmeasured (`-s`): only three names are taken from it, and they can only choose between the two slots.
+pub fn grub_cfg(id: &DiskId, fs_uuid: &str, machine_id: &str, serial: bool) -> String {
+    let args = arguments(id, machine_id, serial, "$boot");
     let entry = |title: &str, extra: &str| {
         format!(
             "menuentry \"{title}\" --unrestricted {{\n{extra}\tlinux /sv/$boot/vmlinuz {args}\n\tinitrd /sv/$boot/initrd.img\n}}\n"
         )
     };
-    let swap = "\tif [ \"$boot\" = \"a\" ]; then\n\t\tset boot=b\n\t\tset part=4\n\telse\n\t\tset boot=a\n\t\tset part=3\n\tfi\n";
+    let swap = "\tif [ \"$boot\" = \"a\" ]; then\n\t\tset boot=b\n\telse\n\t\tset boot=a\n\tfi\n";
     let mut o = String::from("# Written by sv-installer. Slots are chosen through /sv/grubenv.\n");
     if serial {
         o.push_str("serial --unit=0 --speed=115200\nterminal_input console serial\nterminal_output console serial\n");
@@ -190,10 +221,10 @@ pub fn grub_cfg(id: &DiskId, fs_uuid: &str, machine_id: &str, serial: bool) -> S
     o.push_str("set superusers=\"locked\"\nexport superusers\n");
     let _ = write!(
         o,
-        "search --no-floppy --fs-uuid --set=root {fs_uuid}\nset slot=a\nset try=\nset other=0\nload_env -f /sv/grubenv slot try other\n\
+        "search --no-floppy --fs-uuid --set=root {fs_uuid}\nset slot=a\nset try=\nset other=0\nload_env -s -f /sv/grubenv slot try other\n\
          if [ \"$slot\" != \"b\" ]; then set slot=a; fi\nset boot=$slot\n\
          if [ \"$try\" = \"a\" -o \"$try\" = \"b\" ]; then\n\tset want=$try\n\tset try=\n\tif save_env -f /sv/grubenv try; then set boot=$want; fi\nfi\n\
-         if [ \"$boot\" = \"b\" ]; then set part=4; else set part=3; fi\nset default=0\nset timeout=3\n"
+         set default=0\nset timeout=3\n"
     );
     o.push_str(&entry("SR Vault", ""));
     let _ = writeln!(
@@ -246,6 +277,31 @@ mod tests {
     }
 
     #[test]
+    fn the_command_line_is_the_one_of_grub_and_can_change_the_slot() {
+        let id = DiskId::parse(ID).unwrap();
+        let machine = "0".repeat(32);
+        for serial in [true, false] {
+            let line = |s| cmdline(&id, &machine, serial, s);
+            let config = grub_cfg(&id, "ABCD-1234", &machine, serial);
+            for s in [Slot::A, Slot::B] {
+                let from_grub = config
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("\tlinux "))
+                    .map(|l| format!("BOOT_IMAGE={}", l.replace("$boot", s.letter())));
+                assert!(from_grub.clone().count() == 2 && from_grub.clone().all(|l| l == line(s)));
+                assert_eq!(
+                    other_cmdline(&line(s), s, s.other()).unwrap(),
+                    line(s.other())
+                );
+                assert!(other_cmdline(&line(s), s.other(), s).is_none());
+            }
+        }
+        let l = cmdline(&id, &machine, true, Slot::A);
+        assert!(other_cmdline(&format!("{l} sv.slot=a x"), Slot::A, Slot::B).is_none());
+        assert!(other_cmdline("quiet", Slot::A, Slot::B).is_none());
+    }
+
+    #[test]
     fn grub_config() {
         let t = grub_cfg(
             &DiskId::parse(ID).unwrap(),
@@ -253,7 +309,10 @@ mod tests {
             &"0".repeat(32),
             true,
         );
-        assert!(t.contains("root=PARTUUID=0123abcd-1111-4222-8333-44445555666$part"));
+        assert!(t.contains("root=/dev/mapper/sv-root ") && !t.contains("$part"));
+        // Only these names come from the unmeasured file.
+        assert!(t.contains("load_env -s -f /sv/grubenv slot try other\n"));
+        assert_eq!(t.matches("load_env").count(), 1);
         assert!(
             t.contains("sv.id=0123abcd-1111-4222-8333-444455556660")
                 && t.contains("superusers")

@@ -59,8 +59,11 @@ fn cards() -> io::Result<Vec<String>> {
     Ok(v)
 }
 
+/// Only with UEFI: under BIOS neither GRUB nor the kernel measures what it starts, so the TPM would give the key to every changed system.
 fn has_tpm2() -> bool {
-    fs::read_to_string("/sys/class/tpm/tpm0/tpm_version_major").is_ok_and(|v| v.trim() == "2")
+    Path::new("/sys/firmware/efi").exists()
+        && fs::read_to_string("/sys/class/tpm/tpm0/tpm_version_major")
+            .is_ok_and(|v| v.trim() == "2")
 }
 
 /// Kernel name of the disk that the installer runs from.

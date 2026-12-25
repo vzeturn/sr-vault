@@ -5,8 +5,8 @@ use crate::disks::{self, Disk};
 use crate::secret;
 use crate::setup::Plan;
 use crate::slots::{self, BIOS, DATA, DiskId, ESP, GrubEnv, KEY, ROOT_A, ROOT_B, Slot};
-use crate::sysd::unlock::{KEY_BYTES, KEY_MAGIC, bind_tpm};
-use crate::{UID_VAULT, store};
+use crate::sysd::unlock::{Entries, KEY_BYTES, KEY_MAGIC, bind_tpm};
+use crate::{UID_VAULT, measure, store};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -215,7 +215,7 @@ impl<R: Runner> Installer<'_, R> {
             None,
         )?;
         let esp = PathBuf::from(esp);
-        self.boot_files(
+        let policy = self.boot_files(
             p,
             manifest,
             id,
@@ -236,7 +236,7 @@ impl<R: Runner> Installer<'_, R> {
         )?;
 
         (self.progress)("data: making the encrypted partition");
-        self.data(p, id)?;
+        self.data(p, id, &policy)?;
         // Last: from here on the same setup file is refused for this disk.
         if let Some(s) = &p.source {
             fs::write(esp.join("sv/installed-by"), s)?;
@@ -271,7 +271,7 @@ impl<R: Runner> Installer<'_, R> {
         id: &DiskId,
         esp: &Path,
         fs_uuid: &str,
-    ) -> Result<(), InstallError> {
+    ) -> Result<String, InstallError> {
         for d in ["EFI/BOOT", "EFI/debian", "grub", "sv/a", "sv/b"] {
             fs::create_dir_all(esp.join(d))?;
         }
@@ -288,12 +288,8 @@ impl<R: Runner> Installer<'_, R> {
             fs::copy(from, esp.join("EFI/BOOT").join(to))
                 .map_err(|e| io::Error::other(format!("{from}: {e}")))?;
         }
-        let cfg = slots::grub_cfg(
-            id,
-            fs_uuid,
-            &secret::hex(&secret::random::<16>()?),
-            p.serial_console,
-        );
+        let machine = secret::hex(&secret::random::<16>()?);
+        let cfg = slots::grub_cfg(id, fs_uuid, &machine, p.serial_console);
         for f in ["EFI/debian/grub.cfg", "grub/grub.cfg"] {
             fs::write(esp.join(f), &cfg)?;
         }
@@ -301,10 +297,12 @@ impl<R: Runner> Installer<'_, R> {
             .render()
             .ok_or_else(|| refused("boot settings"))?;
         fs::write(esp.join("sv/grubenv"), env)?;
-        Ok(())
+        let line = slots::cmdline(id, &machine, p.serial_console, Slot::A);
+        Ok(measure::first_policy(esp, &line)?)
     }
 
-    fn data(&mut self, p: &Plan, id: &DiskId) -> Result<(), InstallError> {
+    /// `policy`: what the TPM asks for before it gives the key.
+    fn data(&mut self, p: &Plan, id: &DiskId, policy: &str) -> Result<(), InstallError> {
         let r = self.runner;
         let device = id.device(DATA);
         let key = Zeroizing::new(secret::random::<KEY_BYTES>()?);
@@ -359,7 +357,8 @@ impl<R: Runner> Installer<'_, R> {
             let added = r.run("cryptsetup", &add, Some(recovery.expose().as_bytes()));
             fs::remove_file(&first)?;
             added?;
-            bind_tpm(r, &device, recovery.expose().as_bytes()).map_err(refused)?;
+            let recovery = recovery.expose().as_bytes();
+            bind_tpm(r, &device, Some(recovery), policy, Entries::Add).map_err(refused)?;
             r.run(
                 "cryptsetup",
                 &["luksRemoveKey", "--batch-mode", "--key-file", "-", &device],

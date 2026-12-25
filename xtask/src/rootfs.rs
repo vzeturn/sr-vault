@@ -24,6 +24,7 @@ pub const TOOLS: &[&str] = &[
     "dosfstools",
     "grub-common",
     "grub-pc-bin",
+    "cryptsetup-bin",
     "cmake",
     "clang",
     "pkg-config",

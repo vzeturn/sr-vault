@@ -415,8 +415,8 @@ pub fn plan(ui: &mut dyn Ui, l: Lang, m: &Machine<'_>) -> io::Result<Option<Plan
         recovery_key = Some(key);
     } else {
         ui.message("TPM", &s(&[l.t(
-            "! Máy không có TPM 2.0. Khóa của phân vùng dữ liệu nằm trên cùng ổ đĩa: ai chép được cả ổ đĩa thì mở được phân vùng. Các bí mật bên trong vẫn được két bảo vệ bằng lớp niêm phong riêng.",
-            "! There is no TPM 2.0. The key of the data partition lies on the same disk: whoever copies the whole disk can open the partition. The secrets in it stay protected by the seal of the vault.",
+            "! Máy không có TPM 2.0 dùng được (cần khởi động UEFI). Khóa của phân vùng dữ liệu nằm trên cùng ổ đĩa: ai chép hoặc sửa được ổ đĩa thì mở được phân vùng. Các bí mật bên trong vẫn được két bảo vệ bằng lớp niêm phong riêng.",
+            "! There is no TPM 2.0 that can be used (it needs a UEFI start). The key of the data partition lies on the same disk: whoever can copy or change the disk can open the partition. The secrets in it stay protected by the seal of the vault.",
         )]))?;
     }
     let n = to_api(&config.network);

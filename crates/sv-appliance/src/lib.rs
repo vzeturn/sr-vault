@@ -10,6 +10,7 @@ pub mod commit;
 pub mod config;
 pub mod disks;
 pub mod firewall;
+pub mod measure;
 pub mod proto;
 pub mod render;
 pub mod secret;

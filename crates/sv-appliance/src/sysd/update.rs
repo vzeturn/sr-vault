@@ -1,8 +1,9 @@
 //! Writes a signed image to the idle slot, and decides after a trial start whether it stays.
 use super::core::Core;
-use super::{lock, note};
+use super::{lock, note, unlock};
 use crate::bundle::{self, Bundle, BundleError, Entry, Part};
 use crate::cmd::Runner;
+use crate::measure::Tpm;
 use crate::proto::{UpdateSource, UpdateState};
 use crate::slots::{ESP, GrubEnv, Slot};
 use semver::Version;
@@ -80,6 +81,8 @@ pub struct Target<'a> {
     pub key: &'a [u8],
     /// Drops the page cache of the slot so that reading back really reads the disk.
     pub flush: &'a dyn Fn() -> io::Result<()>,
+    /// Lets the new system open the data partition; gets the folder of the EFI partition.
+    pub bind: &'a dyn Fn(&Path) -> Result<(), String>,
 }
 
 fn write_part<R: Read>(b: &mut Bundle<R>, e: &Entry, f: &mut File) -> Result<(), BundleError> {
@@ -136,6 +139,7 @@ pub fn install(
     for f in ["manifest.json", "manifest.sig"] {
         File::open(dir.join(f))?.sync_all()?;
     }
+    (t.bind)(t.esp).map_err(BundleError::Tpm)?;
     env.set_trial(t.slot);
     write_env(t.esp, &env)?;
     Ok(version)
@@ -165,13 +169,14 @@ pub fn open_upload(dir: &str, name: &str) -> io::Result<File> {
 
 /// Runs in its own thread: writing takes minutes and the console must go on.
 pub fn work<R: Runner + Clone>(core: &Mutex<Core<R>>, job: &Job) {
-    let (r, paths, boot, installed) = {
+    let (r, paths, boot, installed, uses_tpm) = {
         let c = lock(core);
         (
             c.runner.clone(),
             c.paths.clone(),
             c.boot.clone(),
             c.version.clone(),
+            c.uses_tpm(),
         )
     };
     let slot = boot.slot.other();
@@ -203,6 +208,12 @@ pub fn work<R: Runner + Clone>(core: &Mutex<Core<R>>, job: &Job) {
                 .map(drop)
                 .map_err(|e| io::Error::other(e.to_string()))
         };
+        let bind = |esp: &Path| {
+            if !uses_tpm {
+                return Ok(());
+            }
+            unlock::bind_update(&r, &Tpm::system(), &boot.id, esp, boot.slot, slot)
+        };
         let mut result = Ok(Version::new(0, 0, 0));
         with_esp(&r, &boot.id.device(ESP), &paths.esp, |esp| {
             let t = Target {
@@ -212,6 +223,7 @@ pub fn work<R: Runner + Clone>(core: &Mutex<Core<R>>, job: &Job) {
                 installed: &installed,
                 key: &key,
                 flush: &flush,
+                bind: &bind,
             };
             result = install(from, job.allow_downgrade, &t, &|v| {
                 lock(core).set_update(UpdateState::Writing {
@@ -297,6 +309,15 @@ mod tests {
         down: bool,
         disk_ok: bool,
     ) -> (Result<Version, BundleError>, tempfile::TempDir) {
+        try_bind(data, version, down, disk_ok, true)
+    }
+    fn try_bind(
+        data: &[u8],
+        version: &str,
+        down: bool,
+        disk_ok: bool,
+        bound: bool,
+    ) -> (Result<Version, BundleError>, tempfile::TempDir) {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir_all(d.path().join("sv")).unwrap();
         let mut env = GrubEnv::first(Slot::A);
@@ -319,6 +340,10 @@ mod tests {
             installed: &version.parse().unwrap(),
             key: k.public_key().as_ref(),
             flush: &flush,
+            bind: &|esp| {
+                assert!(esp.join("sv/b/vmlinuz").exists());
+                if bound { Ok(()) } else { Err("no".into()) }
+            },
         };
         (install(data, down, &t, &|_| {}), d)
     }
@@ -338,6 +363,15 @@ mod tests {
                 .starts_with(b"root image\0")
         );
         assert_eq!(fs::read(d.path().join("sv/b/vmlinuz")).unwrap(), b"kernel");
+    }
+
+    #[test]
+    fn a_system_that_the_tpm_would_not_know_never_starts() {
+        let good = make("1.1.0", &key(1), |_| {});
+        let (r, d) = try_bind(&good, "1.0.0", false, true, false);
+        assert!(matches!(r, Err(BundleError::Tpm(_))));
+        let env = read_env(d.path()).unwrap();
+        assert_eq!((env.trial(), env.other_usable()), (None, false));
     }
 
     #[test]

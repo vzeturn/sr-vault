@@ -404,9 +404,12 @@ fn talk(role: Option<Role>, send: &[u8]) -> String {
     b.write_all(send).unwrap();
     b.shutdown(std::net::Shutdown::Write).unwrap();
     serve_one(&t.core, a, role, &|_| {}).ok();
-    let mut s = String::new();
-    b.read_to_string(&mut s).unwrap();
-    s
+    // Linux reports a reset behind the answer when the other side closed with unread input.
+    let mut s = Vec::new();
+    match b.read_to_end(&mut s) {
+        Err(e) if e.kind() != io::ErrorKind::ConnectionReset => panic!("{e}"),
+        _ => String::from_utf8(s).unwrap(),
+    }
 }
 
 #[test]
