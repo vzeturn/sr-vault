@@ -3,7 +3,8 @@
 //! audit chain holds, and the caller gets `Integrity` until the row is written again or an owner removes it.
 //!
 //! Nothing is stored for this at an unseal: the proof of the row stays in the tree, so each unseal finds it
-//! again. Only an accept makes a new tree. It leaves a marker in the place of the row then (`marker`).
+//! again. Only an accept makes a new tree. It leaves a marker in the place of the row then (`marker`), and one
+//! without a name when neither the old tree nor the records can say that nothing else is gone.
 use crate::{
     audit::Chain,
     collection::{self, KvRow},
@@ -48,6 +49,12 @@ impl Lost {
             Some(Some(n)) => _ = self.names.remove(&(n, *id)),
             Some(None) => self.unnamed -= 1,
             None => {}
+        }
+    }
+    /// A collection with a lasting row, which is switched off, so the index does not have it.
+    pub fn has_lasting(&mut self, collection: &str) {
+        if !self.lasting.contains(collection) {
+            self.lasting.insert(collection.to_owned());
         }
     }
     pub fn rows(&self) -> &BTreeMap<Uuid, Option<Name>> {
@@ -131,7 +138,9 @@ pub(crate) fn find(
     }
     if lost.unnamed() {
         let there = kv.iter().filter(|(_, i)| i.expires_at.is_none());
-        lost.lasting = there.map(|((c, _), _)| c.clone()).collect();
+        lost.lasting.extend(there.map(|((c, _), _)| c.clone()));
+        lost.lasting
+            .extend(lost.names.iter().map(|((c, _), _)| c.clone()));
         let marks = history.iter().flat_map(|h| h.names());
         lost.lasting.extend(marks.map(|(c, _)| c.clone()));
     }

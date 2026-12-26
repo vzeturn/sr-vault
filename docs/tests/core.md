@@ -212,13 +212,25 @@ A lasting row of the collection that is damaged or gone in the file was given to
 | C1j | Time of an unseal with 10,000 lasting rows, all good and one gone | lost (measurement, run by hand) |
 | C2a | A grant or secret that opens and is not understood gets no new proof in an accept | recover (unit test) |
 
+### F1: an accept forgot a lost row whose record is in the archive
+| Case | Expected | Test |
+|---|---|---|
+| F1a | A loss with a name, and its record was removed after the export: the accept keeps the name, with the old tree and without it | lost |
+| F1b | A loss without a name that the old tree shows: the accept keeps the same entry, also a second one, also after a restart | lost |
+| F1c | No old tree, and records are missing: one entry without a name, whether a row is gone or not. It is in the answer (`lost_unnamed`) and in the audit record. A second accept keeps it and adds none | lost |
+| F1d | No old tree, and the records are whole: no entry without a name | lost |
+| F1e | The head and the last records are cut off: what is left does not count as whole | lost |
+| F1f | An older version with an end is put back and no record tells it: the row stays lost and is not removed like a session | lost |
+| F1g | Only an owner removes the entry; then the names count as never set, also after a restart | lost (in F1b, F1c, F1e) |
+
 Cannot happen, no test of its own: stopped half way (a write, a removal and an accept are one transaction each, see crash) and two at once (one writer; a reader looks at the losses before the index, and a loss only goes away while the vault runs).
 
 ## Open
 Known, not repaired, kept here so that nobody takes them for new.
 - Rows of the collection with an end (sessions, codes) have no mark. A copy of the whole file from the same number of records can bring back a session that was ended since; it lives until its own end date. One that is damaged or gone is given as "not there", so work that must not be lost is written without an end.
 - The name of a lost row comes from the audit chain. When the records are removed by the retention time or damaged, the row has no name (C1i). A collection that had no other lasting row and is named in no record is then not known as one, and an absent row there is given as "not there". A damaged row with an end cannot be told from a lasting one then and closes the same names until the owner removes it.
-- An accept knows a missing row only from its record. When that is gone too, the loss is not seen.
+- An accept in a recovery cannot use the old tree. When records are missing too, which is normal after the first removal by the retention time, it leaves one entry without a name each time, also when nothing is gone. The owner looks the settings through and removes it.
+- A copy of the whole file from another time, with its own head and records, looks whole in itself. A row that was made since is then not known as lost. Only a record kept outside shows it.
 - A recovery removes them all, also markers against a second use of a signed request or answer. Within the few minutes in which such a request is valid it could be used a second time after a recovery.
 - An accept writes one record for each grant, secret and lasting row in one transaction. How long this takes in a very large vault is not measured.
 - 100 new versions of one secret in a day block more versions for up to 24 hours. This is decided (H3): the other way, removing young versions, lets one writer push out every good value within minutes. A program in a loop blocks only its own secret, reading goes on, and each refusal is in the audit chain.
