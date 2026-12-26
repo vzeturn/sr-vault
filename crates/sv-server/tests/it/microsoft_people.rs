@@ -257,6 +257,25 @@ async fn a_session_of_microsoft_brings_no_key_in() {
     assert_eq!(new.of(&o.owner.get(KEYS).await), Value::Null);
 }
 
+/// MS31a: the daily report of an open page is no use of the session. The person has gone home, and the session ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_in_the_background_keeps_no_session_alive() {
+    let quiet = format!("{KEYS}?quiet=1");
+    let o = Office::ready().await;
+    let list = json!({ "keys": [Entra::new("key-2").entry()] });
+    o.owner.get(ME).await.is(200);
+    for _ in 0..2 {
+        o.s.clock.advance(6 * 60_000);
+        o.owner.post(&quiet, &list).await.is(204);
+    }
+    o.s.clock.advance(4 * 60_000);
+    o.owner.post(&quiet, &list).await.is(401);
+    // The report itself counted.
+    let admin = o.s.person("admin").await;
+    let known = Entra::new("key-2").of(&admin.get(KEYS).await.is(200));
+    assert_eq!(known["state"], "reported");
+}
+
 /// MS33: lists that are not from Microsoft, or not for this tenant.
 #[tokio::test(flavor = "multi_thread")]
 async fn wrong_key_lists_change_nothing() {

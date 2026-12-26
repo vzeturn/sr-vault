@@ -458,7 +458,7 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let (ctx, begun) = match code.filter(|c| !c.is_empty()) {
         // Signed in at Microsoft without a second factor so far: the session stands for the first factor.
         Some(code) if ticket.is_empty() => {
-            let (session, token) = dispatch::person(app, req)?;
+            let (session, token) = dispatch::person(app, req, true)?;
             session.check_csrf(req.header(CSRF_HEADER))?;
             let begun = auth
                 .sign_in
@@ -472,7 +472,7 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             (req.ctx.clone(), begun)
         }
         None => {
-            let (session, _) = dispatch::person(app, req)?;
+            let (session, _) = dispatch::person(app, req, true)?;
             session.check_csrf(req.header(CSRF_HEADER))?;
             let ctx = identity::signed_in(&req.ctx, &session);
             (ctx, auth.sign_in.enrol_from_session(&session))

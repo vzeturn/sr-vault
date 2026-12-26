@@ -109,7 +109,9 @@ pub static ROUTES: &[Route] = &[
     .json(SMALL)
     .step_up(),
     Route::get("/api/v1/auth/microsoft/keys", SETTERS, keys),
-    Route::post("/api/v1/auth/microsoft/keys", SETTERS, REPORT, report_keys).json(KEY_LIST),
+    Route::post("/api/v1/auth/microsoft/keys", SETTERS, REPORT, report_keys)
+        .json(KEY_LIST)
+        .background(),
     Route::post(
         "/api/v1/auth/microsoft/keys/{kid}",
         SETTERS,
@@ -531,6 +533,9 @@ fn keys(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 /// The list that the browser of an administrator read at Microsoft. A report alone makes no key trusted.
+///
+/// With `quiet=1` a page reports by itself, once a day. The answer is empty then, because reading the keys counts as use
+/// of the session.
 fn report_keys(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let mut list: Value = req.json()?;
     let entries = list.get_mut("keys").and_then(Value::as_array_mut);
@@ -560,6 +565,9 @@ fn report_keys(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .detail("accepted", done.accepted.len())
         .detail("removed", done.removed.len());
     app.vault.record(&req.ctx, event)?;
+    if req.query("quiet").as_deref() == Some("1") {
+        return dispatch::done();
+    }
     keys(app, req)
 }
 

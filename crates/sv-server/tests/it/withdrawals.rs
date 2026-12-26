@@ -67,8 +67,10 @@ async fn at_every_write(prepare: impl AsyncFn(&Office) -> Change) {
         }
         o.owner.step_up(&o.s).await;
         disk.fail_at(n);
-        if change.send(&o.owner.client).await < 500 {
+        let status = change.send(&o.owner.client).await;
+        if status < 500 {
             // No write is left that could fail.
+            assert!([200, 204].contains(&status), "{status}");
             assert!(n > 2, "the change needs several writes");
             return;
         }
@@ -135,7 +137,7 @@ async fn a_second_factor_that_is_replaced() {
     at_every_write(async |o| {
         let bob = o.s.person("bob").await;
         let body = json!({ "username": "bob" });
-        Change::new(Method::POST, "/api/v1/auth/enrol-code", body, &[&bob])
+        Change::new(Method::POST, "/api/v1/auth/enrol-codes", body, &[&bob])
     })
     .await;
 }
@@ -155,8 +157,10 @@ async fn a_change_that_nobody_tries_again() {
         owner.step_up(&s).await;
         let body = json!({ "username": "bob" });
         disk.fail_at(n);
-        let path = "/api/v1/auth/enrol-code";
-        if owner.post(path, &body).await.status.as_u16() < 500 {
+        let path = "/api/v1/auth/enrol-codes";
+        let status = owner.post(path, &body).await.status.as_u16();
+        if status < 500 {
+            assert_eq!(status, 200);
             assert!(open_before > 0, "no write was between the two");
             return;
         }
@@ -190,6 +194,17 @@ async fn a_change_that_is_refused_ends_nothing() {
     let path = format!("/api/v1/grants/{}", grant.id);
     let r = o.admin.delete(&path).await;
     assert!(r.status.is_client_error(), "{}", r.status);
+    let app = o.s.app().clone();
+    tokio::task::spawn_blocking(move || sv_server::background::minute(&app))
+        .await
+        .unwrap();
+    bob.get(ME).await.is(200);
+
+    // A change that came to its end is not repeated: who signs in after it stays.
+    o.owner.step_up(&o.s).await;
+    o.owner.delete(&path).await.is(204);
+    bob.get(ME).await.is(401);
+    let bob = o.s.person("bob").await;
     let app = o.s.app().clone();
     tokio::task::spawn_blocking(move || sv_server::background::minute(&app))
         .await

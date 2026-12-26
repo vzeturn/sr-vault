@@ -75,6 +75,8 @@ pub struct Route {
     pub while_sealed: bool,
     /// Reads the whole vault or chain: gets the time of an upload.
     pub slow: bool,
+    /// A page calls it by itself in the background: the call keeps no session alive.
+    pub background: bool,
     pub audit: Audit,
     pub body: Body,
     pub run: Handler,
@@ -90,6 +92,7 @@ impl Route {
             step_up: false,
             while_sealed: false,
             slow: false,
+            background: false,
             audit: Audit::Read("shows no value"),
             body: Body::None,
             run,
@@ -152,6 +155,10 @@ impl Route {
     }
     pub const fn slow(mut self) -> Self {
         self.slow = true;
+        self
+    }
+    pub const fn background(mut self) -> Self {
+        self.background = true;
         self
     }
     pub const fn record(mut self, action: &'static str) -> Self {

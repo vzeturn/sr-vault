@@ -134,6 +134,7 @@ Keys
 - MS31 Reported by one administrator: opens nothing. Reported by a second one or accepted with a code: opens. An operator, a session
   without the code of the vault and a wrong code change nothing.
 - MS32 The decision names the fingerprint that was on the screen and the id of the key: they must belong together.
+- MS31a The daily report of a page that is open (quiet=1) counts and keeps no session alive: after the idle time it is over.
 - MS33 A list that is too long, holds no usable key or two keys with one id is refused.
 
 Rights that end

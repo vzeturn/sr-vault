@@ -607,7 +607,7 @@ fn identify(app: &Arc<App>, route: &Route, req: &mut Req) -> Result<(), Fail> {
         Access::Person(_) | Access::Roles(_) => {}
     }
 
-    let (session, token) = person(app, req)?;
+    let (session, token) = person(app, req, !route.background)?;
     req.ctx = identity::signed_in(&req.ctx, &session);
     if !matches!(route.method, Method::GET | Method::HEAD)
         && let Err(e) = session.check_csrf(req.header(CSRF_HEADER))
@@ -633,8 +633,9 @@ fn identify(app: &Arc<App>, route: &Route, req: &mut Req) -> Result<(), Fail> {
     Ok(())
 }
 
-/// The person behind the session cookie. For a change the caller also checks the CSRF token.
-pub fn person(app: &App, req: &Req) -> Result<(Session, Secret), Fail> {
+/// The person behind the session cookie. For a change the caller also checks the CSRF token. `touch` is false for a call
+/// that must not keep the session alive.
+pub fn person(app: &App, req: &Req, touch: bool) -> Result<(Session, Secret), Fail> {
     let auth = app.auth()?;
     let refuse = || {
         app.denials
@@ -642,7 +643,7 @@ pub fn person(app: &App, req: &Req) -> Result<(Session, Secret), Fail> {
         Fail::unauthenticated()
     };
     let token = cookie(&req.headers, COOKIE).ok_or_else(refuse)?;
-    let session = known(auth.sign_in.sessions().check(token.expose(), true), refuse)?;
+    let session = known(auth.sign_in.sessions().check(token.expose(), touch), refuse)?;
     if session.kind != SessionKind::Browser {
         return Err(refuse());
     }
