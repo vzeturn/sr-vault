@@ -36,7 +36,7 @@ fn behaves_like_the_memory_store() {
         f.now.store(T0, Ordering::SeqCst);
         let t = Table::Session;
         assert!(s.insert_new(t, "a", b"1", Some(T0 + 10), T0).unwrap());
-        assert!(!s.insert_new(t, "a", b"2", None, T0).unwrap());
+        assert!(!s.insert_new(t, "a", b"2", Some(T0 + 99), T0).unwrap());
         assert!(s.insert_new(Table::Totp, "a", b"other", None, T0).unwrap());
         assert_eq!(s.get(t, "a", T0).unwrap().unwrap().as_slice(), b"1");
         assert!(!s.replace(t, "a", b"wrong", b"3", T0).unwrap());
@@ -49,7 +49,7 @@ fn behaves_like_the_memory_store() {
         assert!(s.get(t, "a", T0 + 10).unwrap().is_none());
         assert!(!s.replace(t, "a", b"3", b"4", T0 + 10).unwrap());
         assert!(s.take(t, "a", T0 + 10).unwrap().is_none());
-        assert!(s.insert_new(t, "a", b"5", None, T0 + 10).unwrap());
+        assert!(s.insert_new(t, "a", b"5", Some(T0 + 99), T0 + 10).unwrap());
         assert!(s.insert_new(t, "b", b"6", Some(T0 + 11), T0 + 10).unwrap());
         f.now.store(T0 + 11, Ordering::SeqCst);
         assert_eq!(s.purge_expired(T0 + 11).unwrap(), 1);
@@ -65,7 +65,7 @@ fn of_many_takers_only_one_gets_the_record() {
     let s = VaultStore::new(f.vault.clone());
     for round in 0..5 {
         let key = format!("k{round}");
-        s.insert_new(Table::EnrolCode, &key, b"x", None, T0)
+        s.insert_new(Table::EnrolCode, &key, b"x", Some(T0 + 99), T0)
             .unwrap();
         let won: usize = std::thread::scope(|scope| {
             let all: Vec<_> = (0..8)
@@ -190,7 +190,8 @@ fn another_write_never_carries_the_record() {
         audited_in(&f.vault, &denials, &ctx, to, event, change)
     };
     let stop = || StoreErrorOr(StoreError("test"));
-    s.insert_new(Table::Session, "me", b"1", None, T0).unwrap();
+    s.insert_new(Table::Session, "me", b"1", Some(T0 + 99), T0)
+        .unwrap();
     s.insert_new(Table::Machine, "old", b"1", None, T0).unwrap();
 
     // Every other kind of write, and then the change does not happen.
@@ -411,4 +412,22 @@ fn open_requests_of_microsoft_are_neither_on_the_disk_nor_shared_with_the_test()
     let kept = Table::OidcKeys;
     assert!(real.insert_new(kept, "k", b"key", None, T0).unwrap());
     assert_eq!(test.get(kept, "k", T0).unwrap().unwrap().as_slice(), b"key");
+}
+
+#[test]
+fn the_tables_without_an_end_are_named_to_the_vault() {
+    let named = crate::state::lasting();
+    for t in LASTING {
+        assert_eq!(named.iter().filter(|c| **c == collection(t)).count(), 1);
+    }
+    assert_eq!(named.len(), LASTING.len() + 4);
+}
+
+/// Every test that writes such a record would show a table that somebody forgot to name.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "name it in LASTING")]
+fn a_record_without_an_end_needs_a_named_table() {
+    let s = VaultStore::new(fixture().vault);
+    let _ = s.insert_new(Table::EnrolCode, "a", b"1", None, T0);
 }

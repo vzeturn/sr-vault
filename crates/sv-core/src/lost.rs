@@ -32,10 +32,18 @@ pub(crate) struct Lost {
     rows: BTreeMap<Uuid, Option<Name>>,
     names: BTreeSet<(Name, Uuid)>,
     unnamed: usize,
-    /// Collections with lasting rows. Read only when a row without a name is lost: it may be in each of them.
+    /// Collections with lasting rows, those of the options included. Read only when a row without a name is lost:
+    /// it may be in each of them.
     lasting: BTreeSet<String>,
 }
 impl Lost {
+    /// With the collections that the program says to have rows without an end in.
+    pub fn with_lasting(collections: &[String]) -> Self {
+        Self {
+            lasting: collections.iter().cloned().collect(),
+            ..Self::default()
+        }
+    }
     pub fn insert(&mut self, id: Uuid, name: Option<Name>) {
         self.remove(&id);
         match &name {

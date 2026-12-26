@@ -33,6 +33,9 @@ admins = []                          # leave empty: v0.1.0 has one list (clients
 
 - An unknown name in the file is an error, so a typing mistake cannot switch off a setting.
 - No other disk than the named one is ever written. A disk that is not empty needs `erase` with the same text as `disk`.
+- With more than one disk, do not write `/dev/sda`: the letters can change from start to start. Use a name from `/dev/disk/by-id/`, the
+  serial number, or the place of the disk, `/dev/disk/by-path/...`. A VMware machine shows a serial number only with
+  `disk.EnableUUID = TRUE`. The installation screens show the size and model of each disk and need none of this.
 - The same file installs only once on a disk. When the medium stays in the drive after the installation, the second start stops instead of
   erasing the vault. To install again, change the file.
 - The medium holds the console password (or its hash) and the recovery key. Store the recovery key somewhere safe and destroy the medium.

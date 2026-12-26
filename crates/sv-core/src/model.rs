@@ -579,6 +579,9 @@ pub struct Options {
     pub free_space: Option<FreeSpace>,
     /// Longest run of a backup, export or verification.
     pub long_job_ms: u64,
+    /// Collections in which the program keeps rows without an end. When a row is lost and nothing tells its
+    /// name, "there is no such row" is not proven in them, also when no row and no record names them any more.
+    pub lasting: Vec<String>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -593,6 +596,7 @@ impl Default for Options {
             reserve_bytes: 64 << 20,
             free_space: None,
             long_job_ms: 3_600_000,
+            lasting: Vec::new(),
         }
     }
 }

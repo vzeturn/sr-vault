@@ -31,7 +31,7 @@ const PER_SOURCE: usize = 4;
 pub const RESTORE: &str = "backup.restore";
 pub const REVIEWED: &str = "backup.restore_reviewed";
 /// Collection and key of the open notice. It is a row of the vault, so it lasts as long as what it warns of.
-const REVIEW: (&str, &str) = ("restore", "review");
+pub(crate) const REVIEW: (&str, &str) = ("restore", "review");
 
 #[derive(Default)]
 pub enum Step {

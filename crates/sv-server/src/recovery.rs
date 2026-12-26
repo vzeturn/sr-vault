@@ -14,7 +14,7 @@ use std::sync::Arc;
 use sv_auth::local::LocalAccounts;
 use sv_auth::store::Bytes;
 use sv_auth::{MemoryStore, Secret, Store, Table};
-use sv_core::{AuditEvent, ChainSays, Context, UnprovenItem, UnprovenRow, Vault};
+use sv_core::{AuditEvent, ChainSays, Context, KvOp, UnprovenItem, UnprovenRow, Vault};
 use sv_types::recovery::{OffChain, OffItem, OffKind, OffResult, RecoverRequest, Recovered};
 use sv_types::{
     Grant, LdapSettings, MicrosoftSettings, Outcome, SamlSettings, SubjectKind, SyslogSettings,
@@ -97,7 +97,9 @@ pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
     app.vault
         .kv_write(&system, vec![known.save(now)?], Vec::new())?;
     let code = auth.sign_in.issue_enrol_code(&known.id)?;
-    let off = app.vault.unproven(&system)?.len() + app.vault.unproven_collection(&system)?.len();
+    let off = app.vault.unproven(&system)?.len()
+        + app.vault.unproven_collection(&system)?.len()
+        + usize::from(may_be_lost(&app.vault)?);
     tracing::warn!(
         off,
         "a recovery was accepted with shares; its owner has to confirm the rest"
@@ -111,16 +113,32 @@ pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
 
 /// A lost row under the name of the new owner, or one without a name, would refuse the account and its second factor, and
 /// then nobody gets in. Nothing of the file counts any more, so the step removes such rows. The core records each one.
+///
+/// Before a row without a name goes, the settings get a mark of it: the owner has to hear that something is gone.
 fn make_room(app: &App, system: &Context, made: &[(String, Bytes)]) -> Result<(), Fail> {
-    for r in app.vault.unproven_collection(system)? {
-        if made
-            .iter()
-            .any(|(key, _)| authstore::may_be_lost(&r, Table::LocalAccount, key))
-        {
-            app.vault.remove_unproven_row(system, &r.id)?;
-        }
+    let mut rows = app.vault.unproven_collection(system)?;
+    rows.retain(|r| {
+        made.iter()
+            .any(|(key, _)| authstore::may_be_lost(r, Table::LocalAccount, key))
+    });
+    if rows.iter().any(|r| r.collection.is_empty()) {
+        let event = AuditEvent::new("recovery.may_be_lost", Outcome::Success);
+        let mark = settings::MAY_BE_LOST;
+        settings::put(&app.vault, system, mark, &app.now(), event)?;
+    }
+    for r in rows {
+        app.vault.remove_unproven_row(system, &r.id)?;
     }
     Ok(())
+}
+
+/// Did a recovery leave the mark that some record is gone? One that is itself off or damaged counts as well.
+pub fn may_be_lost(vault: &Vault) -> Result<bool, Fail> {
+    match vault.kv_get(settings::COLLECTION, settings::MAY_BE_LOST) {
+        // Then the row is on the list of its own.
+        Err(sv_core::Error::Integrity) => Ok(false),
+        other => Ok(other?.is_some()),
+    }
 }
 
 fn failed(e: sv_auth::StoreError) -> Fail {
@@ -237,6 +255,17 @@ pub fn list(app: &App, ctx: &Context) -> Result<Vec<OffItem>, Fail> {
     let rows = app.vault.unproven_collection(ctx)?;
     let names = Names::new(app, &rows)?;
     out.extend(rows.iter().map(|r| names.show(r)));
+    if may_be_lost(&app.vault)? {
+        out.push(OffItem {
+            id: settings::MAY_BE_LOST.to_owned(),
+            kind: OffKind::Other,
+            name: String::new(),
+            chain: OffChain::Nothing,
+            grant: None,
+            details: BTreeMap::from([("problem".to_owned(), NO_NAME.to_owned())]),
+            lost: true,
+        });
+    }
     Ok(out)
 }
 
@@ -389,6 +418,8 @@ impl Names {
 
 type Details = Vec<(&'static str, String)>;
 
+const NO_NAME: &str = "A record is damaged and nobody can say which one. Look through accounts, second factors, machines and settings before it is removed.";
+
 /// Of a lost row only its name is known, and that says something to people only for the settings and the brand.
 fn lost(r: &UnprovenRow) -> (OffKind, String, Details) {
     let (kind, name) = if r.collection == settings::COLLECTION {
@@ -399,7 +430,7 @@ fn lost(r: &UnprovenRow) -> (OffKind, String, Details) {
         (kind_of(&r.collection), String::new())
     };
     let what = if r.collection.is_empty() {
-        "A record is damaged and nobody can say which one. Look through accounts, second factors, machines and settings before it is removed."
+        NO_NAME
     } else {
         "The record is damaged or gone. Its content cannot be shown. Set it up again, then remove this entry if it is still here."
     };
@@ -470,6 +501,19 @@ enum What {
     Grant,
     Secret,
     Row,
+    Mark,
+}
+
+/// The owner has looked through the settings: from now on one that is not there was never set.
+fn forget_mark(app: &App, ctx: &Context) -> Result<(), Fail> {
+    let gone = KvOp::Delete {
+        collection: settings::COLLECTION.into(),
+        key: settings::MAY_BE_LOST.into(),
+        expected: None,
+    };
+    let event = AuditEvent::new("recovery.settings_seen", Outcome::Success);
+    app.vault.kv_write(ctx, vec![gone], vec![event])?;
+    Ok(())
 }
 
 /// Does the same with many rows, one after the other. Each has its own result; a row that fails stops no other. Ids that
@@ -506,9 +550,14 @@ pub fn decide(
         for r in app.vault.unproven_collection(ctx)? {
             off.insert(r.id, What::Row);
         }
+        if may_be_lost(&app.vault)? {
+            off.insert(settings::MAY_BE_LOST.to_owned(), What::Mark);
+        }
         for id in ids.iter().filter(|id| seen.insert(id.as_str())) {
             let done = match (off.get(id), decision) {
                 (None, _) => Err(Fail::not_found()),
+                (Some(What::Mark), Decision::Confirm) => Err(Fail::record_damaged()),
+                (Some(What::Mark), Decision::Remove) => forget_mark(app, ctx),
                 (_, Decision::Confirm) => app.vault.confirm_unproven(ctx, id).map_err(Fail::from),
                 (Some(What::Row), _) => app.vault.remove_unproven_row(ctx, id).map_err(Fail::from),
                 (Some(What::Grant), _) => app.vault.delete_grant(ctx, id).map_err(Fail::from),

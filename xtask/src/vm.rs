@@ -64,11 +64,13 @@ impl Kind {
             Self::VmwareNoTpm | Self::Bios => None,
         }
     }
-    /// How the setup file names the disk. VMware gives the guest no serial number of a disk unless disk.EnableUUID is set.
+    /// How the setup file names the disk. VMware gives the guest no serial number of a disk unless disk.EnableUUID is set, and the
+    /// kernel looks at the disks of one controller at the same time: which one becomes sda differs from start to start. So the
+    /// name is the place of the disk: the controller in PCI slot 10 (hex), target 0.
     pub fn disk(self) -> &'static str {
         match self {
             Self::Uefi | Self::Bios => "SVTEST1",
-            Self::Vmware | Self::VmwareNoTpm => "/dev/sda",
+            Self::Vmware | Self::VmwareNoTpm => "/dev/disk/by-path/pci-0000:00:10.0-scsi-0:0:0:0",
         }
     }
 }
@@ -282,7 +284,7 @@ impl Host {
                 "-vga std -device virtio-net-pci,netdev=n0 -device virtio-blk-pci,drive=d0,serial=SVTEST1,bootindex=2"
             }
             Kind::Vmware | Kind::VmwareNoTpm => {
-                "-vga vmware -device vmxnet3,netdev=n0 -device pvscsi,id=scsi -device scsi-hd,bus=scsi.0,scsi-id=0,drive=d0,vendor=VMware,bootindex=2"
+                "-vga vmware -device vmxnet3,netdev=n0 -device pvscsi,id=scsi,addr=0x10 -device scsi-hd,bus=scsi.0,scsi-id=0,drive=d0,vendor=VMware,bootindex=2"
             }
             Kind::Bios => {
                 "-vga std -device vmxnet3,netdev=n0 -device pvscsi,id=scsi -device scsi-hd,bus=scsi.0,scsi-id=0,drive=d0,serial=SVTEST1,bootindex=2"

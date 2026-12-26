@@ -79,6 +79,16 @@ impl Vaultd {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+    /// The server ends by itself after a restore; the service manager starts it again.
+    fn comes_back(&mut self) {
+        let start = Instant::now();
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(start.elapsed() < PATIENCE, "the server does not end");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let port = self.base.trim_end_matches('/').rsplit(':').next().unwrap();
+        self.child = Self::run(&self.config, port.parse().unwrap());
+    }
     /// What the browser is told to accept: the key of this certificate and no other.
     fn key_hash(&self) -> String {
         let pem = std::fs::read(self.data.join("tls/server.pem")).unwrap();
@@ -120,6 +130,8 @@ impl Browser {
             .arg(program)
             .args(["--headless", "--remote-debugging-pipe", "--no-first-run"])
             .args(["--disable-background-networking", "--window-size=1280,900"])
+            // Without these a Chromium on macOS waits for the key chain of the person before it loads a page.
+            .args(["--use-mock-keychain", "--password-store=basic"])
             .arg(format!("--user-data-dir={}", dir.join("browser").display()))
             .arg(format!(
                 "--ignore-certificate-errors-spki-list={}",
@@ -308,10 +320,42 @@ impl Browser {
         let Some(dir) = self.pictures.clone() else {
             return;
         };
-        let r = self.order("Page.captureScreenshot", json!({ "format": "png" }));
-        let data = STANDARD.decode(r["data"].as_str().unwrap()).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(format!("{name}.png")), data).unwrap();
+        // Each page on a phone and on a desktop, light and dark.
+        for (width, theme) in [
+            (390, "light"),
+            (390, "dark"),
+            (1440, "light"),
+            (1440, "dark"),
+        ] {
+            self.order(
+                "Emulation.setDeviceMetricsOverride",
+                json!({ "width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false }),
+            );
+            self.order(
+                "Emulation.setEmulatedMedia",
+                json!({ "features": [{ "name": "prefers-color-scheme", "value": theme }] }),
+            );
+            // The page reads the wish of the system once, when it opens.
+            self.js(&format!(
+                "document.documentElement.setAttribute('data-color-scheme', '{theme}')"
+            ));
+            let r = self.order("Page.captureScreenshot", json!({ "format": "png" }));
+            let data = STANDARD.decode(r["data"].as_str().unwrap()).unwrap();
+            std::fs::write(dir.join(format!("{name}-{width}-{theme}.png")), data).unwrap();
+        }
+        self.order("Emulation.clearDeviceMetricsOverride", json!({}));
+    }
+    /// Puts a file into a file field, as a person who picks it.
+    fn pick(&mut self, id: &str, file: &Path) {
+        let field = self.order(
+            "Runtime.evaluate",
+            json!({ "expression": format!("document.getElementById({})", json!(id)) }),
+        );
+        self.order(
+            "DOM.setFileInputFiles",
+            json!({ "files": [file.display().to_string()], "objectId": field["result"]["objectId"] }),
+        );
     }
 }
 impl Drop for Browser {
@@ -474,6 +518,68 @@ fn the_ui_from_the_setup_to_the_audit() {
     b.click("[...document.querySelectorAll('tr button')].find(e => e.closest('tr').textContent.includes('Viewed a value'))");
     b.sees("a look at the invoices");
     assert_eq!(b.js("document.body.textContent.includes('made-up')"), false);
+    b.press("Close");
+
+    // B8: a backup is made on the page of the system, and the daily backup has its page.
+    b.go("System");
+    b.press("Back up now");
+    let backup = {
+        let start = Instant::now();
+        loop {
+            let found = std::fs::read_dir(server.data.join("backups"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.extension().is_some_and(|x| x == "svbak"));
+            if let Some(found) = found {
+                break found;
+            }
+            assert!(start.elapsed() < PATIENCE, "no backup was made");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    b.wait("document.querySelector('details.restore')");
+    b.picture("7-system");
+    b.js("location.hash = '#/settings/backup'");
+    b.wait("document.getElementById('backup-keep')");
+    b.picture("8-daily-backup");
+
+    // B9: the backup is put back over the vault in use, with the shares of that vault.
+    b.go("System");
+    b.click("document.querySelector('details.restore summary')");
+    b.pick("restore-file", &backup);
+    b.fill("restore-word", "RESTORE");
+    b.press("Restore");
+    b.wait("document.getElementById('share')");
+    b.picture("9-restore-shares");
+    for (n, share) in shares.iter().take(3).enumerate() {
+        b.fill("share", share);
+        b.send("share");
+        if n < 2 {
+            b.wait("document.getElementById('share').value === ''");
+        }
+    }
+    server.comes_back();
+    // The page sees by itself that the server is back, and goes to the unseal page.
+    b.wait("location.hash === '#/' && document.getElementById('share')");
+    for (n, share) in shares.iter().take(3).enumerate() {
+        b.fill("share", share);
+        b.send("share");
+        if n < 2 {
+            b.wait("document.getElementById('share').value === ''");
+        }
+    }
+    password_step(b);
+    b.fill("totp", &phone.code());
+    b.send("totp");
+    b.wait("document.getElementById('page-title')");
+    b.sees("A backup was put back");
+    b.picture("10-restored");
+    b.press("I have looked through these");
+    b.wait("!document.body.textContent.includes('A backup was put back')");
+    b.go("Secrets");
+    b.sees("billing-db");
 
     // B7: nothing from another host, nothing against the content policy, no page that broke.
     assert!(b.bad.is_empty(), "{:#?}", b.bad);
@@ -485,6 +591,8 @@ fn the_ui_from_the_setup_to_the_audit() {
         let expected = match status {
             // Not signed in yet; the wrong code.
             401 => ["api/v1/auth/me", "api/v1/auth/totp"].contains(&path),
+            // Asked while the vault is still sealed after the restore.
+            503 => ["api/v1/auth/me", "api/v1/auth/methods"].contains(&path),
             // Parts of the interface whose routes the server gets later.
             404 => ["api/v1/dashboard", "api/v1/brand"].contains(&path),
             _ => false,

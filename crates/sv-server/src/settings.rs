@@ -15,9 +15,13 @@ pub const MICROSOFT: &str = "microsoft";
 /// Not a setting: the last test sign-in that passed.
 pub const MICROSOFT_TEST: &str = "microsoft-test";
 pub const BACKUP: &str = "backup";
+/// Not a setting: a recovery knew that a record is gone and nobody can say which one. While this stands, a setting that is
+/// not there is damaged, not "never set". An owner removes it on the list of the recovery.
+pub const MAY_BE_LOST: &str = "may-be-lost";
 
 pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
     match vault.kv_get(COLLECTION, name)? {
+        None if vault.kv_get(COLLECTION, MAY_BE_LOST)?.is_some() => Err(Fail::record_damaged()),
         None => Ok(None),
         Some(item) => serde_json::from_slice(item.value.expose())
             .map(Some)

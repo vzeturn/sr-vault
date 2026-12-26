@@ -15,6 +15,9 @@ use sv_types::Outcome;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
 
+/// The entry that says that a record may be gone and nobody knows which one. Without its head the chain cannot say that
+/// nothing else is missing, so each recovery here has it.
+pub const MARK: &str = "may-be-lost";
 const NEW: &str = "new.owner";
 const NEW_PASSWORD: &str = "a made up password of the new owner";
 pub const LIST: &str = "/api/v1/recovery/unproven";
@@ -108,9 +111,18 @@ async fn confirm(s: &Server, p: &Person, ids: &[String]) {
     }
 }
 
+/// Without the mark, which can only be removed.
 fn all_ids(items: &[Value]) -> Vec<String> {
     let ids = items.iter().map(|i| i["id"].as_str().unwrap().to_owned());
-    ids.collect()
+    ids.filter(|i| i != MARK).collect()
+}
+
+/// The owner has looked through everything.
+async fn remove_mark(s: &Server, p: &Person) {
+    let mark = [MARK.to_owned()];
+    let r = decide(s, p, REMOVE, &mark).await.is(200).json();
+    assert_eq!(r[0]["done"], true, "{r}");
+    assert!(list(p).await.iter().all(|i| i["id"] != MARK));
 }
 
 async fn recovery_of(s: &Server) -> Value {
@@ -118,8 +130,12 @@ async fn recovery_of(s: &Server) -> Value {
     r["recovery"].clone()
 }
 
+/// Which ways in are off. Their order means nothing.
 pub async fn off(s: &Server) -> Value {
-    s.client().get(METHODS).await.is(200).json()["off_after_recovery"].clone()
+    let methods = s.client().get(METHODS).await.is(200).json();
+    let mut off = methods["off_after_recovery"].as_array().unwrap().clone();
+    off.sort_by_key(ToString::to_string);
+    json!(off)
 }
 
 /// V1, V2, V3, V4: nothing of the file opens anything, whatever the console is told without the shares, and after the
@@ -214,6 +230,7 @@ async fn only_the_owner_whom_the_shares_name_gets_in() {
     assert_eq!(all_ids(&list(&p).await), only);
     let r = decide(&s, &p, REMOVE, &only).await.is(200).json();
     assert_eq!(r[0]["done"], true, "{r}");
+    remove_mark(&s, &p).await;
     assert_eq!(list(&p).await, Vec::<Value>::new());
     s.sign_in("local", OWNER, PASSWORD, &enrolled).await.is(200);
     s.client()
@@ -243,6 +260,15 @@ async fn the_owner_confirms_or_removes_what_the_list_shows() {
     let w = World::new().await;
     let s = lose_the_head(w.s, &w.disk, &w.shares).await;
     let p = new_owner(&s, &w.shares).await;
+
+    // Nobody knows which times were set for the session, so the shortest hold until the owner has looked.
+    s.clock.advance(5 * 60_000);
+    p.get(ME).await.is(401);
+    let r = s.sign_in("local", NEW, NEW_PASSWORD, &p).await.is(200);
+    let p = Person::from(&s.client(), &r, p.totp.clone());
+    remove_mark(&s, &p).await;
+    // The step itself took away the row without a name; the mark stands in its place.
+    assert_eq!(s.audit("collection.remove").len(), 1);
 
     let r = p.get(LIST).await.is(200);
     for secret in &w.planted {
@@ -301,7 +327,7 @@ async fn the_owner_confirms_or_removes_what_the_list_shows() {
         .json();
     let r: Vec<_> = r.as_array().unwrap().iter().map(|r| &r["done"]).collect();
     assert_eq!(json!(r), json!([false, true, true, true]));
-    assert_eq!(s.audit("collection.remove").len(), 3);
+    assert_eq!(s.audit("collection.remove").len(), 1 + 3);
     let left = list(&p).await;
     assert_eq!(left.len(), items.len() - 6);
     assert!(!left.iter().any(|i| i["id"] == account.as_str()));
@@ -355,7 +381,8 @@ async fn saml_that_is_off_says_so_until_it_is_confirmed() {
     let w = World::new().await;
     let s = lose_the_head(w.s, &w.disk, &w.shares).await;
     let p = new_owner(&s, &w.shares).await;
-    assert_eq!(off(&s).await, json!(["microsoft", "saml"]));
+    // The directory was never set, and nobody can say that yet.
+    assert_eq!(off(&s).await, json!(["ldap", "microsoft", "saml"]));
     s.client()
         .get(SAML_START)
         .await
@@ -373,11 +400,13 @@ async fn saml_that_is_off_says_so_until_it_is_confirmed() {
     assert_eq!(r.header("set-cookie"), "", "{}", r.text());
 
     confirm(&s, &p, &[id(&list(&p).await, "setting", "saml")]).await;
-    assert_eq!(off(&s).await, json!(["microsoft"]));
+    assert_eq!(off(&s).await, json!(["ldap", "microsoft"]));
     s.client().get(SAML_START).await.is(303);
     // Not used any more, and never switched on.
     let ids = [id(&list(&p).await, "setting", "microsoft")];
     decide(&s, &p, REMOVE, &ids).await.is(200);
+    assert_eq!(off(&s).await, json!(["ldap", "microsoft"]));
+    remove_mark(&s, &p).await;
     assert_eq!(off(&s).await, json!([]));
     s.client().get(START).await.fails(404, "not_configured");
 }
@@ -400,7 +429,7 @@ async fn microsoft_waits_for_the_directory() {
 
     let s = lose_the_head(o.s, &disk, &shares).await;
     let p = new_owner(&s, &shares).await;
-    assert_eq!(off(&s).await, json!(["ldap", "microsoft"]));
+    assert_eq!(off(&s).await, json!(["ldap", "microsoft", "saml"]));
     let ways = async |ldap: u16, microsoft: u16| {
         let r = s.password("ldap", ANN, DIRECTORY_PASSWORD).await;
         let m = s.client().get(START).await;
@@ -413,8 +442,11 @@ async fn microsoft_waits_for_the_directory() {
     let items = list(&p).await;
     confirm(&s, &p, &[id(&items, "setting", "microsoft")]).await;
     ways(503, 503).await;
-    assert_eq!(off(&s).await, json!(["ldap", "microsoft"]));
+    assert_eq!(off(&s).await, json!(["ldap", "microsoft", "saml"]));
     confirm(&s, &p, &[id(&items, "setting", "ldap")]).await;
+    ways(200, 303).await;
+    assert_eq!(off(&s).await, json!(["saml"]));
+    remove_mark(&s, &p).await;
     ways(200, 303).await;
     assert_eq!(off(&s).await, json!([]));
 

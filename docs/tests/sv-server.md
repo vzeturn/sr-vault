@@ -304,6 +304,9 @@ and every secret has the full protection. It does not matter what the audit chai
 - V10 SAML, LDAP and Microsoft settings that are off: the sign-in with them says 503 `off_after_recovery`, the sign-in page gets their
   names, and the emergency account works. After confirming or removing it the state is gone. Microsoft stays off as long as the
   directory is off: without its settings every account of the tenant would come in.
+- V12 Without its head the chain cannot say that nothing else is gone. So after each step the list has one entry more, which can only be
+  removed: until then a setting that is not there counts as damaged (V10: all three ways in, also the ones that were never set), and a
+  session has the shortest times.
 - V11 A write that a machine signed before the step is refused after it, also when its machine and key are confirmed.
 
 ## Backup and restore (backup.rs)
@@ -457,8 +460,11 @@ is a file that was really damaged.
 - LR13 Link of a person: a role is taken away and nobody knows what belongs to that person, so all sessions end.
 - LR14 Second factor: the right password alone does not get in and cannot enrol a new factor.
 - LR15 A damaged row whose name nobody knows, because its audit records were exported and removed: ways that were never set up are
-  named as off, an owner still signs in with password and second factor, sees it, removes it, and everything is as before.
+  named as off, "not there" is an error in each collection of lasting rows, also in one that never had a row, an owner still signs
+  in with password and second factor, sees it, removes it, and everything is as before.
 - LR16 Recovery with shares while the account of the same name is lost, or a row without a name: the new owner enrols and gets in.
+- LR17 After LR16 with a row without a name: the list and the dashboard still say that a record is gone, a setting that is not there
+  counts as damaged, the entry cannot be confirmed, and after the owner removes it a setting that is not there was never set.
 - Reader tests: a lost setting leaves the break-glass way and the recovery; an only owner without account or factor needs the shares.
 
 ## Browser (browser.rs, run by hand)
@@ -472,6 +478,9 @@ The built interface in a Chromium against `sr-vaultd` as a process of its own:
 - B5 Secret made; its value is not on the page before it is asked for with a reason, then it is shown unchanged.
 - B6 Both are in the audit log with person, name and reason, without the value.
 - B7 No request to another host, no break of the content policy, no exception, no error answer that is not known here.
+- B8 A backup is made on the page of the system; the page of the daily backup shows the stored settings.
+- B9 The backup is put back over the vault in use with its shares; the server comes back sealed, the secret is there, and an owner
+  confirms the warning about the restore.
 
 ## Load (flood.rs, run by hand)
 An application reads its secret from a second address, with a token over an open connection and as an AWS client with a new

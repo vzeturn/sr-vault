@@ -72,3 +72,10 @@ lto = "thin"
 codegen-units = 1
 overflow-checks = true
 strip = "symbols"
+
+# The browser UI: small instead of fast.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+panic = "abort"

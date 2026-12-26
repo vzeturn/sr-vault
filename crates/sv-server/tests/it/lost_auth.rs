@@ -11,12 +11,15 @@ use redb::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use sv_auth::store::Table;
-use sv_core::{Context, KvItem, KvOp};
-use sv_server::authstore::collection;
+use sv_core::{Context, Error, KvItem, KvOp};
+use sv_server::{authstore::collection, state::lasting};
 
 const KV: redb::TableDefinition<&[u8], &[u8]> = redb::TableDefinition::new("kv");
 const LIST: &str = "/api/v1/recovery/unproven";
 const REMOVE: &str = "/api/v1/recovery/remove";
+const CONFIRM: &str = "/api/v1/recovery/confirm";
+/// The entry that says that a record is gone and nobody knows which one.
+const MARK: &str = "may-be-lost";
 const CODES: &str = "/api/v1/auth/enrol-codes";
 const DASHBOARD: &str = "/api/v1/dashboard";
 const DAMAGED: &str = "record_damaged";
@@ -303,11 +306,13 @@ async fn a_damaged_row_without_a_name_leaves_the_break_glass_way() {
     let s = damage(w.s, &w.disk, &w.shares, &[place]).await;
 
     // Nobody can say which setting is lost, so no way that was never set up counts as "not set up".
-    let ways = off(&s).await;
-    assert!(
-        ways.as_array().unwrap().contains(&json!("microsoft")),
-        "{ways}"
-    );
+    // The settings of the others are there and are read.
+    assert_eq!(off(&s).await, json!(["ldap"]));
+    // The same in each collection of lasting rows, also where there never was one.
+    for name in lasting() {
+        let r = s.app().vault.kv_get(&name, "none").map(|i| i.is_some());
+        assert_eq!(r, Err(Error::Integrity), "{name}");
+    }
     let c = recover(&s, &w.shares[..3], NEXT, NEXT_PASSWORD).await;
     assert!(!c["recovered"].is_object(), "an owner can sign in");
     let o = owner(&s, &w.owner).await;
@@ -346,8 +351,33 @@ async fn the_owner_of_the_shares_gets_in_whatever_row_is_lost() {
         let code = c["recovered"]["enrol_code"].as_str();
         let code = code.unwrap_or_else(|| panic!("{table:?} {unnamed} {name}: {}", c["code"]));
         let o = s.enrol("local", name, NEXT_PASSWORD, code).await;
-        o.get(DASHBOARD).await.is(200);
+        let d = o.get(DASHBOARD).await.is(200).json();
         // The password of before opens nothing.
         s.password("local", OWNER, PASSWORD).await.is(401);
+
+        // LR17: that a record without a name is gone is not forgotten with it.
+        let marks = |all: &Value| {
+            let items = all["items"].as_array().unwrap().clone();
+            items.into_iter().filter(|i| i["id"] == MARK).count()
+        };
+        let all = o.get(LIST).await.is(200).json();
+        assert_eq!(marks(&all), usize::from(unnamed), "{all}");
+        let ways = off(&s).await;
+        let never_set = ways.as_array().unwrap().contains(&json!("microsoft"));
+        assert_eq!(never_set, unnamed, "{ways}");
+        if !unnamed {
+            continue;
+        }
+        let warnings = d["warnings"].as_array().unwrap();
+        assert!(warnings.iter().any(|w| w["code"] == DAMAGED), "{d}");
+        o.step_up(&s).await;
+        let ask = json!({ "ids": [MARK] });
+        let r = o.post(CONFIRM, &ask).await.is(200).json();
+        assert_eq!(r[0]["code"], DAMAGED, "{r}");
+        let r = o.post(REMOVE, &ask).await.is(200).json();
+        assert_eq!(r[0]["done"], true, "{r}");
+        let all = o.get(LIST).await.is(200).json();
+        assert_eq!(marks(&all), 0, "{all}");
+        assert_eq!(off(&s).await, json!([]));
     }
 }

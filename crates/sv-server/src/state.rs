@@ -8,7 +8,7 @@ use crate::machine_tries::MachineTries;
 use crate::microsoft::Trial;
 use crate::temp::Temp;
 use crate::tls::{TlsError, TlsState};
-use crate::{authstore::SplitStore, settings, setup};
+use crate::{authstore, authstore::SplitStore, brand, restore, settings, setup, withdrawals};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
@@ -263,6 +263,21 @@ pub struct App {
 
 pub struct LifeGuard<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
 
+/// Collections with rows without an end. While one of these rows is lost and nobody knows which, the vault does
+/// not say of any of them that a row was never there.
+#[must_use]
+pub fn lasting() -> Vec<String> {
+    let own = [
+        settings::COLLECTION,
+        brand::COLLECTION,
+        withdrawals::COLLECTION,
+        restore::REVIEW.0,
+    ];
+    let own = own.map(str::to_owned).into_iter();
+    own.chain(authstore::LASTING.map(authstore::collection))
+        .collect()
+}
+
 impl App {
     /// Opens the files. The vault stays sealed until enough shares are given.
     pub fn open(config: Config, hooks: Hooks) -> Result<Arc<Self>, StartError> {
@@ -271,6 +286,7 @@ impl App {
         let clock = Arc::clone(&hooks.clock);
         let options = Options {
             clock: Arc::new(move || clock.now_ms()),
+            lasting: lasting(),
             ..Options::default()
         };
         let vault = setup::open_vault(&config.data_dir, options)?;

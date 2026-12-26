@@ -19,7 +19,7 @@ use sv_auth::crypto::sha256_hex;
 use sv_core::{AuditEvent, Context, KvOp, SecretBytes};
 use sv_types::{Outcome, SubjectKind};
 
-const COLLECTION: &str = "withdrawals";
+pub(crate) const COLLECTION: &str = "withdrawals";
 const PAGE: usize = 1000;
 
 /// Whose open things end.

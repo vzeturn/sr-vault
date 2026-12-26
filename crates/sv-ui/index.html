@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>SR Vault</title>
+    <link data-trunk rel="css" href="styles/tokens.css" />
+    <link data-trunk rel="css" href="styles/base.css" />
+    <link data-trunk rel="css" href="styles/app.css" />
+    <link data-trunk rel="copy-dir" href="fonts" />
+    <link data-trunk rel="copy-file" href="favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link data-trunk rel="rust" data-bin="sv-ui" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" data-cargo-profile-release="wasm-release" />
+  </head>
+  <body>
+    <div id="boot"><p>Đang mở SR Vault. Opening SR Vault.</p></div>
+    <noscript><p>SR Vault cần JavaScript và WebAssembly. SR Vault needs JavaScript and WebAssembly.</p></noscript>
+  </body>
+</html>

@@ -238,8 +238,8 @@ fn lost(app: &App, out: &mut Vec<Warning>) -> Result<(), Fail> {
             format!("These settings are damaged and do not work: {names}. Save them again."),
         ));
     }
-    if !others.is_empty() {
-        let n = others.len();
+    let n = others.len() + usize::from(crate::recovery::may_be_lost(&app.vault)?);
+    if n > 0 {
         out.push(warn(
             Severity::Critical,
             "record_damaged",

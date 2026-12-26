@@ -155,6 +155,7 @@ pub async fn on_disk(disk: &Disk) -> Server {
             let clock = clock.clone();
             Arc::new(move || sv_auth::Clock::now_ms(&*clock))
         },
+        lasting: sv_server::state::lasting(),
         ..Options::default()
     };
     let db = redb::Database::builder()

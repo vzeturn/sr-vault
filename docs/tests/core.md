@@ -210,6 +210,7 @@ A lasting row of the collection that is damaged or gone in the file was given to
 | C1h | An accept keeps the loss, also a second one, and does not take an old version with an end for the row | lost |
 | C1i | Nobody can name the row: what is not there in a collection of lasting rows is Integrity, and so is each new lasting row; what is there still answers, so an owner can sign in and remove the entry | lost |
 | C1j | Time of an unseal with 10,000 lasting rows, all good and one gone | lost (measurement, run by hand) |
+| C1k | The lost row was the only one of its collection and no record names it: in each collection that the program names as one with lasting rows, "not there" is Integrity, also after a restart and after an accept, until the owner removes the entry; in any other it is "not there" | lost |
 | C2a | A grant or secret that opens and is not understood gets no new proof in an accept | recover (unit test) |
 
 ### F1: an accept forgot a lost row whose record is in the archive
@@ -228,7 +229,7 @@ Cannot happen, no test of its own: stopped half way (a write, a removal and an a
 ## Open
 Known, not repaired, kept here so that nobody takes them for new.
 - Rows of the collection with an end (sessions, codes) have no mark. A copy of the whole file from the same number of records can bring back a session that was ended since; it lives until its own end date. One that is damaged or gone is given as "not there", so work that must not be lost is written without an end.
-- The name of a lost row comes from the audit chain. When the records are removed by the retention time or damaged, the row has no name (C1i). A collection that had no other lasting row and is named in no record is then not known as one, and an absent row there is given as "not there". A damaged row with an end cannot be told from a lasting one then and closes the same names until the owner removes it.
+- The name of a lost row comes from the audit chain. When the records are removed by the retention time or damaged, the row has no name (C1i). A collection that had no other lasting row and is named in no record is then known as one only when the program names it at the opening (`Options::lasting`, C1k); the server names all of its own. In any other an absent row is given as "not there". A damaged row with an end cannot be told from a lasting one then and closes the same names until the owner removes it.
 - An accept in a recovery cannot use the old tree. When records are missing too, which is normal after the first removal by the retention time, it leaves one entry without a name each time, also when nothing is gone. The owner looks the settings through and removes it.
 - A copy of the whole file from another time, with its own head and records, looks whole in itself. A row that was made since is then not known as lost. Only a record kept outside shows it.
 - A recovery removes them all, also markers against a second use of a signed request or answer. Within the few minutes in which such a request is valid it could be used a second time after a recovery.

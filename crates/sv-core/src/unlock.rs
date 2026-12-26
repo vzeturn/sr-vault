@@ -57,7 +57,7 @@ impl Found {
     }
 }
 
-fn read_all(txn: &ReadTransaction, ring: &KeyRing) -> Result<Found> {
+fn read_all(txn: &ReadTransaction, ring: &KeyRing, lasting: &[String]) -> Result<Found> {
     let head = Head::read(txn, ring)?;
     let had_head = head.is_some();
     let root = head.as_ref().and_then(Head::root);
@@ -76,7 +76,7 @@ fn read_all(txn: &ReadTransaction, ring: &KeyRing) -> Result<Found> {
     if chain.recovery.is_none() {
         // The tree is good, so each row can be judged alone.
         faults = state.compare(txn)?;
-        data = load(txn, ring, Some(&chain), &mut faults)?;
+        data = load(txn, ring, Some(&chain), &mut faults, lasting)?;
     }
     Ok(Found {
         chain,
@@ -106,6 +106,7 @@ fn load(
     ring: &KeyRing,
     chain: Option<&Chain>,
     faults: &mut Vec<Fault>,
+    lasting: &[String],
 ) -> Result<(Cache, KvMap)> {
     let secrets = load_table(txn, ring, T::Secrets, |r: &SecretRec| &r.id, faults)?;
     // A name belongs to the proven secret, when an old row claims it too.
@@ -127,7 +128,7 @@ fn load(
         kv_lost: Arc::default(),
     };
     let (mut kv, mut kv_off) = (KvMap::new(), BTreeMap::new());
-    let mut lost = Lost::default();
+    let mut lost = Lost::with_lasting(lasting);
     scan_good(txn, T::Kv, faults, |k, v| {
         let row = Uuid::from_slice(k).ok()?;
         let r = collection::decode(&ring.open_meta(place(T::Kv, k), v).ok()?).ok()?;
@@ -201,7 +202,7 @@ impl Engine {
         }
         let mut config = rd(&shared.config).clone().ok_or(Error::NotInitialised)?;
         let ring = ring_of(roots)?;
-        let found = self.reading(|txn| read_all(txn, &ring))?;
+        let found = self.reading(|txn| read_all(txn, &ring, &shared.options.lasting))?;
         let seal_good = found.seal_row_good();
         if !by_shares && !seal_good {
             return Err(Error::AutoUnseal);
@@ -273,8 +274,9 @@ impl Engine {
         let ring = self.shared.ring()?;
         let mut faults = Vec::new();
         let (cache, kv) = {
-            let chain = self.chain.clone();
-            self.reading(|txn| load(txn, &ring, chain.as_ref(), &mut faults))?
+            let (chain, shared) = (self.chain.clone(), self.shared.clone());
+            let lasting = &shared.options.lasting;
+            self.reading(|txn| load(txn, &ring, chain.as_ref(), &mut faults, lasting))?
         };
         *wr(&self.shared.cache) = cache;
         *wr(&self.shared.kv) = kv;

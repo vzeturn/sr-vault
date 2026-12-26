@@ -152,6 +152,17 @@ fn broken(e: Error) -> StoreError {
 pub fn collection(table: Table) -> String {
     format!("auth/{table:?}")
 }
+/// The tables with records without an end. The vault is told their names, so that it does not take the
+/// loss of the only record of one of them for an empty table.
+pub(crate) const LASTING: [Table; 7] = [
+    Table::Totp,
+    Table::LocalAccount,
+    Table::Machine,
+    Table::MachineIndex,
+    Table::AwsKey,
+    Table::PersonLink,
+    Table::OidcKeys,
+];
 /// The rows with an end beside the lasting ones of a table.
 fn using(table: Table) -> String {
     format!("auth/{table:?}.use")
@@ -330,6 +341,10 @@ impl Store for VaultStore {
         expires_at: Option<i64>,
         _now: i64,
     ) -> Result<bool, StoreError> {
+        debug_assert!(
+            expires_at.is_some() || LASTING.contains(&table),
+            "{table:?} has a record without an end: name it in LASTING"
+        );
         let _turn = self.turn(table);
         let ops = self.rows(table, key, value, expires_at, None);
         self.write(Change::Put(table), ops)

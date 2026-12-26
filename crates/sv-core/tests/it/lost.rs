@@ -440,6 +440,43 @@ fn an_accept_carries_a_named_loss_over_without_its_record() {
         }
     }
 }
+/// C1k: the only row of its collection, no record names it any more, and nobody accepted anything. The program
+/// says which collections have lasting rows.
+#[test]
+fn the_only_row_of_a_collection_is_not_forgotten() {
+    for declared in [true, false] {
+        let mut rig = Rig::with(|o| {
+            if declared {
+                o.lasting = vec!["settings".into(), "accounts".into()];
+            }
+        });
+        let (k, _) = row_of(&mut rig, "syslog", false);
+        archive(&rig);
+        rig.attack(|t| put_raw(t, "kv", &k, None));
+        assert_eq!(lost(&rig).len(), 1);
+        for _ in 0..2 {
+            let hidden = if declared {
+                Err(Error::Integrity)
+            } else {
+                Ok(false)
+            };
+            assert_eq!(there(&rig, "settings", "syslog"), hidden);
+            assert_eq!(there(&rig, "accounts", "ann"), hidden);
+            // Not a collection of lasting rows: no wrong alarm.
+            assert_eq!(there(&rig, "sessions", "x"), Ok(false));
+            rig.reopen();
+        }
+        // The same after an accept without the old tree.
+        assert!(accept_without_the_tree(&mut rig).lost_unnamed);
+        assert_eq!(there(&rig, "settings", "syslog").is_err(), declared);
+        let all = lost(&rig);
+        rig.v()
+            .remove_unproven_row(&user("owner"), &all[0].id)
+            .unwrap();
+        assert_eq!(there(&rig, "settings", "syslog"), Ok(false));
+        assert_eq!(there(&rig, "accounts", "ann"), Ok(false));
+    }
+}
 /// F1b: the old tree is good and knows a lost row that no record names.
 #[test]
 fn an_accept_carries_an_unnamed_loss_over() {
