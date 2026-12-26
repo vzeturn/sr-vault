@@ -66,6 +66,12 @@ async fn meets(s: &Server, ca: &str) -> bool {
     let c = Client::new(s.client().address, ca, None);
     c.tls(false).await.is_ok()
 }
+/// The same person, who trusts another CA now.
+fn moved(s: &Server, o: Person, ca: &str) -> Person {
+    let mut client = Client::new(s.client().address, ca, None);
+    client.headers = o.client.headers.clone();
+    Person { client, ..o }
+}
 fn mode(s: &Server, name: &str) -> Option<u32> {
     let path = s.app().config.data_dir.join("tls").join(name);
     Some(std::fs::metadata(path).ok()?.permissions().mode() & 0o777)
@@ -117,14 +123,7 @@ async fn a_request_is_answered_and_its_key_never_leaves() {
     // The key is used up and in no answer, and the audit says what is in use now.
     assert_eq!(mode(&s, "request.key"), None);
     assert_eq!(mode(&s, "server.pem"), Some(0o600));
-    let c = Client::new(s.client().address, &company.pem, None);
-    let o = Person {
-        client: Client {
-            headers: o.client.headers.clone(),
-            ..c
-        },
-        ..o
-    };
+    let o = moved(&s, o, &company.pem);
     let shown: TlsInfo = o.get(TLS).await.is(200).to();
     assert_eq!(shown.fingerprint_sha256, info.fingerprint_sha256);
     refused(&o, &pem(&sign(&new.csr_pem), None), "No request waits").await;
@@ -218,7 +217,7 @@ fn pfx(chain: &[&[u8]], key: &KeyPair, password: &str) -> String {
     let certs = chain.iter().map(|c| Certificate::from_der(c).unwrap());
     let chain = PrivateKeyChain::new(
         b"1".to_vec(),
-        key.serialize_der(),
+        p12_keystore::PrivateKey::from_der(&key.serialize_der()).unwrap(),
         certs.collect::<Vec<_>>(),
     );
     let mut store = KeyStore::new();
@@ -250,14 +249,7 @@ async fn a_pfx_brings_its_chain_in_the_right_order() {
     // PEM in any order, with one that does not belong to it, and all in one text.
     let (cert, key) = middle.leaf(&params());
     let mixed = [stranger.pem.as_str(), &middle.pem, &key, &cert].concat();
-    let c = Client::new(s.client().address, &root.pem, None);
-    let o = Person {
-        client: Client {
-            headers: o.client.headers.clone(),
-            ..c
-        },
-        ..o
-    };
+    let o = moved(&s, o, &root.pem);
     o.post(IMPORT, &pem(&mixed, None)).await.is(200);
     let kept = std::fs::read_to_string(s.app().config.data_dir.join("tls/server.pem")).unwrap();
     assert_eq!(kept.matches("BEGIN CERTIFICATE").count(), 2);

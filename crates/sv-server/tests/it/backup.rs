@@ -314,7 +314,7 @@ async fn the_daily_backup_comes_by_itself_and_only_once() {
     // It is on from the first day.
     let info = look(&s).unwrap().unwrap();
     assert!(look(&s).is_none());
-    assert_eq!(s.audit("backup.create")[0].actor_name, "schedule");
+    assert_eq!(s.audit("backup.create")[0].actor_display, "schedule");
     let path = format!("/api/v1/backups/{}/file", info.id);
     let file = owner.get(&path).await.is(200).body;
     assert_eq!(info.sha256, sv_auth::crypto::sha256_hex(&file));
@@ -365,7 +365,7 @@ async fn a_daily_backup_that_fails_is_seen() {
     std::fs::write(&dir, "in the way").unwrap();
     assert!(look(&s).unwrap().is_err());
     let found = s.audit("backup.failed");
-    assert!(found.len() == 1 && found[0].actor_name == "schedule");
+    assert!(found.len() == 1 && found[0].actor_display == "schedule");
     std::fs::remove_file(&dir).unwrap();
     assert!(codes(&owner).await.contains(&"backup_failed".to_owned()));
     // Not every minute.
