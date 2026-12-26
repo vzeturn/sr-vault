@@ -8,7 +8,7 @@ use crate::authstore::audited;
 use crate::back::HOME;
 use crate::dispatch::{self, COOKIE, CSRF_HEADER, Req, bucket, done, ok, set_cookie};
 use crate::error::Fail;
-use crate::limits::{Pool, counted};
+use crate::limits::Pool;
 use crate::setup::{self, wait};
 use crate::state::{App, Auth};
 use crate::{identity, people};
@@ -62,7 +62,11 @@ pub static ROUTES: &[Route] = &[
         saml_finish,
     )
     .pool(Pool::SignIn)
-    .form(SAML_ANSWER),
+    .form(SAML_ANSWER)
+    .before(|app, _| match app.auth()?.saml {
+        Some(_) => Ok(()),
+        None => Err(Fail::not_configured()),
+    }),
     Route::get(
         "/api/v1/auth/saml/metadata",
         Access::Roles(&[SystemRole::Owner, SystemRole::Admin]),
@@ -134,7 +138,7 @@ pub static ROUTES: &[Route] = &[
         "auth.machine",
         machine,
     )
-    .pool(Pool::Machine)
+    .pool(Pool::MachineSignIn)
     .json(SMALL),
 ];
 
@@ -144,7 +148,8 @@ fn refuse(app: &App, req: &Req, action: &'static str, name: Option<&str>, e: Aut
     let outcome = match e {
         // Guesses that nobody looked at are only counted: they can be many.
         AuthError::Throttled { .. } | AuthError::Overloaded => {
-            app.denials.add(counted(req.ip), action, why);
+            app.denials
+                .add(app.limiter.caller(req.ip).address(), action, why);
             return e.into();
         }
         AuthError::Refused(_) | AuthError::StepUpTooOld { .. } => Outcome::Denied,
@@ -229,7 +234,7 @@ fn opened(
     let finish = || {
         app.vault
             .kv_write(&ctx, vec![people::seen(app, who)?], vec![event])?;
-        app.limiter.known.add(counted(req.ip), Instant::now());
+        app.limiter.known.add(req.ip, Instant::now());
         let mut res = answer(&new.session)?;
         set_cookie(&mut res, &session_cookie(new.token.expose(), ""))?;
         Ok(res)
@@ -532,7 +537,7 @@ fn machine(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         sessions.close(new.token.expose())?;
         return Err(e.into());
     }
-    app.limiter.known.add(counted(req.ip), Instant::now());
+    app.limiter.known.add(req.ip, Instant::now());
     let left = (new.session.expires_at - app.now()).max(0) / 1000;
     ok(&MachineToken {
         token: new.token.expose().to_owned(),

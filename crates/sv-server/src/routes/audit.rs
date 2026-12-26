@@ -5,12 +5,13 @@ use crate::error::Fail;
 use crate::people;
 use crate::state::App;
 use crate::syslog;
+use crate::temp::{Kind, broken, too_much};
 use crate::wipe::FileBody;
 use axum::body::Body;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use std::collections::BTreeMap;
-use std::io::{BufWriter, Seek, Write};
+use std::io::{BufWriter, Write};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use sv_core::{AuditEvent, AuditFilter};
@@ -93,10 +94,6 @@ fn verify(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 /// JSON lines. Without a filter it is the whole chain with a signature, as an archive needs it; with one it is a plain
 /// list. It goes through a file, because a chain can be larger than the memory; the file has no name on the disk.
 fn export(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    let broken = |e: std::io::Error| {
-        tracing::error!(kind = ?e.kind(), "an export file cannot be written");
-        Fail::internal()
-    };
     let given: BTreeMap<String, String> = req.json()?;
     let given: BTreeMap<_, _> = given
         .into_iter()
@@ -107,10 +104,16 @@ fn export(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if given.keys().any(|k| !KNOWN.contains(&k.as_str())) {
         return Err(Fail::invalid());
     }
-    let mut out = BufWriter::new(tempfile::tempfile_in(&app.config.data_dir).map_err(broken)?);
+    let mut out = BufWriter::new(app.temp.begin(Kind::Export, req.id())?);
     if given.is_empty() {
         let head = app.vault.audit_head()?;
-        app.vault.audit_export(&req.ctx, head.seq, &mut out)?;
+        if let Err(e) = app.vault.audit_export(&req.ctx, head.seq, &mut out) {
+            return Err(if out.get_ref().full() {
+                too_much()
+            } else {
+                e.into()
+            });
+        }
     } else {
         let f = filter(app, |name| given.get(name).cloned())?;
         let mut cursor: Option<String> = None;
@@ -135,9 +138,8 @@ fn export(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         }
         app.vault.record(&req.ctx, event)?;
     }
-    let mut file = out.into_inner().map_err(|e| broken(e.into_error()))?;
-    let size = file.stream_position().map_err(broken)?;
-    file.rewind().map_err(broken)?;
+    let file = out.into_inner().map_err(|e| broken(e.into_error()))?;
+    let (size, file) = file.outgoing(req.place.clone()).map_err(broken)?;
     let kind = [
         (header::CONTENT_TYPE, "application/jsonl".to_owned()),
         (header::CONTENT_LENGTH, size.to_string()),

@@ -139,6 +139,30 @@ impl<K: Hash + Eq> Buckets<K> {
     }
 }
 
+/// Who is counted in a table: an address from which somebody signed in for itself, a stranger with its whole /64.
+///
+/// A type of its own, so that a table cannot be asked with an address that nobody looked up, and so that the known
+/// address "x::" is not taken for the strangers of x::/64. Only [`Limiter::caller`] makes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Caller {
+    ip: IpAddr,
+    known: bool,
+}
+
+impl Caller {
+    fn stranger(ip: IpAddr) -> Self {
+        Self {
+            ip: counted(ip),
+            known: false,
+        }
+    }
+    /// For the audit log.
+    #[must_use]
+    pub const fn address(self) -> IpAddr {
+        self.ip
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Full {
     Total,
@@ -147,7 +171,7 @@ pub enum Full {
 
 struct GateState {
     total: usize,
-    by_ip: HashMap<IpAddr, usize>,
+    by_ip: HashMap<Caller, usize>,
 }
 
 /// Counts what runs now, in all and per address. Never waits: full means no.
@@ -160,7 +184,7 @@ pub struct Gate {
 /// A taken place. Free again when dropped.
 pub struct Place {
     gate: Arc<Gate>,
-    ip: Option<IpAddr>,
+    ip: Option<Caller>,
 }
 
 impl Gate {
@@ -177,7 +201,7 @@ impl Gate {
     }
 
     /// `None` counts only in the total: for trusted proxies, which stand for many clients.
-    pub fn enter(self: &Arc<Self>, ip: Option<IpAddr>) -> Result<Place, Full> {
+    pub fn enter(self: &Arc<Self>, ip: Option<Caller>) -> Result<Place, Full> {
         let mut s = lock(&self.state);
         if s.total >= self.max {
             return Err(Full::Total);
@@ -224,7 +248,7 @@ impl Drop for Place {
 /// Addresses that broke a protocol limit and may not connect for a moment.
 pub struct Penalties {
     length: Duration,
-    until: Mutex<HashMap<IpAddr, Instant>>,
+    until: Mutex<HashMap<Caller, Instant>>,
 }
 const MAX_PENALTIES: usize = 50_000;
 
@@ -236,7 +260,7 @@ impl Penalties {
             until: Mutex::new(HashMap::new()),
         }
     }
-    pub fn add(&self, ip: IpAddr, now: Instant) {
+    pub fn add(&self, ip: Caller, now: Instant) {
         let mut m = lock(&self.until);
         if m.len() >= MAX_PENALTIES {
             m.retain(|_, t| *t > now);
@@ -246,7 +270,7 @@ impl Penalties {
         }
     }
     #[must_use]
-    pub fn holds(&self, ip: IpAddr, now: Instant) -> bool {
+    pub fn holds(&self, ip: Caller, now: Instant) -> bool {
         let mut m = lock(&self.until);
         match m.get(&ip) {
             Some(t) if *t > now => true,
@@ -259,35 +283,50 @@ impl Penalties {
     }
 }
 
-/// Addresses from which somebody signed in not long ago. They have some places for signing in that no stranger can take,
-/// so people still get in while guesses come from many addresses.
+/// Addresses from which a person or a machine signed in not long ago. They have some places that no stranger can take,
+/// so they still get in while guesses come from many addresses. Kept as single addresses, also for IPv6: one sign-in
+/// must not make a friend of everybody in the same network, and nobody there can use up the share of another.
 #[derive(Default)]
 pub struct Known(Mutex<HashMap<IpAddr, Instant>>);
 
 const MAX_KNOWN: usize = 4096;
+/// Of one IPv6 network. Whoever can sign in can do so from any number of addresses of a /64, and must not push
+/// everybody else out of the list with them.
+const MAX_KNOWN_PER_NETWORK: usize = 256;
 const KNOWN_FOR: Duration = Duration::from_secs(30 * 86_400);
 /// Together with the pool they fit in the line for password hashes of `sv-auth` (4 at work and 32 waiting).
 const KNOWN_PLACES: usize = 8;
+const KNOWN_MACHINE_PLACES: usize = 16;
 /// Connections and TLS handshakes kept for known addresses.
 const KNOWN_CONNECTIONS: usize = 128;
 const KNOWN_HANDSHAKES: usize = 16;
-/// Memory for the bodies of known addresses that sign in.
+/// Memory for the bodies of known addresses, once for people that sign in and once for machines.
 const KNOWN_BODIES_KIB: usize = 4 * 1024;
 
 impl Known {
     pub fn add(&self, ip: IpAddr, now: Instant) {
+        let ip = plain(ip);
         let mut m = lock(&self.0);
-        if m.len() >= MAX_KNOWN
-            && !m.contains_key(&ip)
-            && let Some(oldest) = m.iter().min_by_key(|(_, t)| **t).map(|(ip, _)| *ip)
-        {
-            m.remove(&oldest);
+        if !m.contains_key(&ip) {
+            let network = counted(ip);
+            let near = |a: &IpAddr| counted(*a) == network;
+            let crowded = m.keys().filter(|a| near(a)).count() >= MAX_KNOWN_PER_NETWORK;
+            if crowded || m.len() >= MAX_KNOWN {
+                let oldest = m
+                    .iter()
+                    .filter(|(a, _)| !crowded || near(a))
+                    .min_by_key(|(_, t)| **t)
+                    .map(|(a, _)| *a);
+                if let Some(oldest) = oldest {
+                    m.remove(&oldest);
+                }
+            }
         }
         m.insert(ip, now);
     }
     #[must_use]
     pub fn holds(&self, ip: IpAddr, now: Instant) -> bool {
-        let at = lock(&self.0).get(&ip).copied();
+        let at = lock(&self.0).get(&plain(ip)).copied();
         at.is_some_and(|t| now.saturating_duration_since(t) < KNOWN_FOR)
     }
 }
@@ -299,6 +338,9 @@ pub enum Pool {
     Open,
     Ui,
     Machine,
+    /// Sign-in of a machine. It works in the pool of the machines, but its bodies have places and memory of their own:
+    /// they come before anybody knows who sends them, and must not stand in the way of signed calls.
+    MachineSignIn,
     SignIn,
     /// Only the seal: it has to work during a flood.
     Seal,
@@ -324,13 +366,30 @@ impl Intake {
     }
 }
 
+/// What nobody but known addresses gets, when the common part is full.
+struct Reserve {
+    work: Arc<Gate>,
+    bodies: Arc<Gate>,
+    memory: Arc<Semaphore>,
+}
+impl Reserve {
+    fn new(places: usize, l: &Limits) -> Self {
+        let kib = KNOWN_BODIES_KIB.max(l.body_bytes.div_ceil(1024));
+        Self {
+            work: Gate::new(places, places.div_ceil(2)),
+            bodies: Gate::new(4 * places, 2 * places),
+            memory: Arc::new(Semaphore::new(kib)),
+        }
+    }
+}
+
 /// All limits of a running server.
 pub struct Limiter {
     pub connections: Arc<Gate>,
     pub handshakes: Arc<Gate>,
-    pub new_connections: Buckets<IpAddr>,
-    pub requests: Buckets<IpAddr>,
-    pub sign_ins: Buckets<IpAddr>,
+    pub new_connections: Buckets<Caller>,
+    pub requests: Buckets<Caller>,
+    pub sign_ins: Buckets<Caller>,
     pub people: Buckets<String>,
     pub machines: Buckets<String>,
     pub penalties: Penalties,
@@ -338,10 +397,9 @@ pub struct Limiter {
     /// Places for known addresses, for every step on the way to a sign-in: connection, handshake, body, work.
     known_connections: Arc<Gate>,
     known_handshakes: Arc<Gate>,
-    known_bodies: Arc<Gate>,
-    known_memory: Arc<Semaphore>,
-    known_sign_ins: Arc<Gate>,
-    intake: [Intake; 5],
+    known_people: Reserve,
+    known_machines: Reserve,
+    intake: [Intake; 6],
     open: Arc<Gate>,
     ui: Arc<Gate>,
     machine: Arc<Gate>,
@@ -366,11 +424,8 @@ impl Limiter {
             known: Known::default(),
             known_connections: pool(KNOWN_CONNECTIONS),
             known_handshakes: pool(KNOWN_HANDSHAKES),
-            known_bodies: pool(4 * KNOWN_PLACES),
-            known_memory: Arc::new(Semaphore::new(
-                KNOWN_BODIES_KIB.max(l.body_bytes.div_ceil(1024)),
-            )),
-            known_sign_ins: pool(KNOWN_PLACES),
+            known_people: Reserve::new(KNOWN_PLACES, l),
+            known_machines: Reserve::new(KNOWN_MACHINE_PLACES, l),
             intake: std::array::from_fn(|_| Intake::new(l)),
             open: pool(l.pool_open),
             ui: pool(l.pool_ui),
@@ -380,9 +435,30 @@ impl Limiter {
         }
     }
 
+    /// The key of an address in every table. All methods here take the whole address and look it up themselves.
+    #[must_use]
+    pub fn caller(&self, ip: IpAddr) -> Caller {
+        if self.known.holds(ip, Instant::now()) {
+            let (ip, known) = (plain(ip), true);
+            Caller { ip, known }
+        } else {
+            Caller::stranger(ip)
+        }
+    }
+
     /// Takes a token of an address. Known addresses keep their own bucket when strangers fill the table.
-    pub fn take(&self, table: &Buckets<IpAddr>, ip: IpAddr, now: Instant) -> Result<(), Duration> {
-        table.take_or(ip, now, || self.known.holds(ip, now))
+    pub fn take(&self, table: &Buckets<Caller>, ip: IpAddr, now: Instant) -> Result<(), Duration> {
+        let who = self.caller(ip);
+        table.take_or(who, now, || who.known)
+    }
+
+    /// The address broke a limit of the protocol.
+    pub fn punish(&self, ip: IpAddr, now: Instant) {
+        self.penalties.add(self.caller(ip), now);
+    }
+    #[must_use]
+    pub fn punished(&self, ip: IpAddr, now: Instant) -> bool {
+        self.penalties.holds(self.caller(ip), now)
     }
 
     /// A place for a connection. `None`: a trusted proxy.
@@ -394,14 +470,17 @@ impl Limiter {
         self.or_reserve(&self.handshakes, &self.known_handshakes, Some(ip))
     }
     /// The reserve is for the case that strangers took everything, not for an address that has its own share.
+    /// In a reserve everybody is known, and a whole /64 has one share: otherwise one member of a network could take all
+    /// of it with many addresses.
     fn or_reserve(
         &self,
         all: &Arc<Gate>,
         reserve: &Arc<Gate>,
         ip: Option<IpAddr>,
     ) -> Result<Place, Full> {
-        match (all.enter(ip), ip) {
-            (Err(Full::Total), Some(a)) if self.known.holds(a, Instant::now()) => reserve.enter(ip),
+        let who = ip.map(|ip| self.caller(ip));
+        match (all.enter(who), who) {
+            (Err(Full::Total), Some(a)) if a.known => reserve.enter(Some(Caller::stranger(a.ip))),
             (r, _) => r,
         }
     }
@@ -430,34 +509,45 @@ impl Limiter {
             }
             (None, Some(more)) => Some(more),
             // Moves the whole body to the reserve.
-            (_, None) if pool == Pool::SignIn && self.known.holds(ip, Instant::now()) => {
-                take(&self.known_memory, kib)
-            }
-            (_, None) => None,
+            (_, None) => take(&self.reserve(pool, self.caller(ip))?.memory, kib),
         }
     }
 
     /// A place to work in a pool.
     pub fn enter(&self, pool: Pool, ip: IpAddr) -> Result<Place, Full> {
-        self.or_known(self.pool(pool), &self.known_sign_ins, pool, ip)
+        self.or_known(self.pool(pool), |r| &r.work, pool, ip)
     }
     /// A place to send a body.
     pub fn receive(&self, pool: Pool, ip: IpAddr) -> Result<Place, Full> {
-        self.or_known(&self.intake(pool).places, &self.known_bodies, pool, ip)
+        self.or_known(&self.intake(pool).places, |r| &r.bodies, pool, ip)
     }
     fn or_known(
         &self,
         all: &Arc<Gate>,
-        known: &Arc<Gate>,
+        part: impl FnOnce(&Reserve) -> &Arc<Gate>,
         pool: Pool,
         ip: IpAddr,
     ) -> Result<Place, Full> {
-        all.enter(Some(ip)).or_else(|full| {
-            if pool == Pool::SignIn && self.known.holds(ip, Instant::now()) {
-                return known.enter(Some(ip));
-            }
-            Err(full)
-        })
+        let who = self.caller(ip);
+        all.enter(Some(who))
+            .or_else(|full| match self.reserve(pool, who) {
+                Some(r) => part(r).enter(Some(Caller::stranger(who.ip))),
+                None => Err(full),
+            })
+    }
+    /// The pools in which work is done or a body is taken for somebody whose name is not proven yet.
+    fn reserve(&self, pool: Pool, who: Caller) -> Option<&Reserve> {
+        match pool {
+            _ if !who.known => None,
+            Pool::SignIn => Some(&self.known_people),
+            Pool::Machine | Pool::MachineSignIn => Some(&self.known_machines),
+            Pool::Open | Pool::Ui | Pool::Seal => None,
+        }
+    }
+    /// Known addresses of this pool find a place when strangers have all others.
+    #[must_use]
+    pub const fn has_reserve(pool: Pool) -> bool {
+        matches!(pool, Pool::SignIn | Pool::Machine | Pool::MachineSignIn)
     }
 
     /// Every pool has its own share of the memory for request bodies.
@@ -471,7 +561,7 @@ impl Limiter {
         match pool {
             Pool::Open => &self.open,
             Pool::Ui => &self.ui,
-            Pool::Machine => &self.machine,
+            Pool::Machine | Pool::MachineSignIn => &self.machine,
             Pool::SignIn => &self.sign_in,
             Pool::Seal => &self.seal,
         }
@@ -492,9 +582,8 @@ impl Limiter {
 pub fn plain(ip: IpAddr) -> IpAddr {
     ip.to_canonical()
 }
-/// Key for the limits: IPv6 clients count per /64.
-#[must_use]
-pub fn counted(ip: IpAddr) -> IpAddr {
+/// Strangers: IPv6 clients count per /64. Not public: outside of this file the question is [`Limiter::caller`].
+fn counted(ip: IpAddr) -> IpAddr {
     counted_address(plain(ip))
 }
 
@@ -505,6 +594,9 @@ mod tests {
 
     fn ip(n: u32) -> IpAddr {
         IpAddr::V4(n.into())
+    }
+    fn who(n: u32) -> Caller {
+        Caller::stranger(ip(n))
     }
 
     #[test]
@@ -543,14 +635,14 @@ mod tests {
     #[test]
     fn gate_counts_total_and_per_address_and_frees_on_drop() {
         let g = Gate::new(3, 2);
-        let a = g.enter(Some(ip(1))).unwrap();
-        let _b = g.enter(Some(ip(1))).unwrap();
-        assert_eq!(g.enter(Some(ip(1))).err(), Some(Full::Address));
+        let a = g.enter(Some(who(1))).unwrap();
+        let _b = g.enter(Some(who(1))).unwrap();
+        assert_eq!(g.enter(Some(who(1))).err(), Some(Full::Address));
         let _c = g.enter(None).unwrap();
-        assert_eq!(g.enter(Some(ip(2))).err(), Some(Full::Total));
+        assert_eq!(g.enter(Some(who(2))).err(), Some(Full::Total));
         drop(a);
         assert_eq!(g.used(), 2);
-        let _d = g.enter(Some(ip(1))).unwrap();
+        let _d = g.enter(Some(who(1))).unwrap();
         assert!(g.under_pressure());
     }
 
@@ -568,7 +660,7 @@ mod tests {
             .collect();
         assert_eq!(mine.len(), KNOWN_PLACES / 2);
         assert!(l.enter(Pool::SignIn, ip(2)).is_err());
-        // Only for signing in.
+        // Only where nobody has shown who they are yet.
         let _all: Vec<_> = (100..400)
             .filter_map(|n| l.enter(Pool::Ui, ip(n)).ok())
             .collect();
@@ -598,7 +690,7 @@ mod tests {
         l.known.add(ip(1), Instant::now());
         let fill = |all: &Arc<Gate>| -> Vec<Place> {
             (100..100_000)
-                .map_while(|n| all.enter(Some(ip(n))).ok())
+                .map_while(|n| all.enter(Some(who(n))).ok())
                 .collect()
         };
         let _held = (fill(&l.connections), fill(&l.handshakes));
@@ -641,12 +733,12 @@ mod tests {
         assert_eq!(all.available_permits(), 4);
         let grown = l.body_memory(Pool::SignIn, ip(1), Some(moved), 10).unwrap();
         assert_eq!(
-            l.known_memory.available_permits(),
+            l.known_people.memory.available_permits(),
             KNOWN_BODIES_KIB - grown.num_permits()
         );
         drop((grown, _rest));
         assert_eq!(all.available_permits(), size);
-        assert_eq!(l.known_memory.available_permits(), KNOWN_BODIES_KIB);
+        assert_eq!(l.known_people.memory.available_permits(), KNOWN_BODIES_KIB);
         // Other pools have no reserve, and the reserve ends as well.
         assert!(l.body_memory(Pool::SignIn, ip(1), None, size + 1).is_none());
         assert!(l.body_memory(Pool::Ui, ip(1), None, size + 1).is_none());
@@ -667,9 +759,9 @@ mod tests {
     #[test]
     fn a_refused_address_leaves_no_entry_behind() {
         let g = Gate::new(1, 1);
-        let held = g.enter(Some(ip(1))).unwrap();
+        let held = g.enter(Some(who(1))).unwrap();
         for n in 2..1000 {
-            assert!(g.enter(Some(ip(n))).is_err());
+            assert!(g.enter(Some(who(n))).is_err());
         }
         drop(held);
         assert_eq!(lock(&g.state).by_ip.len(), 0);
@@ -679,10 +771,10 @@ mod tests {
     fn penalties_end() {
         let p = Penalties::new(Duration::from_secs(1));
         let t = Instant::now();
-        p.add(ip(1), t);
-        assert!(p.holds(ip(1), t));
-        assert!(!p.holds(ip(2), t));
-        assert!(!p.holds(ip(1), t + Duration::from_secs(1)));
+        p.add(who(1), t);
+        assert!(p.holds(who(1), t));
+        assert!(!p.holds(who(2), t));
+        assert!(!p.holds(who(1), t + Duration::from_secs(1)));
     }
 
     #[test]
@@ -694,5 +786,115 @@ mod tests {
             "2001:db8:1:2:ffff::9".parse().unwrap(),
         );
         assert_eq!(counted(a), counted(b));
+    }
+
+    fn v6(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    /// X4: every table, asked by a stranger from the same /64 until nothing is left.
+    #[test]
+    fn a_stranger_next_door_takes_nothing_from_a_known_address() {
+        let limits = Limits {
+            connections_per_ip: 2,
+            handshakes_per_ip: 2,
+            requests: Rate::new(1, 2),
+            sign_ins: Rate::new(1, 2),
+            new_connections: Rate::new(1, 2),
+            ..Limits::default()
+        };
+        let l = Limiter::new(&limits);
+        let (known, stranger) = (v6("fd00:1::600d"), v6("fd00:1::bad"));
+        let t = Instant::now();
+        l.known.add(known, t);
+        assert!(!l.known.holds(stranger, t) && !l.known.holds(v6("fd00:1::"), t));
+
+        l.punish(stranger, t);
+        assert!(l.punished(stranger, t) && l.punished(v6("fd00:1::bae"), t));
+        assert!(!l.punished(known, t));
+        for table in [&l.new_connections, &l.requests, &l.sign_ins] {
+            while l.take(table, stranger, t).is_ok() {}
+            assert!(l.take(table, v6("fd00:1::bae"), t).is_err());
+            l.take(table, known, t).unwrap();
+        }
+        let all = |f: &dyn Fn() -> Result<Place, Full>| -> Vec<Place> {
+            (0..1000).map_while(|_| f().ok()).collect()
+        };
+        let _connections = all(&|| l.connect(Some(stranger)));
+        l.connect(Some(known)).unwrap();
+        let _handshakes = all(&|| l.handshake(stranger));
+        l.handshake(known).unwrap();
+        for pool in [
+            Pool::Ui,
+            Pool::Machine,
+            Pool::MachineSignIn,
+            Pool::SignIn,
+            Pool::Open,
+            Pool::Seal,
+        ] {
+            let _work = all(&|| l.enter(pool, stranger));
+            l.enter(pool, known).unwrap();
+            let _bodies = all(&|| l.receive(pool, stranger));
+            l.receive(pool, known).unwrap();
+        }
+        // And the other way round: what a known address does wrong is its own.
+        l.punish(known, t);
+        assert!(l.punished(known, t) && !l.punished(v6("fd00:1::600e"), t + limits_penalty()));
+    }
+    fn limits_penalty() -> Duration {
+        Duration::from_millis(Limits::default().penalty_ms)
+    }
+
+    /// X5
+    #[test]
+    fn one_network_neither_fills_the_list_nor_takes_the_whole_reserve() {
+        let l = Limiter::new(&Limits::default());
+        let t = Instant::now();
+        l.known.add(ip(1), t);
+        l.known.add(v6("fd00:2::1"), t);
+        let own = |n: u32| IpAddr::V6((0xfd00_0001_u128 << 96 | u128::from(n)).into());
+        for n in 0..5000 {
+            l.known.add(own(n), t + Duration::from_millis(n.into()));
+        }
+        let later = t + Duration::from_secs(5);
+        assert!(l.known.holds(ip(1), later) && l.known.holds(v6("fd00:2::1"), later));
+        assert_eq!(lock(&l.known.0).len(), MAX_KNOWN_PER_NETWORK + 2);
+        assert!(l.known.holds(own(4999), later) && !l.known.holds(own(0), later));
+
+        let _strangers: Vec<_> = (100..400)
+            .filter_map(|n| l.enter(Pool::SignIn, ip(n)).ok())
+            .collect();
+        let _insider: Vec<_> = (4900..5000)
+            .filter_map(|n| l.enter(Pool::SignIn, own(n)).ok())
+            .collect();
+        l.enter(Pool::SignIn, ip(1)).unwrap();
+    }
+
+    /// H4
+    #[test]
+    fn known_machines_have_a_reserve_for_work_bodies_and_memory() {
+        let l = Limiter::new(&Limits::default());
+        l.known.add(ip(1), Instant::now());
+        for pool in [Pool::Machine, Pool::MachineSignIn] {
+            let _work: Vec<_> = (100..4000)
+                .filter_map(|n| l.enter(pool, ip(n)).ok())
+                .collect();
+            let _bodies: Vec<_> = (100..4000)
+                .filter_map(|n| l.receive(pool, ip(n)).ok())
+                .collect();
+            let memory = Arc::clone(&l.intake(pool).memory);
+            let n = u32::try_from(memory.available_permits()).unwrap();
+            let _memory = memory.try_acquire_many_owned(n).unwrap();
+            assert!(l.enter(pool, ip(2)).is_err() && l.receive(pool, ip(2)).is_err());
+            assert!(l.body_memory(pool, ip(2), None, 1).is_none());
+            let _mine = (l.enter(pool, ip(1)).unwrap(), l.receive(pool, ip(1)));
+            assert!(_mine.1.is_ok());
+            assert!(l.body_memory(pool, ip(1), None, 256).is_some());
+        }
+        // Sign-ins of people have another one.
+        let _people: Vec<_> = (0..100)
+            .filter_map(|_| l.enter(Pool::SignIn, ip(1)).ok())
+            .collect();
+        l.enter(Pool::Machine, ip(1)).unwrap();
     }
 }

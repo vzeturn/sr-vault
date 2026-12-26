@@ -52,7 +52,7 @@ pub enum Body {
     Json(usize),
     /// Form of a browser, for the answer of the SAML identity provider.
     Form(usize),
-    /// Goes to a file ([`Req::upload`]) and may take long. Not for callers without identity.
+    /// Goes to a file ([`Req::upload`]) and may take long. Without an identity only behind a [`Route::before`].
     Upload(u64),
 }
 
@@ -62,6 +62,8 @@ pub const SMALL: usize = 16 * 1024;
 pub const NORMAL: usize = 1024 * 1024;
 
 pub type Handler = fn(&Arc<App>, &Req) -> Result<Response, Fail>;
+/// Looks at the head of a request before a byte of its body is taken.
+pub type Before = fn(&App, &Req) -> Result<(), Fail>;
 
 pub struct Route {
     pub method: Method,
@@ -76,6 +78,8 @@ pub struct Route {
     pub slow: bool,
     pub audit: Audit,
     pub body: Body,
+    /// For calls that name nobody whom the server could check before their body, see [`Route::before`].
+    pub before: Option<Before>,
     pub run: Handler,
 }
 
@@ -91,6 +95,7 @@ impl Route {
             slow: false,
             audit: Audit::Read("shows no value"),
             body: Body::None,
+            before: None,
             run,
         }
     }
@@ -139,6 +144,12 @@ impl Route {
     }
     pub const fn pool(mut self, pool: Pool) -> Self {
         self.pool = pool;
+        self
+    }
+    /// What an open route can see from the head alone. A body costs a place and memory, so nobody gets them for
+    /// nothing. Used only for [`Access::Open`] and [`Access::Signed`]; for everybody else the identity comes first.
+    pub const fn before(mut self, check: Before) -> Self {
+        self.before = Some(check);
         self
     }
     pub const fn step_up(mut self) -> Self {

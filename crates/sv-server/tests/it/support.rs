@@ -70,6 +70,8 @@ pub fn config(dir: &tempfile::TempDir) -> Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         listen_client_cert: Some("127.0.0.1:0".parse().unwrap()),
         data_dir: dir.path().join("data"),
+        temp_dir: dir.path().join("temp"),
+        temp_on_data_disk: true,
         tls_names: vec!["localhost".into(), "127.0.0.1".into()],
         memory_lock: false,
         ..Config::default()

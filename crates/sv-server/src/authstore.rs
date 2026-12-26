@@ -3,9 +3,13 @@
 //! Every method is one compare-and-swap in one transaction of the vault. The row key is a hash; the real key stands
 //! in front of the value inside the encrypted part, because `list` has to give it back.
 //!
-//! Open SAML requests, tickets between two factors and used AWS signatures stay in memory. A stranger can create
-//! the first kind without signing in, so they must not reach the disk; and an answer to a request that a restart
-//! has forgotten is refused, so nothing can be used twice.
+//! Open SAML requests and tickets between two factors stay in memory. A stranger can create the first kind without
+//! signing in, so they must not reach the disk; and an answer to a request that a seal or a restart has forgotten is
+//! refused, so nothing can be used twice.
+//!
+//! Used AWS signatures stay in memory as well, one for each write. Here a forgotten one would be accepted again, as
+//! long as its time is good. So the store knows when it began, and [`crate::aws`] refuses every write that could have
+//! been signed before that.
 use crate::error::Fail;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -221,14 +225,17 @@ impl Store for VaultStore {
 
 /// Short-lived records in memory, everything else in the vault.
 pub struct SplitStore {
+    /// Milliseconds. The memory part knows nothing from before.
+    pub opened_at: i64,
     disk: VaultStore,
     memory: MemoryStore,
 }
 
 impl SplitStore {
     #[must_use]
-    pub fn new(vault: Arc<Vault>) -> Self {
+    pub fn new(vault: Arc<Vault>, opened_at: i64) -> Self {
         Self {
+            opened_at,
             disk: VaultStore::new(vault),
             memory: MemoryStore::default(),
         }
