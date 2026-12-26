@@ -3,12 +3,15 @@ use crate::api::{self, Verb};
 use crate::forms::{dialog_end, field, problem};
 use crate::i18n::{L, fill, tx};
 use crate::icons::Icon;
+use crate::pages::restore;
 use crate::parts::{Part, on};
 use crate::shares::{Counts, enter_back, shown};
 use crate::shell::admin_only;
+use crate::signin::after_step_up;
 use crate::state::app;
 use crate::ui::{
-    Job, blank, confirm, dialog, fetch, icon_text, notice, page_head, show, table, when,
+    Job, Load, blank, button, confirm, dialog, fetch, icon_text, notice, page_head, show, table,
+    when,
 };
 use crate::util::{bytes, enc};
 use crate::{browser, k, t};
@@ -125,6 +128,18 @@ fn seal() -> impl IntoView {
     }
 }
 
+/// The file of a backup is answered only after a fresh second factor, so it is asked for first.
+fn download_button(href: String) -> impl IntoView {
+    let href = StoredValue::new(href);
+    button("btn small", k!(download), move || {
+        after_step_up(Callback::new(move |()| {
+            if !href.with_value(|h| browser::download(h)) {
+                app().say(false, k!(err_other));
+            }
+        }));
+    })
+}
+
 /// A file field with one button that sends the chosen file.
 fn file_send(
     id: &'static str,
@@ -226,7 +241,7 @@ fn backup() -> impl IntoView {
                         <td class="opt2">{b.created_by}</td>
                         <td class="nowrap num">{bytes(b.bytes)}</td>
                         <td class="opt mono breaks">{b.sha256}</td>
-                        <td class="nowrap"><a href=format!("/api/v1/backups/{}/file", enc(&b.id)) download="">{t!(download)}</a></td>
+                        <td class="nowrap">{download_button(format!("/api/v1/backups/{}/file", enc(&b.id)))}</td>
                     </tr>
                 }.into_any()).collect();
                 let heads = vec![(k!(col_time), ""), (k!(col_who), "opt2"), (k!(col_size), "num"), (k!(sha256), "opt"), (k!(file), "")];
@@ -236,23 +251,51 @@ fn backup() -> impl IntoView {
     }
 }
 
+/// A backup over the vault in use. One that already waits for its shares is named, with the way to them and back.
 fn restore() -> impl IntoView {
     let job = Job::new();
     let word = RwSignal::new(String::new());
     let sure = move || word.with(|w| w.trim() == tx().restore_word);
+    let state = fetch::<RestoreState>(|| "/restore".into());
+    let waiting = Memo::new(move |_| {
+        state
+            .data
+            .with(|d| matches!(d, Load::Ready(s) if s.waiting))
+    });
+    let cancel = move || {
+        job.run(
+            || api::delete("/restore"),
+            move |()| {
+                app().say(true, k!(bak.stopped));
+                state.reload();
+            },
+        );
+    };
     view! {
         <section class="sheet">
-            <details class="restore">
-                <summary>{t!(restore_title)}</summary>
-                {notice("warn", t!(restore_text))}
-                {field("restore-word", k!(restore_type), word).mono().required().view()}
-                {problem(move || (!word.with(String::is_empty) && !sure()).then_some(k!(restore_word_bad)))}
-                {file_send("restore-file", (k!(restore_file), k!(restore_send)), ".svbak", "/restore", sure, job, |_| {
-                    app().me.set(None);
-                    app().load_status();
-                })}
-                {job.error_line()}
-            </details>
+            {move || if waiting.get() {
+                view! {
+                    <h2>{t!(restore_title)}</h2>
+                    {notice("warn", t!(bak.waiting))}
+                    <footer>
+                        <a class="btn" href=restore::HREF>{t!(bak.enter)}</a>
+                        {button("btn quiet-danger", k!(bak.cancel), cancel)}
+                    </footer>
+                }.into_any()
+            } else {
+                view! {
+                    <details class="restore">
+                        <summary>{t!(restore_title)}</summary>
+                        {notice("warn", t!(restore_text))}
+                        {field("restore-word", k!(restore_type), word).mono().required().view()}
+                        {problem(move || (!word.with(String::is_empty) && !sure()).then_some(k!(restore_word_bad)))}
+                        {file_send("restore-file", (k!(restore_file), k!(restore_send)), ".svbak", "/restore", sure, job, |_| {
+                            browser::go(restore::HREF);
+                        })}
+                    </details>
+                }.into_any()
+            }}
+            {restore::said(job, restore::owner_words)}
         </section>
     }
 }

@@ -243,6 +243,20 @@ pub fn save(name: &str, body: &[u8]) -> bool {
     run().is_ok()
 }
 
+/// Asks the browser to save what this address of the same server answers.
+pub fn download(href: &str) -> bool {
+    let run = || -> Result<(), JsValue> {
+        let doc = window().and_then(|w| w.document()).ok_or(JsValue::NULL)?;
+        let a: web_sys::HtmlAnchorElement =
+            doc.create_element("a")?.dyn_into().map_err(JsValue::from)?;
+        a.set_href(href);
+        a.set_download("");
+        a.click();
+        Ok(())
+    };
+    run().is_ok()
+}
+
 /// The chosen file of an input element.
 pub fn chosen_file(input: &web_sys::HtmlInputElement) -> Option<web_sys::File> {
     input.files()?.get(0)

@@ -102,8 +102,8 @@ pub fn page() -> impl IntoView {
         view! {
             {move || app().ended.get().map(|l| notice("info", t(l)))}
             {move || match next.get() {
-                Some(n) if n.enrolled => code_form(n.ticket, None, flow).into_any(),
-                Some(n) => enrol(n.ticket, flow).into_any(),
+                Some(n) if n.enrolled => code_form(n.ticket.clone(), None, flow).into_any(),
+                Some(n) => enrol(n.ticket.clone(), flow).into_any(),
                 None => show(methods, move |m| first(m, failed, way, next)).into_any(),
             }}
         },
@@ -440,7 +440,7 @@ pub fn enrol(ticket: String, flow: Flow) -> impl IntoView {
                     <p class="lead">{t!(enrol_scan_text)}</p>
                     {qr(&e.otpauth_uri)}
                     <details><summary>{t!(enrol_by_hand)}</summary>{code_block(Signal::derive(move || key.clone()), true)}</details>
-                    {code_form(e.ticket, Some(k!(enrol_check)), flow)}
+                    {code_form(e.ticket.clone(), Some(k!(enrol_check)), flow)}
                 </div>
             }
             .into_any()

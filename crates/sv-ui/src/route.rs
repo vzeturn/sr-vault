@@ -23,6 +23,8 @@ pub enum Route {
     NetworkConfirm(String),
     /// The server sends the browser here when SAML did not work.
     SignInFailed,
+    /// The shares of a backup are given here, without a sign-in.
+    Restore,
     /// No such page, or one of a part that this release does not have. The page does not tell which.
     Missing,
 }
@@ -52,6 +54,7 @@ impl Route {
             Route::Rotation => Some(Part::Rotation),
             Route::Readiness(_) => Some(Part::Readiness),
             Route::NetworkConfirm(_) => Some(Part::Network),
+            Route::Restore => Some(Part::Restore),
             _ => None,
         }
     }
@@ -83,6 +86,7 @@ impl Route {
             "readiness" => Route::Readiness(rest == "setup"),
             "network-confirm" => Route::NetworkConfirm(rest),
             "signin-failed" => Route::SignInFailed,
+            "restore" if rest.is_empty() => Route::Restore,
             "" if rest.is_empty() => Route::Dashboard,
             _ => Route::Missing,
         }
@@ -114,6 +118,7 @@ impl Route {
             .into(),
             Route::NetworkConfirm(token) => format!("#/network-confirm/{}", enc(token)),
             Route::SignInFailed => "#/signin-failed".into(),
+            Route::Restore => crate::pages::restore::HREF.into(),
             Route::Missing => "#/not-found".into(),
         }
     }
@@ -132,6 +137,7 @@ impl Route {
             Route::System => "system",
             Route::Readiness(_) => "readiness",
             Route::NetworkConfirm(_) => "network-confirm",
+            Route::Restore => "restore",
             Route::Missing => "missing",
         }
     }
@@ -164,6 +170,7 @@ mod tests {
             Route::Readiness(true),
             Route::NetworkConfirm("x/y+z".into()),
             Route::SignInFailed,
+            Route::Restore,
             Route::Missing,
         ] {
             assert_eq!(Route::parse_with(&r.href(), |_| true), r, "{}", r.href());

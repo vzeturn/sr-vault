@@ -12,6 +12,7 @@ pub mod network;
 pub mod people;
 pub mod readiness;
 pub mod recovery;
+pub mod restore;
 pub mod reveal;
 pub mod rotation;
 pub mod rotation_edit;

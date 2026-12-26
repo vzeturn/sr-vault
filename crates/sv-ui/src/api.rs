@@ -91,6 +91,8 @@ pub enum Payload {
     None,
     Json(Zeroizing<String>),
     File(web_sys::Blob),
+    /// A file that goes with the setup code of a new machine.
+    Setup(web_sys::Blob, Zeroizing<String>),
 }
 
 async fn exchange(verb: Verb, path: &str, payload: Payload) -> Result<Zeroizing<Vec<u8>>, Fail> {
@@ -150,6 +152,20 @@ pub async fn upload<T: DeserializeOwned>(
     decode(&exchange(verb, path, Payload::File(file)).await?)
 }
 
+/// A file for a machine that is not set up: the setup code goes in a header. A code that cannot be one is not sent.
+pub async fn upload_with_code<T: DeserializeOwned>(
+    path: &str,
+    file: web_sys::Blob,
+    code: String,
+) -> Result<T, Fail> {
+    let code = Zeroizing::new(code);
+    if code.is_empty() || !code.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+        return Err(Fail::new("bad_setup_code"));
+    }
+    let payload = Payload::Setup(file, code);
+    decode(&exchange(Verb::Post, path, payload).await?)
+}
+
 /// For exports: the raw answer.
 pub async fn post_raw<B: Serialize>(path: &str, body: &B) -> Result<Zeroizing<Vec<u8>>, Fail> {
     let json = serde_json::to_string(body).map_err(|_| Fail::new("bad_answer"))?;
@@ -187,6 +203,13 @@ async fn transport(verb: Verb, path: &str, payload: Payload, csrf: Option<&str>)
             headers
                 .set("Content-Type", "application/octet-stream")
                 .map_err(offline)?;
+            init.set_body(blob);
+        }
+        Payload::Setup(blob, code) => {
+            headers
+                .set("Content-Type", "application/octet-stream")
+                .map_err(offline)?;
+            headers.set("x-setup-code", code).map_err(offline)?;
             init.set_body(blob);
         }
     }

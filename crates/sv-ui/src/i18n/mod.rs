@@ -10,6 +10,7 @@ macro_rules! catalogue { ([$($m:ident)*] $($k:ident: $vi:literal | $en:literal;)
     pub const ALL: &[(&str, &str, &str)] = &[$((stringify!($k), $vi, $en)),*];
 }; }
 
+mod bak;
 mod live;
 mod ms;
 mod ready;
@@ -20,7 +21,17 @@ pub use texts::{EN, Texts, VI};
 /// Key, Vietnamese, English of every text.
 pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
     static ALL: OnceLock<Vec<(&str, &str, &str)>> = OnceLock::new();
-    ALL.get_or_init(|| [texts::ALL, live::ALL, ms::ALL, ready::ALL, rec::ALL].concat())
+    ALL.get_or_init(|| {
+        [
+            texts::ALL,
+            bak::ALL,
+            live::ALL,
+            ms::ALL,
+            ready::ALL,
+            rec::ALL,
+        ]
+        .concat()
+    })
 }
 
 use crate::state::app;

@@ -53,6 +53,7 @@ fn items() -> Vec<Item> {
 pub fn title(r: &Route) -> L {
     match r {
         Route::NetworkConfirm(_) => return k!(net_confirm_title),
+        Route::Restore => return k!(bak.side_title),
         Route::Missing => return k!(live.missing),
         _ => {}
     }
@@ -71,6 +72,8 @@ pub fn window() -> impl IntoView {
             _ => None,
         })
     });
+    // Asked before the state of the vault: the page stays while the server restarts.
+    let restoring = Memo::new(move |_| on(Part::Restore) && screen.get() == "restore");
     view! {
         {move || {
             if let Some(arrival) = from_microsoft.get() {
@@ -78,6 +81,9 @@ pub fn window() -> impl IntoView {
             }
             if on(Part::Network) && screen.get() == "network-confirm" {
                 return gate::network_confirm().into_any();
+            }
+            if restoring.get() {
+                return pages::restore::page().into_any();
             }
             match phase.get() {
                 Phase::Starting => gate::starting().into_any(),

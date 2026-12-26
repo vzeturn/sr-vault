@@ -99,8 +99,8 @@ impl Values {
     }
 }
 
-fn wrap(r: Revealed) -> BTreeMap<String, Zeroizing<String>> {
-    r.values
+fn wrap(mut r: Revealed) -> BTreeMap<String, Zeroizing<String>> {
+    std::mem::take(&mut r.values)
         .into_iter()
         .map(|(k, v)| (k, Zeroizing::new(v)))
         .collect()

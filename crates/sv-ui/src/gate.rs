@@ -224,6 +224,7 @@ fn setup_form(out: RwSignal<Option<Vec<String>>>) -> impl IntoView {
             {problem(move || (tried.get() && !same()).then_some(k!(password_differs)))}
             {job.error_line()}
             <footer>{submit("btn primary wide", k!(setup_send), job)}</footer>
+            {on(Part::Restore).then(|| view! { <p><a href=crate::pages::restore::HREF>{t!(bak.new_or)}</a></p> })}
         </form>
     }
 }
