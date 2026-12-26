@@ -220,6 +220,21 @@ async fn only_the_owner_whom_the_shares_name_gets_in() {
         .post("/api/v1/auth/machine", &w.machine_sign_in)
         .await
         .is(200);
+
+    // The list and the decisions are for an owner only, also when the others are back.
+    for (name, who) in [
+        ("admin", &w.admin),
+        ("operator", &w.operator),
+        ("auditor", &w.auditor),
+    ] {
+        let p = s.new_session(name, who).await;
+        p.get(LIST).await.fails(403, "forbidden");
+        p.step_up(&s).await;
+        for path in [CONFIRM, REMOVE] {
+            let ids = json!({ "ids": ["00000000-0000-4000-8000-000000000000"] });
+            p.post(path, &ids).await.fails(403, "forbidden");
+        }
+    }
 }
 
 /// V7, V8, V9
