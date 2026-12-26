@@ -5,6 +5,7 @@ use crate::*;
 
 macro_rules! secret_dto { ($($(#[$m:meta])* $n:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? })*) => { $(
     $(#[$m])* #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct $n { $($(#[$fm])* pub $f: $t),* }
+    crate::wipe::wiped!($n { $($f),* });
     impl std::fmt::Debug for $n {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(concat!(stringify!($n), "(redacted)")) }
     }
