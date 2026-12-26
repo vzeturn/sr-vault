@@ -121,7 +121,8 @@ Settings
   is switched off, has no role of an administrator, or has only typed its password.
 - MS6 Only one of SAML and Microsoft: neither can be switched on while the other is; two at the same time cannot get past this.
 - MS7 "The vault fetches the keys itself" does not exist yet and is refused, not silently ignored.
-- MS8 Reading and changing: owner and administrator change, the auditor reads (table.rs walks this). A change needs a fresh code.
+- MS8 Reading and changing: owner and administrator change, the auditor reads (table.rs walks this). A key is accepted only by an
+  owner (MS31), a link of an owner confirmed only by an owner (MS28a); the route asks this after the body is read. A change needs a fresh code.
 - MS9 Switching off, another tenant and another client end the Microsoft sessions at once; emergency and directory sessions go on.
 - MS10 A stored setting that is broken switches off this way in only: the emergency account comes in.
 
@@ -155,13 +156,17 @@ Link
 - MS27 Different names: waits for another administrator, says until when, and opens the directory session only.
 - MS28 Confirmation: not by the person who asked, not by an emergency account, not without a code, not by an operator. By another
   administrator it links. Refused: nothing is linked, the person can ask again.
+- MS28a (A) One of the two names is an owner or an emergency account: an administrator is refused (403, with the reason), an owner
+  of the directory confirms. An administrator still refuses such a link.
 - MS29 The ticket of the link: refused in another browser, a second time, with a wrong password (recorded, never the name typed).
 - MS30 Wrong code after the right password: not linked.
 - MS30a The first enrolment of a session of Microsoft without the token of the page: refused, and on record under its name.
 - MS30b The decisions on links and keys have their record in the same transaction, a refused one a single record with its reason.
 
 Keys
-- MS31 Reported by one administrator: opens nothing. Reported by a second one or accepted with a code: opens. An operator, a session
+- MS31 Reported by one administrator: opens nothing. Reported by a second one, one of the two an owner, or
+  accepted by an owner with a code: opens. An administrator who accepts: refused, on record, the key unchanged. Two administrators:
+  still reported, and the list says `needs_owner`. An operator, a session
   without the code of the vault and a wrong code change nothing.
 - MS32 The decision names the fingerprint that was on the screen and the id of the key: they must belong together.
 - MS31a The daily report of a page that is open (quiet=1) counts and keeps no session alive: after the idle time it is over.

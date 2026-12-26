@@ -103,6 +103,7 @@ impl SignIn {
             return Ok(Standing::Gone(Refusal::TotpNotEnrolled));
         }
         Ok(match oidc.administrator(&who) {
+            Ok(()) if oidc.owner(&who).is_ok() => Standing::Owner,
             Ok(()) => Standing::Administrator,
             Err(_) if all_known => Standing::Gone(Refusal::NotAdministrator),
             Err(_) => Standing::Unknown,
@@ -122,6 +123,23 @@ impl SignIn {
     /// Refuses somebody who is no administrator any more although the session is still open, and while the
     /// directory cannot be asked about its people. A break-glass account can always act.
     pub(super) async fn still_administrator(&self, session: &Session) -> Result<(), AuthError> {
+        self.standing_now(session).await.map(drop)
+    }
+
+    /// The same for what only an owner may do. An owner who is an administrator by now is refused.
+    async fn still_owner(&self, session: &Session) -> Result<(), AuthError> {
+        self.oidc_service()?.owner(&session.principal)?;
+        let who = &session.principal;
+        match self.standing_now(session).await? {
+            // Asked anew: the account of the vault, or the groups in the directory.
+            Standing::Administrator if known_now(who) => Err(Refusal::NotOwner.into()),
+            // The rest is known only from the token or assertion of this session, as above.
+            _ => Ok(()),
+        }
+    }
+
+    /// Never `Gone`.
+    async fn standing_now(&self, session: &Session) -> Result<Standing, AuthError> {
         let who = &session.principal;
         let by_directory = who.method == AuthMethod::Ldap || who.microsoft.is_some();
         let login = Some(who.login.as_str());
@@ -131,7 +149,7 @@ impl SignIn {
                 Err(AuthError::Unavailable("directory_silent"))
             }
             // The rest is known only from the token or assertion of this session, which is all there is.
-            Standing::Unknown | Standing::Administrator => Ok(()),
+            found @ (Standing::Unknown | Standing::Administrator | Standing::Owner) => Ok(found),
         }
     }
 
@@ -157,7 +175,8 @@ impl SignIn {
     /// the shared app registration, and whoever brings a key in can sign in as anybody.
     ///
     /// Everybody who reported before is looked at again: a report counts only while its author is an
-    /// administrator, and not while the directory is silent about that person.
+    /// administrator, and not while the directory is silent about that person. Two reports accept a new key
+    /// only if one of the two is an owner now; otherwise it is in `waiting`.
     pub async fn oidc_report_keys(
         &self,
         admin_token: &str,
@@ -214,8 +233,8 @@ impl SignIn {
         Err(AuthError::Overloaded)
     }
 
-    /// Accepts keys that an administrator has seen and confirms: at the setup, for a reported key, or from
-    /// a file. Needs a TOTP code of the vault in this very call, because a session alone, stolen shortly
+    /// Accepts keys that an owner has seen and confirms: at the setup, for a reported key, or from a file.
+    /// Not an administrator: whoever brings a key in can sign in as anybody, also as an owner. Needs a TOTP code of the vault in this very call, because a session alone, stolen shortly
     /// after the sign-in, must not leave a lasting way in. `list` is needed for keys that nobody has
     /// reported. Returns the keys that were not accepted before.
     pub async fn oidc_accept_keys<'a>(
@@ -228,7 +247,8 @@ impl SignIn {
     ) -> Result<Vec<SigningKey>, AuthError> {
         let codes = codes.into();
         let admin = self.administrator(admin_token, true)?;
-        self.still_administrator(&admin).await?;
+        // Before the code, which would be used up.
+        self.still_owner(&admin).await?;
         self.code_in_call(admin_token, &admin, codes, ip)?;
         self.oidc_service()?
             .accept(&admin.principal, fingerprints, list)
@@ -248,6 +268,14 @@ impl SignIn {
         let removed = self.oidc_service()?.remove(&admin.principal, fingerprint)?;
         self.end_all(fingerprint)?;
         Ok(removed)
+    }
+}
+
+/// Whether the rights of this person can be asked for anew, whatever the session says.
+fn known_now(who: &Principal) -> bool {
+    match who.method {
+        AuthMethod::BreakGlass | AuthMethod::Ldap => true,
+        _ => who.microsoft.is_some() && who.person.starts_with("ldap:"),
     }
 }
 

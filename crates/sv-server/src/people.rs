@@ -178,10 +178,18 @@ pub fn roles(app: &App, id: &str) -> Result<BTreeSet<SystemRole>, Fail> {
 pub fn guard(app: &App, ctx: &Context, ids: &[&str], action: &str) -> Result<(), Fail> {
     for id in ids {
         if id.starts_with(LOCAL) || roles(app, id)?.contains(&SystemRole::Owner) {
-            app.vault.authorize(ctx, &[SystemRole::Owner], action)?;
+            owner(app, ctx, action)?;
         }
     }
     Ok(())
+}
+
+/// For what administrators may do in general, but only an owner here. The refusal is on record and says so.
+pub fn owner(app: &App, ctx: &Context, action: &str) -> Result<(), Fail> {
+    match app.vault.authorize(ctx, &[SystemRole::Owner], action) {
+        Err(sv_core::Error::Denied) => Err(Fail::owner_needed()),
+        other => Ok(other?),
+    }
 }
 
 /// To be called after a system role was taken from the subject of a grant. Ends what is open of everybody who could have

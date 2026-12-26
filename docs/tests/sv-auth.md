@@ -132,7 +132,7 @@ Made-up issuer keys, fake clock. "Test" names the file in tests/oidc/, if nothin
 | K2 | Unknown, reported and removed key at a sign-in | refused, own public code, alert; many tries raise one alert | keys.rs |
 | K3 | Setup: administrator without a code, with a code, ordinary user, a fingerprint that is in no list | refused; accepted with alert | keys.rs |
 | K4 | New key reported by one administrator twice, by an ordinary user, by a machine, by two accounts of one person, by two break-glass accounts | not accepted | keys.rs |
-| K5 | New key reported by two administrators; by two of whom one rests on that key; reports a week apart; the first took it back | accepted; not accepted | keys.rs |
+| K5 | New key reported by two administrators, one of them an owner; by two of whom one rests on that key; reports a week apart; the first took it back | accepted; not accepted | keys.rs |
 | K6 | Key no longer listed: one administrator, two, a list without usable keys | stays; removed; refused | keys.rs |
 | K7 | One administrator removes a key: without a code, with | refused; gone at once, its sessions and tickets are closed, reports do not bring it back, a confirmation with TOTP does | keys.rs |
 | K8 | Two reports, and a report and a removal, at the same moment | nothing is lost | keys.rs |
@@ -147,6 +147,10 @@ Made-up issuer keys, fake clock. "Test" names the file in tests/oidc/, if nothin
 | K17 | List of keys and reading of a list by an ordinary user, a machine, without a session | refused | keys_now.rs |
 | K18 | A change stands still after its first write, with the sessions and reports of the person still there: factor reset, signing key removed, break-glass account switched off or deleted; session ended before the report is written, or just after it | the report does not count and stays only while its author is an administrator with an open session; no key is accepted | half_way.rs |
 | K19 | Every call about keys and waiting links by an ordinary directory account, a machine that the policy calls an administrator, and a SAML identity with the claim of a directory account, with a right code | refused: not an administrator | half_way.rs |
+| K20 | (A) An administrator who is no owner accepts a key by hand: a reported one, one with the list, one that is accepted already; then removes one; a break-glass owner accepts while the directory is silent | refused as `not_owner`, the code not used up; removed; accepted | keys_owner.rs |
+| K21 | (A) Two administrators, none an owner, report a new key, again and again; they report a list without a key | stays reported and is named as waiting for an owner; removed | keys_owner.rs |
+| K22 | An administrator and an owner report, in both orders; two administrators and then an owner | accepted | keys_owner.rs |
+| K23 | (A) The owner who reported first loses that role, every role, is withdrawn, is disabled; then an administrator reports. The other way round: becomes an owner after the report | not accepted; accepted | keys_owner.rs |
 | P1 | First sign-in with a directory; link with password and code | no session, a ticket for the link; a session of the directory account, and later Microsoft sign-ins without a step-up | person.rs |
 | P2 | Link with a wrong password, unknown name, disabled account, directory down, five wrong passwords | refused; a try that was not checked costs nothing | person.rs |
 | P3 | Link to an account that another Microsoft account has; two at once; an identity that is linked already | refused; at most one | person.rs |

@@ -29,7 +29,7 @@ You get an alert when a link waits. It shows two names: who is signed in at Micr
 
 **Ask the person before you confirm, and not by a message that anybody could have sent.** Example: the link says `bob@example.com` at Microsoft and Ann in the directory. If Ann did this on Bob's computer, Bob would from then on work in the vault as Ann. Refuse it, and Ann tries again with her own Microsoft account. If Ann was married last week and Microsoft still has her old name, confirm it with your TOTP code.
 
-You cannot confirm your own link, and a break-glass account cannot confirm any.
+You cannot confirm your own link, and a break-glass account cannot confirm any. If one of the two accounts is an owner, only another owner with a directory account can confirm the link. Refusing needs no owner.
 
 ## Critical secrets and settings
 They ask for the TOTP code of the vault. Who has none yet enrols it with a one-time code from an administrator. In a Microsoft session five wrong codes in a row end the session. After many wrong codes you get an alert: somebody may be using the Microsoft account of that person. The directory sign-in still works; unblock the factor when you know what happened.
@@ -37,11 +37,11 @@ They ask for the TOTP code of the vault. Who has none yet enrols it with a one-t
 ## Signing keys
 Microsoft changes its signing keys at times that nobody knows before. The vault has no internet, so the browsers of the administrators read the keys once a day and report them. This works only in a session in which the administrator gave the TOTP code of the vault. After a Microsoft sign-in that is not so: confirm something with the code, or sign in with the directory account.
 
-A new key is accepted when two different administrators have reported it within 7 days, or when one administrator confirms it with a TOTP code. Both need the code of the vault; a step-up through SAML does not count. A report counts only while its author is an administrator, and not while the directory does not answer. A key that Microsoft no longer lists is removed in the same way. Two break-glass accounts do not count as two administrators.
+A new key is accepted when two different administrators have reported it within 7 days and at least one of the two is an owner, or when an owner confirms it with a TOTP code. Two administrators without an owner are not enough: the key then waits for an owner. Both need the code of the vault; a step-up through SAML does not count. A report counts only while its author is an administrator, and not while the directory does not answer. A key that Microsoft no longer lists is removed when two administrators have reported that; this needs no owner. Two break-glass accounts do not count as two administrators.
 
-- **Alert "a new key was reported":** compare the fingerprint with the one that you see at Microsoft, then confirm it.
+- **Alert "a new key was reported":** compare the fingerprint with the one that you see at Microsoft, then an owner confirms it.
 - **Alert "sign-in with an unknown key":** Microsoft may have changed the key. Open the key page as an administrator and read the keys again. Until then people sign in with the directory account.
-- **You do not trust a key:** remove it. Every session that rests on it ends at once. Accepting and removing ask for a TOTP code each time, also right after your sign-in. It comes back only if an administrator confirms it with TOTP.
+- **You do not trust a key:** remove it. Every session that rests on it ends at once. Accepting and removing ask for a TOTP code each time, also right after your sign-in. It comes back only if an owner confirms it with TOTP.
 
 ## When it does not work
 - **Microsoft cannot be reached:** the browser needs access to login.microsoftonline.com. Use the directory sign-in, then the break-glass account.

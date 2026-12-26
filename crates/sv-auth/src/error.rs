@@ -81,6 +81,7 @@ refusals! {
     OidcApplicationUnknown => "oidc_application_unknown",
     OidcOther => "oidc_other",
     NotAdministrator => "not_administrator",
+    NotOwner => "not_owner",
     /// The directory account waits after wrong passwords, whatever spelling of the name was used.
     AccountThrottled => "account_throttled",
     FactorBlocked => "factor_blocked",
@@ -169,6 +170,7 @@ impl AuthError {
                 | Refusal::ApproverIsRequester
                 | Refusal::PersonsNotLinked
                 | Refusal::NotAdministrator
+                | Refusal::NotOwner
                 // Known to everybody whom Microsoft let in, or sent back.
                 | Refusal::OidcKeyUnknown
                 | Refusal::OidcConsentMissing

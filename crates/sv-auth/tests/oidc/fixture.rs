@@ -244,14 +244,18 @@ impl Store for Records {
     }
 }
 
-/// Persons and identities that the policy calls administrators.
+/// Persons and identities that the policy calls administrators, and those of them who are no owners.
 #[derive(Default)]
-pub struct Admins(pub Mutex<HashSet<String>>);
+pub struct Admins(pub Mutex<HashSet<String>>, pub Mutex<HashSet<String>>);
 
 impl Administrators for Admins {
     fn is_administrator(&self, who: &Principal) -> bool {
         let all = self.0.lock().unwrap();
         all.contains(&who.person) || all.contains(&who.id)
+    }
+
+    fn is_owner(&self, who: &Principal) -> bool {
+        self.is_administrator(who) && !self.1.lock().unwrap().contains(&who.person)
     }
 }
 
@@ -630,6 +634,11 @@ impl World {
     pub fn make_admin(&self, session: &NewSession) {
         let person = session.session.principal.person.clone();
         self.admins.0.lock().unwrap().insert(person);
+    }
+
+    /// An administrator who is no owner, from now on.
+    pub fn no_owner(&self, person: &str) {
+        self.admins.1.lock().unwrap().insert(person.to_owned());
     }
 
     /// A code of the app of this person.

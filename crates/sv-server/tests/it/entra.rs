@@ -80,7 +80,7 @@ impl Entra {
             .unwrap();
         format!("{signed}.{}", b64(out))
     }
-    /// The browser of an administrator reports the key, and the administrator accepts it.
+    /// The browser of an owner reports the key, and the owner accepts it.
     pub async fn accept(&self, s: &Server, p: &Person) {
         let key = self.report(p).await;
         p.step_up(s).await;

@@ -183,7 +183,7 @@ dto!(
     }
 );
 tags!(MicrosoftKeyState {
-    /// Not trusted: waits for a second administrator or a confirmation.
+    /// Not trusted: waits for a second report, one of the two from an owner, or for an owner who accepts it.
     Reported,
     Accepted,
     /// Accepted, and Microsoft no longer lists it.
@@ -200,6 +200,9 @@ dto!(
         state: MicrosoftKeyState,
         /// Who saw it, and for `Leaving` who did not see it any more.
         reported_by: Vec<String>,
+        /// Two administrators reported it and it is still not trusted: an owner has to accept it.
+        #[serde(default)]
+        needs_owner: bool,
         /// Since when the key is in this state. Both hold the same time.
         first_seen: TimeMs,
         last_seen: TimeMs,

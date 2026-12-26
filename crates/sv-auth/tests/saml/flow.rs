@@ -288,6 +288,10 @@ impl Administrators for Everybody {
     fn is_administrator(&self, _: &Principal) -> bool {
         true
     }
+
+    fn is_owner(&self, _: &Principal) -> bool {
+        true
+    }
 }
 
 /// SAML is on, and the Microsoft sign-in is set up beside it.

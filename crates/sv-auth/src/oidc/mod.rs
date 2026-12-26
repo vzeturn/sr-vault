@@ -74,9 +74,13 @@ pub enum AccountChoice {
     Ask,
 }
 
-/// The policy of the server says who is an administrator. Asked for everything that touches the keys.
+/// The policy of the server says who is an administrator and who is an owner, which are two ranks. Asked for
+/// everything that touches the keys.
 pub trait Administrators: Send + Sync {
+    /// True for an owner as well.
     fn is_administrator(&self, who: &Principal) -> bool;
+    /// Whoever brings a key in can sign in as anybody, also as an owner. So only an owner may do it.
+    fn is_owner(&self, who: &Principal) -> bool;
 }
 
 /// Value of the Set-Cookie header. Lax is enough: the page of the vault makes every request that needs the
@@ -455,6 +459,15 @@ impl OidcService {
         }
     }
 
+    pub(crate) fn owner(&self, who: &Principal) -> Result<(), AuthError> {
+        self.administrator(who)?;
+        if self.administrators.is_owner(who) {
+            Ok(())
+        } else {
+            Err(Refusal::NotOwner.into())
+        }
+    }
+
     pub(crate) fn is_accepted(&self, fingerprint: &str) -> Result<bool, AuthError> {
         self.keys.is_accepted(fingerprint)
     }
@@ -541,7 +554,7 @@ impl OidcService {
         fingerprints: &[String],
         list: Option<&str>,
     ) -> Result<Vec<SigningKey>, AuthError> {
-        self.administrator(who)?;
+        self.owner(who)?;
         let listed = match list {
             Some(text) => keys::read_list(text, &self.tenant)?,
             None => Vec::new(),
