@@ -368,6 +368,9 @@ impl Engine {
                 let value = ring.open_value(id, u32::from_be_bytes(*n), v);
                 value.is_ok_and(|v| SecretValues::decode(&v).is_ok())
             }),
+            // The same types that `plan` reads: what it leaves out as not understood gets no proof either.
+            T::Grants => open::<StoredGrant>(&ring, t, k, v).is_some(),
+            T::Secrets => open::<SecretRec>(&ring, t, k, v).is_some(),
             T::Kv => ring
                 .open_meta(place(t, k), v)
                 .is_ok_and(|p| collection::decode(&p).is_ok()),
@@ -421,5 +424,104 @@ impl Engine {
             plan.missing,
             unreadable,
         ))
+    }
+}
+
+#[cfg(test)]
+mod review_fifth {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use sv_types::{SubjectKind, SystemRole};
+
+    fn role(subject: &str) -> Grant {
+        Grant {
+            id: String::new(),
+            subject_kind: SubjectKind::User,
+            subject: subject.into(),
+            subject_display: subject.into(),
+            folder: "/".into(),
+            capabilities: Vec::new(),
+            system_role: Some(SystemRole::Owner),
+            expires_at: None,
+        }
+    }
+
+    /// A grant of a newer version: this one opens it and does not know the role. The accept may not give it a
+    /// fresh proof without a mark, or it is in force after the next update and no owner ever saw it.
+    #[test]
+    fn a_grant_that_is_not_understood_gets_no_new_proof() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.db");
+        let options = Options {
+            reserve_bytes: 0,
+            ..Options::default()
+        };
+        let sys = Context::system("test");
+        let v = Vault::open(&path, options.clone()).unwrap();
+        let shares = v.init(&sys, ShareOptions::default()).unwrap();
+        for s in &shares[..3] {
+            v.confirm_share(&sys, s.expose(), None).unwrap();
+        }
+        v.put_grant(&sys, role("owner")).unwrap();
+        let id = Uuid::new_v4();
+        let c = sys.clone();
+        v.writer
+            .submit(move |tx| {
+                let g = Grant {
+                    id: id.to_string(),
+                    ..role("eve")
+                };
+                let text = String::from_utf8(json(&g)?.to_vec()).unwrap();
+                let text = text.replace("\"owner\"", "\"super_owner\"");
+                assert!(text.contains("super_owner"));
+                tx.put_sealed(T::Grants, id.as_bytes(), text.as_bytes())?;
+                tx.log(&c, AuditEvent::new("grant.create", Outcome::Success));
+                Ok(())
+            })
+            .unwrap();
+        drop(v);
+        let db = redb::Database::open(&path).unwrap();
+        let txn = db.begin_write().unwrap();
+        let meta: redb::TableDefinition<'_, &[u8], &[u8]> = redb::TableDefinition::new("meta");
+        let gone = txn
+            .open_table(meta)
+            .unwrap()
+            .remove(&b"audit_head"[..])
+            .unwrap()
+            .is_some();
+        assert!(gone);
+        txn.commit().unwrap();
+        drop(db);
+        let v = Vault::open(&path, options).unwrap();
+        let texts: Vec<&str> = shares[..3].iter().map(|s| s.expose()).collect();
+        for s in &texts {
+            v.unseal_share(&sys, s).unwrap();
+        }
+        assert!(v.status().recovery.is_some());
+        let got = v.accept_state(&sys, &texts, Some(&role("new"))).unwrap();
+        let seen = got.unproven.iter().any(|u| u.id == id.to_string());
+        let ring = v.shared.ring().unwrap();
+        let (proven, plain) = v
+            .writer
+            .alone(move |e| {
+                let shared = e.shared.clone();
+                let txn = store::begin_read(&shared.db)?;
+                let row = store::fetch(&txn, T::Grants, id.as_bytes())?.unwrap();
+                let proven = e
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .check(T::Grants, id.as_bytes(), &row);
+                let plain = ring.open_meta(place(T::Grants, id.as_bytes()), &row)?;
+                Ok((proven.is_ok(), String::from_utf8(plain.to_vec()).unwrap()))
+            })
+            .unwrap();
+        let marked = plain.contains("unproven");
+        println!(
+            "proven {proven}, marked {marked}, listed {seen}, unreadable {}",
+            got.unreadable
+        );
+        assert!(!proven || marked, "a fresh proof without a mark");
+        assert!(seen || got.unreadable > 0, "nobody is told");
     }
 }
