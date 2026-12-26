@@ -274,6 +274,11 @@ async fn when_microsoft_is_broken_the_other_ways_work() {
     let owner = Person::from(&o.s.client(), &r, o.owner.totp.clone());
     owner.step_up(&o.s).await;
     owner.put(SETTINGS, &settings(false)).await.is(200);
+    // Switched off, the way back looks at no token, and says so before it reads the body.
+    let long = json!("x".repeat(40_000));
+    let c = o.s.client();
+    let r = c.post("/api/v1/auth/microsoft/finish", &long).await;
+    r.fails(404, "not_configured");
 }
 
 /// MS25: strangers can go to Microsoft as often as they like. It must not fill the disk, and works on a full one.

@@ -140,6 +140,7 @@ Sign-in
 - MS17 Replay: the same token and state a second time. Another browser. No cookie. State of nobody.
 - MS18 A key that is not accepted: refused with its own text, an alert in the audit. A removed key ends the sessions it made.
 - MS19 While Microsoft is off: start, redeem, finish and link are refused, also for a sign-in that began before.
+- MS19a Switched off, the open route for a token answers before it reads the body, as the one of SAML does.
 - MS20 While Microsoft is broken (no key, wrong ids): the emergency account and the directory come in.
 - MS21 What Microsoft answered instead of a code comes back as a text a person can act on; an unknown one as a general text, and
   nothing of what the address held is in the answer or in the audit.
@@ -156,6 +157,8 @@ Link
   administrator it links. Refused: nothing is linked, the person can ask again.
 - MS29 The ticket of the link: refused in another browser, a second time, with a wrong password (recorded, never the name typed).
 - MS30 Wrong code after the right password: not linked.
+- MS30a The first enrolment of a session of Microsoft without the token of the page: refused, and on record under its name.
+- MS30b The decisions on links and keys have their record in the same transaction, a refused one a single record with its reason.
 
 Keys
 - MS31 Reported by one administrator: opens nothing. Reported by a second one or accepted with a code: opens. An operator, a session

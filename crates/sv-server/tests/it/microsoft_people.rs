@@ -28,6 +28,13 @@ async fn waiting(o: &Office) -> Person {
     bea
 }
 
+/// The record of a change did not find its write if it says that nothing changed.
+fn written_with_the_change(records: &[sv_types::AuditRecord]) {
+    for r in records {
+        assert!(!r.details.contains_key("nothing_changed"), "{:?}", r.action);
+    }
+}
+
 fn decision(o: &Office, by: &Person, accept: bool, code: bool) -> Value {
     let mut d = json!({ "microsoft": oidc_id(B_BEA), "account": crate::people::ldap_id(BEA),
         "accept": accept });
@@ -106,6 +113,7 @@ async fn a_link_with_another_name_waits_for_another_administrator() {
             .count()
             >= 4
     );
+    written_with_the_change(&records);
     drop(role);
 }
 
@@ -119,6 +127,9 @@ async fn a_link_that_waits_can_be_refused_and_ends_by_itself() {
     let r = o.admin.post(LINKS, &no).await.is(200);
     assert_eq!(count(&r), 0);
     assert_eq!(o.s.audit("auth.link_refused").len(), 1);
+    let records = o.s.audit("auth.microsoft_link_decision");
+    assert_eq!(records.len(), 1);
+    written_with_the_change(&records);
     o.admin.post(LINKS, &no).await.fails(404, "not_found");
     let yes = decision(&o, &o.admin, true, true);
     o.admin.post(LINKS, &yes).await.fails(404, "not_found");
@@ -235,6 +246,28 @@ async fn a_reported_key_opens_nothing_until_it_is_accepted() {
     assert!(records.iter().any(|r| r.actor_id == o.admin.id
         && r.outcome == Outcome::Success
         && r.target_name.as_deref() == Some("key-2")));
+    written_with_the_change(&records);
+}
+
+/// The enrolment of somebody who came from Microsoft without a second factor stands on the cookie alone. A foreign page
+/// cannot begin it, and the try is on record under the name of the session.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_enrolment_after_microsoft_needs_the_token_of_the_page() {
+    let o = Office::open().await;
+    let there = o.ann().await;
+    let body = json!({ "ticket": "", "enrol_code": "AAAA-BBBB-CCCC-DDDD" });
+    for c in [
+        there.client.without("x-csrf-token"),
+        there.client.with("x-csrf-token", "made-up"),
+    ] {
+        let r = c.post("/api/v1/auth/totp/enrol", &body).await;
+        r.fails(403, "csrf");
+    }
+    let records = o.s.audit("auth.enrol");
+    let csrf = records
+        .iter()
+        .filter(|r| r.outcome == Outcome::Denied && r.details["why"] == "csrf");
+    assert_eq!(csrf.filter(|r| r.actor_id == there.id).count(), 2);
 }
 
 /// MS31: a session that came through Microsoft cannot vouch for a key of Microsoft.
