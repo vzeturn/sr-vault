@@ -136,6 +136,7 @@ fn load(
             return Some(());
         }
         if r.unproven.is_some() {
+            lost.has_lasting(&r.collection);
             let (collection, key) = (r.collection, r.key);
             kv_off.insert(row, Arc::new(KvOff { collection, key }));
             return Some(());

@@ -32,6 +32,18 @@ fn off(rig: &Rig) -> Vec<UnprovenRow> {
 fn of_key(rig: &Rig, key: &str) -> UnprovenRow {
     off(rig).into_iter().find(|r| r.item.key == key).unwrap()
 }
+/// Without the head nobody knows what was cut off: one entry without a name closes what is not there, until
+/// the owner has looked and removes it.
+fn owner_removes_the_unnamed(rig: &Rig) {
+    let all = off(rig).into_iter().filter(|r| r.lost);
+    let unnamed: Vec<_> = all.filter(|r| r.item.key.is_empty()).collect();
+    assert_eq!(unnamed.len(), 1);
+    let none = rig.v().kv_get("settings", "never set").err();
+    assert_eq!(none, Some(Error::Integrity));
+    rig.v()
+        .remove_unproven_row(&user("owner"), &unnamed[0].id)
+        .unwrap();
+}
 /// The raw row that a change just made or changed.
 fn row_of(rig: &mut Rig, change: impl FnOnce(&Rig)) -> Row {
     let before = table(rig, "kv");
@@ -193,6 +205,8 @@ fn with_a_lost_head_every_setting_and_account_is_off() {
     unseal(rig.v(), &rig.shares);
     let got = accept(&rig, Some(&role("owner", SystemRole::Owner))).unwrap();
     assert_eq!((got.collection_unproven, got.missing), (2, 1));
+    assert!(got.lost_unnamed);
+    owner_removes_the_unnamed(&rig);
     // The chain that is left knows of "eve" and not of the removal: a lost row.
     let (lost, there): (Vec<_>, Vec<_>) = off(&rig).into_iter().partition(|r| r.lost);
     assert!(there.iter().all(|r| r.chain == ChainSays::Nothing));
@@ -323,6 +337,7 @@ fn a_row_that_is_off_goes_through_a_rotation() {
     put(&rig, "settings", "a", "1", None);
     lose_head(&mut rig);
     accept(&rig, Some(&role("owner", SystemRole::Owner))).unwrap();
+    owner_removes_the_unnamed(&rig);
     let shares = texts(&rig.shares)[..3].to_vec();
     rig.v()
         .start_root_rotation(&user("owner"), &shares, None)

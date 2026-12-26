@@ -409,8 +409,13 @@ pub struct Accepted {
     /// Lasting rows of the key-value collection: all of them are switched off now. The list is
     /// `unproven_collection`. Rows with an end, such as sessions, are removed and not counted here.
     pub collection_unproven: u64,
-    /// Grants, secrets and lasting rows of the collection that the chain knows and that are not in the file.
+    /// Grants, secrets and lasting rows of the collection that the vault or the chain knows and that are not in
+    /// the file. What an earlier accept left as lost counts again.
     pub missing: u64,
+    /// A lasting row of the collection is gone, or may be gone, and nobody can say which one: the records are not
+    /// whole and the old proofs cannot be used. `unproven_collection` has an entry without a name for it. Until
+    /// an owner has looked the settings through and removes it, what is not there is `Integrity`.
+    pub lost_unnamed: bool,
     /// Rows that do not open. They are not used.
     pub unreadable: u64,
 }

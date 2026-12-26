@@ -6,12 +6,12 @@
 //! shown to him; it decides nothing.
 use crate::{
     access::{self, StoredGrant, denied, lasting, parse_id},
-    audit::{AuditEpoch, Chain, Row, RowChange, SPOOLED, epoch_of, seq_of},
+    audit::{AuditEpoch, Chain, HEAD_LOST, Row, RowChange, SPOOLED, epoch_of, seq_of},
     collection,
     confirm::our_roots,
     engine::{Engine, lock, place, rd, wr},
     error::{Error, Result},
-    lost::{self, Name},
+    lost::{self, Lost, Name},
     model::*,
     protect,
     rekey::own,
@@ -69,7 +69,9 @@ impl History {
             }
             Ok(())
         })?;
-        let whole = chain.base.seq == 0 && count == chain.seq;
+        // Without the head the end may have been cut off.
+        let cut = chain.recovery.as_deref() == Some(HEAD_LOST);
+        let whole = !cut && chain.base.seq == 0 && count == chain.seq;
         Ok(Self {
             epochs,
             last,
@@ -111,10 +113,19 @@ struct Plan {
     secrets_closed: u64,
     collection: u64,
     missing: u64,
+    /// A lasting row is gone, or may be gone, and nobody can say which one.
+    unnamed: bool,
 }
 
-fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> Result<Plan> {
+/// `known` is what the vault found lost with the old tree. None: the old tree cannot be used.
+fn plan(
+    txn: &ReadTransaction,
+    ring: &crate::crypto::KeyRing,
+    chain: &Chain,
+    known: Option<&Lost>,
+) -> Result<Plan> {
     let mut plan = Plan::default();
+    let mut gone = known.map(|l| l.rows().clone()).unwrap_or_default();
     let history = History::read(txn, chain)?;
     let (mut seen, mut unread) = (BTreeSet::new(), BTreeSet::new());
 
@@ -179,9 +190,15 @@ fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> 
             unread.extend(Uuid::from_slice(k).ok());
             return Ok(());
         };
+        if let Some(name) = lost::marked(&r) {
+            // Of an earlier accept, also when its record is in the archive.
+            gone.insert(id, name);
+            return Ok(());
+        }
         let marked = history.mark(T::Kv, &id).is_some_and(|m| m.mac.is_some());
-        if marked && (lost::marked(&r).is_some() || r.expires_at.is_some()) {
-            // The marker of an earlier accept, or a version from before the row lasted: the row is gone.
+        if r.expires_at.is_some() && (marked || gone.contains_key(&id)) {
+            // A version from before the row lasted: the row is gone.
+            gone.insert(id, Some((r.collection, r.key)));
             return Ok(());
         }
         seen.insert((T::Kv as u8, id.to_string()));
@@ -189,7 +206,9 @@ fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> 
             plan.ended.push(k.to_vec());
             return Ok(());
         }
-        let says = history.says(T::Kv, &id, &plain, r.unproven);
+        // An older version put back. The old tree knew another one.
+        let older = gone.remove(&id).map(|_| ChainSays::Changed);
+        let says = history.says(T::Kv, &id, &plain, r.unproven.or(older));
         r.unproven = Some(says);
         let event = collection::describe("collection.unproven", &id, &r, Outcome::Failure);
         let event = event.detail("chain", said(says));
@@ -202,16 +221,36 @@ fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> 
         if mark.mac.is_none() || seen.contains(key) {
             continue;
         }
-        plan.missing += 1;
         let id = Uuid::parse_str(&key.1).ok();
-        let id = id.filter(|id| key.0 == T::Kv as u8 && !unread.contains(id));
-        // The new tree does not know the row, so a marker keeps its name.
-        if let Some(id) = id {
-            let r = lost::marker(mark.name.clone());
-            let event = collection::describe("collection.lost", &id, &r, Outcome::Failure);
-            let plain = collection::encode(&r);
-            plan.add(T::Kv, id, mark.name.clone(), plain, event);
+        match id.filter(|id| key.0 == T::Kv as u8 && !unread.contains(id)) {
+            Some(id) => {
+                let name = gone.entry(id).or_default();
+                *name = name.take().or_else(|| mark.name.clone());
+            }
+            None => plan.missing += 1,
         }
+    }
+    // A damaged row stays as it is. Each unseal finds it again.
+    gone.retain(|id, _| !unread.contains(id));
+    plan.missing += gone.len() as u64;
+    // Neither the old tree nor the records can say that no other row is gone.
+    let guess = known.is_none() && !history.whole && gone.values().all(Option::is_some);
+    let guess = guess.then(Uuid::new_v4);
+    gone.extend(guess.map(|id| (id, None)));
+    plan.unnamed = gone.values().any(Option::is_none);
+    // The new tree does not know these rows, so markers keep what is known.
+    for (id, name) in gone {
+        let r = lost::marker(name.clone());
+        let mut event = collection::describe("collection.lost", &id, &r, Outcome::Failure);
+        if name.is_none() {
+            let why = match guess == Some(id) {
+                true => "the records are not whole, a row may be gone",
+                false => "no record names the row",
+            };
+            event.target_name = None;
+            event = event.detail("why", why);
+        }
+        plan.add(T::Kv, id, name, collection::encode(&r), event);
     }
     Ok(plan)
 }
@@ -294,7 +333,7 @@ impl Vault {
         });
         let (owner, shares) = (owner.transpose()?, own(shares));
         let ctx = ctx.clone();
-        let (approvals_removed, collection_unproven, missing, unreadable) =
+        let (approvals_removed, collection_unproven, missing, lost_unnamed, unreadable) =
             self.writer.alone_urgent(move |e| {
                 let config = rd(&e.shared.config).clone();
                 let config = config.ok_or(Error::NotInitialised)?;
@@ -324,6 +363,7 @@ impl Vault {
             approvals_removed,
             collection_unproven,
             missing,
+            lost_unnamed,
             unreadable,
         })
     }
@@ -403,12 +443,15 @@ impl Engine {
         ctx: &Context,
         mut config: SealConfig,
         owner: &Grant,
-    ) -> Result<(u64, u64, u64, u64)> {
+    ) -> Result<(u64, u64, u64, bool, u64)> {
         let shared = self.shared.clone();
         let ring = shared.ring()?;
         let (chain, state) = (self.chain.take(), self.state.take());
         let (chain, state) = chain.zip(state).ok_or(Error::Sealed)?;
-        let made = self.reading(|txn| plan(txn, &ring, &chain));
+        // In a recovery nothing was loaded, so nothing is known.
+        let known = rd(&shared.cache).kv_lost.clone();
+        let known = chain.recovery.is_none().then_some(&*known);
+        let made = self.reading(|txn| plan(txn, &ring, &chain, known));
         if !shared.failed.load(Ordering::Acquire) {
             (self.chain, self.state) = (Some(chain), Some(state));
         }
@@ -463,6 +506,7 @@ impl Engine {
                 .detail("collection_unproven", plan.collection)
                 .detail("sessions_removed", plan.ended.len())
                 .detail("missing", plan.missing)
+                .detail("lost_unnamed", plan.unnamed)
                 .detail("unreadable_rows", unreadable);
             let mut rows = vec![chain.append(ctx, &event, now)?];
             for (change, event) in &plan.rows {
@@ -480,6 +524,7 @@ impl Engine {
             plan.approvals.len() as u64,
             plan.collection,
             plan.missing,
+            plan.unnamed,
             unreadable,
         ))
     }
@@ -575,10 +620,6 @@ mod review_fifth {
             })
             .unwrap();
         let marked = plain.contains("unproven");
-        println!(
-            "proven {proven}, marked {marked}, listed {seen}, unreadable {}",
-            got.unreadable
-        );
         assert!(!proven || marked, "a fresh proof without a mark");
         assert!(seen || got.unreadable > 0, "nobody is told");
     }
