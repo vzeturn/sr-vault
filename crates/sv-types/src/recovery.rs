@@ -15,6 +15,7 @@ tags!(
         MachineIndex,
         /// An access key of a machine.
         MachineKey,
+        MicrosoftKeys,
         Setting,
         Brand,
         Other,

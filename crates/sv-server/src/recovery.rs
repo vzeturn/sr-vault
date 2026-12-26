@@ -346,6 +346,7 @@ fn kind_of(name: &str) -> OffKind {
         (Table::Machine, OffKind::Machine),
         (Table::MachineIndex, OffKind::MachineIndex),
         (Table::AwsKey, OffKind::MachineKey),
+        (Table::OidcKeys, OffKind::MicrosoftKeys),
     ]
     .into_iter()
     .find(|(t, _)| collection(*t) == name)
