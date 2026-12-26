@@ -57,7 +57,11 @@ pub async fn serve(app: Arc<App>) -> Result<Running, StartError> {
     let address = first.local_addr()?;
     let mut tasks = vec![
         tokio::spawn(background::run(Arc::clone(&app), stopped.clone())),
-        tokio::spawn(console::run(Arc::clone(&app), stopped.clone())),
+        tokio::spawn(console::run(
+            Arc::clone(&app),
+            console::open(&app),
+            stopped.clone(),
+        )),
         tokio::spawn(syslog::run(Arc::clone(&app), stopped.clone())),
         tokio::spawn(schedule::run(Arc::clone(&app), stopped.clone())),
         tokio::spawn(accept(Listener::new(&app, first, false)?, stopped.clone())),

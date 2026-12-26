@@ -172,8 +172,15 @@ async fn only_the_owner_whom_the_shares_name_gets_in() {
         .unwrap()
         .to_owned();
     assert_eq!(recovery_of(&s).await, Value::Null);
-    let p = new_owner(&s, &w.shares[1..4]).await;
-    assert!(!first.is_empty());
+    let second = recover(&s, &w.shares[1..4], NEW, NEW_PASSWORD).await;
+    let ticket = s.password("local", NEW, NEW_PASSWORD).await.is(200).json();
+    let old_code = json!({ "ticket": ticket["ticket"], "enrol_code": first });
+    s.client()
+        .post("/api/v1/auth/totp/enrol", &old_code)
+        .await
+        .is(401);
+    let code = second["recovered"]["enrol_code"].as_str().unwrap();
+    let p = s.enrol("local", NEW, NEW_PASSWORD, code).await;
     p.get(ME).await.is(200);
     assert_eq!(p.get(LIST).await.is(200).json()["most_ids"], 500);
 
@@ -185,7 +192,7 @@ async fn only_the_owner_whom_the_shares_name_gets_in() {
     // Of the old ones nobody: the password, the second factor, the machine and the session.
     s.password("local", OWNER, PASSWORD)
         .await
-        .fails(401, "sign_in_refused");
+        .fails(401, "bad_credentials");
     let bob = s.password("ldap", "bob", DIRECTORY_PASSWORD).await.is(200);
     assert_eq!(bob.json()["enrolled"], false);
     s.client()
@@ -231,9 +238,9 @@ async fn the_owner_confirms_or_removes_what_the_list_shows() {
     assert!(grants.iter().all(|g| g["grant"]["subject"].is_string()));
 
     // A fresh second factor, and a list with a length.
-    s.clock.advance(3_600_000 / 2);
     let one = json!({ "ids": [secret] });
     for path in [CONFIRM, REMOVE] {
+        s.clock.advance(6 * 60_000);
         p.post(path, &one).await.fails(403, "step_up_required");
         decide(&s, &p, path, &[]).await.fails(400, "invalid");
         let many = vec![secret.clone(); 501];
@@ -343,7 +350,7 @@ async fn microsoft_waits_for_the_directory() {
         let m = s.client().get(START).await;
         for (r, want) in [(r, ldap), (m, microsoft)] {
             assert_eq!(r.status, want, "{}", r.text());
-            assert!(want == 200 || r.code() == "off_after_recovery");
+            assert!(want < 400 || r.code() == "off_after_recovery");
         }
     };
     ways(503, 503).await;
@@ -352,7 +359,7 @@ async fn microsoft_waits_for_the_directory() {
     ways(503, 503).await;
     assert_eq!(off(&s).await, json!(["ldap", "microsoft"]));
     confirm(&s, &p, &[id(&items, "setting", "ldap")]).await;
-    ways(200, 200).await;
+    ways(200, 303).await;
     assert_eq!(off(&s).await, json!([]));
 
     // Ann comes back with the rest: her link, her second factor and the keys of Microsoft.

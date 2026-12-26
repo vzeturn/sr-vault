@@ -29,7 +29,7 @@ pub fn socket(dir: &Path) -> PathBuf {
 }
 
 /// The folder is private to the user of the server, and so is the socket.
-fn open(path: &Path) -> io::Result<(UnixListener, u32)> {
+fn bind(path: &Path) -> io::Result<(UnixListener, u32)> {
     match std::fs::symlink_metadata(path) {
         // Of a server that was stopped hard. Another one cannot run: the vault has a lock.
         Ok(m) if m.file_type().is_socket() => std::fs::remove_file(path)?,
@@ -42,16 +42,26 @@ fn open(path: &Path) -> io::Result<(UnixListener, u32)> {
     Ok((listener, std::fs::symlink_metadata(path)?.uid()))
 }
 
-pub async fn run(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
-    let path = socket(&app.config.data_dir);
-    let (listener, own) = match open(&path) {
-        Ok(got) => got,
-        Err(e) => {
-            // Everything else works without it.
+/// The socket and the user who owns it.
+pub struct Open(UnixListener, u32);
+
+/// Before the server says that it runs, so that the console program finds the socket with its rights set.
+/// None: a line in the log. Everything else works without it.
+#[must_use]
+pub fn open(app: &App) -> Option<Open> {
+    bind(&socket(&app.config.data_dir))
+        .map(|(listener, own)| Open(listener, own))
+        .inspect_err(|e| {
             tracing::error!(kind = %e.kind(), "the console program cannot reach the server");
-            return;
-        }
+        })
+        .ok()
+}
+
+pub async fn run(app: Arc<App>, at: Option<Open>, mut stopped: watch::Receiver<bool>) {
+    let Some(Open(listener, own)) = at else {
+        return;
     };
+    let path = socket(&app.config.data_dir);
     let mut open = JoinSet::new();
     loop {
         let got = tokio::select! {
