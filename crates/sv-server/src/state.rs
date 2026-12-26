@@ -261,7 +261,7 @@ impl App {
         }
         if self.auth().is_err() {
             // Without this step nobody may sign in.
-            match crate::backup::forget_sessions(self).and_then(|()| self.build_auth(None)) {
+            match crate::restore::forget_sessions(self).and_then(|()| self.build_auth(None)) {
                 Ok(a) => {
                     self.set_auth(Some(a));
                     crate::brand::sync(self);

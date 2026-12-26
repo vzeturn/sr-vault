@@ -1,0 +1,67 @@
+//! The certificate of this server. The private key goes in and never comes out: not in an answer, not in the audit.
+use super::{Access, NORMAL, Route};
+use crate::certificate::{self, Import};
+use crate::dispatch::{Req, disk, ok};
+use crate::error::Fail;
+use crate::state::App;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use std::sync::Arc;
+use sv_core::AuditEvent;
+use sv_types::{CsrAnswer, CsrRequest, Outcome, SystemRole};
+
+const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
+const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
+const IMPORT: &str = "tls.import";
+
+pub static ROUTES: &[Route] = &[
+    Route::get("/api/v1/tls", READERS, |app, _| ok(&app.tls.info()?)),
+    Route::get(
+        "/api/v1/tls/ca",
+        Access::Person("everybody installs the certificate of the internal CA; it is public"),
+        ca,
+    ),
+    Route::post("/api/v1/tls/csr", SETTERS, "tls.csr", csr).step_up(),
+    Route::post("/api/v1/tls/import", SETTERS, IMPORT, import)
+        .json(NORMAL)
+        .step_up(),
+];
+
+fn ca(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
+    let head = [
+        (header::CONTENT_TYPE, "application/x-pem-file"),
+        (
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"sr-vault-ca.pem\"",
+        ),
+    ];
+    Ok((head, app.tls.ca_pem().map_err(disk)?).into_response())
+}
+
+fn csr(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let input: CsrRequest = req.json()?;
+    let (csr_pem, key) = certificate::request(&input)?;
+    let event = AuditEvent::new("tls.csr", Outcome::Success).detail("names", input.names.len());
+    app.vault.record(&req.ctx, event)?;
+    app.tls.keep_request_key(&key).map_err(disk)?;
+    ok(&CsrAnswer { csr_pem })
+}
+
+fn import(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let input = Import(req.json()?);
+    let event = |outcome| AuditEvent::new(IMPORT, outcome);
+    let mut recorded = false;
+    let done = app.tls.import(&input.0, |info| {
+        let e = event(Outcome::Success)
+            .detail("fingerprint_sha256", info.fingerprint_sha256.as_str())
+            .detail("not_after", info.not_after);
+        app.vault.record(&req.ctx, e)?;
+        recorded = true;
+        Ok(())
+    });
+    if done.is_err() && recorded {
+        // The record says that it was exchanged, and it was not.
+        app.vault.record(&req.ctx, event(Outcome::Failure))?;
+    }
+    ok(&done?)
+}

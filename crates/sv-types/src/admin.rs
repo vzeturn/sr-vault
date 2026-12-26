@@ -290,6 +290,17 @@ dto!(
     }
 );
 dto!(
+    /// GET and PUT /settings/backup: the daily backup on the data partition.
+    pub struct BackupSettings {
+        enabled: bool,
+        /// Time of the day in UTC.
+        hour: u8,
+        minute: u8,
+        /// Older daily backups are removed.
+        keep: u32,
+    }
+);
+dto!(
     /// GET /update and the answer of POST /update
     pub struct UpdateInfo {
         current_version: String,

@@ -22,6 +22,7 @@ pub mod persons;
 pub mod secrets;
 pub mod settings;
 pub mod system;
+pub mod tls;
 
 /// Who may call. The text says why nothing more is asked here; every other check is in the handler or in `sv-core`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,7 +182,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 15] {
+fn tables() -> [&'static [Route]; 16] {
     [
         system::ROUTES,
         auth::ROUTES,
@@ -197,6 +198,7 @@ fn tables() -> [&'static [Route]; 15] {
         brand::ROUTES,
         dashboard::ROUTES,
         settings::ROUTES,
+        tls::ROUTES,
         crate::aws::ROUTES,
     ]
 }

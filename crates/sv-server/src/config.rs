@@ -18,6 +18,8 @@ pub struct Config {
     pub backup_dir: Option<PathBuf>,
     /// Older backups are removed after a new one is complete.
     pub keep_backups: usize,
+    /// Backups, uploads and restores leave this much of the disk free, so that the vault can go on writing.
+    pub disk_reserve_mib: u64,
     /// Names and addresses in the certificate of the internal CA.
     pub tls_names: Vec<String>,
     /// Only from these addresses is `X-Forwarded-For` believed. Normally empty.
@@ -38,6 +40,7 @@ impl Default for Config {
             data_dir: PathBuf::from("/var/lib/sr-vault"),
             backup_dir: None,
             keep_backups: 7,
+            disk_reserve_mib: 512,
             tls_names: vec!["localhost".into()],
             trusted_proxies: Vec::new(),
             memory_lock: true,

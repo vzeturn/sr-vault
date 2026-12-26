@@ -1,33 +1,49 @@
-//! Backups and the restore (docs/tests/sv-server.md, K). The work is in [`crate::backup`].
+//! Backups and the restore (docs/tests/sv-server.md, K). The work is in [`crate::backup`],
+//! [`crate::schedule`] and [`crate::restore`].
+use super::settings::{CHANGE, save};
 use super::system::{share_set, with_set};
 use super::{Access, Route, SMALL};
-use crate::backup::{self, RESTORE};
+use crate::backup;
 use crate::dispatch::{Req, disk, ok};
 use crate::error::Fail;
-use crate::limits::Pool;
+use crate::limits::{Pool, counted};
+use crate::restore::{self, Origin, RESTORE};
+use crate::settings::BACKUP;
 use crate::state::App;
 use crate::wipe::FileBody;
-use crate::{identity, setup};
+use crate::{identity, schedule, setup};
 use axum::body::Body;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use sv_core::AuditEvent;
-use sv_types::{Outcome, SystemRole, UnsealRequest};
+use sv_types::{Outcome, SystemRole, UnsealRequest, admin::BackupSettings};
 
 const MAKERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Operator]);
-const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
+const KEEPERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
+const READERS: Access = Access::Roles(&[
+    SystemRole::Owner,
+    SystemRole::Admin,
+    SystemRole::Operator,
+    SystemRole::Auditor,
+]);
 const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
 const MAX: u64 = 64 << 30;
 /// Carries the setup code of a new machine, because the body is the file.
 pub const CODE_HEADER: &str = "x-setup-code";
 
 pub static ROUTES: &[Route] = &[
-    Route::get("/api/v1/backups", MAKERS, list),
-    Route::post("/api/v1/backup", MAKERS, "backup.finished", create).slow(),
-    Route::get("/api/v1/backups/{id}/file", READERS, file)
+    Route::get("/api/v1/backups", READERS, list),
+    Route::post("/api/v1/backup", MAKERS, "backup.finished", create)
+        .slow()
+        .step_up(),
+    Route::get("/api/v1/backups/{id}/file", KEEPERS, file)
         .record("backup.download")
         .slow(),
+    Route::get("/api/v1/settings/backup", READERS, |app, _| {
+        ok(&schedule::settings(app)?)
+    }),
+    Route::put("/api/v1/settings/backup", KEEPERS, CHANGE, put_settings).step_up(),
     Route::get(
         "/api/v1/restore",
         Access::Open("says how many shares this browser gave, never which"),
@@ -66,7 +82,17 @@ fn list(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
 }
 
 fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    ok(&backup::create(app, &req.ctx)?)
+    ok(&backup::create(app, &req.ctx, None)?)
+}
+
+fn put_settings(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let new: BackupSettings = req.json()?;
+    schedule::check(&new)?;
+    let _one = app.changes();
+    save(app, req, BACKUP, &schedule::settings(app)?, &new)?;
+    // With other settings it is worth another try.
+    app.backups.set_failed(None);
+    ok(&new)
 }
 
 fn file(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -88,7 +114,7 @@ fn file(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn state(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let (ctx, _) = share_set(req)?;
-    ok(&backup::restore_state(app, set_of(&ctx)))
+    ok(&restore::how_far(app, set_of(&ctx)))
 }
 
 fn set_of(ctx: &sv_core::Context) -> &str {
@@ -98,19 +124,24 @@ fn set_of(ctx: &sv_core::Context) -> &str {
 /// Over a vault in use. It goes on until enough shares of the backup are there.
 fn over(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let (set, _) = share_set(req)?;
-    ok(&backup::take(app, &req.ctx, set_of(&set), req.file()?)?)
+    let owner = Origin::Owner(Box::new(req.ctx.clone()));
+    ok(&restore::take(
+        app,
+        &req.ctx,
+        owner,
+        set_of(&set),
+        req.file()?,
+    )?)
 }
 
 fn cancel(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    backup::cancel(app, &req.ctx)?;
+    restore::cancel(app, &req.ctx)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 fn setup_code(app: &App, req: &Req) -> Result<(), Fail> {
     if app.vault.status().shares_confirmed {
-        return Err(Fail::conflict_because(
-            "The vault is set up. Its owner can restore a backup.",
-        ));
+        return Err(restore::SET_UP);
     }
     let given = req.header(CODE_HEADER).unwrap_or_default();
     if !setup::code_is_right(&app.config.data_dir, given)? {
@@ -125,14 +156,20 @@ fn fresh(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     setup_code(app, req)?;
     let (set, _) = share_set(req)?;
     let ctx = identity::system_for("setup", &req.ctx);
-    ok(&backup::take(app, &ctx, set_of(&set), req.file()?)?)
+    ok(&restore::take(
+        app,
+        &ctx,
+        Origin::Setup,
+        set_of(&set),
+        req.file()?,
+    )?)
 }
 
 fn share(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let input: UnsealRequest = req.json()?;
     let (ctx, set) = share_set(req)?;
     let id = set_of(&ctx).to_owned();
-    let given = backup::give(app, &ctx, &id, &input.share);
+    let given = restore::give(app, &ctx, counted(req.ip), &id, &input.share);
     let given = given.inspect_err(|f| {
         if f.code == "bad_share" {
             app.denials.add(req.ip, "backup.restore_share", "bad_share");

@@ -1,0 +1,407 @@
+//! A backup put in place of the vault (docs/tests/sv-server.md, K).
+//!
+//! It changes nothing until enough shares of the backup were given. Then the new vault stands complete beside the old
+//! one under the name [`setup::next_file`]; that name is the decision. The exchange itself happens at the next start,
+//! before anything is opened ([`setup::open_vault`]).
+use crate::backup::Backups;
+use crate::dispatch::disk;
+use crate::error::Fail;
+use crate::state::App;
+use crate::{people::Known, setup, space};
+use std::fs::{self, File};
+use std::io::BufReader;
+use std::net::IpAddr;
+use std::path::Path;
+use std::sync::{MutexGuard, PoisonError};
+use sv_auth::local::LocalAccount;
+use sv_core::{AuditEvent, Context, Error, KvOp, Vault, restore_backup};
+use sv_types::{Outcome, RestoreState, SystemRole};
+use zeroize::Zeroizing;
+
+/// A file that waits longer for its shares is removed.
+const WAIT_MS: i64 = 3_600_000;
+/// Share sets of different browsers at one time, in all and of one address. As in the unseal of the core.
+const SETS: usize = 64;
+const PER_SOURCE: usize = 4;
+pub const RESTORE: &str = "backup.restore";
+
+#[derive(Default)]
+pub enum Step {
+    #[default]
+    Nothing,
+    Waiting(Waiting),
+    /// The new vault is being written.
+    Writing,
+    /// It is there. The process ends in a moment.
+    Done,
+}
+
+pub struct Waiting {
+    since: i64,
+    origin: Origin,
+    sets: Vec<Set>,
+}
+
+/// Who brought the file. That has to hold until the end: up to an hour lies between the file and the last share.
+#[derive(Clone)]
+pub enum Origin {
+    /// The setup code of a machine without a vault.
+    Setup,
+    /// An owner of the vault in use.
+    Owner(Box<Context>),
+}
+
+/// The shares that one browser gave.
+struct Set {
+    id: String,
+    source: IpAddr,
+    shares: Vec<Zeroizing<String>>,
+}
+
+impl Backups {
+    fn step(&self) -> MutexGuard<'_, Step> {
+        self.step.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// The vault that is open here is not the one of the next start any more.
+    #[must_use]
+    pub fn replaced(&self) -> bool {
+        matches!(*self.step(), Step::Done)
+    }
+}
+
+pub const SET_UP: Fail =
+    Fail::conflict_because("The vault is set up. Its owner can restore a backup.");
+const DAMAGED: Fail = Fail::invalid_because("The backup is damaged. Nothing was changed.");
+const NOTHING: Fail = Fail::conflict_because("No backup waits for its shares.");
+
+/// May the one who brought the file still replace the vault?
+fn allowed(app: &App, origin: &Origin) -> Result<(), Fail> {
+    let status = app.vault.status();
+    match origin {
+        Origin::Setup if status.shares_confirmed => Err(SET_UP),
+        Origin::Setup => Ok(()),
+        Origin::Owner(_) if status.sealed => Err(Fail::sealed()),
+        Origin::Owner(ctx) => {
+            let accounts = app.auth()?.local.list()?;
+            let mine = |a: &&LocalAccount| Known::local(a, "").id == ctx.actor.id;
+            if accounts.iter().find(mine).is_some_and(|a| !a.enabled) {
+                return Err(Fail::forbidden());
+            }
+            Ok(app.vault.authorize(ctx, &[SystemRole::Owner], RESTORE)?)
+        }
+    }
+}
+
+fn state(app: &App, step: &mut Step, set: &str) -> RestoreState {
+    if matches!(step, Step::Waiting(w) if w.since + WAIT_MS < app.now()) {
+        drop_waiting(app, step);
+    }
+    let given = match &*step {
+        Step::Waiting(w) => w.sets.iter().find(|s| s.id == set),
+        _ => None,
+    };
+    RestoreState {
+        waiting: matches!(step, Step::Waiting(_) | Step::Writing),
+        given: given.map_or(0, |s| u8::try_from(s.shares.len()).unwrap_or(u8::MAX)),
+        done: matches!(step, Step::Done),
+    }
+}
+
+fn drop_waiting(app: &App, step: &mut Step) {
+    if let Err(e) = setup::remove(&setup::waiting_file(&app.config.data_dir)) {
+        tracing::warn!(kind = %e.kind(), "the file of a restore cannot be removed");
+    }
+    *step = Step::Nothing;
+}
+
+/// How far a restore is. `set` names the browser that gives shares.
+pub fn how_far(app: &App, set: &str) -> RestoreState {
+    state(app, &mut app.backups.step(), set)
+}
+
+/// Removes a file that waited too long, also when nobody asks any more.
+pub fn expire(app: &App) {
+    state(app, &mut app.backups.step(), "");
+}
+
+fn may_begin(step: &Step) -> Result<(), Fail> {
+    match step {
+        Step::Nothing | Step::Waiting(_) => Ok(()),
+        Step::Writing | Step::Done => Err(Fail::conflict_because("A backup is being restored.")),
+    }
+}
+
+fn note(app: &App, ctx: &Context, event: AuditEvent) -> Result<(), Fail> {
+    // Before the first setup there is no chain. The restored vault writes the restore into its own.
+    if app.vault.status().initialised {
+        app.vault.record(ctx, event)?;
+    }
+    Ok(())
+}
+
+/// Keeps an uploaded file until its shares come. The vault goes on.
+pub fn take(
+    app: &App,
+    ctx: &Context,
+    origin: Origin,
+    set: &str,
+    upload: &Path,
+) -> Result<RestoreState, Fail> {
+    let mut step = app.backups.step();
+    may_begin(&step)?;
+    let fresh = setup::fresh_file(&app.config.data_dir);
+    setup::remove(&fresh).map_err(disk)?;
+    let mut input = BufReader::new(File::open(upload).map_err(disk)?);
+    // Without shares only the head is read.
+    match restore_backup(&mut input, &[], &fresh) {
+        Err(Error::TooFewShares) => {}
+        Err(Error::NewerSchema) => {
+            return Err(Fail::invalid_because(
+                "The backup was made by a newer version. Update this server first.",
+            ));
+        }
+        Err(Error::Storage | Error::DiskFull) => return Err(Fail::disk_full()),
+        _ => return Err(Fail::invalid_because("This file is not a backup.")),
+    }
+    let event = AuditEvent::new(RESTORE, Outcome::Success);
+    note(app, ctx, event.detail("step", "file"))?;
+    fs::rename(upload, setup::waiting_file(&app.config.data_dir)).map_err(disk)?;
+    *step = Step::Waiting(Waiting {
+        since: app.now(),
+        origin,
+        sets: Vec::new(),
+    });
+    Ok(state(app, &mut step, set))
+}
+
+pub fn cancel(app: &App, ctx: &Context) -> Result<(), Fail> {
+    let mut step = app.backups.step();
+    if !matches!(*step, Step::Waiting(_)) {
+        return Err(NOTHING);
+    }
+    let event = AuditEvent::new("backup.restore_cancel", Outcome::Success);
+    note(app, ctx, event)?;
+    drop_waiting(app, &mut step);
+    Ok(())
+}
+
+/// Do the shares open this backup? The core proves them before it touches the disk, and there is no such folder: every
+/// answer but one about the shares or the file means that they do.
+fn proven(dir: &Path, shares: &[Zeroizing<String>]) -> Result<(), Error> {
+    match write_vault(dir, shares, &dir.join("no-such-folder/vault")) {
+        Err(
+            e @ (Error::BadShare
+            | Error::WrongShareSet
+            | Error::RepeatedShare
+            | Error::TooFewShares
+            | Error::WrongShares
+            | Error::Integrity
+            | Error::Crypto),
+        ) => Err(e),
+        _ => Ok(()),
+    }
+}
+
+fn write_vault(dir: &Path, shares: &[Zeroizing<String>], to: &Path) -> Result<(), Error> {
+    let mut input = BufReader::new(File::open(setup::waiting_file(dir))?);
+    let texts: Vec<&str> = shares.iter().map(|s| s.as_str()).collect();
+    restore_backup(&mut input, &texts, to).map(|_| ())
+}
+
+/// A stranger with many addresses finds the places taken, and nobody's shares are thrown away for theirs.
+fn put_set(sets: &mut Vec<Set>, new: Set) -> Result<(), Fail> {
+    let same = |s: &&Set| s.source == new.source;
+    if sets.iter().filter(same).count() >= PER_SOURCE {
+        if let Some(n) = sets.iter().position(|s| s.source == new.source) {
+            sets.remove(n);
+        }
+    } else if sets.len() >= SETS {
+        return Err(Fail::overloaded());
+    }
+    sets.push(new);
+    Ok(())
+}
+
+/// One more share. With the last one the new vault is written and the process ends.
+pub fn give(
+    app: &App,
+    ctx: &Context,
+    source: IpAddr,
+    set: &str,
+    share: &str,
+) -> Result<RestoreState, Fail> {
+    let dir = &app.config.data_dir;
+    let mut step = app.backups.step();
+    state(app, &mut step, set);
+    may_begin(&step)?;
+    let Step::Waiting(w) = &mut *step else {
+        return Err(NOTHING);
+    };
+    let origin = w.origin.clone();
+    if let Err(f) = allowed(app, &origin) {
+        if !f.status.is_server_error() {
+            drop_waiting(app, &mut step);
+        }
+        return Err(f);
+    }
+    let at = w.sets.iter().position(|s| s.id == set);
+    let mut mine = at.map_or_else(Vec::new, |n| w.sets[n].shares.clone());
+    mine.push(Zeroizing::new(share.to_owned()));
+    let proof = proven(dir, &mine);
+    match &proof {
+        Ok(()) | Err(Error::TooFewShares) => {}
+        Err(Error::Integrity | Error::Crypto) => {
+            drop_waiting(app, &mut step);
+            return Err(DAMAGED);
+        }
+        Err(e) => {
+            if let (Error::WrongShares, Some(n)) = (e, at) {
+                // One of them is forged and nobody can say which.
+                w.sets.remove(n);
+            }
+            return Err(Fail::bad_share());
+        }
+    }
+    let event = AuditEvent::new("backup.restore_share", Outcome::Success);
+    note(app, ctx, event.detail("given", mine.len()))?;
+    if proof.is_err() {
+        if let Some(n) = at {
+            w.sets.remove(n);
+        }
+        let new = Set {
+            id: set.to_owned(),
+            source,
+            shares: mine,
+        };
+        put_set(&mut w.sets, new)?;
+        return Ok(state(app, &mut step, set));
+    }
+
+    // This may take minutes, so nobody waits at the lock.
+    let waiting = std::mem::replace(&mut *step, Step::Writing);
+    drop(step);
+    if let Err(f) = write_fresh(app, &mine).and_then(|()| commit(app, ctx, &origin)) {
+        if let Err(e) = setup::remove(&setup::fresh_file(dir)) {
+            tracing::warn!(kind = %e.kind(), "a restored vault that is not used stays");
+        }
+        let mut step = app.backups.step();
+        // The last share can be given again, unless that cannot help.
+        *step = waiting;
+        if !f.status.is_server_error() {
+            drop_waiting(app, &mut step);
+        }
+        return Err(f);
+    }
+    Ok(how_far(app, set))
+}
+
+fn write_fresh(app: &App, shares: &[Zeroizing<String>]) -> Result<(), Fail> {
+    let dir = &app.config.data_dir;
+    let fresh = setup::fresh_file(dir);
+    setup::remove(&fresh).map_err(disk)?;
+    let reserve = space::reserve(&app.config);
+    let size = fs::metadata(setup::waiting_file(dir)).map_err(disk)?.len();
+    // The database is larger than the stream it comes from.
+    space::check(dir, size.saturating_mul(2), reserve).map_err(disk)?;
+    write_vault(dir, shares, &fresh).map_err(|e| match e {
+        Error::Integrity | Error::Crypto => DAMAGED,
+        other => other.into(),
+    })
+}
+
+/// The decision. Setup, unseal and seal wait meanwhile, and find the vault replaced afterwards.
+fn commit(app: &App, ctx: &Context, origin: &Origin) -> Result<(), Fail> {
+    let dir = &app.config.data_dir;
+    let life = app.life();
+    allowed(app, origin)?;
+    // The old chain says how it ended. Without that record it goes on.
+    let done = |outcome| AuditEvent::new(RESTORE, outcome).detail("step", "done");
+    note(app, ctx, done(Outcome::Success))?;
+    if let Err(e) = fs::rename(setup::fresh_file(dir), setup::next_file(dir)) {
+        note(app, ctx, done(Outcome::Failure))?;
+        return Err(disk(e));
+    }
+    // From here on the next start brings the new vault, whatever else fails.
+    *app.backups.step() = Step::Done;
+    if let Err(e) = setup::remove(&setup::waiting_file(dir)) {
+        tracing::warn!(kind = %e.kind(), "the file of a restore cannot be removed");
+    }
+    app.denials.flush(&app.vault);
+    if app.vault.status().initialised
+        && let Err(e) = app.vault.seal(&crate::identity::system_for("restore", ctx))
+    {
+        tracing::warn!(
+            code = e.code(),
+            "the old vault ends without its seal record"
+        );
+    }
+    app.sync_auth(&life);
+    tracing::info!("a backup was restored; the server starts again with it");
+    app.restart.notify_one();
+    Ok(())
+}
+
+/// Sessions and codes of the time of the backup: some of them were ended or used since then. Call at the first unseal
+/// after a restore, before anybody can sign in.
+pub fn forget_sessions(app: &App) -> Result<(), Fail> {
+    let mark = setup::restored_mark(&app.config.data_dir);
+    if !mark.try_exists().map_err(disk)? {
+        return Ok(());
+    }
+    use sv_auth::Table;
+    for table in [Table::Session, Table::EnrolCode, Table::TotpPending] {
+        empty(&app.vault, &crate::authstore::collection(table))?;
+    }
+    setup::remove(&mark).map_err(disk)
+}
+
+fn empty(vault: &Vault, collection: &str) -> Result<(), Fail> {
+    loop {
+        let some = vault.kv_list(collection, None, 200)?;
+        if some.is_empty() {
+            return Ok(());
+        }
+        let ops = some.into_iter().map(|i| KvOp::Delete {
+            collection: collection.to_owned(),
+            key: i.key,
+            expected: None,
+        });
+        vault.kv_write(&Context::system("restore"), ops.collect(), Vec::new())?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// K15.
+    #[test]
+    fn strangers_do_not_push_out_the_shares_of_the_owner() {
+        let set = |id: &str, last: u8| Set {
+            id: id.into(),
+            source: IpAddr::from([192, 0, 2, last]),
+            shares: Vec::new(),
+        };
+        let has = |sets: &[Set], id: &str| sets.iter().any(|s| s.id == id);
+        let mut sets = Vec::new();
+        assert!(put_set(&mut sets, set("owner", 1)).is_ok());
+        // One address loses only its own.
+        for n in 0..200 {
+            assert!(put_set(&mut sets, set(&format!("x{n}"), 2)).is_ok());
+        }
+        assert!(has(&sets, "owner") && has(&sets, "x199") && !has(&sets, "x0"));
+        assert_eq!(sets.len(), 1 + PER_SOURCE);
+        // Many addresses find no place.
+        for n in 3..=250 {
+            let _ = put_set(&mut sets, set("y", n));
+        }
+        assert_eq!(sets.len(), SETS);
+        assert!(has(&sets, "owner"));
+        assert_eq!(
+            put_set(&mut sets, set("y", 251)).map_err(|f| f.code),
+            Err("overloaded")
+        );
+        // Who has a place keeps it.
+        assert!(put_set(&mut sets, set("z", 2)).is_ok());
+    }
+}

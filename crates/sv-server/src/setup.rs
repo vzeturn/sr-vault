@@ -67,26 +67,52 @@ fn put_in_place(dir: &Path) -> std::io::Result<()> {
     }
     remove(&waiting_file(dir))?;
     remove(&fresh_file(dir))?;
+    // The name under which the core writes it.
+    remove(&dir.join("vault.redb.new.restoring"))?;
     let (now, next) = (vault_file(dir), next_file(dir));
-    let Ok(new) = fs::metadata(&next) else {
-        return Ok(());
+    let new = match fs::metadata(&next) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        other => other?,
     };
     let made = new.modified()?.duration_since(std::time::UNIX_EPOCH);
     let made = made.map_or(0, |d| d.as_secs());
-    match fs::hard_link(&now, dir.join(format!("vault.redb.before-restore-{made}"))) {
-        // Nothing was here, or this step was done before the stop.
-        Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::AlreadyExists) => {
-            return Err(e);
-        }
-        _ => {}
-    }
+    keep_old(dir, &now, made)?;
     // What was forwarded belongs to the chain of the old vault.
     remove(&dir.join(crate::syslog::BESIDE))?;
+    remove(&dir.join(crate::syslog::DIFFERED))?;
     write_private(&restored_mark(dir), b"")?;
     fs::rename(&next, &now)?;
     fs::File::open(dir)?.sync_all()?;
     tracing::info!("the restored vault is in place; the old one is kept beside it");
     Ok(())
+}
+
+/// Gives the old vault a second name, so that no other step can lose it.
+fn keep_old(dir: &Path, now: &Path, made: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let old = match fs::metadata(now) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for n in 0..100 {
+        let more = if n == 0 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        let name = dir.join(format!("vault.redb.before-restore-{made}{more}"));
+        match fs::hard_link(now, &name) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let there = fs::metadata(&name)?;
+                if (there.dev(), there.ino()) == (old.dev(), old.ino()) {
+                    // This step was done before the stop.
+                    return Ok(());
+                }
+            }
+            other => return other,
+        }
+    }
+    Err(ErrorKind::AlreadyExists.into())
 }
 
 /// Opens the vault, or makes an empty one with a new setup code.
@@ -163,6 +189,9 @@ fn try_owner(hooks: &Hooks, input: &InitRequest) -> Result<(), Fail> {
 
 pub fn init(app: &App, ctx: &Context, ip: IpAddr, input: &InitRequest) -> Result<InitResult, Fail> {
     let life = app.life();
+    if app.backups.replaced() {
+        return Err(Fail::restarting());
+    }
     if app.vault.status().shares_confirmed {
         return Err(Fail::conflict_because("The vault is set up already."));
     }
