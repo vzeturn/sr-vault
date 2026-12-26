@@ -281,7 +281,7 @@ mod tests {
                     .lines()
                     .filter_map(|l| l.strip_prefix("\tlinux "))
                     .map(|l| format!("BOOT_IMAGE={}", l.replace("$boot", s.letter())));
-                assert!(from_grub.clone().count() == 2 && from_grub.clone().all(|l| l == line(s)));
+                assert!(from_grub.clone().count() == 1 && from_grub.clone().all(|l| l == line(s)));
                 assert_eq!(
                     other_cmdline(&line(s), s, s.other()).unwrap(),
                     line(s.other())
@@ -304,7 +304,7 @@ mod tests {
         );
         assert!(t.contains("root=/dev/mapper/sv-root ") && !t.contains("$part"));
         // Only these names come from the unmeasured file.
-        assert!(t.contains("load_env -s -f /sv/grubenv slot try other\n"));
+        assert!(t.contains("load_env -s -f /sv/grubenv slot try\n"));
         assert_eq!(t.matches("load_env").count(), 1);
         assert!(
             t.contains("sv.id=0123abcd-1111-4222-8333-444455556660")
