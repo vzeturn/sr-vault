@@ -316,6 +316,8 @@ async fn every_success_is_recorded_and_nothing_secret_is_logged() {
             );
             assert_eq!(reply.text().contains(VALUE), shows, "{}", name(r));
             all.lock().unwrap().extend(w.planted.iter().cloned());
+            let later = w.planted_later.lock().unwrap();
+            all.lock().unwrap().extend(later.iter().cloned());
         }
     })
     .await;

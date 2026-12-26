@@ -458,4 +458,102 @@ mod tests {
             assert_eq!(a.details["count"], count);
         }
     }
+
+    /// Every alert of the sign-in reaches the audit, which goes on to the system log, with everything it says.
+    #[test]
+    fn every_alert_is_recorded_with_all_it_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(&dir.path().join("v.db"), Options::default()).unwrap();
+        let ctx = Context::system("test");
+        vault.init(&ctx, ShareOptions::default()).unwrap();
+        let vault = Arc::new(vault);
+        let sink = AuditAlerts(Arc::clone(&vault));
+        let t = str::to_owned;
+        let (kid, fingerprint, by) = (|| t("a-kid"), || t("a-fingerprint"), || t("an-admin"));
+        let (identity, person, factor) = (|| t("an-identity"), || t("a-person"), || t("a-factor"));
+        let all = [
+            Alert::FactorBlocked { factor: factor() },
+            Alert::FactorSlowed { factor: factor() },
+            Alert::MicrosoftCodesBlocked { factor: factor() },
+            Alert::WrongCodes {
+                factor: factor(),
+                count: 4711,
+            },
+            Alert::WrongPasswords {
+                account: t("an-account"),
+                count: 4711,
+            },
+            Alert::FactorEnrolled {
+                person: person(),
+                login: t("a-login"),
+            },
+            Alert::PersonsLinked {
+                identity: identity(),
+                person: person(),
+                by: Some(by()),
+            },
+            Alert::PersonsUnlinked {
+                identity: identity(),
+                by: Some(by()),
+            },
+            Alert::LinkRequested {
+                identity: identity(),
+                person: person(),
+                ends_at: 4711,
+            },
+            Alert::LinkRefused {
+                identity: identity(),
+                person: person(),
+                by: by(),
+            },
+            Alert::SigningKeyReported {
+                kid: kid(),
+                fingerprint: fingerprint(),
+                by: by(),
+            },
+            Alert::SigningKeyAccepted {
+                kid: kid(),
+                fingerprint: fingerprint(),
+                by: vec![by()],
+            },
+            Alert::SigningKeyRemoved {
+                kid: kid(),
+                fingerprint: fingerprint(),
+                by: vec![by()],
+            },
+            Alert::SigningKeyUnknown { kid: kid() },
+            Alert::SigningKeysUnknown,
+        ];
+        // A new alert in sv-auth makes this list too short.
+        let source = include_str!("../../sv-auth/src/alert.rs");
+        assert_eq!(source.matches(" => \"").count(), all.len());
+        for alert in all {
+            let said = format!("{alert:?}");
+            let action = format!("auth.{}", alert.code());
+            sink.raise(alert);
+            let filter = AuditFilter {
+                action: Some(action.clone()),
+                ..AuditFilter::default()
+            };
+            let found = vault.audit_query(&ctx, &filter, None, 10).unwrap().items;
+            assert_eq!(found.len(), 1, "{action}");
+            let record = format!("{:?}", found[0]);
+            for word in [
+                "a-kid",
+                "a-fingerprint",
+                "an-admin",
+                "an-identity",
+                "a-person",
+                "a-factor",
+                "an-account",
+                "a-login",
+                "4711",
+            ] {
+                assert!(
+                    !said.contains(word) || record.contains(word),
+                    "{action} does not say {word}"
+                );
+            }
+        }
+    }
 }
