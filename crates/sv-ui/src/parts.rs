@@ -45,16 +45,9 @@ pub const fn released(p: Part) -> bool {
     match p {
         // Not in 0.1.0.
         Part::Rotation | Part::Services | Part::Samples | Part::Readiness => false,
+        Part::Microsoft | Part::Certificate | Part::Backup | Part::Restore => true,
         // The server has no route for them yet.
-        Part::Microsoft
-        | Part::Network
-        | Part::Clock
-        | Part::Firewall
-        | Part::Certificate
-        | Part::Update
-        | Part::Backup
-        | Part::Restore
-        | Part::Rekey => false,
+        Part::Network | Part::Clock | Part::Firewall | Part::Update | Part::Rekey => false,
     }
 }
 
