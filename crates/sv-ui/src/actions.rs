@@ -4,7 +4,7 @@ use crate::k;
 use crate::parts::Part;
 
 /// What the filter offers. The server compares whole parts of the name: "secret" finds "secret.reveal".
-pub const GROUPS: [(&str, L, Option<Part>); 14] = [
+pub const GROUPS: [(&str, L, Option<Part>); 15] = [
     ("secret", k!(nav_secrets), None),
     ("auth", k!(signin_title), None),
     ("approval", k!(nav_approvals), None),
@@ -16,6 +16,7 @@ pub const GROUPS: [(&str, L, Option<Part>); 14] = [
     ("settings", k!(nav_settings), None),
     ("audit", k!(nav_audit), None),
     ("vault", k!(live.grp_vault), None),
+    ("recovery", k!(rec.side_title), None),
     ("backup", k!(backup), Some(Part::Backup)),
     ("store", k!(live.grp_store), None),
     ("tls", k!(set_tls), Some(Part::Certificate)),
@@ -106,6 +107,9 @@ pub fn words(action: &str) -> Option<L> {
         "tls.csr" => k!(live.act_csr),
         "tls.import" => k!(live.act_tls),
         "vault.recovery" => k!(live.act_recovery),
+        "recovery.confirm" => k!(rec.act_confirm),
+        "recovery.remove" => k!(rec.act_remove),
+        "backup.restore_reviewed" => k!(rec.act_reviewed),
         "vault.root_rotation" => k!(live.act_root),
         _ => return None,
     })

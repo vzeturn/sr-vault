@@ -190,6 +190,8 @@ fn fail_key(code: &str) -> L {
         "step_up_required" => k!(live.err_step_up),
         "step_up_too_old" => k!(live.err_step_old),
         "recovery" => k!(live.err_recovery),
+        "off_after_recovery" => k!(rec.err_off),
+        "restarting" => k!(rec.err_restarting),
         "too_slow" => k!(live.err_slow),
         "not_initialised" => k!(live.err_not_set_up),
         _ => k!(err_other),

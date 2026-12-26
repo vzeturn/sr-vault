@@ -14,6 +14,7 @@ pub fn page() -> impl IntoView {
     view! {
         {page_head(k!(nav_dashboard), k!(dash_lead), ())}
         {on(Part::Readiness).then(crate::pages::readiness::overview_line)}
+        {crate::pages::recovery::unproven()}
         {show(data, content)}
     }
 }

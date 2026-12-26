@@ -84,6 +84,7 @@ pub fn window() -> impl IntoView {
                 Phase::Unreachable => gate::unreachable().into_any(),
                 Phase::Setup => gate::setup().into_any(),
                 Phase::Sealed => gate::unseal().into_any(),
+                Phase::Recovery => crate::pages::recovery::waiting().into_any(),
                 Phase::SignIn => signin::page().into_any(),
                 Phase::Open => open(screen).into_any(),
             }

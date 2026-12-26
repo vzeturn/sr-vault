@@ -25,6 +25,8 @@ pub enum Phase {
     Unreachable,
     Setup,
     Sealed,
+    /// The server waits for a recovery on its console.
+    Recovery,
     SignIn,
     Open,
 }
@@ -119,16 +121,18 @@ impl App {
         if self.unreachable.get() {
             return Phase::Unreachable;
         }
-        let Some((initialised, sealed)) = self
-            .status
-            .with(|s| s.as_ref().map(|s| (s.initialised, s.sealed)))
-        else {
+        let Some((initialised, sealed, recovering)) = self.status.with(|s| {
+            s.as_ref()
+                .map(|s| (s.initialised, s.sealed, s.recovery.is_some()))
+        }) else {
             return Phase::Starting;
         };
         if !initialised || self.in_setup.get() {
             Phase::Setup
         } else if sealed {
             Phase::Sealed
+        } else if recovering {
+            Phase::Recovery
         } else if self.confirming.get() {
             Phase::Setup
         } else if self.me.with(Option::is_some) {
@@ -184,7 +188,7 @@ impl App {
     pub fn saw_failure(self, fail: &Fail) {
         if fail.is("shares_unconfirmed") {
             self.confirming.set(true);
-        } else if fail.is("sealed") {
+        } else if fail.is("sealed") || fail.is("recovery") || fail.is("restarting") {
             self.load_status();
         } else if fail.is("unauthenticated") && self.me.with_untracked(Option::is_some) {
             self.drop_session(k!(signed_out_ended));
@@ -232,7 +236,8 @@ impl App {
                 Ok(s) => {
                     self.offset.set(s.time - pc_now());
                     self.unreachable.set(false);
-                    let open = s.initialised && !s.sealed;
+                    // Nothing answers a session while the vault waits for its recovery.
+                    let open = s.initialised && !s.sealed && s.recovery.is_none();
                     if !open {
                         self.me.set(None);
                     }

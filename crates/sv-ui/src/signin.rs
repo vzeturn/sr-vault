@@ -191,6 +191,7 @@ fn choose(
     next: RwSignal<Option<NextFactor>>,
 ) -> impl IntoView {
     let label = m.sso_label.clone();
+    let off = m.off_after_recovery.clone();
     let sso = m.saml || m.microsoft;
     move || {
         if way.get() == Way::Emergency {
@@ -211,6 +212,7 @@ fn choose(
         view! {
             <div class="stack">
                 <h1>{t!(signin_title)}</h1>
+                {crate::pages::recovery::off_ways(off.clone(), label.clone())}
                 {refused}
                 {slow.then(|| notice("warn", move || fill(tx().ms.going_slow, &[("name", &slow_label)])))}
                 {(sso && sso_failed && !said_why).then(|| notice("warn", t(if m.ldap { k!(sso_failed_ldap) } else { k!(sso_failed_no_ldap) })))}

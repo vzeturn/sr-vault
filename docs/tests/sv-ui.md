@@ -84,3 +84,7 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = the driver 
 | 78 | Only an owner can begin or cancel a restore; an administrator is told so; an operator can make a backup and see the list, but cannot download, restore or seal | mock test, browser |
 | 79 | Daily backup: on or off, time in UTC with the time of this PC next to it, 1 to 60 to keep; 24:00, 7:5, 0 and 61 are not sent; the page says that a backup on the same disk is no backup | host, mock test, browser |
 | 80 | The warnings about a failed, switched-off or old backup and about a restore in the last day have words in both languages and lead to the right page | host, browser |
+| 81 | While the status says the vault waits for its recovery, only the waiting page shows: no sign-in, no field for a share; it asks again until that is over, and no session is loaded meanwhile | browser |
+| 82 | After a recovery the sign-in page names the ways that are off and keeps the emergency account; their refusal has words in both languages | host |
+| 83 | The owner's list after a recovery: a lost or unclear row cannot be confirmed; one call takes no more ids than the server says; nothing picked sends nothing; a row that cannot be read fails the whole list; each refusal stands at its row; an empty list shows nothing | host, browser |
+| 84 | Confirm and remove ask for the second factor before each call, remove asks once more; only the owner sees the list | browser |
