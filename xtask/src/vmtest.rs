@@ -58,6 +58,11 @@ pub fn run(args: &[String]) -> Res<()> {
         b.image(&bad, Server::Broken)?
             .write_bundle(&out.join("bad.svu"))?;
     }
+    // Building and booting can be two machines: the files in build/vm are what --reuse takes.
+    if args.iter().any(|a| a == "--build-only") {
+        say("built: test.iso, good.svu and bad.svu");
+        return Ok(());
+    }
     let t = Test {
         host: Host::start()?,
         out,
