@@ -154,6 +154,8 @@ impl Reporter {
 /// What a reporter is at this moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
+    /// An administrator who may also bring a key in.
+    Owner,
     Administrator,
     /// Nobody can say, for example because the directory is silent. The report stays and does not count.
     Unknown,
@@ -204,6 +206,8 @@ pub struct KeyChanges {
     /// Seen for the first time, not accepted yet.
     pub reported: Vec<SigningKey>,
     pub accepted: Vec<SigningKey>,
+    /// Reported by two administrators, neither of them an owner: an owner has to accept it.
+    pub waiting: Vec<SigningKey>,
     /// Not listed any more, removed after two reports.
     pub removed: Vec<SigningKey>,
 }
@@ -268,17 +272,39 @@ impl<E: Into<AuthError>> From<E> for Stop {
 }
 
 /// Two reporters who are administrators at this moment and two people, if there are any.
-fn pair(reports: &[Report], judged: &Judged<'_>) -> Result<Option<Vec<String>>, AuthError> {
-    let count = |r: &&Report| judged.standing(&r.who) == Some(Standing::Administrator);
-    let reports: Vec<_> = reports.iter().filter(count).map(|r| &r.who.by).collect();
-    for (i, a) in reports.iter().enumerate() {
-        for b in &reports[i + 1..] {
-            if (judged.two)(a, b)? {
-                return Ok(Some(vec![(*a).clone(), (*b).clone()]));
-            }
+enum Pair {
+    None,
+    /// Enough to close something: a key that is gone.
+    Administrators(Vec<String>),
+    /// One of them is an owner, which it takes to open something: a new key.
+    WithOwner(Vec<String>),
+}
+
+fn pair(reports: &[Report], judged: &Judged<'_>) -> Result<Pair, AuthError> {
+    let mut counted = Vec::new();
+    for report in reports {
+        match judged.standing(&report.who) {
+            Some(Standing::Owner) => counted.push((&report.who.by, true)),
+            Some(Standing::Administrator) => counted.push((&report.who.by, false)),
+            Some(Standing::Unknown | Standing::Gone(_)) | None => {}
         }
     }
-    Ok(None)
+    let mut found = Pair::None;
+    for (i, (a, a_owns)) in counted.iter().enumerate() {
+        for (b, b_owns) in &counted[i + 1..] {
+            let owner = *a_owns || *b_owns;
+            // The first two are enough, but a pair with an owner is worth more than one without.
+            if !(owner || matches!(found, Pair::None)) || !(judged.two)(a, b)? {
+                continue;
+            }
+            let both = vec![(*a).clone(), (*b).clone()];
+            if owner {
+                return Ok(Pair::WithOwner(both));
+            }
+            found = Pair::Administrators(both);
+        }
+    }
+    Ok(found)
 }
 
 pub(super) struct KeyStore {
@@ -374,9 +400,10 @@ impl KeyStore {
             .any(|r| r.state == KeyState::Accepted && r.key.fingerprint() == fingerprint))
     }
 
-    /// What the browser of an administrator reads at Microsoft. A new key is accepted, and one that is
-    /// gone is removed, when two people reported it from sessions that do not rest on that very key, and
-    /// both are administrators at this moment. None: `judged` lacks somebody, ask again.
+    /// What the browser of an administrator reads at Microsoft. One that is gone is removed when two people
+    /// reported it from sessions that do not rest on that very key, and both are administrators at this
+    /// moment. A new one is accepted in the same way if one of the two is an owner at this moment, because
+    /// a key opens the account of an owner as well. None: `judged` lacks somebody, ask again.
     pub(super) fn report(
         &self,
         who: &Reporter,
@@ -423,15 +450,17 @@ impl KeyStore {
                     }
                     (KeyState::Accepted, false) | (KeyState::Reported, true) if counts => {
                         record.note(who, now);
-                        let Some(both) = pair(&record.reports, judged)? else {
-                            continue;
-                        };
-                        if is_listed {
-                            record.turn(KeyState::Accepted, both, now);
-                            changes.accepted.push(record.view());
-                        } else {
-                            record.turn(KeyState::Removed, both, now);
-                            changes.removed.push(record.view());
+                        match (pair(&record.reports, judged)?, is_listed) {
+                            (Pair::None, _) => {}
+                            (Pair::WithOwner(both), true) => {
+                                record.turn(KeyState::Accepted, both, now);
+                                changes.accepted.push(record.view());
+                            }
+                            (Pair::Administrators(_), true) => changes.waiting.push(record.view()),
+                            (Pair::Administrators(both) | Pair::WithOwner(both), false) => {
+                                record.turn(KeyState::Removed, both, now);
+                                changes.removed.push(record.view());
+                            }
                         }
                     }
                     _ => {}

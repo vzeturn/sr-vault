@@ -155,17 +155,25 @@ pub fn is_on(app: &App) -> Result<bool, Fail> {
 /// Asked by `sv-auth` for everything that touches the signing keys and the waiting links.
 struct ByRole(Arc<Vault>);
 
-impl Administrators for ByRole {
-    fn is_administrator(&self, who: &Principal) -> bool {
+impl ByRole {
+    fn has(&self, who: &Principal, one_of: &[SystemRole]) -> bool {
         match self.0.roles(&identity::actor(who)) {
-            Ok(roles) => roles
-                .iter()
-                .any(|r| matches!(r, SystemRole::Owner | SystemRole::Admin)),
+            Ok(roles) => roles.iter().any(|r| one_of.contains(r)),
             Err(e) => {
                 tracing::error!(code = e.code(), "the roles of an account cannot be read");
                 false
             }
         }
+    }
+}
+
+impl Administrators for ByRole {
+    fn is_administrator(&self, who: &Principal) -> bool {
+        self.has(who, &[SystemRole::Owner, SystemRole::Admin])
+    }
+
+    fn is_owner(&self, who: &Principal) -> bool {
+        self.has(who, &[SystemRole::Owner])
     }
 }
 

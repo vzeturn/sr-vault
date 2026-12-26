@@ -7,6 +7,7 @@ use crate::identity::local_id;
 use crate::people::{self, Known};
 use crate::setup::wait;
 use crate::state::{App, Auth};
+use crate::way_in::{is_owner, keep_a_way_in, role_grants};
 use crate::withdrawals::{settle, taking};
 use axum::response::Response;
 use std::sync::Arc;
@@ -39,14 +40,6 @@ pub static ROUTES: &[Route] = &[
     )
     .step_up(),
 ];
-
-/// The grants that hold the roles of an account.
-fn role_grants(app: &App, ctx: &Context, id: &str) -> Result<Vec<Grant>, Fail> {
-    let mut all = app.vault.list_grants(ctx)?;
-    let actor = local_id(id);
-    all.retain(|g| g.subject_kind == SubjectKind::User && g.subject == actor);
-    Ok(all)
-}
 
 fn view(app: &App, auth: &Auth, ctx: &Context, a: &Stored) -> Result<LocalAccount, Fail> {
     let id = local_id(&a.id);
@@ -166,25 +159,6 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     ok(&view(app, &auth, &req.ctx, &account)?)
 }
 
-/// With the last break-glass owner the way back into the vault would be gone when the identity provider is down.
-fn keep_a_way_in(app: &App, auth: &Auth, req: &Req, leaving: &str) -> Result<(), Fail> {
-    for other in auth.local.list()? {
-        if other.enabled && other.id != leaving && is_owner(app, &req.ctx, &other.id)? {
-            return Ok(());
-        }
-    }
-    Err(Fail::conflict_because(
-        "The last break-glass account with the owner role must stay.",
-    ))
-}
-
-fn is_owner(app: &App, ctx: &Context, id: &str) -> Result<bool, Fail> {
-    let grants = role_grants(app, ctx, id)?;
-    Ok(grants
-        .iter()
-        .any(|g| g.system_role == Some(SystemRole::Owner) && g.expires_at.is_none()))
-}
-
 fn not_myself(req: &Req, id: &str) -> Result<(), Fail> {
     if req.ctx.actor.id == local_id(id) {
         return Err(Fail::conflict_because("This is your own account."));
@@ -214,7 +188,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let stays = input.enabled && input.roles.contains(&SystemRole::Owner);
     if account.enabled && !stays && is_owner(app, &req.ctx, &account.id)? {
-        keep_a_way_in(app, &auth, req, &account.id)?;
+        keep_a_way_in(app, &auth, &req.ctx, &account.id)?;
     }
     let sign_in = &auth.sign_in;
     if let Some(password) = password {
@@ -250,7 +224,7 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let account = find(&auth, req.param("id"))?;
     not_myself(req, &account.id)?;
     if account.enabled && is_owner(app, &req.ctx, &account.id)? {
-        keep_a_way_in(app, &auth, req, &account.id)?;
+        keep_a_way_in(app, &auth, &req.ctx, &account.id)?;
     }
     let event = event("account.delete", &account.id, &account.username);
     let id = local_id(&account.id);

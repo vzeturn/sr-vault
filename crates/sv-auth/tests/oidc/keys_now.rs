@@ -9,10 +9,10 @@ use sv_auth::session::NewSession;
 use sv_auth::signin::Realm;
 use sv_auth::totp::code_for_tests;
 
-const ANN_AD: &str = "ldap:corp.test|ann";
-const BOB_AD: &str = "ldap:corp.test|bob";
+pub(super) const ANN_AD: &str = "ldap:corp.test|ann";
+pub(super) const BOB_AD: &str = "ldap:corp.test|bob";
 
-async fn ready() -> (World, Arc<Directory>, NewSession) {
+pub(super) async fn ready() -> (World, Arc<Directory>, NewSession) {
     let d = Directory::new();
     let (w, root) = World::ready(Some(d.clone()), T0).await;
     (w, d, root)
@@ -20,13 +20,13 @@ async fn ready() -> (World, Arc<Directory>, NewSession) {
 
 impl World {
     /// Whose reports about this key are open.
-    fn word_of(&self, key: &Signer) -> Vec<String> {
+    pub(super) fn word_of(&self, key: &Signer) -> Vec<String> {
         let wanted = self.fingerprint(key);
         let found = self.keys().into_iter().find(|k| k.fingerprint == wanted);
         found.map(|k| k.reported_by).unwrap_or_default()
     }
 
-    fn dismiss(&self, person: &str) {
+    pub(super) fn dismiss(&self, person: &str) {
         self.admins.0.lock().unwrap().remove(person);
     }
 }

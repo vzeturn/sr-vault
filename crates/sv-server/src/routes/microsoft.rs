@@ -479,9 +479,13 @@ fn links(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 /// One administrator confirms or refuses exactly the pair that was on the screen. `sv-auth` makes sure that it is
-/// somebody else than the person of the link.
+/// somebody else than the person of the link. A link gives the rights of one account to the other, so only an owner
+/// confirms one that touches an owner. Refusing opens nothing.
 fn decide_link(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let mut d: MicrosoftLinkDecision = req.json()?;
+    if d.accept {
+        people::guard(app, &req.ctx, &[&d.microsoft, &d.account], CONFIRM)?;
+    }
     let typed = Typed::new(d.code.take().unwrap_or_default(), d.next_code.take());
     let auth = app.auth()?;
     let (_, token) = req.session()?;
@@ -526,6 +530,8 @@ fn shown(app: &App, k: SigningKey) -> Result<MicrosoftKeyInfo, Fail> {
     };
     let (by, reported_by) = (names(&k.by)?, names(&k.reported_by)?);
     let accepted = k.state == KeyState::Accepted;
+    // With an owner among them the key would be accepted by now.
+    let needs_owner = k.state == KeyState::Reported && reported_by.len() >= 2;
     Ok(MicrosoftKeyInfo {
         kid: k.kid,
         fingerprint: k.fingerprint,
@@ -536,6 +542,7 @@ fn shown(app: &App, k: SigningKey) -> Result<MicrosoftKeyInfo, Fail> {
             KeyState::Removed => MicrosoftKeyState::Removed,
         },
         reported_by,
+        needs_owner,
         first_seen: k.since,
         last_seen: k.since,
         accepted_at: accepted.then_some(k.since),
@@ -554,7 +561,8 @@ fn keys(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     page(all?)
 }
 
-/// The list that the browser of an administrator read at Microsoft. A report alone makes no key trusted.
+/// The list that the browser of an administrator read at Microsoft. A report alone makes no key trusted, nor do two
+/// without an owner; the keys in the answer say so with `needs_owner`.
 ///
 /// With `quiet=1` a page reports by itself, once a day. The answer is empty then, because reading the keys counts as use
 /// of the session.
@@ -585,6 +593,7 @@ fn report_keys(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let event = AuditEvent::new(REPORT, Outcome::Success)
         .detail("reported", done.reported.len())
         .detail("accepted", done.accepted.len())
+        .detail("waiting_for_owner", done.waiting.len())
         .detail("removed", done.removed.len());
     app.vault.record(&req.ctx, event)?;
     if req.query("quiet").as_deref() == Some("1") {
@@ -593,8 +602,13 @@ fn report_keys(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     keys(app, req)
 }
 
+/// Whoever brings a key in can sign in as anybody, also as an owner. So only an owner accepts one. An administrator may
+/// take one away, which closes something and opens nothing.
 fn decide_key(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let mut d: MicrosoftKeyDecision = req.json()?;
+    if d.accept {
+        people::owner(app, &req.ctx, DECIDE)?;
+    }
     let typed = Typed::new(std::mem::take(&mut d.code), d.next_code.take());
     let auth = app.auth()?;
     let (_, token) = req.session()?;

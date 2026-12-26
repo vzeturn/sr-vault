@@ -205,18 +205,34 @@ async fn a_reported_key_opens_nothing_until_it_is_accepted() {
     assert_eq!(new.of(&r)["state"], "reported");
     come().await.fails(403, "oidc_key_unknown");
 
-    // Accepting: a code in this call, the key that was on the screen, under its own name.
+    // The administrator is no owner: refused with a right code, on record, and the key stays as it was.
     o.admin.step_up(&o.s).await;
+    let body =
+        json!({ "fingerprint": key["fingerprint"], "accept": true, "code": o.admin.code(&o.s) });
+    let r = o.admin.post(&format!("{KEYS}/key-2"), &body).await;
+    let error = r.fails(403, "forbidden");
+    assert!(error.text().contains("Only an owner"), "{}", error.text());
+    let list = o.admin.get(KEYS).await;
+    assert_eq!(new.of(&list)["state"], "reported");
+    let records = o.s.audit("auth.microsoft_key_decision");
+    assert!(
+        records
+            .iter()
+            .any(|r| r.actor_id == o.admin.id && r.outcome == Outcome::Denied)
+    );
+
+    // Accepting: a code in this call, the key that was on the screen, under its own name.
+    o.owner.step_up(&o.s).await;
     let path = format!("{KEYS}/key-2");
     let yes = |fingerprint: &Value, code: &str| json!({ "fingerprint": fingerprint, "accept": true, "code": code });
-    let r = o.admin.post(&path, &yes(&key["fingerprint"], "")).await;
+    let r = o.owner.post(&path, &yes(&key["fingerprint"], "")).await;
     assert!(r.status.as_u16() >= 400);
     let r = o
-        .admin
+        .owner
         .post(&path, &yes(&key["fingerprint"], "000000"))
         .await;
     r.fails(401, "bad_code");
-    let old = o.entra.of(&o.admin.get(KEYS).await);
+    let old = o.entra.of(&o.owner.get(KEYS).await);
     for (path, fingerprint) in [
         (path.as_str(), &old["fingerprint"]),
         (path.as_str(), &json!("00")),
@@ -224,19 +240,19 @@ async fn a_reported_key_opens_nothing_until_it_is_accepted() {
         ("/api/v1/auth/microsoft/keys/key-3", &key["fingerprint"]),
     ] {
         let r = o
-            .admin
-            .post(path, &yes(fingerprint, &o.admin.code(&o.s)))
+            .owner
+            .post(path, &yes(fingerprint, &o.owner.code(&o.s)))
             .await;
         r.fails(404, "not_found");
     }
     come().await.fails(403, "oidc_key_unknown");
-    o.admin.step_up(&o.s).await;
-    let body = yes(&key["fingerprint"], &o.admin.code(&o.s));
-    let r = o.admin.post(&path, &body).await.is(200);
+    o.owner.step_up(&o.s).await;
+    let body = yes(&key["fingerprint"], &o.owner.code(&o.s));
+    let r = o.owner.post(&path, &body).await.is(200);
     let key = new.of(&r);
     assert_eq!(
         (&key["state"], &key["accepted_by"]),
-        (&json!("accepted"), &json!(["admin"]))
+        (&json!("accepted"), &json!(["first.owner"]))
     );
     assert!(come().await.is(200).json()["me"].is_object());
 
@@ -448,4 +464,115 @@ async fn an_emergency_account_without_its_role_is_out() {
     o.owner.put(&path, &body).await.is(200);
     p.get(ME).await.fails(401, "unauthenticated");
     assert_eq!(key.of(&o.owner.get(KEYS).await), Value::Null);
+}
+
+/// Attack: an administrator makes a signing key, accepts it alone and signs a token in the name of an owner. Only an
+/// owner decides what somebody proves an identity of an owner with (docs/SPEC.md).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_does_not_become_an_owner_with_a_key_of_their_own() {
+    const OWNERS: &str = "/api/v1/local-accounts";
+    let o = Office::open().await;
+    let ann = o.s.person(ANN).await;
+    o.link(ANN, ANN, &ann).await.is(200);
+    // The rights of a Microsoft sign-in are those of the Microsoft account.
+    let there = o.signed_in(ANN).await;
+    let _role = o.s.give_role(&there, SystemRole::Owner);
+    // What only an owner may read, and the administrator may not.
+    there.get(OWNERS).await.is(200);
+    o.admin.get(OWNERS).await.is(403);
+
+    let own = Entra::new("key-own");
+    let key = own.report(&o.admin).await;
+    o.admin.step_up(&o.s).await;
+    let body = json!({ "fingerprint": key["fingerprint"], "accept": true,
+        "code": o.admin.code(&o.s) });
+    let accepted = o.admin.post(&format!("{KEYS}/key-own"), &body).await;
+    let round = o.leave().await;
+    let forged = own.token(&round.claims(ANN, o.s.now()));
+    let r = o.finish(&round, &forged).await;
+    assert!(
+        r.json()["me"].is_null(),
+        "accepted with {}, then signed in as the owner {}",
+        accepted.status,
+        r.json()["me"]["id"]
+    );
+
+    // An owner still brings a new key in, and the real sign-in goes on.
+    let next = Entra::new("key-2");
+    next.accept(&o.s, &o.owner).await;
+    let round = o.leave().await;
+    let token = next.token(&round.claims(ANN, o.s.now()));
+    let r = o.finish(&round, &token).await.is(200);
+    assert_eq!(r.json()["me"]["id"], oidc_id(ANN));
+}
+
+/// MS31: two administrators report a key. It waits for an owner, the list says so, and an owner who reports it too
+/// is enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_administrators_wait_for_an_owner() {
+    let o = Office::open().await;
+    let cem = o.s.person("cem").await;
+    let _role = o.s.give_role(&cem, SystemRole::Admin);
+    let new = Entra::new("key-2");
+    let key = new.report(&o.admin).await;
+    assert_eq!(key["needs_owner"], false);
+    let key = new.report(&cem).await;
+    assert_eq!(
+        (&key["state"], &key["needs_owner"]),
+        (&json!("reported"), &json!(true))
+    );
+    let round = o.leave().await;
+    let token = new.token(&round.claims(ANN, o.s.now()));
+    let r = o.finish(&round, &token).await;
+    assert!(r.status.as_u16() >= 400);
+    // An emergency account is proved to be nobody else, so its report is no second person.
+    let key = new.report(&o.owner).await;
+    assert_eq!(key["state"], "reported");
+    let owner = o.s.person("eve").await;
+    let _role = o.s.give_role(&owner, SystemRole::Owner);
+    let key = new.report(&owner).await;
+    assert_eq!(
+        (&key["state"], &key["needs_owner"]),
+        (&json!("accepted"), &json!(false))
+    );
+}
+
+/// MS28a: refusing opens nothing, so an administrator may do it also when an owner is one of the two.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_refuses_the_link_of_an_owner() {
+    let o = Office::open().await;
+    let bea = waiting(&o).await;
+    let _role = o.s.give_role(&bea, SystemRole::Owner);
+    o.admin.step_up(&o.s).await;
+    let no = decision(&o, &o.admin, false, true);
+    o.admin.post(LINKS, &no).await.is(200);
+    assert!(o.come(B_BEA).await.is(200).json()["me"].is_null());
+    let list = o.admin.get(LINKS).await.is(200).json();
+    assert_eq!(list["items"], json!([]));
+}
+
+/// Attack: the directory account of Bea is an owner, and a Microsoft account with another name asks to be tied to it.
+/// An administrator who is no owner must not decide that (docs/SPEC.md); linking by hand already asks this.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_owner_confirms_the_link_to_an_account_of_an_owner() {
+    let o = Office::open().await;
+    let bea = waiting(&o).await;
+    let _role = o.s.give_role(&bea, SystemRole::Owner);
+    o.admin.step_up(&o.s).await;
+    let r = o
+        .admin
+        .post(LINKS, &decision(&o, &o.admin, true, true))
+        .await;
+    assert_eq!(r.status.as_u16(), 403, "{}", r.text());
+    assert!(o.come(B_BEA).await.is(200).json()["me"].is_null());
+    assert!(r.text().contains("Only an owner"), "{}", r.text());
+
+    // Another owner of the directory does.
+    let ann = o.s.person(ANN).await;
+    let _other = o.s.give_role(&ann, SystemRole::Owner);
+    ann.step_up(&o.s).await;
+    ann.post(LINKS, &decision(&o, &ann, true, true))
+        .await
+        .is(200);
+    assert_eq!(o.signed_in(B_BEA).await.id, oidc_id(B_BEA));
 }

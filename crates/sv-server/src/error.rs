@@ -85,6 +85,15 @@ impl Fail {
     pub const fn conflict_because(message: &'static str) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", message)
     }
+    /// For what the role of an administrator allows in general, but not here.
+    #[must_use]
+    pub const fn owner_needed() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only an owner may do this. An administrator is not enough.",
+        )
+    }
     /// A Microsoft sign-in that was refused. Only what Microsoft or an administrator has to put right gets its own code and
     /// text; everything about the token, the state and the browser looks the same from outside.
     fn microsoft(e: &AuthError, why: Refusal) -> Self {
@@ -251,6 +260,7 @@ impl From<AuthError> for Fail {
                 ),
                 Refusal::LinkRequestUnknown => Self::not_found(),
                 Refusal::NotAdministrator => Self::forbidden(),
+                Refusal::NotOwner => Self::owner_needed(),
                 _ if e.audit_reason().starts_with("oidc_") => Self::microsoft(&e, r),
                 _ => Self::bad_credentials(),
             },

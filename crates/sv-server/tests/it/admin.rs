@@ -204,6 +204,109 @@ async fn machines_and_who_may_touch_them() {
     assert!(machine["access_key_id"].is_string());
 }
 
+/// Reader: the same last way in, by the route of the grants. A group with the role is no way in while its directory is down,
+/// and the step on the console says then that an owner can sign in.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_way_in_stays_also_through_the_grants() {
+    const ACCOUNTS: &str = "/api/v1/local-accounts";
+    const GRANTS: &str = "/api/v1/grants";
+    let w = World::new().await;
+    let o = fresh(&w, &w.owner).await;
+    let accounts = o.get(ACCOUNTS).await.is(200).json();
+    let mut accounts = accounts["items"].as_array().unwrap().iter();
+    let second = id(accounts.find(|a| a["username"] == "second.owner").unwrap());
+    let group = "cn=nobody-is-in-it,dc=corp,dc=example";
+    let by_group = grant("ldap_group", group, "", &[], Some("owner"));
+    o.post(GRANTS, &by_group).await.is(200);
+    let all = o.get(GRANTS).await.is(200).json();
+    let role_of = |subject: &str| {
+        let mut all = all["items"].as_array().unwrap().iter();
+        all.find(|g| g["subject"] == subject && g["system_role"] == "owner")
+            .unwrap()
+            .clone()
+    };
+    // While there are two, one of them may lose the role.
+    let other = role_of(&format!("local:{second}"));
+    o.delete(&format!("{GRANTS}/{}", id(&other))).await.is(204);
+
+    let mine = role_of(&w.owner.id);
+    let path = format!("{GRANTS}/{}", id(&mine));
+    let mut ends = grant("user", &w.owner.id, "", &[], Some("owner"));
+    ends["expires_at"] = json!(w.s.now() + 3_600_000);
+    o.put(&path, &ends).await.fails(409, "conflict");
+    let less = grant("user", &w.owner.id, "", &[], Some("auditor"));
+    o.put(&path, &less).await.fails(409, "conflict");
+    o.delete(&path).await.fails(409, "conflict");
+    let to = grant("user", &w.admin.id, "", &[], Some("owner"));
+    o.put(&path, &to).await.fails(409, "conflict");
+    let me = o.get("/api/v1/auth/me").await.is(200).json();
+    assert_eq!(me["roles"], json!(["owner"]));
+
+    // An administrator hears no more than that this is not theirs, and it is on record.
+    let admin = fresh(&w, &w.admin).await;
+    admin.delete(&path).await.fails(403, "forbidden");
+    admin.put(&path, &ends).await.fails(403, "forbidden");
+    let refused = w.s.audit("grant.delete");
+    assert!(
+        refused
+            .iter()
+            .any(|r| r.actor_id == w.admin.id && r.outcome == Outcome::Denied)
+    );
+}
+
+/// The other side: while another emergency owner stays, each of these changes works. One that is switched off or whose
+/// role ends by itself does not count as another.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_emergency_owner_may_go_while_another_stays() {
+    const ACCOUNTS: &str = "/api/v1/local-accounts";
+    const GRANTS: &str = "/api/v1/grants";
+    let w = World::new().await;
+    let o = fresh(&w, &w.owner).await;
+    let accounts = o.get(ACCOUNTS).await.is(200).json();
+    let mut accounts = accounts["items"].as_array().unwrap().iter();
+    let second = id(accounts.find(|a| a["username"] == "second.owner").unwrap());
+    let second_id = format!("local:{second}");
+    let role_of = async |subject: &str| {
+        let all = o.get(GRANTS).await.is(200).json();
+        let mut all = all["items"].as_array().unwrap().iter();
+        let found = all.find(|g| g["subject"] == subject && g["system_role"] == "owner");
+        format!("{GRANTS}/{}", id(found.unwrap()))
+    };
+    let owner = |who: &str| grant("user", who, "", &[], Some("owner"));
+    let mut ends = owner(&second_id);
+    ends["expires_at"] = json!(w.s.now() + 3_600_000);
+    let less = grant("user", &second_id, "", &[], Some("auditor"));
+    let mine = role_of(&w.owner.id).await;
+
+    let path = role_of(&second_id).await;
+    o.put(&path, &ends).await.is(200);
+    o.delete(&mine).await.fails(409, "conflict");
+    // A role that ends anyway may change in every way, and gets back its place.
+    o.put(&path, &owner(&second_id)).await.is(200);
+
+    let account = |enabled: bool| json!({ "username": "second.owner", "display": "", "roles": ["owner"], "password": null, "enabled": enabled });
+    let page = format!("{ACCOUNTS}/{second}");
+    o.put(&page, &account(false)).await.is(200);
+    o.delete(&mine).await.fails(409, "conflict");
+    o.put(&page, &account(true)).await.is(200);
+
+    for change in [Some(less), Some(owner(&w.admin.id)), None] {
+        let path = role_of(&second_id).await;
+        match &change {
+            Some(to) => {
+                o.put(&path, to).await.is(200);
+            }
+            None => {
+                o.delete(&path).await.is(204);
+            }
+        }
+        o.delete(&mine).await.fails(409, "conflict");
+        o.post(GRANTS, &owner(&second_id)).await.is(200);
+    }
+    // With the other one back, the first may go.
+    o.delete(&mine).await.is(204);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_way_in_stays() {
     const ALL: &str = "/api/v1/local-accounts";
