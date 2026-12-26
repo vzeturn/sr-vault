@@ -197,6 +197,8 @@ Races and stops
 - S4 Edit with an old revision: conflict, nothing is lost.
 - S5 Machine read: only with "use", ETag and 304 without opening the value.
 - S6 Grants: nobody gives more than they have; the last owner stays.
+- S6a The last enabled emergency owner stays also through the grants: an end date, another role, another person and a
+  deletion are refused, also when the other emergency owner is disabled. While another one stays, all of them work.
 - S7 Machines: credentials shown once; an administrator cannot take over a machine that can read more than they can.
 - S8 Audit: filters, pages, export verifies, change of a byte is found.
 

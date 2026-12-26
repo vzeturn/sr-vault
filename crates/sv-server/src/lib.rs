@@ -42,6 +42,7 @@ pub mod state;
 pub mod syslog;
 pub mod temp;
 pub mod tls;
+mod way_in;
 pub mod wipe;
 mod withdrawals;
 
