@@ -78,6 +78,7 @@ pub fn config(dir: &tempfile::TempDir) -> Config {
     let much = Rate::new(100_000, 100_000);
     let l = &mut c.limits;
     (l.new_connections, l.requests, l.sign_ins) = (much, much, much);
+    l.machine_sign_ins = much;
     (l.person, l.machine) = (much, much);
     (l.handshakes, l.handshakes_per_ip) = (400, 400);
     l.connections_per_ip = 2_000;

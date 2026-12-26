@@ -331,6 +331,7 @@ pub struct Limiter {
     pub new_connections: Buckets<IpAddr>,
     pub requests: Buckets<IpAddr>,
     pub sign_ins: Buckets<IpAddr>,
+    pub machine_sign_ins: Buckets<IpAddr>,
     pub people: Buckets<String>,
     pub machines: Buckets<String>,
     pub penalties: Penalties,
@@ -360,6 +361,7 @@ impl Limiter {
             new_connections: Buckets::new(l.new_connections, KEYS),
             requests: Buckets::new(l.requests, KEYS),
             sign_ins: Buckets::new(l.sign_ins, KEYS),
+            machine_sign_ins: Buckets::new(l.machine_sign_ins, KEYS),
             people: Buckets::new(l.person, KEYS),
             machines: Buckets::new(l.machine, KEYS),
             penalties: Penalties::new(Duration::from_millis(l.penalty_ms)),
@@ -482,6 +484,7 @@ impl Limiter {
         self.new_connections.sweep(now);
         self.requests.sweep(now);
         self.sign_ins.sweep(now);
+        self.machine_sign_ins.sweep(now);
         self.people.sweep(now);
         self.machines.sweep(now);
     }

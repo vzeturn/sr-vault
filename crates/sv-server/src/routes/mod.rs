@@ -74,6 +74,8 @@ pub struct Route {
     pub while_sealed: bool,
     /// Reads the whole vault or chain: gets the time of an upload.
     pub slow: bool,
+    /// Outside the pool for signing in, but with a rate of sign-ins for each address.
+    pub signs_in: bool,
     pub audit: Audit,
     pub body: Body,
     pub run: Handler,
@@ -89,6 +91,7 @@ impl Route {
             step_up: false,
             while_sealed: false,
             slow: false,
+            signs_in: false,
             audit: Audit::Read("shows no value"),
             body: Body::None,
             run,
@@ -147,6 +150,10 @@ impl Route {
     }
     pub const fn while_sealed(mut self) -> Self {
         self.while_sealed = true;
+        self
+    }
+    pub const fn signs_in(mut self) -> Self {
+        self.signs_in = true;
         self
     }
     pub const fn slow(mut self) -> Self {

@@ -269,7 +269,7 @@ fn signed(app: &Arc<App>, req: &Req) -> Done {
     let Some(op) = OPERATIONS.iter().find(|o| o.name == name) else {
         let event =
             AuditEvent::new("aws.refused", Outcome::Denied).detail("why", "unknown_operation");
-        app.vault.record(&ctx, event)?;
+        app.refused(&ctx, event);
         return Err(AwsFail::new(
             "UnknownOperationException",
             "This operation is not supported.",

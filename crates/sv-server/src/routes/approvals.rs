@@ -145,7 +145,7 @@ fn different_people(app: &App, req: &Req, a: &ApprovalRecord) -> Result<(), Fail
         .target(&a.secret_id, Some(&a.secret_name))
         .detail("approval", &a.id)
         .detail("why", e.audit_reason());
-    app.vault.record(&req.ctx, event)?;
+    app.refused(&req.ctx, event);
     Err(e.into())
 }
 

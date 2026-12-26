@@ -4,7 +4,8 @@
 //! and refuses when it is not clear who is meant.
 use crate::error::Fail;
 use crate::identity::{self, LOCAL};
-use crate::state::App;
+use crate::setup::wait;
+use crate::state::{App, Auth};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use sv_auth::Principal;
@@ -93,29 +94,57 @@ pub fn seen(app: &App, who: &Principal) -> Result<KvOp, Fail> {
     known.save()
 }
 
-/// The account as a request of it would look. One whose groups are not known counts as a member of every group that a
-/// grant names.
-fn actor(vault: &Vault, id: &str) -> Result<Actor, Fail> {
-    let known = get(vault, id)?;
+/// The account as a request of it could look now. Somebody can join a group after the last sign-in, so the stored
+/// groups are not enough:
+/// - The directory is asked. Its answer counts together with the stored groups, which an open session can still have.
+/// - Nobody can ask a SAML identity provider about an account that is not there.
+/// - The groups of a Microsoft account are those of its account in the directory, which is one of the linked ones.
+///
+/// Whose groups nobody can tell counts as a member of every group that a grant names.
+fn actor(app: &App, auth: &Auth, id: &str) -> Result<Actor, Fail> {
+    let known = get(&app.vault, id)?;
     let mut a = identity::nobody();
     a.id = id.to_owned();
     a.method = known.as_ref().map(|k| k.method);
-    if let Some(groups) = known.as_ref().and_then(|k| k.groups.clone()) {
-        match a.method {
-            Some(AuthMethod::Saml) => a.saml_groups = groups,
-            Some(AuthMethod::Ldap) => a.ldap_groups = groups,
-            _ => {}
-        }
-        return Ok(a);
-    }
-    for g in vault.list_grants(&Context::system("people"))? {
-        match g.subject_kind {
-            SubjectKind::SamlGroup => a.saml_groups.push(g.subject),
-            SubjectKind::LdapGroup => a.ldap_groups.push(g.subject),
-            SubjectKind::User | SubjectKind::Machine => {}
-        }
-    }
+    let stored = known.and_then(|k| k.groups);
+    let (saml, ldap) = if id.starts_with(LOCAL) {
+        (Some(Vec::new()), Some(Vec::new()))
+    } else if id.starts_with("ldap:") {
+        (Some(Vec::new()), now_in_directory(auth, id, stored))
+    } else if id.starts_with("oidc:") {
+        (Some(Vec::new()), stored)
+    } else if id.starts_with("saml:") {
+        (None, Some(Vec::new()))
+    } else {
+        (None, None)
+    };
+    let any = |kind| -> Result<Vec<String>, Fail> {
+        let all = app.vault.list_grants(&Context::system("people"))?;
+        let of_kind = all.into_iter().filter(|g| g.subject_kind == kind);
+        Ok(of_kind.map(|g| g.subject).collect())
+    };
+    a.saml_groups = saml.map_or_else(|| any(SubjectKind::SamlGroup), Ok)?;
+    a.ldap_groups = ldap.map_or_else(|| any(SubjectKind::LdapGroup), Ok)?;
     Ok(a)
+}
+
+/// None: there is no directory, it does not answer, or it does not let this account in.
+fn now_in_directory(auth: &Auth, id: &str, stored: Option<Vec<String>>) -> Option<Vec<String>> {
+    let directory = auth.directory.as_ref()?;
+    match wait(directory.look_up(id)) {
+        Ok(now) => {
+            let mut groups = now.groups;
+            groups.extend(stored.unwrap_or_default());
+            Some(groups)
+        }
+        Err(e) => {
+            tracing::warn!(
+                reason = e.audit_reason(),
+                "the groups of an account are not known"
+            );
+            None
+        }
+    }
 }
 
 /// Every role that the person behind an account can have, through any of the linked accounts and their groups. The core
@@ -129,7 +158,7 @@ pub fn roles(app: &App, id: &str) -> Result<BTreeSet<SystemRole>, Fail> {
     accounts.extend(linked.map(|l| l.identity));
     let mut out = BTreeSet::new();
     for account in accounts {
-        out.extend(app.vault.roles(&actor(&app.vault, &account)?)?);
+        out.extend(app.vault.roles(&actor(app, &auth, &account)?)?);
     }
     Ok(out)
 }

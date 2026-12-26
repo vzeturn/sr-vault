@@ -4,6 +4,7 @@ use crate::config::{Config, ConfigError};
 use crate::denials::Denials;
 use crate::error::Fail;
 use crate::limits::Limiter;
+use crate::machine_tries::MachineTries;
 use crate::tls::{TlsError, TlsState};
 use crate::{authstore::SplitStore, settings, setup};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -130,6 +131,8 @@ pub struct Auth {
     pub machines: Machines,
     pub sigv4: SigV4,
     pub saml: Option<Arc<SamlService>>,
+    /// The same one that checks the passwords, for questions about somebody who is not signing in.
+    pub directory: Option<Arc<dyn PasswordDirectory>>,
     pub methods: AuthMethods,
     store: Arc<SplitStore>,
 }
@@ -147,6 +150,7 @@ pub struct App {
     pub limiter: Limiter,
     pub tls: TlsState,
     pub denials: Denials,
+    pub machine_tries: MachineTries,
     pub hooks: Hooks,
     /// Where people go after the identity provider.
     pub returns: Returns,
@@ -191,6 +195,7 @@ impl App {
             tls: TlsState::open(&config.data_dir, &config.tls_names)?,
             vault: Arc::new(vault),
             denials: Denials::default(),
+            machine_tries: MachineTries::new(Arc::clone(&hooks.clock))?,
             hooks,
             returns: Returns::default(),
             look: crate::brand::Shown::default(),
@@ -343,7 +348,7 @@ impl App {
         let alerts: Arc<dyn AlertSink> = Arc::new(AuditAlerts(Arc::clone(&self.vault)));
         let sign_in = SignIn::new(SignInParts {
             throttle: Throttle::new(ThrottleConfig::default(), Arc::clone(&clock))?,
-            directory,
+            directory: directory.clone(),
             local: Arc::clone(&local),
             saml: saml.clone(),
             oidc: None,
@@ -365,6 +370,7 @@ impl App {
             machines,
             sigv4,
             saml,
+            directory,
             methods,
             store,
         }))

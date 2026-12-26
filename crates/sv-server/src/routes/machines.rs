@@ -1,12 +1,13 @@
 //! Identities of applications and their credentials, which are shown once.
 use super::{Access, Route, SMALL};
-use crate::authstore::audited;
+use crate::authstore::{Change, audited};
 use crate::dispatch::{Req, done, ok, page};
 use crate::error::{Fail, admin_fail};
 use crate::state::App;
 use axum::response::Response;
 use std::sync::Arc;
 use sv_auth::machine;
+use sv_auth::store::Table;
 use sv_core::AuditEvent;
 use sv_types::{
     Capability, Grant, Machine, MachineCreated, MachineInput, Outcome, SubjectKind, SystemRole,
@@ -77,9 +78,10 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     free_name(app, &input.name, "")?;
     let auth = app.auth()?;
     let event = event(ACTION, "", &input);
-    let (mut machine, credentials) = audited(&app.vault, &req.ctx, event, || {
-        auth.machines.create(&settings(&input)).map_err(admin_fail)
-    })?;
+    let (mut machine, credentials) =
+        audited(app, &req.ctx, Change::Put(Table::Machine), event, || {
+            auth.machines.create(&settings(&input)).map_err(admin_fail)
+        })?;
     if !input.enabled {
         machine = auth
             .machines
@@ -119,7 +121,7 @@ fn mine(app: &App, req: &Req, action: &str) -> Result<(Machine, Vec<Grant>), Fai
                 .target(&machine.id, Some(&machine.name))
                 .detail("why", "no_capability")
                 .detail("folder", &g.folder);
-            app.vault.record(&req.ctx, event)?;
+            app.refused(&req.ctx, event);
             return Err(Fail::forbidden());
         }
     }
@@ -133,7 +135,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     free_name(app, &input.name, &machine.id)?;
     let auth = app.auth()?;
     let event = event(ACTION, &machine.id, &input);
-    let new = audited(&app.vault, &req.ctx, event, || {
+    let new = audited(app, &req.ctx, Change::Put(Table::Machine), event, || {
         auth.machines
             .update(&machine.id, &settings(&input), input.enabled)
             .map_err(admin_fail)
@@ -150,7 +152,7 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let auth = app.auth()?;
     let event = AuditEvent::new(ACTION, Outcome::Success).target(&machine.id, Some(&machine.name));
-    audited(&app.vault, &req.ctx, event, || {
+    audited(app, &req.ctx, Change::Delete(Table::Machine), event, || {
         auth.machines.delete(&machine.id)
     })?;
     let id = format!("machine:{}", machine.id);
@@ -163,7 +165,7 @@ fn credentials(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let (machine, _) = mine(app, req, ACTION)?;
     let auth = app.auth()?;
     let event = AuditEvent::new(ACTION, Outcome::Success).target(&machine.id, Some(&machine.name));
-    let credentials = audited(&app.vault, &req.ctx, event, || {
+    let credentials = audited(app, &req.ctx, Change::Put(Table::Machine), event, || {
         auth.machines.renew_credentials(&machine.id)
     })?;
     let machine = auth

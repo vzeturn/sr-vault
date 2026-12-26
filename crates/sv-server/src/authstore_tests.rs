@@ -142,8 +142,10 @@ fn a_change_has_exactly_one_audit_record() {
         let all = f.vault.audit_query(&ctx, &filter, None, 10).unwrap().items;
         all.iter().map(|r| r.outcome).collect::<Vec<_>>()
     };
+    let denials = Denials::default();
+    let machine = Change::Put(Table::Machine);
     // Two writes, one record.
-    audited(&f.vault, &ctx, event("t.two"), || {
+    audited_in(&f.vault, &denials, &ctx, machine, event("t.two"), || {
         s.insert_new(Table::Machine, "a", b"1", None, T0)?;
         s.insert_new(Table::Machine, "b", b"1", None, T0)?;
         Ok::<_, StoreErrorOr>(())
@@ -151,10 +153,13 @@ fn a_change_has_exactly_one_audit_record() {
     .unwrap();
     assert_eq!(log("t.two"), [Outcome::Success]);
     // Nothing to write: still recorded.
-    audited(&f.vault, &ctx, event("t.none"), || Ok::<_, Fail>(())).unwrap();
+    audited_in(&f.vault, &denials, &ctx, machine, event("t.none"), || {
+        Ok::<_, Fail>(())
+    })
+    .unwrap();
     assert_eq!(log("t.none"), [Outcome::Success]);
     // Refused: recorded as a failure only.
-    let r = audited(&f.vault, &ctx, event("t.bad"), || {
+    let r = audited_in(&f.vault, &denials, &ctx, machine, event("t.bad"), || {
         Err::<(), _>(Fail::conflict())
     });
     assert_eq!(r, Err(Fail::conflict()));

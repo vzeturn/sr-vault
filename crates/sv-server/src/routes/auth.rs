@@ -4,7 +4,7 @@
 //! A refused one is recorded with the reason and a fingerprint of the typed name, because people type passwords
 //! into the wrong field.
 use super::{Access, Route, SMALL};
-use crate::authstore::audited;
+use crate::authstore::{Change, audited};
 use crate::back::HOME;
 use crate::dispatch::{self, COOKIE, CSRF_HEADER, Req, bucket, done, ok, set_cookie};
 use crate::error::Fail;
@@ -19,6 +19,7 @@ use std::time::Instant;
 use sv_auth::saml::{BROWSER_COOKIE, SamlStart};
 use sv_auth::session::{NewSession, Session, StepUpPurpose as Purpose};
 use sv_auth::signin::{Realm, SamlOutcome};
+use sv_auth::store::Table;
 use sv_auth::totp::Codes;
 use sv_auth::{AuthError, Refusal, Secret};
 use sv_core::AuditEvent;
@@ -135,6 +136,7 @@ pub static ROUTES: &[Route] = &[
         machine,
     )
     .pool(Pool::Machine)
+    .signs_in()
     .json(SMALL),
 ];
 
@@ -144,7 +146,8 @@ fn refuse(app: &App, req: &Req, action: &'static str, name: Option<&str>, e: Aut
     let outcome = match e {
         // Guesses that nobody looked at are only counted: they can be many.
         AuthError::Throttled { .. } | AuthError::Overloaded => {
-            app.denials.add(counted(req.ip), action, why);
+            let event = AuditEvent::new(action, Outcome::Denied).detail("why", why);
+            app.denials.count(&req.ctx, event);
             return e.into();
         }
         AuthError::Refused(_) | AuthError::StepUpTooOld { .. } => Outcome::Denied,
@@ -154,9 +157,7 @@ fn refuse(app: &App, req: &Req, action: &'static str, name: Option<&str>, e: Aut
     if let Some(print) = name.and_then(|n| app.vault.fingerprint(&n.trim().to_lowercase()).ok()) {
         event = event.detail("name_fingerprint", print);
     }
-    if let Err(e) = app.vault.record(&req.ctx, event) {
-        tracing::error!(code = e.code(), "a refused sign-in could not be recorded");
-    }
+    app.refused(&req.ctx, event);
     e.into()
 }
 
@@ -435,8 +436,12 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         }
         None => {
             let (session, _) = dispatch::person(app, req)?;
-            session.check_csrf(req.header(CSRF_HEADER))?;
             let ctx = identity::signed_in(&req.ctx, &session);
+            if let Err(e) = session.check_csrf(req.header(CSRF_HEADER)) {
+                let event = AuditEvent::new(ACTION, Outcome::Denied).detail("why", "csrf");
+                app.refused(&ctx, event);
+                return Err(e.into());
+            }
             (ctx, auth.sign_in.enrol_from_session(&session))
         }
     };
@@ -497,10 +502,15 @@ fn enrol_code(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let event = AuditEvent::new(ACTION, Outcome::Success)
         .target(&who.id, Some(&who.login))
         .detail("replaces_factor", enrolled);
-    let code = audited(&app.vault, &req.ctx, event, || {
-        if enrolled {
-            sign_in.reset_factor(&who.id)?;
-        }
+    if enrolled {
+        // Taking a factor away counts by itself, also when the code after it fails.
+        let reset = AuditEvent::new("auth.factor_reset", Outcome::Success)
+            .target(&who.id, Some(&who.login));
+        audited(app, &req.ctx, Change::Delete(Table::Totp), reset, || {
+            sign_in.reset_factor(&who.id)
+        })?;
+    }
+    let code = audited(app, &req.ctx, Change::Put(Table::EnrolCode), event, || {
         sign_in.issue_enrol_code(&who.id)
     })?;
     ok(&EnrolCode {
@@ -515,11 +525,16 @@ fn machine(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
     let (name, found) = if req.body.is_empty() {
         let leaf = req.certificate.as_ref().ok_or_else(Fail::invalid)?;
-        (None, auth.machines.check_certificate(leaf, req.ip))
+        let check = || auth.machines.check_certificate(leaf, req.ip);
+        (
+            None,
+            app.machine_tries.run(&app.limiter.known, req.ip, check),
+        )
     } else {
         let MachineSignIn { role_id, secret_id } = req.json()?;
         let secret_id = Secret::new(secret_id);
-        let found = auth.machines.check_secret(&role_id, &secret_id, req.ip);
+        let check = || auth.machines.check_secret(&role_id, &secret_id, req.ip);
+        let found = app.machine_tries.run(&app.limiter.known, req.ip, check);
         (Some(role_id), found)
     };
     let who = found.map_err(|e| refuse(app, req, ACTION, name.as_deref(), e))?;
