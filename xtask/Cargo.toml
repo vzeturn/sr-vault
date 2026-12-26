@@ -11,6 +11,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 aws-lc-rs = { workspace = true }
 semver = "1"
+totp-rs = { workspace = true, features = ["otpauth"] }
 
 [dev-dependencies]
 tempfile = "3"

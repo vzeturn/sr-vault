@@ -39,8 +39,8 @@ pub fn run(args: &[String]) -> Res<()> {
         .iter()
         .position(|a| a == "--only")
         .map(|i| args.get(i + 1).map_or("", String::as_str));
-    if only.is_some_and(|o| !["uefi", "vmware", "bios"].contains(&o)) {
-        return Err("--only needs uefi, vmware or bios".into());
+    if only.is_some_and(|o| !["uefi", "vmware", "bios", "short"].contains(&o)) {
+        return Err("--only needs uefi, vmware, bios or short".into());
     }
     if !args.iter().any(|a| a == "--reuse") {
         let b = Builder::new()?;
@@ -68,6 +68,9 @@ pub fn run(args: &[String]) -> Res<()> {
     };
     t.host.c.copy_in(&t.out.join("test.iso"), "/vm/test.iso")?;
     let wanted = |part: &str| only.is_none_or(|o| o == part);
+    if only == Some("short") {
+        t.short()?;
+    }
     if wanted("uefi") {
         t.uefi()?;
     }
@@ -465,7 +468,7 @@ impl Test {
             .map_or("", |(_, t)| t.get(..23).unwrap_or_default());
         let vault = Vault::set_up(&self.host, code)?;
         self.ok(
-            "the vault is set up with the setup code from the console, a wrong code is refused",
+            "the vault is set up with the setup code from the console, a wrong code is refused; the owner signs in with a second factor, a program reads its secret",
         );
         let s = vm.state()?;
         self.check(
@@ -537,7 +540,7 @@ impl Test {
     /// Unattended installation and first start; gives the state of the console.
     fn install_and_start(&self, kind: Kind, name: &str) -> Res<Vm<'_>> {
         self.host.new_machine()?;
-        self.setup_medium(kind, kind == Kind::Vmware)?;
+        self.setup_medium(kind, kind.tpm().is_some())?;
         let install = Media {
             iso: Some("/vm/test.iso"),
             second: Some("/vm/setup.img"),
@@ -563,6 +566,15 @@ impl Test {
             &format!("{name}: start from the disk, data open, no failed service, settings applied"),
         )?;
         Ok(vm)
+    }
+
+    /// The first quarter of an hour of a new machine, for a machine without /dev/kvm.
+    fn short(&self) -> Res<()> {
+        say("UEFI with TPM: installation, first start, set up, first secret");
+        self.fresh_logs("short")?;
+        let mut vm = self.install_and_start(Kind::Uefi, "short")?;
+        self.set_up(&mut vm)?;
+        vm.power_cut()
     }
 
     fn vmware(&self) -> Res<()> {

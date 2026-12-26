@@ -25,7 +25,7 @@ const HELP: &str = "cargo xtask <command>
   iso             builds dist/sr-vault-<version>-amd64.iso, SHA256SUMS, its signature and the SBOM
   update-bundle   builds dist/sr-vault-<version>.svu for the update page or a medium with the label SVUPDATE
   vm-test         builds the ISO and test updates, installs in QEMU without internet and checks the result
-                  (--reuse takes the files of the last run, --only uefi|vmware|bios runs one part)
+                  (--reuse takes the files of the last run, --only uefi|vmware|bios runs one part, --only short a first start with one secret)
   check-image     builds the system image only, with its checks
 
 Settings:
