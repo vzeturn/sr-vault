@@ -8,7 +8,7 @@ use crate::microsoft::Trial;
 use crate::tls::{TlsError, TlsState};
 use crate::{authstore::SplitStore, settings, setup};
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use sv_auth::cidr::Cidr;
 use sv_auth::ldap::{LdapDirectory, PasswordDirectory};
 use sv_auth::local::{HashCost, LocalAccounts};
@@ -172,6 +172,29 @@ pub struct Auth {
     /// The test sign-in at Microsoft. None: tenant id and client id are not saved.
     pub trial: Option<Trial>,
     store: Arc<SplitStore>,
+    /// Where the services of this moment are.
+    slot: Weak<RwLock<Option<Arc<Auth>>>>,
+}
+
+type Slot = Arc<RwLock<Option<Arc<Auth>>>>;
+
+/// The last call on replaced services has ended, and only then is its answer sent. It can have opened a session by
+/// settings that are gone, for example of Microsoft after that was switched off.
+impl Drop for Auth {
+    fn drop(&mut self) {
+        let Some(slot) = self.slot.upgrade() else {
+            return;
+        };
+        let now = slot.read().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(now) = now
+            && let Err(e) = now.sign_in.close_unbacked_sessions()
+        {
+            tracing::error!(
+                reason = e.audit_reason(),
+                "sessions of the settings from before are still open"
+            );
+        }
+    }
 }
 
 impl Auth {
@@ -200,12 +223,13 @@ pub struct App {
     pub requests: AtomicU64,
     /// The process cannot go on safely and must be started again.
     pub restart: Notify,
-    auth: RwLock<Option<Arc<Auth>>>,
+    auth: Slot,
     /// Held during setup, unseal, seal and changes of the sign-in settings.
     life: Mutex<()>,
     /// Held while a break-glass account changes, so that two calls cannot remove the last owner together.
     accounts: Mutex<()>,
     changes: Mutex<()>,
+    withdrawals: Mutex<()>,
 }
 
 pub struct LifeGuard<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
@@ -240,9 +264,10 @@ impl App {
             chain_damaged: AtomicBool::new(false),
             requests: AtomicU64::new(0),
             restart: Notify::new(),
-            auth: RwLock::new(None),
+            auth: Slot::default(),
             life: Mutex::new(()),
             accounts: Mutex::new(()),
+            withdrawals: Mutex::new(()),
             config,
         };
         crate::brand::load(&app);
@@ -275,6 +300,15 @@ impl App {
         LifeGuard(self.changes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// One change that takes something away at a time, see withdrawals.rs.
+    pub fn withdrawals(&self) -> LifeGuard<'_> {
+        LifeGuard(
+            self.withdrawals
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
     pub fn accounts(&self) -> LifeGuard<'_> {
         LifeGuard(self.accounts.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -289,7 +323,12 @@ impl App {
     }
 
     fn set_auth(&self, new: Option<Arc<Auth>>) {
-        *self.auth.write().unwrap_or_else(PoisonError::into_inner) = new;
+        let old = {
+            let mut slot = self.auth.write().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *slot, new)
+        };
+        // Not while the slot is locked: see the end of [`Auth`].
+        drop(old);
     }
 
     /// Makes the sign-in services follow the state of the vault. Call after everything that seals or unseals.
@@ -322,7 +361,8 @@ impl App {
         let old = self.auth()?;
         let new = self.build_auth(Some(&old))?;
         self.set_auth(Some(Arc::clone(&new)));
-        // A sign-in through the old settings can have ended after the new services looked at the sessions.
+        // A sign-in through the old settings can have ended after the new services looked at the sessions. One that
+        // still runs is looked at when it ends, see the end of [`Auth`].
         new.sign_in.close_unbacked_sessions()?;
         Ok(())
     }
@@ -348,6 +388,7 @@ impl App {
                 .map(Arc::new)
         });
         let ldap: Option<LdapSettings> = settings::get(&self.vault, settings::LDAP)?;
+        let directory_wanted = ldap.as_ref().is_some_and(|s| s.mode != LdapMode::Off);
         let directory = match (&self.hooks.directory, ldap) {
             (Some(d), _) => Some(Arc::clone(d)),
             (None, Some(s)) if s.mode != LdapMode::Off => {
@@ -381,6 +422,11 @@ impl App {
         if wanted.enabled && saml.is_some() {
             // The routes do not let this happen. Both together would let nobody in at all.
             tracing::error!("SAML and Microsoft are both on; Microsoft stays off");
+            wanted.enabled = false;
+        }
+        if wanted.enabled && directory_wanted && directory.is_none() {
+            // Without a directory every account of the tenant comes in without the link to a directory account.
+            tracing::error!("the directory cannot be used; Microsoft stays off");
             wanted.enabled = false;
         }
         let alerts: Arc<dyn AlertSink> = Arc::new(AuditAlerts(Arc::clone(&self.vault)));
@@ -421,6 +467,7 @@ impl App {
             methods,
             trial,
             store,
+            slot: Arc::downgrade(&self.auth),
         }))
     }
 }

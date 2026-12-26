@@ -183,14 +183,8 @@ fn open_requests_of_microsoft_are_neither_on_the_disk_nor_shared_with_the_test()
     let real = SplitStore::new(f.vault.clone());
     let test = real.beside();
     let t = Table::OidcRequest;
-    assert!(
-        real.insert_new(t, "a", b"real", Some(T0 + 10), T0)
-            .unwrap()
-    );
-    assert!(
-        test.insert_new(t, "a", b"test", Some(T0 + 10), T0)
-            .unwrap()
-    );
+    assert!(real.insert_new(t, "a", b"real", Some(T0 + 10), T0).unwrap());
+    assert!(test.insert_new(t, "a", b"test", Some(T0 + 10), T0).unwrap());
     assert_eq!(VaultStore::new(f.vault.clone()).count(t).unwrap(), 0);
     assert_eq!(test.take(t, "a", T0).unwrap().unwrap().as_slice(), b"test");
     assert_eq!(real.get(t, "a", T0).unwrap().unwrap().as_slice(), b"real");
@@ -200,8 +194,5 @@ fn open_requests_of_microsoft_are_neither_on_the_disk_nor_shared_with_the_test()
     // Everything else is the same storage: a test uses the accepted signing keys.
     let kept = Table::OidcKeys;
     assert!(real.insert_new(kept, "k", b"key", None, T0).unwrap());
-    assert_eq!(
-        test.get(kept, "k", T0).unwrap().unwrap().as_slice(),
-        b"key"
-    );
+    assert_eq!(test.get(kept, "k", T0).unwrap().unwrap().as_slice(), b"key");
 }

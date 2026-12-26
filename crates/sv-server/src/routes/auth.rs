@@ -11,6 +11,7 @@ use crate::error::Fail;
 use crate::limits::{Pool, counted};
 use crate::setup::{self, wait};
 use crate::state::{App, Auth};
+use crate::withdrawals::{settle, taking};
 use crate::{identity, people};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -25,7 +26,7 @@ use sv_core::AuditEvent;
 use sv_types::{
     AuthMethod, EnrolCode, EnrolCodeRequest, MachineSignIn, MachineToken, Me, NextFactor, Outcome,
     PasswordSignIn, SamlStepUpRequest, SamlStepUpStart, SignedIn, StepUpPurpose, StepUpRequest,
-    SystemRole, TotpAnswer, TotpEnrolRequest, TotpEnrolment,
+    SubjectKind, SystemRole, TotpAnswer, TotpEnrolRequest, TotpEnrolment,
 };
 use zeroize::Zeroizing;
 
@@ -522,6 +523,7 @@ fn me(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn enrol_code(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     const ACTION: &str = "auth.enrol_code";
     let input: EnrolCodeRequest = req.json()?;
+    settle(app)?;
     let who = people::find(&app.vault, &input.username)?;
     people::guard(app, &req.ctx, &[&who.id], ACTION)?;
     let auth = app.auth()?;
@@ -534,11 +536,13 @@ fn enrol_code(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let event = AuditEvent::new(ACTION, Outcome::Success)
         .target(&who.id, Some(&who.login))
         .detail("replaces_factor", enrolled);
-    let code = audited(&app.vault, &req.ctx, event, || {
-        if enrolled {
-            sign_in.reset_factor(&who.id)?;
-        }
-        sign_in.issue_enrol_code(&who.id)
+    let code = taking(app, SubjectKind::User, &[&who.id], || {
+        audited(&app.vault, &req.ctx, event, || {
+            if enrolled {
+                sign_in.reset_factor(&who.id)?;
+            }
+            sign_in.issue_enrol_code(&who.id)
+        })
     })?;
     ok(&EnrolCode {
         code: code.expose().to_owned(),

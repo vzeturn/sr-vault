@@ -32,6 +32,7 @@ pub mod state;
 pub mod syslog;
 pub mod tls;
 pub mod wipe;
+mod withdrawals;
 
 pub use config::Config;
 pub use server::{Running, start};

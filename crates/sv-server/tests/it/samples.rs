@@ -10,18 +10,27 @@ use hyper::Method;
 use hyper::body::Bytes;
 use redb::{BackendError, StorageBackend, backends::InMemoryBackend};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use sv_core::{AuditEvent, Context, Options, Vault};
 use sv_server::state::App;
 use sv_types::{Capability, Outcome, SubjectKind, SystemRole};
 
 /// A disk in memory that can stop to accept changes.
 #[derive(Debug, Default, Clone)]
-pub struct Disk(Arc<InMemoryBackend>, Arc<AtomicBool>);
+pub struct Disk(Arc<InMemoryBackend>, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl Disk {
     pub fn fail(&self) {
         self.1.store(true, SeqCst);
+    }
+    /// The write number `n` from now, counted from 1, does not reach the disk, nor does anything after it.
+    pub fn fail_at(&self, n: usize) {
+        self.2.store(n, SeqCst);
+    }
+    /// A new disk with what reached this one.
+    pub fn repair(&self) {
+        self.1.store(false, SeqCst);
+        self.2.store(0, SeqCst);
     }
     fn ok(&self) -> Result<(), BackendError> {
         if self.1.load(SeqCst) {
@@ -46,6 +55,10 @@ impl StorageBackend for Disk {
         self.0.write(offset, data)
     }
     fn sync_data(&self) -> Result<(), BackendError> {
+        // 0: nothing is planned.
+        if self.2.load(SeqCst) > 0 && self.2.fetch_sub(1, SeqCst) == 1 {
+            self.fail();
+        }
         self.ok()?;
         self.0.sync_data()
     }
@@ -463,7 +476,9 @@ impl World {
         if step == "redeem" {
             return Some((browser, 200, json!({ "state": round.state })));
         }
-        let token = self.entra.token(&round.claims("somebody@corp.example", s.now()));
+        let token = self
+            .entra
+            .token(&round.claims("somebody@corp.example", s.now()));
         hide_one(&json!(token));
         let body = json!({ "state": round.state, "id_token": token });
         if step == "finish" {

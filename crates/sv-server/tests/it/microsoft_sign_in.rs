@@ -72,7 +72,10 @@ async fn wrong_tokens_open_nothing_and_look_the_same() {
         seen.push(("signature", o.finish(&round, &token).await));
     }
     let first = look(&seen[0].1);
-    assert_eq!((first.0, &first.1["code"]), (401, &json!("sign_in_refused")));
+    assert_eq!(
+        (first.0, &first.1["code"]),
+        (401, &json!("sign_in_refused"))
+    );
     for (what, r) in &seen {
         assert_eq!(look(r), first, "{what}");
         assert!(!opened(r), "{what}");
@@ -97,7 +100,11 @@ async fn an_answer_counts_once_and_in_its_own_browser() {
     let body = json!({ "state": mine.state, "id_token": token });
     let verifier = json!({ "state": mine.state });
     // The attacker sends the victim the end of a sign-in of their own, or has the state and no cookie.
-    for browser in [c.clone(), theirs.on(&c), with_cookie(&c, "__Host-sv-oidc=x")] {
+    for browser in [
+        c.clone(),
+        theirs.on(&c),
+        with_cookie(&c, "__Host-sv-oidc=x"),
+    ] {
         let r = browser.post(REDEEM, &verifier).await;
         r.fails(401, "sign_in_refused");
         let r = browser.post(FINISH, &body).await;
@@ -144,7 +151,10 @@ async fn the_browser_goes_to_microsoft_and_back_to_a_page_of_the_vault() {
     assert!(to.starts_with(&authorize), "{to}");
     let query = to.split_once('?').unwrap().1;
     let part = |name: &str| crate::idp::part(query, name);
-    assert_eq!((part("client_id"), part("response_type")), (CLIENT.into(), "code".into()));
+    assert_eq!(
+        (part("client_id"), part("response_type")),
+        (CLIENT.into(), "code".into())
+    );
     assert_eq!(part("code_challenge_method"), "S256");
     assert_eq!(part("redirect_uri"), "https://localhost/signin/microsoft");
     assert!(!to.contains("client_secret"));
@@ -197,7 +207,11 @@ async fn the_errors_of_microsoft_are_explained() {
         ("invalid_grant", "AADSTS65001: no consent", "consent"),
         ("invalid_grant", "AADSTS50105: not assigned", "not assigned"),
         ("invalid_request", "AADSTS50011: address", "Single-page"),
-        ("unauthorized_client", "AADSTS700016: no app", "tenant id and the client id"),
+        (
+            "unauthorized_client",
+            "AADSTS700016: no app",
+            "tenant id and the client id",
+        ),
         ("<script>", "<b>planted text of a stranger</b>", "Try again"),
     ] {
         let round = o.leave().await;
@@ -251,10 +265,9 @@ async fn when_microsoft_is_broken_the_other_ways_work() {
     // The emergency account and the accounts of the directory.
     let r = o.s.sign_in("local", OWNER, PASSWORD, &o.owner).await;
     assert!(opened(&r.is(200)));
-    let r = o
-        .s
-        .sign_in("ldap", "admin", DIRECTORY_PASSWORD, &o.admin)
-        .await;
+    let r =
+        o.s.sign_in("ldap", "admin", DIRECTORY_PASSWORD, &o.admin)
+            .await;
     assert!(opened(&r.is(200)));
     // The switch off works from there.
     let r = o.s.sign_in("local", OWNER, PASSWORD, &o.owner).await;
@@ -287,9 +300,7 @@ async fn the_ticket_of_a_link_is_for_one_browser_and_opens_nothing_alone() {
     let ticket = first.json()["link_ticket"].clone();
     let c = o.s.client();
     let mine = c.with("cookie", &cookie(&first));
-    let ask = |ticket: &Value, name: &str, password: &str| {
-        json!({ "ticket": ticket, "username": name, "password": password })
-    };
+    let ask = |ticket: &Value, name: &str, password: &str| json!({ "ticket": ticket, "username": name, "password": password });
     let good = ask(&ticket, ANN, DIRECTORY_PASSWORD);
     // Not without the cookie of the browser, not as the ticket of a password.
     let r = c.post(LINK, &good).await;

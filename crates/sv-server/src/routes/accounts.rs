@@ -7,6 +7,7 @@ use crate::identity::local_id;
 use crate::people::{self, Known};
 use crate::setup::wait;
 use crate::state::{App, Auth};
+use crate::withdrawals::{settle, taking};
 use axum::response::Response;
 use std::sync::Arc;
 use sv_auth::Secret;
@@ -113,17 +114,18 @@ fn set_roles(
             app.vault.put_grant(ctx, grant)?;
         }
     }
-    let mut taken = false;
-    for g in old {
-        if g.system_role.is_some_and(|r| !wanted.contains(&r)) {
+    let mut gone = old;
+    gone.retain(|g| g.system_role.is_some_and(|r| !wanted.contains(&r)));
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let id = local_id(&account.id);
+    taking(app, SubjectKind::User, &[&id], || {
+        for g in gone {
             app.vault.delete_grant(ctx, &g.id)?;
-            taken = true;
         }
-    }
-    if taken {
-        people::role_taken(app, SubjectKind::User, &local_id(&account.id))?;
-    }
-    Ok(())
+        people::role_taken(app, SubjectKind::User, &id)
+    })
 }
 
 fn save_display(app: &App, ctx: &Context, account: &Stored, display: &str) -> Result<(), Fail> {
@@ -193,6 +195,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .filter(|p| !p.is_empty())
         .map(Secret::new);
     let _turn = app.accounts();
+    settle(app)?;
     let auth = app.auth()?;
     let account = find(&auth, req.param("id"))?;
     if !account.username.eq_ignore_ascii_case(input.username.trim()) {
@@ -216,8 +219,11 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     if account.enabled != input.enabled {
         let event = event(ACTION, &account.id, &account.username).detail("enabled", input.enabled);
-        audited(&app.vault, &req.ctx, event, || {
-            sign_in.set_local_enabled(&account.username, input.enabled)
+        let id = local_id(&account.id);
+        taking(app, SubjectKind::User, &[&id], || {
+            audited(&app.vault, &req.ctx, event, || {
+                sign_in.set_local_enabled(&account.username, input.enabled)
+            })
         })?;
     }
     save_display(app, &req.ctx, &account, &input.display)?;
@@ -228,21 +234,26 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let _turn = app.accounts();
+    settle(app)?;
     let auth = app.auth()?;
     let account = find(&auth, req.param("id"))?;
     not_myself(req, &account.id)?;
     if account.enabled && is_owner(app, &req.ctx, &account.id)? {
         keep_a_way_in(app, &auth, req, &account.id)?;
     }
-    // First the rights, as for machines.
-    for g in role_grants(app, &req.ctx, &account.id)? {
-        app.vault.delete_grant(&req.ctx, &g.id)?;
-    }
     let event = event("account.delete", &account.id, &account.username);
-    audited(&app.vault, &req.ctx, event, || {
-        auth.sign_in.delete_local(&account.username)
+    let id = local_id(&account.id);
+    taking(app, SubjectKind::User, &[&id], || {
+        // First the rights, as for machines.
+        for g in role_grants(app, &req.ctx, &account.id)? {
+            app.vault.delete_grant(&req.ctx, &g.id)?;
+        }
+        audited(&app.vault, &req.ctx, event, || {
+            auth.sign_in.delete_local(&account.username)
+        })?;
+        let gone = vec![Known::forget(&id)];
+        app.vault.kv_write(&req.ctx, gone, vec![])?;
+        Ok(())
     })?;
-    let gone = Known::forget(&local_id(&account.id));
-    app.vault.kv_write(&req.ctx, vec![gone], vec![])?;
     done()
 }

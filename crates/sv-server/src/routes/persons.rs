@@ -5,12 +5,14 @@ use crate::dispatch::{Req, done, ok, page};
 use crate::error::Fail;
 use crate::people;
 use crate::state::App;
+use crate::withdrawals::{settle, taking};
 use axum::response::Response;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use sv_core::AuditEvent;
 use sv_types::{
-    AuthMethod, Identity, LinkInput, LinkSource, Outcome, Person, SystemRole, UnlinkInput,
+    AuthMethod, Identity, LinkInput, LinkSource, Outcome, Person, SubjectKind, SystemRole,
+    UnlinkInput,
 };
 
 const MANAGERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
@@ -64,6 +66,7 @@ fn list(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
 fn link(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     const ACTION: &str = "person.link";
     let input: LinkInput = req.json()?;
+    settle(app)?;
     let find = |id: &str, method: AuthMethod| {
         people::get(&app.vault, id)?
             .filter(|k| k.method == method)
@@ -80,8 +83,10 @@ fn link(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let event = AuditEvent::new(ACTION, Outcome::Success)
         .target(&a.id, Some(&a.login))
         .detail("with", &b.id);
-    audited(&app.vault, &req.ctx, event, || {
-        auth.sign_in.link_persons(token.expose(), &a.id, &b.id)
+    taking(app, SubjectKind::User, &[&a.id, &b.id], || {
+        audited(&app.vault, &req.ctx, event, || {
+            auth.sign_in.link_persons(token.expose(), &a.id, &b.id)
+        })
     })?;
     let person = auth.sign_in.people().person_of(&a.id)?;
     let all = persons(app)?;
@@ -92,6 +97,7 @@ fn link(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn unlink(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     const ACTION: &str = "person.unlink";
     let input: UnlinkInput = req.json()?;
+    settle(app)?;
     let auth = app.auth()?;
     let all = auth.sign_in.people().list()?;
     let link = all
@@ -104,8 +110,11 @@ fn unlink(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let event = AuditEvent::new(ACTION, Outcome::Success)
         .target(&link.identity, who.as_ref().map(|w| w.login.as_str()))
         .detail("from", &link.linked_to);
-    let gone = audited(&app.vault, &req.ctx, event, || {
-        auth.sign_in.unlink_person(token.expose(), &link.identity)
+    let both = [link.identity.as_str(), link.linked_to.as_str()];
+    let gone = taking(app, SubjectKind::User, &both, || {
+        audited(&app.vault, &req.ctx, event, || {
+            auth.sign_in.unlink_person(token.expose(), &link.identity)
+        })
     })?;
     if gone { done() } else { Err(Fail::not_found()) }
 }

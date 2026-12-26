@@ -540,6 +540,8 @@ fn report_keys(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let list = serde_json::to_string(&list).map_err(|_| Fail::internal())?;
     let auth = app.auth()?;
+    // A key can be gone while its sessions are not: the end of an earlier report failed.
+    auth.sign_in.close_unbacked_sessions()?;
     let (_, token) = req.session()?;
     let done = wait(auth.sign_in.oidc_report_keys(token.expose(), &list));
     let done = done.map_err(|e| match e.refusal() {
@@ -565,6 +567,8 @@ fn decide_key(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
     let (_, token) = req.session()?;
     let (token, sign_in) = (token.expose(), &auth.sign_in);
+    // The second try to remove a key does not find it, but its sessions can still be open.
+    sign_in.close_unbacked_sessions()?;
     let known = sign_in.oidc_keys(token)?;
     let kid = req.param("kid");
     if !known

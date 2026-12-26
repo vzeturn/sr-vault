@@ -50,7 +50,10 @@ async fn a_link_with_another_name_waits_for_another_administrator() {
         (&one["microsoft"], &one["microsoft_name"]),
         (&json!(oidc_id(B_BEA)), &json!(B_BEA))
     );
-    assert_eq!((&one["account"], &one["account_login"]), (&json!(bea.id), &json!(BEA)));
+    assert_eq!(
+        (&one["account"], &one["account_login"]),
+        (&json!(bea.id), &json!(BEA))
+    );
 
     // Bea is an administrator herself. She cannot confirm her own link.
     let role = o.s.give_role(&bea, SystemRole::Admin);
@@ -59,11 +62,17 @@ async fn a_link_with_another_name_waits_for_another_administrator() {
     assert_eq!(r.status.as_u16(), 403, "{}", r.text());
     // The emergency account belongs to nobody, so nobody can say that it is somebody else.
     o.owner.step_up(&o.s).await;
-    let r = o.owner.post(LINKS, &decision(&o, &o.owner, true, true)).await;
+    let r = o
+        .owner
+        .post(LINKS, &decision(&o, &o.owner, true, true))
+        .await;
     assert_eq!(r.status.as_u16(), 403, "{}", r.text());
     // The administrator needs a code in this call, and gets only the pair that was on the screen.
     o.admin.step_up(&o.s).await;
-    let r = o.admin.post(LINKS, &decision(&o, &o.admin, true, false)).await;
+    let r = o
+        .admin
+        .post(LINKS, &decision(&o, &o.admin, true, false))
+        .await;
     assert!(r.status.as_u16() >= 400);
     for key in ["microsoft", "account"] {
         let mut other = decision(&o, &o.admin, true, true);
@@ -75,16 +84,28 @@ async fn a_link_with_another_name_waits_for_another_administrator() {
     assert!(o.come(B_BEA).await.is(200).json()["me"].is_null());
     // With everything right it is made.
     o.admin.step_up(&o.s).await;
-    let r = o.admin.post(LINKS, &decision(&o, &o.admin, true, true)).await;
+    let r = o
+        .admin
+        .post(LINKS, &decision(&o, &o.admin, true, true))
+        .await;
     assert_eq!(count(&r.is(200)), 0);
     let there = o.signed_in(B_BEA).await;
     assert_eq!(there.id, oidc_id(B_BEA));
     let records = o.s.audit("auth.microsoft_link_decision");
-    let good: Vec<_> = records.iter().filter(|r| r.outcome == Outcome::Success).collect();
+    let good: Vec<_> = records
+        .iter()
+        .filter(|r| r.outcome == Outcome::Success)
+        .collect();
     assert_eq!(good.len(), 1);
     assert_eq!(good[0].actor_id, o.admin.id);
     assert_eq!(good[0].target_id.as_deref(), Some(oidc_id(B_BEA).as_str()));
-    assert!(records.iter().filter(|r| r.outcome == Outcome::Denied).count() >= 4);
+    assert!(
+        records
+            .iter()
+            .filter(|r| r.outcome == Outcome::Denied)
+            .count()
+            >= 4
+    );
     drop(role);
 }
 
@@ -106,10 +127,9 @@ async fn a_link_that_waits_can_be_refused_and_ends_by_itself() {
     o.link(B_BEA, BEA, &bea).await.is(200);
     assert_eq!(count(&o.admin.get(LINKS).await), 1);
     o.s.clock.advance(3 * DAY + 1);
-    let r = o
-        .s
-        .sign_in("ldap", "admin", DIRECTORY_PASSWORD, &o.admin)
-        .await;
+    let r =
+        o.s.sign_in("ldap", "admin", DIRECTORY_PASSWORD, &o.admin)
+            .await;
     let admin = Person::from(&o.s.client(), &r.is(200), o.admin.totp.clone());
     assert_eq!(count(&admin.get(LINKS).await), 0);
     admin.step_up(&o.s).await;
@@ -159,7 +179,10 @@ async fn a_reported_key_opens_nothing_until_it_is_accepted() {
     let both = json!({ "keys": [o.entra.entry(), new.entry()] });
     let r = o.admin.post(KEYS, &both).await.is(200);
     let key = new.of(&r);
-    assert_eq!((&key["state"], &key["reported_by"]), (&json!("reported"), &json!(["admin"])));
+    assert_eq!(
+        (&key["state"], &key["reported_by"]),
+        (&json!("reported"), &json!(["admin"]))
+    );
     assert_eq!(o.entra.of(&r)["state"], "accepted");
     // The same administrator again does not make two.
     let r = o.admin.post(KEYS, &both).await.is(200);
@@ -169,12 +192,13 @@ async fn a_reported_key_opens_nothing_until_it_is_accepted() {
     // Accepting: a code in this call, the key that was on the screen, under its own name.
     o.admin.step_up(&o.s).await;
     let path = format!("{KEYS}/key-2");
-    let yes = |fingerprint: &Value, code: &str| {
-        json!({ "fingerprint": fingerprint, "accept": true, "code": code })
-    };
+    let yes = |fingerprint: &Value, code: &str| json!({ "fingerprint": fingerprint, "accept": true, "code": code });
     let r = o.admin.post(&path, &yes(&key["fingerprint"], "")).await;
     assert!(r.status.as_u16() >= 400);
-    let r = o.admin.post(&path, &yes(&key["fingerprint"], "000000")).await;
+    let r = o
+        .admin
+        .post(&path, &yes(&key["fingerprint"], "000000"))
+        .await;
     r.fails(401, "bad_code");
     let old = o.entra.of(&o.admin.get(KEYS).await);
     for (path, fingerprint) in [
@@ -183,7 +207,10 @@ async fn a_reported_key_opens_nothing_until_it_is_accepted() {
         ("/api/v1/auth/microsoft/keys/key-1", &key["fingerprint"]),
         ("/api/v1/auth/microsoft/keys/key-3", &key["fingerprint"]),
     ] {
-        let r = o.admin.post(path, &yes(fingerprint, &o.admin.code(&o.s))).await;
+        let r = o
+            .admin
+            .post(path, &yes(fingerprint, &o.admin.code(&o.s)))
+            .await;
         r.fails(404, "not_found");
     }
     come().await.fails(403, "oidc_key_unknown");
@@ -191,7 +218,10 @@ async fn a_reported_key_opens_nothing_until_it_is_accepted() {
     let body = yes(&key["fingerprint"], &o.admin.code(&o.s));
     let r = o.admin.post(&path, &body).await.is(200);
     let key = new.of(&r);
-    assert_eq!((&key["state"], &key["accepted_by"]), (&json!("accepted"), &json!(["admin"])));
+    assert_eq!(
+        (&key["state"], &key["accepted_by"]),
+        (&json!("accepted"), &json!(["admin"]))
+    );
     assert!(come().await.is(200).json()["me"].is_object());
 
     // Taken away, a report does not bring it back.
@@ -264,7 +294,11 @@ async fn wrong_key_lists_change_nothing() {
     let before = o.owner.get(KEYS).await.is(200).json();
     for list in bad {
         let r = o.owner.post(KEYS, &list).await;
-        assert_eq!((r.status.as_u16(), r.code()), (400, "invalid".into()), "{list}");
+        assert_eq!(
+            (r.status.as_u16(), r.code()),
+            (400, "invalid".into()),
+            "{list}"
+        );
         assert_eq!(o.owner.get(KEYS).await.is(200).json(), before, "{list}");
     }
     // Three fields are enough for the page.
@@ -342,7 +376,9 @@ async fn an_emergency_account_without_its_role_is_out() {
     let auth = o.s.app().auth().unwrap();
     let identity = sv_server::identity::local_id(&id);
     let code = auth.sign_in.issue_enrol_code(&identity).unwrap();
-    let p = o.s.enrol("local", "second.owner", PASSWORD, code.expose()).await;
+    let p =
+        o.s.enrol("local", "second.owner", PASSWORD, code.expose())
+            .await;
     let key = Entra::new("key-9");
     key.report(&p).await;
     let path = format!("{ACCOUNTS}/{id}");

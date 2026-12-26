@@ -115,7 +115,8 @@ Sign-in
 - MS21 What Microsoft answered instead of a code comes back as a text a person can act on; an unknown one as a general text, and
   nothing of what the address held is in the answer or in the audit.
 - MS22 The address given to the browser belongs to Microsoft and to the tenant; the page to return to is one of our own.
-- MS23 The code verifier is given once and only to the browser that started.
+- MS23 The code verifier is given only to the browser that started, and no more once the request is used up.
+- MS23a The tenant of personal accounts is refused like "common". SAML and Microsoft both stored as on (an old copy): Microsoft stays off, the rest works.
 - MS24 The cookie: __Host-, Secure, HttpOnly, SameSite=Lax, Path=/. State and nonce are not in the audit or the log.
 - MS25 Starting without signing in writes nothing to the disk.
 

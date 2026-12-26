@@ -35,6 +35,7 @@ pub fn minute(app: &App) {
         app.restart.notify_one();
     }
     app.denials.flush(&app.vault);
+    crate::withdrawals::minute(app);
     if let Ok(auth) = app.auth()
         && let Err(e) = auth.purge(app.now())
     {

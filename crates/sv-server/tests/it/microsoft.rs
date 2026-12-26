@@ -30,6 +30,9 @@ impl Office {
     }
     pub async fn on(s: Server) -> Self {
         let owner = s.owner().await;
+        Self::of(s, owner).await
+    }
+    pub async fn of(s: Server, owner: Person) -> Self {
         let admin = s.person("admin").await;
         s.give_role(&admin, SystemRole::Admin);
         let entra = Entra::new("key-1");
@@ -46,10 +49,13 @@ impl Office {
     /// Tested and switched on over the page, as an administrator does it.
     pub async fn open() -> Self {
         let o = Self::ready().await;
-        assert_eq!(o.test(&o.admin).await.is(200).json()["ok"], true);
-        o.admin.step_up(&o.s).await;
-        o.admin.put(SETTINGS, &settings(true)).await.is(200);
+        o.switch_on().await;
         o
+    }
+    pub async fn switch_on(&self) {
+        assert_eq!(self.test(&self.admin).await.is(200).json()["ok"], true);
+        self.admin.step_up(&self.s).await;
+        self.admin.put(SETTINGS, &settings(true)).await.is(200);
     }
     pub async fn test(&self, p: &Person) -> Reply {
         let round = leave_for_test(&self.s, p).await;
@@ -128,10 +134,7 @@ async fn from_empty_settings_to_a_signed_in_person() {
     for list in [LINKS, KEYS] {
         assert_eq!(owner.get(list).await.is(200).json()["items"], json!([]));
     }
-    s.client()
-        .get(START)
-        .await
-        .fails(404, "not_configured");
+    s.client().get(START).await.fails(404, "not_configured");
     owner.step_up(&s).await;
     owner
         .post(TEST_START, &json!({}))
@@ -147,7 +150,10 @@ async fn from_empty_settings_to_a_signed_in_person() {
     let body = json!({ "state": round.state, "id_token": token });
     let tested = round.on(&owner.client).post(TEST_FINISH, &body).await;
     let tested = tested.is(200).json();
-    assert_eq!((&tested["ok"], &tested["account"]), (&json!(true), &json!(ANN)));
+    assert_eq!(
+        (&tested["ok"], &tested["account"]),
+        (&json!(true), &json!(ANN))
+    );
     let now = owner.get(SETTINGS).await.is(200).json();
     assert_eq!(now["test_valid_until"], s.now() + 24 * HOUR);
     let methods = s.client().get(METHODS).await.is(200).json();
@@ -157,7 +163,11 @@ async fn from_empty_settings_to_a_signed_in_person() {
     assert_eq!(on["enabled"], true);
     let methods = s.client().get(METHODS).await.is(200).json();
     assert_eq!(
-        (&methods["microsoft"], &methods["saml"], &methods["sso_label"]),
+        (
+            &methods["microsoft"],
+            &methods["saml"],
+            &methods["sso_label"]
+        ),
         (&json!(true), &json!(false), &json!("Work account"))
     );
 
@@ -178,7 +188,10 @@ async fn from_empty_settings_to_a_signed_in_person() {
         (&second["enrolled"], &second["needs_administrator"]),
         (&json!(true), &json!(false))
     );
-    assert_eq!((&second["microsoft"], &second["directory"]), (&json!(ANN), &json!(ANN)));
+    assert_eq!(
+        (&second["microsoft"], &second["directory"]),
+        (&json!(ANN), &json!(ANN))
+    );
     let body = json!({ "ticket": second["ticket"], "code": ann.code(&o.s) });
     let linked = c.post(TOTP, &body).await.is(200).json();
     assert_eq!(linked["link"], json!({ "made": true, "waits_until": null }));
@@ -187,7 +200,10 @@ async fn from_empty_settings_to_a_signed_in_person() {
     let there = o.signed_in(ANN).await;
     assert_eq!(there.id, oidc_id(ANN));
     let me = there.get(ME).await.is(200).json();
-    assert_eq!((&me["login"], &me["id"]), (&json!(ANN), &json!(oidc_id(ANN))));
+    assert_eq!(
+        (&me["display"], &me["id"]),
+        (&json!(format!("Person {ANN}")), &json!(oidc_id(ANN)))
+    );
     let records = o.s.audit("auth.sign_in");
     assert!(records.iter().any(|r| r.actor_id == oidc_id(ANN)
         && r.outcome == Outcome::Success
@@ -208,6 +224,10 @@ fn the_routes_of_microsoft_are_for_administrators() {
         let name = format!("{} {}", r.method, r.path.replace("/api/v1/", ""));
         match r.access {
             Access::Open(_) => open.push(name.clone()),
+            // The settings are read like all other settings: by the auditor too.
+            Access::Roles(roles) if name == "GET settings/microsoft" => {
+                assert!(!roles.contains(&SystemRole::Operator), "{name}");
+            }
             Access::Roles(roles) => {
                 assert_eq!(roles, [SystemRole::Owner, SystemRole::Admin], "{name}");
             }
@@ -273,7 +293,10 @@ async fn only_the_ids_of_one_tenant_are_taken() {
     assert!(r.text().contains("does not fetch"));
     // The old ones are still there. Other ways to write a GUID end in one.
     let now = o.owner.get(SETTINGS).await.is(200).json();
-    assert_eq!((&now["tenant_id"], &now["client_id"]), (&json!(TENANT), &json!(CLIENT)));
+    assert_eq!(
+        (&now["tenant_id"], &now["client_id"]),
+        (&json!(TENANT), &json!(CLIENT))
+    );
     let mut upper = settings(false);
     upper["tenant_id"] = json!(format!(" {{{}}} ", other.to_uppercase()));
     let saved = o.owner.put(SETTINGS, &upper).await.is(200).json();
@@ -335,12 +358,19 @@ async fn it_goes_on_only_after_a_passed_test_of_these_ids() {
     assert!(good.is_number());
     // One day and not longer. The emergency account signs in again after that time.
     o.s.clock.advance(24 * HOUR);
-    let r = o.s.sign_in("local", OWNER, PASSWORD, &o.owner).await.is(200);
+    let r =
+        o.s.sign_in("local", OWNER, PASSWORD, &o.owner)
+            .await
+            .is(200);
     let owner = Person::from(&o.s.client(), &r, o.owner.totp.clone());
     assert!(owner.get(SETTINGS).await.is(200).json()["test_valid_until"].is_null());
     owner.step_up(&o.s).await;
     let late = owner.put(SETTINGS, &settings(true)).await;
-    assert!(late.fails(409, "conflict").text().contains("Test the sign-in first"));
+    assert!(
+        late.fails(409, "conflict")
+            .text()
+            .contains("Test the sign-in first")
+    );
     o.test(&owner).await.is(200);
     owner.step_up(&o.s).await;
     owner.put(SETTINGS, &settings(true)).await.is(200);
@@ -355,7 +385,10 @@ async fn it_goes_on_only_after_a_passed_test_of_these_ids() {
     label["client_id"] = json!("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee");
     owner.put(SETTINGS, &label).await.fails(409, "conflict");
     let now = owner.get(SETTINGS).await.is(200).json();
-    assert_eq!((&now["enabled"], &now["client_id"]), (&json!(true), &json!(CLIENT)));
+    assert_eq!(
+        (&now["enabled"], &now["client_id"]),
+        (&json!(true), &json!(CLIENT))
+    );
 }
 
 /// MS5: nobody shuts the last door behind them.
@@ -445,7 +478,10 @@ async fn only_one_of_saml_and_microsoft_is_on() {
     stored(&o.s, "microsoft", &settings(true));
     o.s.app().reload_auth().unwrap();
     let methods = o.s.client().get(METHODS).await.is(200).json();
-    assert_eq!((&methods["saml"], &methods["microsoft"]), (&json!(true), &json!(false)));
+    assert_eq!(
+        (&methods["saml"], &methods["microsoft"]),
+        (&json!(true), &json!(false))
+    );
     assert!(!o.s.client().get(START).await.status.is_redirection());
 }
 
@@ -467,9 +503,32 @@ async fn a_broken_stored_setting_closes_only_this_way() {
         // It can be put right on the page.
         assert!(owner.get(SETTINGS).await.is(200).json()["test_valid_until"].is_null());
         owner.step_up(&o.s).await;
-        owner.put(SETTINGS, &settings(true)).await.fails(409, "conflict");
+        owner
+            .put(SETTINGS, &settings(true))
+            .await
+            .fails(409, "conflict");
         owner.put(SETTINGS, &settings(false)).await.is(200);
     }
+}
+
+/// MS10a: without a directory every account of the tenant would come in without the link to a directory account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directory_that_cannot_be_used_closes_microsoft_too() {
+    let s = Server::start().await;
+    s.owner().await;
+    switched_on(&s);
+    let microsoft = async || {
+        let methods = s.client().get(METHODS).await.is(200).json();
+        methods["microsoft"].clone()
+    };
+    // Nobody wants a directory: rights are given to each person.
+    assert_eq!(microsoft().await, true);
+    let mut ldap = crate::samples::ldap();
+    ldap["ca_pem"] = json!("rubbish");
+    stored(&s, "ldap", &ldap);
+    s.app().reload_auth().unwrap();
+    assert_eq!(microsoft().await, false);
+    s.client().get(START).await.fails(404, "not_configured");
 }
 
 /// MS9 and MS19: off, or for other ids, means out.
@@ -544,7 +603,12 @@ async fn the_test_proves_the_settings_and_opens_nothing() {
     let r = round.on(&o.admin.client).post(TEST_FINISH, &body).await;
     let r = r.is(200).json();
     assert_eq!(r["ok"], false);
-    assert!(r["message"].as_str().unwrap().contains("Single-page application"));
+    assert!(
+        r["message"]
+            .as_str()
+            .unwrap()
+            .contains("Single-page application")
+    );
     // The ids changed while the browser was away.
     let round = leave_for_test(s, &o.admin).await;
     let mut other = settings(false);
