@@ -22,6 +22,7 @@ const TOOLS: &[&str] = &[
     "socat",
     "procps",
     "cryptsetup-bin",
+    "chromium",
 ];
 const DISK: &str = "/vm/disk.img";
 /// Place of the firmware of `crate::firmware`.
@@ -367,6 +368,24 @@ impl Host {
         self.c
             .output(&["curl", "-ksf", "-m", "10", &url])
             .is_ok_and(|page| page.contains("<script"))
+    }
+    /// The first page as a browser shows it, for a person to look at.
+    pub fn web_picture(&self, port: u16, to: &Path) -> Res<()> {
+        let url = format!("https://127.0.0.1:{port}/");
+        self.c.run(&[
+            "timeout",
+            "120",
+            "chromium",
+            "--headless",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--ignore-certificate-errors",
+            "--window-size=1280,900",
+            "--virtual-time-budget=15000",
+            "--screenshot=/vm/web.png",
+            &url,
+        ])?;
+        self.c.copy_out("/vm/web.png", to)
     }
     pub fn open(&self, port: u16) -> bool {
         // telnet:// ends with 0 or 28 (time over) after a connection; the forwarder itself always accepts and then closes with 56 or 0

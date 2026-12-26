@@ -3,6 +3,7 @@
 use crate::Res;
 use crate::vm::Host;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 use sv_appliance::secret::{SecretText, code};
 use totp_rs::{Algorithm, Builder};
@@ -17,6 +18,32 @@ pub struct Vault {
     /// Role and secret id of the program that may use the secret.
     program: Value,
     value: SecretText,
+    /// The sign-in of the owner, to see after a later start that the account is still there.
+    password: SecretText,
+    factor: SecretText,
+    /// Time step of the last code used: the server takes a code once.
+    step: Cell<u64>,
+}
+
+/// Settings unlike the defaults: a start that lost them shows it.
+fn chosen() -> [(&'static str, Value); 2] {
+    [
+        (
+            "settings/session",
+            json!({ "idle_minutes": 17, "absolute_hours": 9, "step_up_minutes": 7 }),
+        ),
+        ("settings/sso", json!({ "auto_sign_in": false })),
+    ]
+}
+
+fn settings_kept(h: &Host) -> Res<()> {
+    for (path, value) in chosen() {
+        let got = call(h, path, None)?;
+        if got != value {
+            return Err(format!("{path} is {got}, not {value} as it was set").into());
+        }
+    }
+    Ok(())
 }
 
 /// One call over HTTPS. The cookies stay between the calls: the server collects shares for each browser. An error never shows the body.
@@ -26,8 +53,23 @@ fn call(h: &Host, path: &str, body: Option<&Value>) -> Res<Value> {
 
 /// `header`: what proves who calls, beside the cookies.
 fn call_as(h: &Host, path: &str, body: Option<&Value>, header: &str) -> Res<Value> {
+    let method = if body.is_some() { "POST" } else { "GET" };
+    send(h, method, path, body, header)
+}
+
+fn send(h: &Host, method: &str, path: &str, body: Option<&Value>, header: &str) -> Res<Value> {
     let url = format!("https://127.0.0.1:8050/api/v1/{path}");
-    let mut a = vec!["curl", "-ks", "-m", "60", "-b", "/vm/cookies", "-c"];
+    let mut a = vec![
+        "curl",
+        "-ks",
+        "-m",
+        "60",
+        "-X",
+        method,
+        "-b",
+        "/vm/cookies",
+        "-c",
+    ];
     a.extend(["/vm/cookies", "-H", header, "-w", "\n%{http_code}"]);
     let text = body.map(ToString::to_string);
     if let Some(t) = &text {
@@ -85,6 +127,18 @@ fn code_now(h: &Host, secret_base32: &str) -> Res<String> {
     Ok(totp.generate(now).to_string())
 }
 
+/// A code of a later time step than the last one used.
+fn next_code(h: &Host, secret_base32: &str, used: &Cell<u64>) -> Res<String> {
+    loop {
+        let step = h.c.output(&["date", "+%s"])?.trim().parse::<u64>()? / 30;
+        if step > used.get() {
+            used.set(step);
+            return code_now(h, secret_base32);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 fn wanted(v: &Value, name: &str, value: bool) -> Res<()> {
     if v[name] == value {
         return Ok(());
@@ -93,8 +147,14 @@ fn wanted(v: &Value, name: &str, value: bool) -> Res<()> {
 }
 
 /// The owner signs in with the password, enrols the second factor with the setup code, keeps a secret, looks at it and makes a
-/// program that may use it. Gives the credentials of the program.
-fn keep(h: &Host, password: &str, setup_code: &str, value: &str) -> Res<Value> {
+/// program that may use it, then changes settings. Gives the credentials of the program and the second factor.
+fn keep(
+    h: &Host,
+    password: &str,
+    setup_code: &str,
+    value: &str,
+    step: &Cell<u64>,
+) -> Res<(Value, SecretText)> {
     h.c.run(&["rm", "-f", "/vm/cookies"])?;
     let first = call(
         h,
@@ -103,7 +163,8 @@ fn keep(h: &Host, password: &str, setup_code: &str, value: &str) -> Res<Value> {
     )?;
     let ticket = json!({ "ticket": first["ticket"], "enrol_code": setup_code });
     let begun = call(h, "auth/totp/enrol", Some(&ticket))?;
-    let code = code_now(h, text(&begun, "secret_base32")?)?;
+    let factor = SecretText::new(text(&begun, "secret_base32")?.into());
+    let code = next_code(h, factor.expose(), step)?;
     let answer = json!({ "ticket": begun["ticket"], "code": code });
     let me = call(h, "auth/totp", Some(&answer))?;
     if me["roles"] != json!(["owner"]) {
@@ -137,10 +198,15 @@ fn keep(h: &Host, password: &str, setup_code: &str, value: &str) -> Res<Value> {
             "enabled": true }),
     )?;
     grant("machine", &made["machine"]["id"], &["use"])?;
+    for (path, chosen) in chosen() {
+        send(h, "PUT", path, Some(&chosen), &csrf)?;
+    }
+    settings_kept(h)?;
     let c = &made["credentials"];
     // The program has no cookies.
     h.c.run(&["rm", "-f", "/vm/cookies"])?;
-    Ok(json!({ "role_id": c["role_id"], "secret_id": c["secret_id"] }))
+    let program = json!({ "role_id": c["role_id"], "secret_id": c["secret_id"] });
+    Ok((program, factor))
 }
 
 impl Vault {
@@ -165,11 +231,15 @@ impl Vault {
         wanted(&last, "done", true)?;
         wanted(&status(h)?, "sealed", false)?;
         let value = code(4)?;
-        let program = keep(h, password.expose(), setup_code, value.expose())?;
+        let step = Cell::new(0);
+        let (program, factor) = keep(h, password.expose(), setup_code, value.expose(), &step)?;
         let vault = Self {
             shares,
             program,
             value,
+            password,
+            factor,
+            step,
         };
         vault.read(h)?;
         Ok(vault)
@@ -195,7 +265,22 @@ impl Vault {
         Ok(())
     }
 
-    /// After a start the same vault is there and closed; too few shares leave it closed, enough open it and the secret is as before.
+    /// Password and second factor still open a session of the owner, who finds the settings as they were.
+    fn owner_again(&self, h: &Host) -> Res<()> {
+        h.c.run(&["rm", "-f", "/vm/cookies"])?;
+        let login = json!({ "username": OWNER, "password": self.password.expose() });
+        let first = call(h, "auth/local", Some(&login))?;
+        let code = next_code(h, self.factor.expose(), &self.step)?;
+        let answer = json!({ "ticket": first["ticket"], "code": code });
+        let me = call(h, "auth/totp", Some(&answer))?;
+        if me["roles"] != json!(["owner"]) {
+            return Err("the account of the owner is not the one of before".into());
+        }
+        settings_kept(h)
+    }
+
+    /// After a start the same vault is there and closed; too few shares leave it closed, enough open it, and the secret, the
+    /// account of the owner and the settings are as before.
     pub fn unseal(&self, h: &Host) -> Res<()> {
         let before = status(h)?;
         wanted(&before, "initialised", true)?;
@@ -205,6 +290,7 @@ impl Vault {
         wanted(&status(h)?, "sealed", true)?;
         give(h, "unseal", shares)?;
         wanted(&status(h)?, "sealed", false)?;
-        self.read(h)
+        self.read(h)?;
+        self.owner_again(h)
     }
 }

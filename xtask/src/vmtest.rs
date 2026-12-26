@@ -286,7 +286,7 @@ impl Test {
         )?;
         if let Some(v) = &vault {
             v.unseal(&self.host)?;
-            self.ok("after the update the same vault is there, closed; its shares open it");
+            self.ok("after the update the same vault is there, closed; its shares open it; secret, owner account and settings are as before");
         } else {
             self.check(
                 s.contains("Setup code: "),
@@ -430,7 +430,7 @@ impl Test {
         )?;
         if let Some(v) = &vault {
             v.unseal(&self.host)?;
-            self.ok("after the way back the same vault is there, closed; its shares open it");
+            self.ok("after the way back the same vault is there, closed; its shares open it; secret, owner account and settings are as before");
         }
         self.action(&mut vm, POWER_OFF, Some("Power off"), "OK")?;
         vm.wait_off(120)?;
@@ -462,13 +462,15 @@ impl Test {
             self.host.has_ui(8050),
             "the server gives the browser interface, not the placeholder",
         )?;
+        self.host
+            .web_picture(8050, &self.out.join("web-first-setup.png"))?;
         let s = vm.wait_state("Setup code: ", 60)?;
         let code = s
             .split_once("Setup code: ")
             .map_or("", |(_, t)| t.get(..23).unwrap_or_default());
         let vault = Vault::set_up(&self.host, code)?;
         self.ok(
-            "the vault is set up with the setup code from the console, a wrong code is refused; the owner signs in with a second factor, a program reads its secret",
+            "the vault is set up with the setup code from the console, a wrong code is refused; the owner signs in with a second factor and changes settings, a program reads its secret",
         );
         let s = vm.state()?;
         self.check(
