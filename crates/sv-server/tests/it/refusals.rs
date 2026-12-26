@@ -31,19 +31,15 @@ async fn many(
         all.spawn(async move {
             let mut send = c.connect().await.unwrap();
             let mut seen = Vec::new();
-            for _ in 0..n / CONNECTIONS {
-                let res = loop {
-                    let mut r = c.request(method.clone(), &path, body.clone());
-                    *r.uri_mut() = path.parse().unwrap();
-                    if send.ready().await.is_ok() {
-                        match send.send_request(r).await {
-                            Ok(res) => break res,
-                            // Not sent: the server ends a connection after some time.
-                            Err(e) => assert!(e.is_canceled(), "{e:?}"),
-                        }
-                    }
+            for i in 1..=n / CONNECTIONS {
+                // The server ends a connection with more than 200 answers "too many" in a row.
+                if i % 100 == 0 {
                     send = c.connect().await.unwrap();
-                };
+                }
+                let mut r = c.request(method.clone(), &path, body.clone());
+                *r.uri_mut() = path.parse().unwrap();
+                send.ready().await.unwrap();
+                let res = send.send_request(r).await.unwrap();
                 seen.push(res.status().as_u16());
                 res.into_body().collect().await.unwrap();
             }
@@ -136,28 +132,30 @@ async fn machine_sign_ins_have_a_rate() {
 async fn every_refusal_is_merged() {
     const N: usize = 400;
     let w = World::new().await;
+    // Everything that waits is written each time, so no merged record has two reasons.
     let few = |action: &str, why: &str| {
-        let (records, sum) = refused(&w.s, action);
-        assert!(records.len() <= 25, "{action}: {}", records.len());
-        assert_eq!(sum, N as u64, "{action}");
-        for r in &records {
-            assert!(
-                r.details["why"].starts_with(why),
-                "{action}: {:?}",
-                r.details
-            );
-        }
+        let (mut records, _) = refused(&w.s, action);
+        records.retain(|r| r.details["why"].starts_with(why));
+        assert!(records.len() <= 25, "{action} {why}: {}", records.len());
+        let count = |r: &AuditRecord| r.details.get("count").map_or(1, |c| c.parse().unwrap());
+        assert_eq!(
+            records.iter().map(count).sum::<usize>(),
+            N,
+            "{action} {why}"
+        );
     };
     let no_token = json_client(&w.bob.client).without("x-csrf-token");
     let seen = many(&no_token, Method::POST, "/api/v1/secrets", "{}".into(), N).await;
     assert_eq!(seen, BTreeMap::from([(403, N)]));
     few("http.refused", "csrf");
 
+    // The second factor of the sign-in is too old by now.
+    w.s.clock.advance(6 * 60_000);
     let body = json!({ "username": w.bob.id }).to_string();
     let c = json_client(&w.admin.client);
     let seen = many(&c, Method::POST, "/api/v1/auth/enrol-codes", body, N).await;
     assert_eq!(seen, BTreeMap::from([(403, N)]));
-    few("auth.enrol_code", "step_up");
+    few("http.refused", "step_up");
 
     let aws = |target: &str, body: Value| {
         let (w, target) = (&w, format!("secretsmanager.{target}"));
