@@ -206,7 +206,7 @@ impl SignIn {
 
     fn first_factor(&self, mut holder: Holder) -> Result<FirstFactor, AuthError> {
         let p = &self.parts;
-        holder.principal.person = p.people.person_of(&holder.principal.id)?;
+        holder.principal.person = self.person_now(&holder.principal)?;
         let enrolled = p.totp.is_enrolled(holder.principal.factor_key())?;
         let purpose = if enrolled {
             Purpose::Totp
@@ -219,6 +219,19 @@ impl SignIn {
             principal: holder.principal,
             link: None,
         })
+    }
+
+    /// The person of somebody who signs in. While the link cannot be read nobody gets in as somebody who
+    /// might be wrong, but a break-glass account is a person of its own then: it has a password and a
+    /// second factor of its own, and is the way to take the damaged link out of the vault.
+    fn person_now(&self, who: &Principal) -> Result<String, AuthError> {
+        match self.parts.people.person_of(&who.id) {
+            Err(e) if e.is_lost() && who.method == AuthMethod::BreakGlass => {
+                tracing::warn!("person link damaged, the break-glass account signs in as itself");
+                Ok(who.id.clone())
+            }
+            person => person,
+        }
     }
 
     /// One guess at a code of a person, counted for the person and the address. While the person has to
@@ -396,7 +409,7 @@ impl SignIn {
         let (p, who) = (&self.parts, &holder.principal);
         Ok(
             (who.method != AuthMethod::BreakGlass || p.local.is_current(holder)?)
-                && p.people.person_of(&who.id)? == who.person
+                && self.person_now(who)? == who.person
                 && self.still_backed(who)?
                 && holder
                     .link

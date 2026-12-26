@@ -32,6 +32,15 @@ pub enum Table {
 #[error("storage failed ({0})")]
 pub struct StoreError(pub &'static str);
 
+impl StoreError {
+    /// A lasting record is damaged or gone, or nobody can say which one is. This never means "there is no
+    /// such record": what depends on it is refused until an owner took the record out of the vault.
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        matches!(self.0, "integrity" | "decode")
+    }
+}
+
 /// Raw record. Zeroized, because most records hold a secret.
 pub type Bytes = Zeroizing<Vec<u8>>;
 

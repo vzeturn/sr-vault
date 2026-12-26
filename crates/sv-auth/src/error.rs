@@ -167,6 +167,7 @@ impl AuthError {
             Self::Overloaded => "overloaded",
             Self::Unavailable(_) => "sign_in_unavailable",
             Self::Config(_) => "not_configured",
+            Self::Store(e) if e.is_lost() => "record_damaged",
             Self::Internal(_) | Self::Store(_) => "internal_error",
         }
     }
@@ -179,6 +180,12 @@ impl AuthError {
             Self::Unavailable(r) | Self::Internal(r) => r,
             other => other.public_code(),
         }
+    }
+
+    /// See [`StoreError::is_lost`].
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        matches!(self, Self::Store(e) if e.is_lost())
     }
 
     #[must_use]

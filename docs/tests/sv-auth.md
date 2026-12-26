@@ -176,3 +176,24 @@ Made-up issuer keys, fake clock. "Test" names the file in tests/oidc/, if nothin
 | P27 | Wrong codes in Microsoft sessions: five; right one in between; until the next one has to wait, and at that moment the directory sign-in; fifty over many sessions; then directory sign-in, unblock, reset | session ends at the fifth in a row; step-up through Microsoft closed; the directory sign-in never waits or closes; works again | person_ends.rs |
 | P28 | Sign-in or link refused after the token was good; before that; link undone | identity for the audit; none; "unlinked" follows "linked" | person_ends.rs |
 | P29 | The same for links: factor of the person gone, session refused just after the request was written, Microsoft account linked to the administrator while it waits | no link and no alert about one; no request stays; refused as the requester | half_way.rs |
+
+## Lost records
+A lasting record that is damaged or gone answers for its name and for the list of its group with an error,
+never with "there is none". One lost record must refuse what needs it, and must not close the vault: a
+break-glass account gets in with password and second factor, and an owner takes the record out.
+
+| No. | Case | Expected | Test |
+|---|---|---|---|
+| L1 | Link of a break-glass account lost; its password alone, with a wrong and with a right code | gets in as itself with both factors, never with one | lost.rs |
+| L2 | Link of a directory or Microsoft account lost, before the first factor and between the factors; taken out | refused as damaged; another way in of the person that does not need the link works | lost.rs |
+| L3 | Second factor lost: password alone, code of an administrator, first enrolment, right code of the app; taken out | refused, never "not enrolled"; after that the enrolment with a new code of an administrator | lost.rs |
+| L4 | A new link by hand, through a proof or by Microsoft while the list of links is not whole; the same link once more | refused, nothing is written; the one that is there stays | lost.rs |
+| L5 | List of links lost between the check and the write of a link through Microsoft | the new link does not stay | lost.rs |
+| L6 | Record of the signing keys lost: start of the service, sign-in through Microsoft, page of the keys, sign-in with a password | starts; Microsoft sign-in is off with its reason; damaged; works | lost.rs |
+| L7 | Record of the signing keys lost while an account is withdrawn, its factor reset or its link removed | all of it is done, no session stays | lost.rs |
+| L8 | Local account lost: right password, wrong password, other local account | refused with one hash like any other, no alert about a wrong password; the other one gets in | lost.rs |
+| L9 | Another local account lost while an administrator accepts keys | works: only the own record counts | lost.rs |
+| L10 | The author of a report cannot be looked up because a record is lost | the report does not count and is not thrown away | lost.rs |
+| L11 | Lists of local accounts, machines, links and link requests with one lost record | damaged, never the rest as if it were whole | lost.rs |
+| L12 | Machine deleted while an index or a key of another machine is lost | its own credentials are gone, the token is refused | lost.rs |
+| L13 | Two persons with a lost link: may the one approve for the other | refused | lost.rs |
