@@ -109,6 +109,8 @@ enum How {
     Works,
     Hangs,
     Panics,
+    /// An error of the device that is not want of room.
+    Fails,
 }
 impl Stuck {
     fn set(&self, how: How) {
@@ -134,9 +136,12 @@ impl redb::StorageBackend for Stuck {
         while *how == How::Hangs {
             how = self.2.wait(how).unwrap();
         }
-        let panics = *how == How::Panics;
+        let now = *how;
         drop(how);
-        assert!(!panics, "the storage library stops here");
+        assert!(now != How::Panics, "the storage library stops here");
+        if now == How::Fails {
+            return Err(redb::BackendError::Io(std::io::Error::other("bad disk")));
+        }
         self.0.sync_data()
     }
 }
@@ -150,6 +155,20 @@ fn on(disk: &Stuck) -> Vault {
     let v = Vault::from_database(db.unwrap(), options).unwrap();
     set_up(&v);
     v
+}
+
+/// The record of the seal cannot be written: the answer is `Storage`, and the keys are gone all the same.
+#[test]
+fn seal_wipes_the_keys_when_it_answers_storage() {
+    let disk = Stuck::default();
+    let v = on(&disk);
+    assert!(v.session_key().is_ok());
+    disk.set(How::Fails);
+    assert_eq!(v.seal(&sys()).err(), Some(Error::Storage));
+    no_keys(&v);
+    assert!(v.status().failed);
+    disk.set(How::Works);
+    no_keys(&v);
 }
 
 #[test]
