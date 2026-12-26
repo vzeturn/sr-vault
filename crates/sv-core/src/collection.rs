@@ -1,16 +1,21 @@
 //! Encrypted key-value records for settings, sessions and other data of the server. Rows are stored under
 //! random ids; collection and key names are inside the encrypted part and indexed in memory.
 //! There is no policy here: the server checks who may read or write.
+//!
+//! A row without an end (settings, accounts, machines) lasts: every change of it is marked in the audit chain,
+//! as it is for grants and secrets, so a recovery can tell which one was written last. A row with an end
+//! (sessions, codes) has no mark and does not survive a recovery.
 use crate::{
+    access::parse_id,
     crypto::SecretBytes,
-    engine::{KvIndex, KvMap, place, rd},
+    engine::{KvIndex, KvMap, Tx, place, rd},
     error::{Error, Result},
     model::*,
     store::{self, T},
     vault::Vault,
 };
-use std::ops::Bound;
-use sv_types::TimeMs;
+use std::{collections::BTreeSet, ops::Bound, sync::Arc};
+use sv_types::*;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -23,14 +28,32 @@ pub(crate) struct KvRow {
     pub revision: u64,
     pub expires_at: Option<TimeMs>,
     pub value: SecretBytes,
+    /// Set by a recovery: nothing proves the row, so it is not used until an owner confirms it.
+    pub unproven: Option<ChainSays>,
+}
+/// Such a row in memory.
+pub(crate) struct KvOff {
+    pub collection: String,
+    pub key: String,
 }
 
-/// revision | has end | end | length and bytes of collection and key | value
-fn encode(r: &KvRow) -> Zeroizing<Vec<u8>> {
+/// The first bit of the flags: has an end. The two after it: why nothing proves the row, or 0.
+const ENDS: u8 = 1;
+fn flags(r: &KvRow) -> u8 {
+    let why = match r.unproven {
+        None => 0,
+        Some(ChainSays::Nothing) => 1,
+        Some(ChainSays::Changed) => 2,
+        Some(ChainSays::Removed) => 3,
+    };
+    u8::from(r.expires_at.is_some()) | why << 1
+}
+/// revision | flags | end | length and bytes of collection and key | value
+pub(crate) fn encode(r: &KvRow) -> Zeroizing<Vec<u8>> {
     let size = 25 + r.collection.len() + r.key.len() + r.value.expose().len();
     let mut out = Zeroizing::new(Vec::with_capacity(size));
     out.extend(r.revision.to_be_bytes());
-    out.push(u8::from(r.expires_at.is_some()));
+    out.push(flags(r));
     out.extend(r.expires_at.unwrap_or(0).to_be_bytes());
     for part in [&r.collection, &r.key] {
         out.extend((part.len() as u32).to_be_bytes());
@@ -51,15 +74,29 @@ pub(crate) fn decode(plain: &[u8]) -> Result<KvRow> {
             Some(std::str::from_utf8(t).ok()?.to_owned())
         };
         let (collection, key) = (text()?, text()?);
+        let unproven = match flag >> 1 {
+            0 => None,
+            1 => Some(ChainSays::Nothing),
+            2 => Some(ChainSays::Changed),
+            3 => Some(ChainSays::Removed),
+            _ => return None,
+        };
         Some(KvRow {
             collection,
             key,
             revision: u64::from_be_bytes(*revision),
-            expires_at: (*flag == 1).then(|| i64::from_be_bytes(*end)),
+            expires_at: (flag & ENDS == ENDS).then(|| i64::from_be_bytes(*end)),
             value: SecretBytes::new(b.to_vec()),
+            unproven,
         })
     };
     parse().ok_or(Error::Integrity)
+}
+
+/// The record that names a row. The key of the row is in it, never its value.
+pub(crate) fn describe(action: &str, id: &Uuid, r: &KvRow, outcome: Outcome) -> AuditEvent {
+    let name = format!("{}/{}", r.collection, r.key);
+    AuditEvent::new(action, outcome).target(&id.to_string(), Some(&name))
 }
 
 /// Bytes that a waiting record holds.
@@ -102,7 +139,8 @@ impl Vault {
         };
         let r = decode(&ring.open_meta(place(T::Kv, i.row.as_bytes()), &sealed)?)?;
         // Revisions only go up, so a lower one is an old row put back while the vault runs.
-        if (&r.collection, &r.key) != (&id.0, &id.1) || r.revision < i.revision {
+        let named = (&r.collection, &r.key) == (&id.0, &id.1);
+        if !named || r.revision < i.revision || r.unproven.is_some() {
             return Err(Error::Integrity);
         }
         if over(r.expires_at, self.shared.now()) {
@@ -142,6 +180,9 @@ impl Vault {
 
     /// All or nothing, with the audit records in the same transaction. Returns the new revisions (0 for a delete).
     /// Works also while `set_read_only` is on, because signing in needs it.
+    ///
+    /// Without an event of the caller a change of a lasting row gets a record of its own, "collection.write".
+    /// Collection and key of a lasting row can come into the audit chain, so a key must not be a secret.
     pub fn kv_write(
         &self,
         ctx: &Context,
@@ -169,13 +210,22 @@ impl Vault {
         let ctx = ctx.clone();
         let mut size = events.iter().map(size_of_event).sum();
         for op in &ops {
-            if let KvOp::Put { value, .. } = op {
-                size += value.expose().len();
-            }
+            size += match op {
+                KvOp::Put {
+                    collection,
+                    key,
+                    value,
+                    ..
+                } => collection.len() + key.len() + value.expose().len(),
+                KvOp::Delete {
+                    collection, key, ..
+                } => collection.len() + key.len(),
+            };
         }
         self.writer.submit_sized(&self.shared, size, move |tx| {
             tx.trusted()?;
             let mut out = Vec::with_capacity(ops.len());
+            let mut lasting = BTreeSet::new();
             for op in ops {
                 let (collection, key, expected, put) = match op {
                     KvOp::Put {
@@ -193,6 +243,8 @@ impl Vault {
                 };
                 let id = (collection, key);
                 let old = tx.kv_index(&id);
+                let lasted = old.is_some_and(|i| i.expires_at.is_none());
+                let lasts = matches!(put, Some((_, None)));
                 let live = old.filter(|i| !over(i.expires_at, tx.now));
                 if expected.is_some_and(|e| e != live.map_or(0, |i| i.revision)) {
                     return Err(Error::StaleRevision);
@@ -208,8 +260,14 @@ impl Vault {
                             revision,
                             expires_at,
                             value,
+                            unproven: None,
                         };
-                        tx.put_sealed(T::Kv, row.as_bytes(), &encode(&r))?;
+                        let plain = encode(&r);
+                        tx.put_sealed(T::Kv, row.as_bytes(), &plain)?;
+                        if lasts || lasted {
+                            lasting.insert(r.collection);
+                            tx.mark(row, lasts.then_some(plain));
+                        }
                         let index = KvIndex {
                             row,
                             revision,
@@ -221,11 +279,20 @@ impl Vault {
                     None => {
                         if let Some(i) = old {
                             tx.remove(T::Kv, i.row.as_bytes());
+                            if lasted {
+                                lasting.insert(id.0.clone());
+                                tx.mark(i.row, None);
+                            }
                             tx.set_kv_index(id, None);
                         }
                         out.push(0);
                     }
                 }
+            }
+            if events.is_empty() && !lasting.is_empty() {
+                let names: Vec<_> = lasting.into_iter().collect();
+                let event = AuditEvent::new("collection.write", Outcome::Success);
+                tx.log(&ctx, event.list("collections", &names));
             }
             for e in events {
                 tx.log(&ctx, e);
@@ -259,6 +326,88 @@ impl Vault {
         }
     }
 }
+
+/// Rows that came through a recovery without proof.
+impl Vault {
+    /// Every lasting row that a recovery switched off, with what it says, so that the server can show people
+    /// what it is. Owner or system.
+    pub fn unproven_collection(&self, ctx: &Context) -> Result<Vec<UnprovenRow>> {
+        self.authorize(ctx, &[SystemRole::Owner], "vault.unproven")?;
+        let off = self.shared.view()?.kv_off;
+        self.shared.guarded(|| {
+            let txn = store::begin_read(&self.shared.db)?;
+            let ring = self.shared.ring()?;
+            let mut out = Vec::with_capacity(off.len());
+            for id in off.keys() {
+                let Some(sealed) = store::fetch(&txn, T::Kv, id.as_bytes())? else {
+                    continue; // removed in between
+                };
+                let r = decode(&ring.open_meta(place(T::Kv, id.as_bytes()), &sealed)?)?;
+                // None: confirmed in between.
+                out.extend(r.unproven.map(|chain| UnprovenRow {
+                    id: id.to_string(),
+                    chain,
+                    collection: r.collection,
+                    item: KvItem {
+                        key: r.key,
+                        revision: r.revision,
+                        value: r.value,
+                        expires_at: None,
+                    },
+                }));
+            }
+            Ok(out)
+        })
+    }
+
+    /// Refuses a row of `unproven_collection`: it is removed. Owner or system.
+    pub fn remove_unproven_row(&self, ctx: &Context, id: &str) -> Result<()> {
+        let id = parse_id(id)?;
+        let ctx = ctx.clone();
+        self.writer.submit_urgent(move |tx| {
+            tx.trusted()?;
+            tx.need_role(&ctx, &[SystemRole::Owner], "vault.remove_unproven")?;
+            let off = tx.cache.kv_off.get(&id).cloned().ok_or(Error::NotFound)?;
+            tx.remove(T::Kv, id.as_bytes());
+            tx.mark(id, None);
+            Arc::make_mut(&mut tx.cache.kv_off).remove(&id);
+            let name = format!("{}/{}", off.collection, off.key);
+            let event = AuditEvent::new("collection.remove", Outcome::Success);
+            tx.log(&ctx, event.target(&id.to_string(), Some(&name)));
+            Ok(())
+        })
+    }
+}
+/// Uses the row again. A newer one under the same name is never replaced: it has to go first.
+pub(crate) fn confirm(tx: &mut Tx<'_>, ctx: &Context, id: Uuid) -> Result<()> {
+    let sealed = tx.get(T::Kv, id.as_bytes())?.ok_or(Error::NotFound)?;
+    let mut r = decode(&tx.ring.open_meta(place(T::Kv, id.as_bytes()), &sealed)?)?;
+    let name = (r.collection.clone(), r.key.clone());
+    if let Some(i) = tx.kv_index(&name) {
+        if !over(i.expires_at, tx.now) {
+            return Err(Error::Conflict("the name is taken"));
+        }
+        tx.remove(T::Kv, i.row.as_bytes());
+    }
+    r.unproven = None;
+    r.revision += 1;
+    let plain = encode(&r);
+    tx.put_sealed(T::Kv, id.as_bytes(), &plain)?;
+    tx.mark(id, Some(plain));
+    let index = KvIndex {
+        row: id,
+        revision: r.revision,
+        expires_at: None,
+    };
+    tx.set_kv_index(name, Some(index));
+    Arc::make_mut(&mut tx.cache.kv_off).remove(&id);
+    tx.log(
+        ctx,
+        describe("collection.confirm", &id, &r, Outcome::Success),
+    );
+    Ok(())
+}
+
 fn expired(kv: &KvMap, now: TimeMs) -> Vec<(String, String)> {
     kv.iter()
         .filter(|(_, i)| over(i.expires_at, now))

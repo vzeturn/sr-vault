@@ -200,6 +200,12 @@ pub(crate) fn by_id(id: &str) -> SecretRef {
     SecretRef::Id(id.to_owned())
 }
 
+/// Bytes that the names, the description and the tags of a waiting write hold.
+fn size_of(i: &SecretInput) -> usize {
+    let tags: usize = i.tags.iter().map(|(k, v)| k.len() + v.len()).sum();
+    i.name.len() + i.description.len() + tags
+}
+
 impl Vault {
     /// Needs `write` on the name. `token` as in `NewVersion`.
     pub fn create_secret(
@@ -215,7 +221,7 @@ impl Vault {
         });
         check_meta(&input)?;
         new.as_ref().map_or(Ok(()), check_new)?;
-        let size = new.as_ref().map_or(0, |n| n.values.size());
+        let size = size_of(&input) + new.as_ref().map_or(0, |n| n.values.size());
         let ctx = ctx.clone();
         self.writer.submit_sized(&self.shared, size, move |tx| {
             let action = "secret.create";
@@ -376,7 +382,7 @@ impl Vault {
         });
         check_meta(&input)?;
         new.as_ref().map_or(Ok(()), check_new)?;
-        let size = new.as_ref().map_or(0, |n| n.values.size());
+        let size = size_of(&input) + new.as_ref().map_or(0, |n| n.values.size());
         let (ctx, target) = (ctx.clone(), by_id(id));
         self.writer.submit_sized(&self.shared, size, move |tx| {
             use Capability::{Manage, Write};
