@@ -118,10 +118,19 @@ pub(crate) fn new_config(
     options: ShareOptions,
     roots: &[(u32, &Key, Option<String>)],
 ) -> Result<(SealConfig, Vec<Share>)> {
-    check_options(options)?;
-    let unseal = Key::random()?;
     let mut id = [0; 4];
     aws_lc_rs::rand::fill(&mut id)?;
+    config_of(id, vault_id, options, roots)
+}
+
+fn config_of(
+    id: [u8; 4],
+    vault_id: String,
+    options: ShareOptions,
+    roots: &[(u32, &Key, Option<String>)],
+) -> Result<(SealConfig, Vec<Share>)> {
+    check_options(options)?;
+    let unseal = Key::random()?;
     let mut config = SealConfig {
         vault_id,
         set_id: u32::from_be_bytes(id),
@@ -252,12 +261,50 @@ impl SealConfig {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::{
+        engine::{rd, wr},
+        model::{Context, Options},
+        vault::Vault,
+    };
 
     fn made() -> (SealConfig, Vec<Share>, Key) {
         let root = Key::random().unwrap();
         let o = ShareOptions::default();
         let (c, s) = new_config("v".into(), o, &[(1, &root, None)]).unwrap();
         (c, s, root)
+    }
+
+    /// A record that somebody wrote under our names, with shares of his own.
+    #[test]
+    fn shares_of_a_forged_record_prove_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::system("test");
+        let v = Vault::open(&dir.path().join("vault"), Options::default()).unwrap();
+        let o = ShareOptions::default();
+        let ours = v.init(&ctx, o).unwrap();
+        let texts = |s: &[Share]| s.iter().map(|s| s.expose().to_owned()).collect::<Vec<_>>();
+        let record = || rd(&v.shared.config).clone().unwrap();
+        let (ours, record) = (texts(&ours), record());
+        let root = Key::random().unwrap();
+        let names = (record.set_id.to_be_bytes(), record.vault_id.clone());
+        let (forged, theirs) = config_of(names.0, names.1, o, &[(1, &root, None)]).unwrap();
+        let theirs = texts(&theirs);
+        let refs = |s: &[String]| s.join(" ");
+        let prove = |s: &str| v.proves_shares(&s.split(' ').collect::<Vec<_>>());
+        // The forged record is whole in itself.
+        let given = refs(&theirs[..3]);
+        assert!(
+            forged
+                .open_texts(&given.split(' ').collect::<Vec<_>>())
+                .is_ok()
+        );
+        assert!(prove(&given).is_err());
+        // Not even when it stands in our own place.
+        *wr(&v.shared.config) = Some(forged);
+        assert_eq!(prove(&given), Err(Error::Integrity));
+        *wr(&v.shared.config) = Some(record);
+        assert_eq!(prove(&refs(&ours[..2])), Err(Error::TooFewShares));
+        assert_eq!(prove(&refs(&ours[..3])), Ok(()));
     }
 
     #[test]

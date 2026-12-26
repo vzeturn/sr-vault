@@ -10,6 +10,7 @@ use crate::{
 };
 use aws_lc_rs::constant_time::verify_slices_are_equal as same;
 use sv_types::*;
+use zeroize::Zeroizing;
 
 const CONFIRM: &str = "vault.confirm_share";
 /// Rows of one step of the root key rotation, so that others get their turn in between.
@@ -69,6 +70,24 @@ impl Vault {
         })?;
         while !self.root_rotation_step(STEP)?.finished {}
         Ok(self.status())
+    }
+
+    /// Do these shares, given all at once, open the seal record of this vault as it is now? Changes nothing and does
+    /// not collect. Shares that were replaced, and shares of another vault, do not, whatever the record says.
+    pub fn proves_shares(&self, shares: &[&str]) -> Result<()> {
+        let shares: Vec<_> = shares
+            .iter()
+            .map(|s| Zeroizing::new((*s).to_owned()))
+            .collect();
+        self.writer.alone_urgent(move |e| {
+            let ring = e.shared.trusted_ring()?;
+            let texts: Vec<&str> = shares.iter().map(|s| s.as_str()).collect();
+            let (_, roots) = e.config()?.open_texts(&texts)?;
+            match our_roots(&ring, &roots) {
+                true => Ok(()),
+                false => Err(Error::Integrity),
+            }
+        })
     }
 
     /// The time that decides about end dates: it never goes below the newest time seen.

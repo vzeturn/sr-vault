@@ -72,7 +72,7 @@ fn health(_: &Arc<App>, _: &Req) -> Result<Response, Fail> {
     ok(&serde_json::json!({ "ok": true }))
 }
 
-fn state_of(app: &App, s: &SealStatus) -> Status {
+pub(crate) fn state_of(app: &App, s: &SealStatus) -> Status {
     Status {
         initialised: s.initialised,
         sealed: s.sealed,
@@ -81,6 +81,7 @@ fn state_of(app: &App, s: &SealStatus) -> Status {
         shares_given: s.shares_given,
         auto_unseal: s.auto_unseal,
         time: app.now(),
+        recovery: s.recovery.clone(),
     }
 }
 

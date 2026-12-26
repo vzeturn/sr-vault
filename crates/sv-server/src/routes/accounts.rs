@@ -1,16 +1,18 @@
 //! Break-glass accounts. Only an owner sees and changes them; their roles are grants like all others.
 use super::{Access, Route, SMALL};
-use crate::authstore::audited;
+use crate::authstore::{Change, audited};
 use crate::dispatch::{Req, done, ok, page};
 use crate::error::{Fail, admin_fail};
 use crate::identity::local_id;
 use crate::people::{self, Known};
 use crate::setup::wait;
 use crate::state::{App, Auth};
+use crate::withdrawals::{settle, taking};
 use axum::response::Response;
 use std::sync::Arc;
 use sv_auth::Secret;
 use sv_auth::local::LocalAccount as Stored;
+use sv_auth::store::Table;
 use sv_core::{AuditEvent, Context};
 use sv_types::{Grant, LocalAccount, LocalAccountInput, Outcome, SubjectKind, SystemRole};
 
@@ -113,12 +115,18 @@ fn set_roles(
             app.vault.put_grant(ctx, grant)?;
         }
     }
-    for g in old {
-        if g.system_role.is_some_and(|r| !wanted.contains(&r)) {
+    let mut gone = old;
+    gone.retain(|g| g.system_role.is_some_and(|r| !wanted.contains(&r)));
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let id = local_id(&account.id);
+    taking(app, SubjectKind::User, &[&id], || {
+        for g in gone {
             app.vault.delete_grant(ctx, &g.id)?;
         }
-    }
-    Ok(())
+        people::role_taken(app, SubjectKind::User, &id)
+    })
 }
 
 fn save_display(app: &App, ctx: &Context, account: &Stored, display: &str) -> Result<(), Fail> {
@@ -130,7 +138,8 @@ fn save_display(app: &App, ctx: &Context, account: &Stored, display: &str) -> Re
         }
     }
     let event = event("account.display", &account.id, &account.username);
-    app.vault.kv_write(ctx, vec![known.save()?], vec![event])?;
+    app.vault
+        .kv_write(ctx, vec![known.save(app.now())?], vec![event])?;
     Ok(())
 }
 
@@ -141,9 +150,13 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
     let event = event("account.create", "", input.username.trim());
     // The hash of the password takes a while, so nothing is written before it is ready.
-    let account = audited(&app.vault, &req.ctx, event, || {
-        wait(auth.local.create(&input.username, password)).map_err(admin_fail)
-    })?;
+    let account = audited(
+        app,
+        &req.ctx,
+        Change::Put(Table::LocalAccount),
+        event,
+        || wait(auth.local.create(&input.username, password)).map_err(admin_fail),
+    )?;
     save_display(app, &req.ctx, &account, &input.display)?;
     set_roles(app, &req.ctx, &account, &input.roles)?;
     if !input.enabled {
@@ -188,6 +201,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .filter(|p| !p.is_empty())
         .map(Secret::new);
     let _turn = app.accounts();
+    settle(app)?;
     let auth = app.auth()?;
     let account = find(&auth, req.param("id"))?;
     if !account.username.eq_ignore_ascii_case(input.username.trim()) {
@@ -205,14 +219,22 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let sign_in = &auth.sign_in;
     if let Some(password) = password {
         let event = event(ACTION, &account.id, &account.username).detail("changed", "password");
-        audited(&app.vault, &req.ctx, event, || {
-            wait(sign_in.set_local_password(&account.username, password)).map_err(admin_fail)
-        })?;
+        audited(
+            app,
+            &req.ctx,
+            Change::Put(Table::LocalAccount),
+            event,
+            || wait(sign_in.set_local_password(&account.username, password)).map_err(admin_fail),
+        )?;
     }
     if account.enabled != input.enabled {
         let event = event(ACTION, &account.id, &account.username).detail("enabled", input.enabled);
-        audited(&app.vault, &req.ctx, event, || {
-            sign_in.set_local_enabled(&account.username, input.enabled)
+        let id = local_id(&account.id);
+        let to = Change::Put(Table::LocalAccount);
+        taking(app, SubjectKind::User, &[&id], || {
+            audited(app, &req.ctx, to, event, || {
+                sign_in.set_local_enabled(&account.username, input.enabled)
+            })
         })?;
     }
     save_display(app, &req.ctx, &account, &input.display)?;
@@ -223,21 +245,27 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let _turn = app.accounts();
+    settle(app)?;
     let auth = app.auth()?;
     let account = find(&auth, req.param("id"))?;
     not_myself(req, &account.id)?;
     if account.enabled && is_owner(app, &req.ctx, &account.id)? {
         keep_a_way_in(app, &auth, req, &account.id)?;
     }
-    // First the rights, as for machines.
-    for g in role_grants(app, &req.ctx, &account.id)? {
-        app.vault.delete_grant(&req.ctx, &g.id)?;
-    }
     let event = event("account.delete", &account.id, &account.username);
-    audited(&app.vault, &req.ctx, event, || {
-        auth.sign_in.delete_local(&account.username)
+    let id = local_id(&account.id);
+    taking(app, SubjectKind::User, &[&id], || {
+        // First the rights, as for machines.
+        for g in role_grants(app, &req.ctx, &account.id)? {
+            app.vault.delete_grant(&req.ctx, &g.id)?;
+        }
+        let to = Change::Delete(Table::LocalAccount);
+        audited(app, &req.ctx, to, event, || {
+            auth.sign_in.delete_local(&account.username)
+        })?;
+        let gone = vec![Known::forget(&id)];
+        app.vault.kv_write(&req.ctx, gone, vec![])?;
+        Ok(())
     })?;
-    let gone = Known::forget(&local_id(&account.id));
-    app.vault.kv_write(&req.ctx, vec![gone], vec![])?;
     done()
 }

@@ -2,25 +2,37 @@
 //! without a sample here fails there.
 use crate::auth::to_idp;
 use crate::aws::{self, Key};
+use crate::entra::{self, Entra, Round, leave, leave_for_test};
 use crate::idp::Idp;
 use crate::people::{DIRECTORY_PASSWORD, Directory, Person, cookie, ldap_id};
-use crate::support::{Client, OWNER, PASSWORD, Reply, Server, clock, config, hooks};
+use crate::support::{
+    Client, OPEN_LONG_ENOUGH_MS, OWNER, PASSWORD, Reply, Server, clock, config, hooks,
+};
 use hyper::Method;
 use hyper::body::Bytes;
 use redb::{BackendError, StorageBackend, backends::InMemoryBackend};
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 use sv_core::{AuditEvent, Context, Options, Vault};
 use sv_server::state::App;
 use sv_types::{Capability, Outcome, SubjectKind, SystemRole};
 
 /// A disk in memory that can stop to accept changes.
 #[derive(Debug, Default, Clone)]
-pub struct Disk(Arc<InMemoryBackend>, Arc<AtomicBool>);
+pub struct Disk(Arc<InMemoryBackend>, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl Disk {
     pub fn fail(&self) {
         self.1.store(true, SeqCst);
+    }
+    /// The write number `n` from now, counted from 1, does not reach the disk, nor does anything after it.
+    pub fn fail_at(&self, n: usize) {
+        self.2.store(n, SeqCst);
+    }
+    /// A new disk with what reached this one.
+    pub fn repair(&self) {
+        self.1.store(false, SeqCst);
+        self.2.store(0, SeqCst);
     }
     fn ok(&self) -> Result<(), BackendError> {
         if self.1.load(SeqCst) {
@@ -45,6 +57,10 @@ impl StorageBackend for Disk {
         self.0.write(offset, data)
     }
     fn sync_data(&self) -> Result<(), BackendError> {
+        // 0: nothing is planned.
+        if self.2.load(SeqCst) > 0 && self.2.fetch_sub(1, SeqCst) == 1 {
+            self.fail();
+        }
         self.ok()?;
         self.0.sync_data()
     }
@@ -55,6 +71,7 @@ pub struct World {
     pub s: Server,
     pub disk: Disk,
     pub idp: Idp,
+    pub entra: Entra,
     pub shares: Vec<String>,
     pub owner: Person,
     pub admin: Person,
@@ -74,6 +91,8 @@ pub struct World {
     account: String,
     /// Must never be seen in a log.
     pub planted: Vec<String>,
+    /// The same, made by the samples.
+    pub planted_later: Mutex<Vec<String>>,
 }
 
 /// The value in the secret erp/db.
@@ -110,6 +129,19 @@ pub fn machine_input(name: &str) -> Value {
 fn account(name: &str) -> Value {
     json!({ "username": name, "display": "Made Up", "roles": ["owner"], "password": "another made up password",
         "enabled": true })
+}
+
+/// What the first unseal after a restore leaves.
+pub fn open_notice(s: &Server) {
+    let op = sv_core::KvOp::Put {
+        collection: "restore".into(),
+        key: "review".into(),
+        value: sv_core::SecretBytes::new(b"{}".to_vec()),
+        expires_at: None,
+        expected: None,
+    };
+    let ctx = sv_core::Context::system("test");
+    s.app().vault.kv_write(&ctx, vec![op], vec![]).unwrap();
 }
 
 pub async fn on_disk(disk: &Disk) -> Server {
@@ -149,6 +181,10 @@ impl World {
         let ctx = Context::system("test");
         let event = AuditEvent::new("settings.saml", Outcome::Success);
         sv_server::settings::put(&app.vault, &ctx, "saml", &idp.settings(), event).unwrap();
+        // The ids of Microsoft are saved. Only one of the two ways can be on.
+        let event = AuditEvent::new("settings.microsoft", Outcome::Success);
+        let ids = entra::settings(false);
+        sv_server::settings::put(&app.vault, &ctx, "microsoft", &ids, event).unwrap();
         app.reload_auth().unwrap();
 
         let owner = s.enrol("local", OWNER, PASSWORD, &code).await;
@@ -218,10 +254,12 @@ impl World {
                 planted.push(text.split('=').next_back().unwrap().to_owned());
             }
         }
+        s.clock.advance(OPEN_LONG_ENOUGH_MS);
         Self {
             s,
             disk,
             idp,
+            entra: Entra::new("made-up-key-1"),
             shares,
             owner,
             admin,
@@ -238,6 +276,7 @@ impl World {
             grant,
             account,
             planted,
+            planted_later: Mutex::default(),
         }
     }
 
@@ -257,6 +296,7 @@ impl World {
         let (c, last) = self.shares_but_one().await;
         let r = c.post("/api/v1/unseal", &last).await.is(200);
         assert_eq!(r.json()["sealed"], false);
+        self.s.clock.advance(OPEN_LONG_ENOUGH_MS);
     }
 
     /// The path with the ids of this world.
@@ -272,6 +312,7 @@ impl World {
         };
         route
             .replace("{id}", id)
+            .replace("{kid}", &self.entra.kid)
             .replace("{*name}", "erp/db")
             .replace("{*file}", "logo-light.svg")
             .replace("{slot}", "logo-light")
@@ -293,7 +334,7 @@ impl World {
             ) => (nobody(), 200, Value::Null),
             ("GET", "api/v1/backups/{id}/file") => {
                 let path = self.backup().await.0;
-                let c = self.owner.client.clone();
+                let c = self.owner.step_up(s).await.client.clone();
                 return Some(Call::new(c, method, path, Bytes::new(), 200));
             }
             ("POST", "api/v1/restore") => {
@@ -303,6 +344,11 @@ impl World {
             }
             ("DELETE", "api/v1/restore") => {
                 self.waiting_backup().await;
+                let c = self.owner.step_up(s).await.client.clone();
+                return Some(Call::new(c, method, route.into(), Bytes::new(), 204));
+            }
+            ("POST", "api/v1/restore/reviewed") => {
+                open_notice(s);
                 let c = self.owner.step_up(s).await.client.clone();
                 return Some(Call::new(c, method, route.into(), Bytes::new(), 204));
             }
@@ -339,6 +385,10 @@ impl World {
             ("POST", "api/v1/auth/saml/step-up") => {
                 let body = json!({ "purpose": "critical" });
                 (self.saml_session().await.client, 200, body)
+            }
+            (_, r) if r.contains("microsoft/") => {
+                let (c, status, body) = self.microsoft(r, method).await?;
+                (c, status, body)
             }
             ("POST", "api/v1/auth/ldap") => {
                 let body = json!({ "username": "bob", "password": DIRECTORY_PASSWORD });
@@ -412,6 +462,91 @@ impl World {
         ))
     }
 
+    /// The calls of a sign-in at Microsoft, of its test, and of what the administrators do for it.
+    async fn microsoft(&self, route: &str, method: &Method) -> Option<(Client, u16, Value)> {
+        let (s, owner) = (&self.s, &self.owner);
+        let hide = |r: &Round| {
+            let mut all = self.planted_later.lock().unwrap();
+            all.extend([r.state.clone(), r.nonce.clone()]);
+            all.push(r.cookie.split_once('=').unwrap().1.to_owned());
+        };
+        let hide_one = |v: &Value| {
+            let text = v.as_str().unwrap().to_owned();
+            self.planted_later.lock().unwrap().push(text);
+        };
+        if let Some(step) = route.strip_prefix("api/v1/settings/microsoft/test/") {
+            if step == "start" {
+                owner.step_up(s).await;
+                return Some((owner.client.clone(), 200, json!({})));
+            }
+            self.entra.accept(s, owner).await;
+            let round = leave_for_test(s, owner).await;
+            hide(&round);
+            let token = self.entra.token(&round.claims("ann@corp.example", s.now()));
+            hide_one(&json!(token));
+            let body = match step {
+                "redeem" => json!({ "state": round.state }),
+                "finish" => json!({ "state": round.state, "id_token": token }),
+                _ => return None,
+            };
+            return Some((round.on(&owner.client), 200, body));
+        }
+        let step = route.strip_prefix("api/v1/auth/microsoft/")?;
+        match (method.as_str(), step) {
+            ("GET", "links" | "keys") => return Some((owner.client.clone(), 200, Value::Null)),
+            ("POST", "keys") => {
+                let body = json!({ "keys": [self.entra.entry()] });
+                return Some((owner.client.clone(), 200, body));
+            }
+            ("POST", "keys/{kid}") => {
+                let key = self.entra.report(owner).await;
+                owner.step_up(s).await;
+                let body = json!({ "fingerprint": key["fingerprint"], "accept": true,
+                    "code": owner.code(s) });
+                return Some((owner.client.clone(), 200, body));
+            }
+            _ => {}
+        }
+        self.entra.accept(s, owner).await;
+        entra::switched_on(s);
+        if step == "start" {
+            return Some((s.client(), 303, Value::Null));
+        }
+        let round = leave(&s.client(), "").await;
+        hide(&round);
+        let browser = round.on(&s.client());
+        if step == "redeem" {
+            return Some((browser, 200, json!({ "state": round.state })));
+        }
+        let token = self
+            .entra
+            .token(&round.claims("somebody@corp.example", s.now()));
+        hide_one(&json!(token));
+        let body = json!({ "state": round.state, "id_token": token });
+        if step == "finish" {
+            return Some((browser, 200, body));
+        }
+        let first = browser.post(entra::FINISH, &body).await.is(200);
+        let browser = s.client().with("cookie", &cookie(&first));
+        let ticket = first.json()["link_ticket"].clone();
+        hide_one(&ticket);
+        let body = json!({ "ticket": ticket, "username": "bob", "password": DIRECTORY_PASSWORD });
+        if step == "link" {
+            return Some((browser, 200, body));
+        }
+        if (method.as_str(), step) != ("POST", "links") {
+            return None;
+        }
+        let second = browser.post(entra::LINK, &body).await.is(200).json();
+        hide_one(&second["ticket"]);
+        let body = json!({ "ticket": second["ticket"], "code": self.bob.code(s) });
+        browser.post(entra::TOTP, &body).await.is(200);
+        self.admin.step_up(s).await;
+        let body = json!({ "microsoft": entra::oidc_id("somebody@corp.example"),
+            "account": self.bob.id, "accept": true, "code": self.admin.code(s) });
+        Some((self.admin.client.clone(), 200, body))
+    }
+
     /// The request of the operator to give a new secret of the owner less protection.
     pub async fn less_protection(&self) -> Value {
         self.s.give(
@@ -470,8 +605,15 @@ impl World {
                 | "local-accounts"
                 | "people"
                 | "audit"
-                | "audit/verify",
+                | "audit/verify"
+                | "settings/microsoft"
+                | "recovery/unproven",
             ) => (200, Value::Null),
+            // Nothing is off, so it is not found; the call as such is right.
+            ("POST", "recovery/confirm" | "recovery/remove") => (
+                200,
+                json!({ "ids": ["00000000-0000-4000-8000-000000000000"] }),
+            ),
             ("POST", "auth/step-up") => (200, json!({ "code": owner.code(s) })),
             ("POST", "auth/logout") => (204, json!({})),
             ("POST", "auth/enrol-codes") => (200, json!({ "username": "bob" })),
@@ -531,6 +673,7 @@ impl World {
             ("PUT", "settings/saml") | ("POST", "settings/saml/test") => {
                 (200, json!(self.idp.settings()))
             }
+            ("PUT", "settings/microsoft") => (200, entra::settings(false)),
             ("PUT", "settings/sso") => (200, json!({ "auto_sign_in": false })),
             ("PUT", "settings/ldap") | ("POST", "settings/ldap/test") => (200, ldap()),
             ("PUT", "settings/session") => (

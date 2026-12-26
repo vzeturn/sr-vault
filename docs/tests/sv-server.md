@@ -76,6 +76,114 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - W2 The same for the other account of the person, which shares the second factor.
 - W3 The groups of an account are not known (stored by an older version) and a group holds the role: an owner is needed. No group
   holds it: an administrator is enough.
+- W4 The person joined the group after the last sign-in. A directory account: the directory is asked again, and what it says now
+  counts together with what the last sign-in said. The directory does not answer, refuses the account or is switched off: as W3.
+- W5 A SAML account: nobody can be asked, so its groups count as not known, whatever the last sign-in said.
+- W6 A Microsoft account has the groups of the directory account behind it, never those of a SAML grant; alone it has none.
+
+## Refusals and records (denials.rs, refusals.rs, authstore.rs)
+- R1 4000 wrong sign-ins of a machine from one address: at most 25 records, and their numbers together are 4000. The right machine
+  at the same address, known from before, still gets in.
+- R2 The same for a missing CSRF token, an unknown AWS operation, a missing step-up, a machine that is not allowed any more, a
+  decision about one's own request, a machine that somebody may not manage, and a failed administrative change.
+- R3 Many addresses, or many actors: fixed memory, a fixed number of records, no refusal without a count. IPv6 counts as /64.
+- R4 One actor does not hide another: each has 20 records of its own in a minute.
+- R5 The record cannot be written: the refusal stays counted and is written later. Before the seal and at the stop it is written.
+- R6 Wrong sign-ins of machines are slowed down per address; a sign-in too much is refused before its body is read.
+- R7 Enrolment from a session without the CSRF token: refused and recorded.
+- R8 The success record of an administrative change goes into the transaction of this very change. A write of another table (the
+  "last seen" of the session), another change of the same table (the old code that is removed), a change that is refused half way
+  and a change that stopped with a panic never carry it.
+- R9 Every caller of `audited` names its write: no success record says that the write did not happen.
+- R10 A new factor code for somebody who has a factor: the end of the old factor has a record of its own.
+
+## Guards that must not go unnoticed (guards.rs)
+- G1 Restoring a deleted critical secret needs a fresh second factor; a normal one does not.
+- G2 The seal needs no fresh second factor: closing the vault must be possible at once.
+- G3 A body without an announced length is cut off at the limit of the route.
+- G4 The audit cannot be written: the new session of a person and of a machine is closed again; no session is left.
+- G5 Types with secrets are wiped when they are dropped, and none of them can be added without that.
+
+## Microsoft (microsoft.rs, unit tests in state.rs and authstore.rs)
+The server never contacts Microsoft. In the tests a stand-in signs the ID tokens with a key made in the test, and hands its
+key list to the same requests that the browser of an administrator uses. The address of Microsoft is a constant of sv-auth, so
+there is nothing to override, in tests or in production.
+
+Settings
+- MS1 The whole way: ids typed, redirect address copied, keys reported and accepted with a code, test sign-in, switched on, a
+  person signs in and links, comes in without a password the next time.
+- MS2 Tenant and client must be GUIDs: "common", "organizations", "consumers", a domain, an empty one, the nil GUID and a GUID with
+  something behind it are refused, also while switched off, and nothing is saved.
+- MS3 The redirect address comes from the configured name. A Host header, X-Forwarded-Host and an address in the body change nothing.
+- MS4 Switching on is refused without a passed test; with a test of another tenant or another client; with a test older than a day;
+  after a test that failed. A label may change later without a new test. New ids for a sign-in that is on need a new test.
+- MS5 Switching on is refused without a way back: no emergency account with a second factor that has signed in. Counted is none that
+  is switched off, has no role of an administrator, or has only typed its password.
+- MS6 Only one of SAML and Microsoft: neither can be switched on while the other is; two at the same time cannot get past this.
+- MS7 "The vault fetches the keys itself" does not exist yet and is refused, not silently ignored.
+- MS8 Reading and changing: owner and administrator change, the auditor reads (table.rs walks this). A change needs a fresh code.
+- MS9 Switching off, another tenant and another client end the Microsoft sessions at once; emergency and directory sessions go on.
+- MS10 A stored setting that is broken switches off this way in only: the emergency account comes in.
+
+Test sign-in
+- MS10a A directory that is wanted but cannot be used switches Microsoft off too: without a directory an account would come in
+  without the link.
+- MS11 A passed test makes no session, no cookie of a session, no link, no person in the list, and is recorded with who did it.
+- MS12 The state of a test is refused at the real sign-in, and the state of a real sign-in at the test.
+- MS13 The test of one administrator is refused in the session of another one, and with another browser cookie.
+- MS14 A failed test (wrong tenant, unknown key, refused by Microsoft) says why, is recorded and does not count.
+- MS15 A test that was started before the ids changed does not count for the new ones.
+
+Sign-in
+- MS16 Refused, one answer for all, the reason in the audit only: wrong tenant, audience, issuer, nonce, version, expired, not yet
+  valid, algorithm "none", HS256 with the public key, changed body.
+- MS17 Replay: the same token and state a second time. Another browser. No cookie. State of nobody.
+- MS18 A key that is not accepted: refused with its own text, an alert in the audit. A removed key ends the sessions it made.
+- MS19 While Microsoft is off: start, redeem, finish and link are refused, also for a sign-in that began before.
+- MS19a Switched off, the open route for a token answers before it reads the body, as the one of SAML does.
+- MS20 While Microsoft is broken (no key, wrong ids): the emergency account and the directory come in.
+- MS21 What Microsoft answered instead of a code comes back as a text a person can act on; an unknown one as a general text, and
+  nothing of what the address held is in the answer or in the audit.
+- MS22 The address given to the browser belongs to Microsoft and to the tenant; the page to return to is one of our own.
+- MS23 The code verifier is given only to the browser that started, and no more once the request is used up.
+- MS23a The tenant of personal accounts is refused like "common". SAML and Microsoft both stored as on (an old copy): Microsoft stays off, the rest works.
+- MS24 The cookie: __Host-, Secure, HttpOnly, SameSite=Lax, Path=/. State and nonce are not in the audit or the log.
+- MS25 Starting without signing in writes nothing to the disk.
+
+Link
+- MS26 Equal names: password and code of the directory account link at once. The next sign-in needs neither.
+- MS27 Different names: waits for another administrator, says until when, and opens the directory session only.
+- MS28 Confirmation: not by the person who asked, not by an emergency account, not without a code, not by an operator. By another
+  administrator it links. Refused: nothing is linked, the person can ask again.
+- MS29 The ticket of the link: refused in another browser, a second time, with a wrong password (recorded, never the name typed).
+- MS30 Wrong code after the right password: not linked.
+- MS30a The first enrolment of a session of Microsoft without the token of the page: refused, and on record under its name.
+- MS30b The decisions on links and keys have their record in the same transaction, a refused one a single record with its reason.
+
+Keys
+- MS31 Reported by one administrator: opens nothing. Reported by a second one or accepted with a code: opens. An operator, a session
+  without the code of the vault and a wrong code change nothing.
+- MS32 The decision names the fingerprint that was on the screen and the id of the key: they must belong together.
+- MS31a The daily report of a page that is open (quiet=1) counts and keeps no session alive: after the idle time it is over.
+- MS33 A list that is too long, holds no usable key or two keys with one id is refused.
+
+Rights that end
+- MS34 A role is taken away (grant to the person, grant to a group, role of an emergency account, grant changed to another role): the
+  open sessions of the person end, reports of keys and waiting links of theirs do not count any more. A grant without a role: the
+  session goes on. A refused change ends nothing.
+
+Browser
+- MS35 login.microsoftonline.com is allowed on /signin/microsoft, for connections only, and on no other answer: every other page, the
+  API, files, refusals and addresses that only look alike.
+- MS36 /signin/microsoft is the page of the vault, also while the vault is sealed, and never for the listener of applications.
+
+Alerts
+- MS37 Every alert of the sign-in part leaves a record with who, what and by whom, and a line in the system log without names.
+
+Races and stops
+- MS38 The disk fails at any of these calls: no session, no link, nothing half done (table.rs walks this).
+- MS39 Two times "on" at the same time, and "on" at the same time as SAML "on": exactly one is on.
+- MS40 The vault is sealed between start and finish: refused, a new start works.
 
 ## Secrets, approvals, administration (secrets.rs, admin.rs)
 - S1 Create, list, edit, versions, delete, restore; answers never hold values; only reveal does.
@@ -94,6 +202,8 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - W4 Names, stages, version ids, binary values, page tokens like AWS.
 - W5 Every operation without a grant: refused and recorded. With one: recorded as the table says. Storage fails: no value.
 - W6 Machine switched off, moved to another address, or with renewed credentials: nothing opens.
+- W7 A write that was accepted, also one signed a little ahead, is refused after a seal and unseal, and so is one whose body was on its
+  way meanwhile. Writes wait 30 s after the unseal, reads do not.
 
 ## Look, dashboard, settings (brand.rs, dashboard.rs, settings.rs)
 - N1 Without a session the page gets names, colours and which files exist, sealed or not; nothing else about the installation.
@@ -130,6 +240,72 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - Y9 An exchanged database stays found: the forwarding goes on with the chain that is there, and "different" is shown until a restore or
   somebody at the console ends it.
 
+## Rows of the collection (authstore.rs, split.rs, people.rs, settings.rs, brand.rs, setup.rs, syslog.rs)
+A row without an end is a lasting row: the core writes a record with its collection, its key and a mark of its content into
+the audit chain, and a recovery switches it off until an owner confirms it, also when the mark fits. A row with an end is in no
+record and is removed by a recovery. So everything short-lived or often changed gets an end, and lasting rows are few.
+
+| Collection | Key | End | Written |
+|---|---|---|---|
+| auth/Session | hash of the token's hash | yes | every use (last seen) |
+| auth/Totp | hash of the person | no | enrolment, reset |
+| auth/Totp.use | the same | 400 days, renewed | every code: last step, wrong and unseen codes |
+| auth/TotpPending, auth/EnrolCode, auth/LinkRequest | hash | yes | enrolment, link |
+| auth/LocalAccount | hash of the user name | no | an administrator changes it |
+| auth/Machine | hash of the id | no | an administrator changes it |
+| auth/Machine.use | the same | 400 days, renewed | at most once a minute per machine in use: last used |
+| auth/MachineIndex | hash of role id or fingerprint | no | with the machine |
+| auth/AwsKey | hash of the key id | no; a session key: yes | a permanent key: rare; a session key: every AssumeRole |
+| auth/PersonLink | hash of the account | no | an administrator links accounts |
+| auth/OidcKeys | hash of the app registration | no | new signing keys of Microsoft, a report of an administrator about them, a decision |
+| people | hash of the account | 400 days, renewed | every sign-in |
+| settings | saml, sso, ldap, microsoft, session, syslog, backup | no | an administrator changes it |
+| settings | microsoft-test | no | an administrator tests the settings with success |
+| brand | look and names of the files | no | an administrator changes it |
+| setup | owner_code | yes | once |
+| withdrawals | hash of the content | 7 days; removed at once when all is done | rights are taken away from an account, a machine or a grant |
+| forwarding | syslog | ten years, renewed | every batch of the forwarding |
+| SamlRequest, SamlAssertion, OidcRequest, Ticket, AwsReplay | - | in memory only | every sign-in, every signed write |
+
+- R1 Every collection and key of a lasting row is a fixed name or a SHA-256 value; no user name, key id, token or code is in one.
+- R2 Ordinary use (sign-ins with wrong and right passwords and codes, machine and AWS requests, step-up) writes no record
+  `collection.write`: the chain does not grow with it. Checked over all tables, so a new table that forgets its end is seen.
+- R3 A code works once, also with the count in a row of its own: two at once, a restart in between, a changed count while the
+  person gets a new factor. A failed write of the count accepts nothing.
+- R4 The count is gone (a recovery removed it): no code of a time step before the store was opened is accepted, the numbers of
+  wrong codes begin again. Rows of an older version, which hold the count inside, go on with it. Bytes that are no JSON object
+  are kept as they are.
+- R5 Taking a record away takes both rows; a second factor that is enrolled again begins without the old count.
+- R6 A signed AWS write from before a recovery is refused after it: the acceptance gives new sign-in services with a new store,
+  and nothing signed before a store was opened is a write.
+
+## Recovery (recovery.rs, console.rs, routes/recovery.rs)
+After the step nothing from the file counts by itself: every grant, account, second factor, link, machine, key and setting is off,
+and every secret has the full protection. It does not matter what the audit chain says about a row.
+- V1 In the recovery state GET /status names the reason in `recovery`, and every sign-in and every session answers 503 `recovery`, not
+  "sealed".
+- V2 The console step: shares, a user name and a password. After it the vault works, the account exists with the role owner and
+  its one-time enrolment code is in the answer. With password and code the first sign-in sets up TOTP and works.
+- V3 Wrong, foreign, repeated or too few shares, a bad name or a bad password: nothing is accepted and no account is made. Sealed: the
+  answer says that the vault has to be opened first.
+- V4 The step again after a stop at any write: it finishes, and only its last code counts. Without a recovery state, and with an owner
+  who can sign in, it is refused, so it is no way round the sign-in.
+- V5 An account of the old file, also the owner's: no sign-in and no session. One with the name of the new owner gives nothing to him; it
+  stays in the list and can only be removed.
+- V6 The socket of the console has mode 0600 in a private folder, and is there when the server says that it runs. The user of the
+  server and root get an answer, nobody else. A request that is too long, no JSON, or slow ends with an error and stops nothing.
+  Nothing of it is in the log. The socket of a server that was stopped hard is replaced; another file of that name is not touched.
+- V7 GET /recovery/unproven: grants, secrets, settings, accounts, second factors, links, machines, keys, colours, each with name,
+  kind and what the audit chain says. Password hashes, seeds, keys and passwords are never in it. Unknown rows are listed too.
+- V8 Confirm and remove take a list of ids from the list shown: only an owner, with a fresh second factor for the call. An empty list or
+  more than 500: refused, nothing changes. An id named twice is done once. Each row has its own result and its own audit record, the call
+  has one before them (without the audit nothing is decided), and a row that is not found or in conflict stops no other. What is confirmed cannot be removed here.
+- V9 A confirmed setting works at once. A removed one is as if it was never set.
+- V10 SAML, LDAP and Microsoft settings that are off: the sign-in with them says 503 `off_after_recovery`, the sign-in page gets their
+  names, and the emergency account works. After confirming or removing it the state is gone. Microsoft stays off as long as the
+  directory is off: without its settings every account of the tenant would come in.
+- V11 A write that a machine signed before the step is refused after it, also when its machine and key are confirmed.
+
 ## Backup and restore (backup.rs)
 - K1 A backup is made, listed with time, size, checksum and person, and downloaded unchanged. No value is readable in it.
 - K2 Restore on a new machine with the setup code: the shares of the backup open it; secrets, grants, accounts and the audit chain
@@ -151,11 +327,25 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - K12 Room on the disk (space.rs): backup, upload and restore stop before the reserve is touched and leave no file; the vault goes on.
 - K13 The right to restore is asked for again with every share: a role that was taken away, or a setup that somebody finished meanwhile,
   ends the restore.
-- K14 After the exchange nobody can set up or open the vault of this process. After the restart the dashboard says for a day that old
-  rights and accounts are back.
+- K14 After the exchange nobody can set up or open the vault of this process. After the restart the dashboard says that old rights and
+  accounts are back (K20).
 - K15 Shares of strangers: one address loses only its own sets, and many addresses never push out a set that is there.
 - K16 The old vault gets a second name before the exchange, also when a file with that name exists. A file that cannot be looked at stops
   the start; it does not count as "no restore".
+
+### What a restore needs, and what it leaves (restored.rs, backup.rs)
+- K17 Over a vault in use the shares have to open that vault too. A backup of another vault, and one from before a change of shares, is
+  refused with a text that names the new machine; nothing waits then, and the audit says why. After the change a new backup and the new
+  shares are enough. A restore on a new machine asks for the shares of the backup alone, as before.
+- K18 The head of a file is anybody's text. Our vault id alone, and our vault id with our share set, prove nothing: the shares are tried
+  on the seal record in use (S11 in core.md).
+- K19 The shares are changed between the upload and the last share: refused, the file is dropped, the vault goes on.
+- K20 After every restore, also on a new machine, a notice names people, rights, machine credentials, approvals and releases, and the setup
+  code. It is there after 25 hours and after a restart, and only an owner with a fresh second factor ends it. An administrator does not.
+- K21 The confirmation is in the audit chain. The storage fails at each write of it in turn: after the start the notice is gone exactly
+  when the record is there. A second confirmation finds nothing to confirm and records nothing as done.
+- K22 The next restore opens the notice again, also from a backup whose own notice was confirmed.
+- K23 A download of a backup needs a fresh second factor.
 
 ## Certificate of the server (certificate.rs, routes/tls.rs)
 - Q1 The internal certificate, its names and end, and the CA to install are shown. No private key is in any answer, record or log.
@@ -181,6 +371,40 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - X2 At most as many as before; an entry that is over, from the future or damaged is left out.
 - X3 A sealed vault knows none: the list is only in the encrypted part.
 
+- X4 An attacker in the same /64 network uses up every place, rate and penalty of strangers: a known address has its own of each, and
+  the other way round. Strangers of one /64 count as one.
+- X5 One network cannot fill the list with its addresses, nor take the whole reserve with them.
+- X6 X4 over the wire: after guesses of a neighbour until 429 the known address signs in, and the neighbour is not known.
+
+## Identity before the body (attacks.rs, aws/early.rs)
+- H1 16 unfinished bodies of two addresses, without a signature, with the id of a real key, and as sign-in of a machine: those
+  without a signature are refused at once, signed calls and sign-ins of machines work, no memory is lost.
+- H2 Strangers hold every place, all work and all memory of the machine pool: an address that was here before gets its answers,
+  another one 503.
+- H3 No, broken or incomplete signature, unknown key, wrong time, a write from the future: refused with the name that AWS uses before
+  the body came, also when the head names a hash of the body. A good head with another body is refused in the end.
+- H4 The answer of an identity provider that is not set up is not read.
+- H5 A body for the AWS endpoint: 256 KiB, not a byte more.
+- H6 The table: a route that takes a body from somebody unknown has a small one or looks at the head first, and a reserve; only signed
+  calls use the places of the applications.
+
+## Files on their way (attacks.rs, temp.rs, wipe.rs)
+- M1 An export that nobody reads keeps its place in the pool, its space and its person; they are free when the caller goes away.
+- M2 A second export of the same person: refused. Another person gets the whole file meanwhile.
+- M3 An export ends at its time, also when nobody reads, and does not look complete then.
+- M4 Not enough space: refused, nothing is left over, a smaller export works.
+- M5 One upload for a person; it holds no place in the pool while it comes.
+- M6 No start with a directory on the disk of the database, one that others can open, a link or a file.
+- M7 Files that a crash left are removed at the start, others stay.
+- M8 Four exports and four uploads at once, one for a person; every end gives the place back.
+- M9 The space is counted while a file grows. One export gets half. The time counts while it is written.
+- M10 Files of 0, 1, 65,536 and 200,001 bytes arrive unchanged and give everything back at the last byte.
+- M11 Read too slowly: an error and not an end.
+- M12 A download of a backup that nobody reads: its place in the pool stays taken, a second one of the same person is refused, and the end
+  of the connection gives both back.
+- M13 A backup that is brought back waits on the disk of the vault, because it stays there: one for a person, not counted among the
+  temporary bytes, never into the reserve, and gone with a connection that breaks off.
+
 ## Services and checked credentials (services.rs)
 The systems are made-up drivers behind the interface that the rotation part will fill.
 - C1 Only administrators register, probe, trust, check and try; everybody else sees id, name, kind and state.
@@ -200,6 +424,17 @@ The systems are made-up drivers behind the interface that the rotation part will
 - C11 An account held by another secret: said, with the name only for who may see it.
 - C12 Delete is refused while secrets use the service.
 - C13 Without the rotation part every step that needs it says "not available"; nothing counts as checked.
+
+## Withdrawals (withdrawals.rs)
+The change and the end of the sessions are two writes. The storage fails at each write of the change in turn; the server starts
+again and the administrator tries a second time. After that no session is open, whatever the second answer says.
+- WD1 A role is taken away.
+- WD2 The link between a Microsoft account and a directory account is removed.
+- WD3 An emergency account is deleted.
+- WD4 The second factor is replaced with a new one-time code.
+- WD5 Nobody tries again: the work of every minute ends the sessions.
+- WD6 A Microsoft sign-in that runs while Microsoft is switched off: its session ends before its answer is sent.
+- WD7 A change that is refused ends nothing, and a change that came to its end is not repeated.
 
 ## Browser (browser.rs, run by hand)
 The built interface in a Chromium against `sr-vaultd` as a process of its own:

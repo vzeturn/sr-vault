@@ -61,7 +61,7 @@ fn put_in_place(dir: &Path) -> std::io::Result<()> {
     // Of a restore or an upload that a stop has ended.
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with("upload-") {
+        if entry.file_name().to_string_lossy().starts_with(UPLOAD) {
             remove(&entry.path())?;
         }
     }
@@ -114,6 +114,9 @@ fn keep_old(dir: &Path, now: &Path, made: u64) -> std::io::Result<()> {
     }
     Err(ErrorKind::AlreadyExists.into())
 }
+
+/// Name of a backup while it is on its way in. What is left of one is removed at the start.
+pub(crate) const UPLOAD: &str = "upload-";
 
 /// Opens the vault, or makes an empty one with a new setup code.
 pub fn open_vault(dir: &Path, options: Options) -> Result<Vault, StartError> {
@@ -267,7 +270,7 @@ fn run_init(
     };
     let event =
         AuditEvent::new("account.create", Outcome::Success).target(&subject, Some(&owner.username));
-    vault.kv_write(&system, vec![op, known.save()?], vec![event])?;
+    vault.kv_write(&system, vec![op, known.save(app.now())?], vec![event])?;
     if input.auto_unseal
         && let Some(auto) = &app.hooks.auto_unseal
     {

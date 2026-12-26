@@ -1,4 +1,5 @@
-//! Findings N1 and N2: a recovery trusts nothing from the file but what the audit chain proves.
+//! Findings N1, N2 and R1: a recovery trusts nothing from the file. What the audit chain says about a row is
+//! shown to the owner and gives no right.
 use crate::{common::*, seal::FakeTpm};
 use sv_core::*;
 use sv_types::*;
@@ -45,6 +46,36 @@ pub fn accept(rig: &Rig, owner: Option<&Grant>) -> Result<Accepted> {
     rig.v()
         .accept_state(&sys(), &texts(&rig.shares)[..3], owner)
 }
+/// The usual way: the people with the shares name "owner".
+pub fn accept_owner(rig: &Rig) -> Accepted {
+    accept(rig, Some(&role("owner", SystemRole::Owner))).unwrap()
+}
+/// Nobody named: refused, and nothing is changed by it.
+pub fn refused_without_owner(rig: &Rig) {
+    let before = rig.v().status().recovery;
+    let got = accept(rig, None).err();
+    assert!(matches!(got, Some(Error::Conflict(m)) if m.contains("owner")));
+    assert_eq!(rig.v().status().recovery, before);
+    let event = &rig.log("vault.accept_state")[0];
+    assert_eq!(event.outcome, Outcome::Failure);
+    assert_eq!(event.details["why"], "no_owner_named");
+}
+/// The owner confirms every grant and secret of the list but this one.
+pub fn confirm_but(rig: &Rig, keep: &str) {
+    for u in list(rig).iter().filter(|u| u.id != keep) {
+        rig.v().confirm_unproven(&user("owner"), &u.id).unwrap();
+    }
+}
+/// The value, after everything is confirmed: the full protection asks for a second person.
+pub fn read_again(rig: &Rig, id: &str) -> String {
+    confirm_but(rig, "");
+    let a = rig.v().request_approval(&user("ann"), id, "why").unwrap();
+    rig.v()
+        .decide_approval(&user("owner"), &a.id, true, 60)
+        .unwrap();
+    let opened = rig.v().reveal(&user("ann"), id, &ask(Some("why"))).unwrap();
+    password(&opened).to_owned()
+}
 pub fn in_recovery(rig: &Rig) {
     unseal(rig.v(), &rig.shares);
     assert_eq!(rig.v().status().recovery.as_deref(), Some("state"));
@@ -87,7 +118,7 @@ fn a_planted_share_set_goes_with_the_recovery() {
         unseal(rig.v(), &rig.shares);
         assert_eq!(rig.v().status().recovery.is_some(), recovery);
         if recovery {
-            accept(&rig, None).unwrap();
+            accept_owner(&rig);
         }
         assert!(!rig.v().status().new_shares_waiting);
         for s in &evil.shares[..3] {
@@ -101,7 +132,11 @@ fn a_planted_share_set_goes_with_the_recovery() {
         let got = rig.v().unseal_share(&sys(), evil.shares[0].expose());
         assert_eq!(got.err(), Some(Error::WrongShareSet));
         unseal(rig.v(), &rig.shares);
-        assert_eq!(rig.read(&id).unwrap(), "x");
+        let value = match recovery {
+            true => read_again(&rig, &id),
+            false => rig.read(&id).unwrap(),
+        };
+        assert_eq!(value, "x");
     }
 }
 
@@ -121,7 +156,7 @@ fn a_disabled_automatic_unseal_stays_off_through_the_recovery() {
     };
     closed(&rig);
     in_recovery(&rig);
-    accept(&rig, None).unwrap();
+    accept_owner(&rig);
     assert!(!rig.v().status().auto_unseal);
     rig.open();
     closed(&rig);
@@ -143,25 +178,32 @@ fn a_removed_grant_put_back_is_off_and_named() {
     rig.v().delete_grant(&sys(), &g.id).unwrap();
     spoil(&mut rig, |t| put_raw(t, "grants", &k, Some(&old)));
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
+    let got = accept_owner(&rig);
     assert_eq!(got.status.recovery, None);
-    assert_eq!(got.unproven.len(), 1);
+    // "owner" and "ann" of the first setup, bob, eve, and the secret.
+    assert_eq!(got.unproven.len(), 5);
     assert_eq!(says(&got.unproven, &g.id), Some(ChainSays::Removed));
-    let UnprovenItem::Grant(named) = &got.unproven[0].item else {
+    let entry = got.unproven.iter().find(|u| u.id == g.id).unwrap();
+    let UnprovenItem::Grant(named) = &entry.item else {
         panic!()
     };
     assert_eq!(
         (named.subject.as_str(), named.folder.as_str()),
         ("eve", "erp")
     );
-    let r = &rig.log("grant.unproven")[0];
-    assert_eq!(r.target_id.as_deref(), Some(g.id.as_str()));
+    let log = rig.log("grant.unproven");
+    let of_eve = |r: &&AuditRecord| r.target_id.as_deref() == Some(g.id.as_str());
+    let r = log.iter().find(of_eve).unwrap();
     assert_eq!(r.details["chain"], "removed later");
-    assert_eq!(rig.log("vault.accept_state")[0].details["grants_off"], "1");
+    assert_eq!(rig.log("vault.accept_state")[0].details["grants_off"], "4");
+    for who in ["owner", "ann", "bob", "eve"] {
+        assert_eq!(try_read(&rig, who, &id), Some(Error::NotFound));
+    }
+    confirm_but(&rig, &g.id);
 
-    // The others stay, this one gives nothing, also after a restart.
+    // The others are on again, this one gives nothing, also after a restart.
     for _ in 0..2 {
-        assert_eq!(try_read(&rig, "bob", &id), None);
+        assert_eq!(try_read(&rig, "bob", &id), Some(Error::ApprovalRequired));
         assert_eq!(try_read(&rig, "eve", &id), Some(Error::NotFound));
         let on = rig.v().list_grants(&user("owner")).unwrap();
         assert!(on.iter().any(|x| x.id == bob.id) && on.iter().all(|x| x.id != g.id));
@@ -189,7 +231,7 @@ fn a_removed_grant_put_back_is_off_and_named() {
         Some(Error::NotFound)
     );
     for _ in 0..2 {
-        assert_eq!(try_read(&rig, "eve", &id), None);
+        assert_eq!(try_read(&rig, "eve", &id), Some(Error::ApprovalRequired));
         assert!(list(&rig).is_empty());
         rig.reopen();
     }
@@ -208,16 +250,18 @@ fn an_unproven_grant_can_be_removed_and_stays_away() {
     rig.v().put_grant(&sys(), g.clone()).unwrap();
     spoil(&mut rig, |t| put_raw(t, "grants", &k, Some(&old)));
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
+    let got = accept_owner(&rig);
     assert_eq!(says(&got.unproven, &g.id), Some(ChainSays::Changed));
     rig.v().delete_grant(&user("owner"), &g.id).unwrap();
-    assert!(list(&rig).is_empty());
+    assert_eq!(says(&list(&rig), &g.id), None);
     rig.reopen();
-    assert!(list(&rig).is_empty());
+    assert_eq!(says(&list(&rig), &g.id), None);
+    let on = rig.v().list_grants(&user("owner")).unwrap();
+    assert!(on.iter().all(|x| x.id != g.id));
 }
 
 #[test]
-fn what_the_chain_proves_stays() {
+fn a_whole_chain_gives_no_right_either() {
     let mut rig = Rig::new();
     let mut i = input("erp/sa", Some("x"));
     i.require_reason = true;
@@ -227,7 +271,7 @@ fn what_the_chain_proves_stays() {
         .unwrap()
         .meta
         .id;
-    allow(&rig, "bob", &[Capability::Reveal]);
+    let bob = allow(&rig, "bob", &[Capability::Reveal]);
     let owner = user("owner");
     rig.v()
         .start_root_rotation(&owner, &texts(&rig.shares)[..3], None)
@@ -238,13 +282,18 @@ fn what_the_chain_proves_stays() {
     for _ in 0..2 {
         spoil(&mut rig, |_| ());
         in_recovery(&rig);
-        let got = accept(&rig, None).unwrap();
-        assert!(got.unproven.is_empty());
+        refused_without_owner(&rig);
+        let got = accept_owner(&rig);
+        assert!(got.unproven.iter().all(|u| u.chain == ChainSays::Nothing));
+        assert!(says(&got.unproven, &bob.id).is_some() && says(&got.unproven, &id).is_some());
         assert_eq!((got.missing, got.unreadable), (0, 0));
-        assert_eq!(rig.read(&free).unwrap(), "y");
-        assert_eq!(try_read(&rig, "bob", &id), None);
-        assert_eq!(rig.read(&id).err(), Some(Error::ReasonRequired));
-        rig.v().list_grants(&user("owner")).unwrap();
+        for who in ["ann", "bob"] {
+            for secret in [&id, &free] {
+                assert_eq!(try_read(&rig, who, secret), Some(Error::NotFound));
+            }
+        }
+        assert_eq!(read_again(&rig, &free), "y");
+        assert_eq!(try_read(&rig, "bob", &id), Some(Error::ApprovalRequired));
         assert!(rig.check().ok);
     }
 }
@@ -291,14 +340,14 @@ fn with_a_lost_head_nothing_is_proven_and_an_owner_is_named() {
     rig.reopen();
     assert_eq!(rig.v().unproven(&by).unwrap().len(), 3);
 
-    // The records from before the cut prove nothing in the next recovery either.
-    let left = rig.v().unproven(&by).unwrap();
+    // The next recovery starts again, also for what the owner confirmed.
     spoil(&mut rig, |_| ());
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
-    assert_eq!(got.unproven.len(), 3, "what the owner confirmed is proven");
-    assert!(left.iter().all(|u| says(&got.unproven, &u.id).is_some()));
-    assert_eq!(try_read(&rig, "bob", &id), Some(Error::ApprovalRequired));
+    let got = accept(&rig, Some(&olga)).unwrap();
+    // The four, and olga's grant of the first time.
+    assert_eq!(got.unproven.len(), 5);
+    assert!(got.unproven.iter().all(|u| u.chain == ChainSays::Nothing));
+    assert_eq!(try_read(&rig, "bob", &id), Some(Error::NotFound));
 }
 
 /// An attacker cuts the end off, with the removal of his grant in it, and destroys the head.
@@ -344,10 +393,10 @@ fn an_old_secret_row_gets_the_full_protection() {
         .unwrap();
     spoil(&mut rig, |t| put_raw(t, "secrets", &k, Some(&old)));
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
-    assert_eq!(got.unproven.len(), 1);
-    assert_eq!(got.unproven[0].chain, ChainSays::Changed);
-    let UnprovenItem::Secret { name, stored } = &got.unproven[0].item else {
+    let got = accept_owner(&rig);
+    let entry = got.unproven.iter().find(|u| u.id == secret.id).unwrap();
+    assert_eq!(entry.chain, ChainSays::Changed);
+    let UnprovenItem::Secret { name, stored } = &entry.item else {
         panic!()
     };
     assert_eq!(name, "erp/sa");
@@ -356,6 +405,7 @@ fn an_old_secret_row_gets_the_full_protection() {
         rig.log("secret.unproven")[0].details["require_approval"],
         "true"
     );
+    confirm_but(&rig, &secret.id);
     let by_name = SecretRef::Name("erp/sa".into());
     let used = |rig: &Rig| {
         let got = rig
@@ -405,28 +455,31 @@ fn no_release_survives_a_recovery() {
     assert_eq!(try_read(&rig, "bob", &id), None);
     spoil(&mut rig, |_| ());
     in_recovery(&rig);
-    assert_eq!(accept(&rig, None).unwrap().approvals_removed, 1);
+    assert_eq!(accept_owner(&rig).approvals_removed, 1);
+    confirm_but(&rig, "");
     assert_eq!(try_read(&rig, "bob", &id), Some(Error::ApprovalRequired));
     assert!(rig.v().list_approvals(&user("bob")).unwrap().is_empty());
 }
 
-/// Accept because of a wrong clock, while one row is an old one: the same rule, only for this row.
+/// Accept because of a wrong clock, while one row is an old one: the same rule, for every row.
 #[test]
 fn one_old_row_without_a_recovery_follows_the_same_rule() {
     let mut rig = Rig::new();
     let id = rig.secret("erp/sa", "x").meta.id;
     let g = allow(&rig, "eve", &[Capability::Reveal]);
-    allow(&rig, "bob", &[Capability::Reveal]);
+    let bob = allow(&rig, "bob", &[Capability::Reveal]);
     let k = key(&g.id);
     let old = of(&table(&mut rig, "grants"), &k);
     rig.v().delete_grant(&sys(), &g.id).unwrap();
     rig.attack(|t| put_raw(t, "grants", &k, Some(&old)));
     assert_eq!(rig.v().status().recovery, None);
-    let got = accept(&rig, None).unwrap();
-    assert_eq!(got.unproven.len(), 1);
+    refused_without_owner(&rig);
+    assert_eq!(try_read(&rig, "bob", &id), None, "nothing is changed");
+    let got = accept_owner(&rig);
     assert_eq!(says(&got.unproven, &g.id), Some(ChainSays::Removed));
     assert_eq!(try_read(&rig, "eve", &id), Some(Error::NotFound));
-    assert_eq!(try_read(&rig, "bob", &id), None);
+    assert_eq!(says(&got.unproven, &bob.id), Some(ChainSays::Nothing));
+    assert_eq!(try_read(&rig, "bob", &id), Some(Error::NotFound));
 }
 
 /// Everybody who can write the file can write into the spool. Such a record must not speak for a row.
@@ -454,12 +507,12 @@ fn a_forged_spool_record_proves_nothing() {
         put_raw(t, "spool", &n, Some(&row));
     });
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
+    let got = accept_owner(&rig);
     assert_eq!(says(&got.unproven, &g.id), Some(ChainSays::Removed));
     assert_eq!(try_read(&rig, "eve", &id), Some(Error::NotFound));
 }
 
-/// The rule "after a lost head no older record proves anything". The attacker cuts off the removal of his
+/// No older record speaks for a row after a lost head. The attacker cuts off the removal of his
 /// grant together with the head, but leaves the grant itself away, so the accept has nothing to name. He puts
 /// the grant back later, when the head is whole again: its old record must not speak for it.
 #[test]
@@ -487,7 +540,7 @@ fn a_record_from_before_a_lost_head_proves_nothing_later() {
 
     spoil(&mut rig, |t| put_raw(t, "grants", &k, Some(&old)));
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
+    let got = accept_owner(&rig);
     assert_eq!(says(&got.unproven, &g.id), Some(ChainSays::Nothing));
     assert_eq!(try_read(&rig, "eve", &id), Some(Error::NotFound));
 }
@@ -504,10 +557,10 @@ fn missing_rows_are_counted() {
         put_raw(t, "grants", &key(&g.id), None);
     });
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
+    let got = accept_owner(&rig);
     // The grant that was removed in the usual way does not count.
     assert_eq!(got.missing, 2);
-    assert_eq!(rig.read(&b).unwrap(), "y");
+    assert_eq!(read_again(&rig, &b), "y");
 }
 
 #[test]
@@ -524,11 +577,10 @@ fn removed_records_prove_nothing() {
     rig.v().audit_prune(&sys(), through, 7 * DAY).unwrap();
     spoil(&mut rig, |_| ());
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
-    // "owner" and "ann" of the first setup, not the two after them.
-    assert_eq!(got.unproven.len(), 2);
+    let got = accept_owner(&rig);
+    // "owner" and "ann" of the first setup, and the two after them.
+    assert_eq!(got.unproven.len(), 4);
     assert!(got.unproven.iter().all(|u| u.chain == ChainSays::Nothing));
-    assert_eq!(says(&got.unproven, &bob.id), None);
-    assert_eq!(says(&got.unproven, &olga.id), None);
-    assert_eq!(rig.v().unproven(&user("olga")).unwrap().len(), 2);
+    assert!(says(&got.unproven, &bob.id).is_some() && says(&got.unproven, &olga.id).is_some());
+    assert_eq!(rig.v().unproven(&user("olga")).err(), Some(Error::Denied));
 }

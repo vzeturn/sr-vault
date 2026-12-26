@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 use super::*;
 use std::sync::atomic::{AtomicI64, Ordering};
 use sv_core::{AuditFilter, Options, ShareOptions};
@@ -142,8 +142,10 @@ fn a_change_has_exactly_one_audit_record() {
         let all = f.vault.audit_query(&ctx, &filter, None, 10).unwrap().items;
         all.iter().map(|r| r.outcome).collect::<Vec<_>>()
     };
+    let denials = Denials::default();
+    let machine = Change::Put(Table::Machine);
     // Two writes, one record.
-    audited(&f.vault, &ctx, event("t.two"), || {
+    audited_in(&f.vault, &denials, &ctx, machine, event("t.two"), || {
         s.insert_new(Table::Machine, "a", b"1", None, T0)?;
         s.insert_new(Table::Machine, "b", b"1", None, T0)?;
         Ok::<_, StoreErrorOr>(())
@@ -151,10 +153,13 @@ fn a_change_has_exactly_one_audit_record() {
     .unwrap();
     assert_eq!(log("t.two"), [Outcome::Success]);
     // Nothing to write: still recorded.
-    audited(&f.vault, &ctx, event("t.none"), || Ok::<_, Fail>(())).unwrap();
+    audited_in(&f.vault, &denials, &ctx, machine, event("t.none"), || {
+        Ok::<_, Fail>(())
+    })
+    .unwrap();
     assert_eq!(log("t.none"), [Outcome::Success]);
     // Refused: recorded as a failure only.
-    let r = audited(&f.vault, &ctx, event("t.bad"), || {
+    let r = audited_in(&f.vault, &denials, &ctx, machine, event("t.bad"), || {
         Err::<(), _>(Fail::conflict())
     });
     assert_eq!(r, Err(Fail::conflict()));
@@ -162,6 +167,81 @@ fn a_change_has_exactly_one_audit_record() {
     // The next write of this thread carries no old record.
     s.insert_new(Table::Machine, "c", b"1", None, T0).unwrap();
     assert_eq!(log("t.bad").len() + log("t.two").len(), 2);
+}
+
+/// R8, R9. A write that is not the change never carries its record: here the session of the administrator, whose "last
+/// seen" is written on the way.
+#[test]
+fn another_write_never_carries_the_record() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let ctx = Context::system("test");
+    let log = |a: &str| {
+        let filter = AuditFilter {
+            action: Some(a.into()),
+            ..AuditFilter::default()
+        };
+        f.vault.audit_query(&ctx, &filter, None, 10).unwrap().items
+    };
+    let denials = Denials::default();
+    let run = |name: &str, change: &dyn Fn() -> Result<(), StoreErrorOr>| {
+        let event = AuditEvent::new(name, Outcome::Success);
+        let to = Change::Put(Table::Machine);
+        audited_in(&f.vault, &denials, &ctx, to, event, change)
+    };
+    let stop = || StoreErrorOr(StoreError("test"));
+    s.insert_new(Table::Session, "me", b"1", None, T0).unwrap();
+    s.insert_new(Table::Machine, "old", b"1", None, T0).unwrap();
+
+    // Every other kind of write, and then the change does not happen.
+    let r = run("t.stopped", &|| {
+        assert!(s.replace(Table::Session, "me", b"1", b"1", T0)?);
+        s.insert_new(Table::MachineIndex, "a", b"1", None, T0)?;
+        s.take(Table::Machine, "old", T0)?;
+        s.purge_expired(T0)?;
+        Err(stop())
+    });
+    assert!(r.is_err());
+    let all = log("t.stopped");
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].outcome, Outcome::Failure);
+    assert!(!all[0].details.contains_key("changed"));
+
+    // A change that does not find its place wrote nothing.
+    let r = run("t.clash", &|| {
+        s.insert_new(Table::Machine, "new", b"1", None, T0)?;
+        Ok(())
+    });
+    assert!(r.is_ok());
+    let r = run("t.clash", &|| {
+        assert!(!s.insert_new(Table::Machine, "new", b"2", None, T0)?);
+        Err(stop())
+    });
+    assert!(r.is_err());
+    let all: Vec<_> = log("t.clash").iter().map(|r| r.outcome).collect();
+    assert_eq!(all.len(), 2);
+    assert!(all.contains(&Outcome::Failure) && all.contains(&Outcome::Success));
+
+    // The change happened, and what belongs to it did not: both are told.
+    let r = run("t.partly", &|| {
+        s.insert_new(Table::Machine, "half", b"1", None, T0)?;
+        Err(stop())
+    });
+    assert!(r.is_err());
+    let all = log("t.partly");
+    let partly =
+        |r: &&sv_types::AuditRecord| r.details.get("changed").is_some_and(|c| c == "partly");
+    assert_eq!(all.len(), 2);
+    assert_eq!(all.iter().filter(partly).count(), 1);
+
+    // Nothing stays behind for the next request on this thread, not even after a panic.
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run("t.panic", &|| panic!("made up"))
+    }));
+    assert!(r.is_err());
+    s.insert_new(Table::Machine, "later", b"1", None, T0)
+        .unwrap();
+    assert_eq!(log("t.panic").len(), 0);
 }
 
 struct StoreErrorOr(StoreError);
@@ -174,4 +254,161 @@ impl From<StoreErrorOr> for Fail {
     fn from(e: StoreErrorOr) -> Self {
         sv_auth::AuthError::Store(e.0).into()
     }
+}
+
+fn records(f: &Fixture) -> u64 {
+    f.vault.audit_head().unwrap().seq
+}
+const TOTP: &str = r#"{"secret":"c2VlZA","last_step":7,"wrong":0,"wrong_microsoft":0,"unseen":0,"enrolled_by":null}"#;
+
+#[test]
+fn a_used_code_is_kept_beside_the_factor_and_not_in_the_chain() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let t = Table::Totp;
+    let first = TOTP.as_bytes();
+    assert!(s.insert_new(t, "person", first, None, T0).unwrap());
+    let before = records(&f);
+    let used = TOTP.replace(":7", ":8");
+    assert!(s.replace(t, "person", first, used.as_bytes(), T0).unwrap());
+    // The code was used: what was read before that is old now.
+    assert!(!s.replace(t, "person", first, used.as_bytes(), T0).unwrap());
+    assert_eq!(records(&f), before, "a used code is no record of the chain");
+    let again = VaultStore::new(f.vault.clone());
+    assert_eq!(
+        *again.get(t, "person", T0).unwrap().unwrap(),
+        used.as_bytes()
+    );
+    assert_eq!(*again.list(t, T0).unwrap()[0].1, used.as_bytes());
+
+    // A change of the lasting part is a record, and the count comes along.
+    let other = used.replace("c2VlZA", "b3RoZXI");
+    assert!(
+        s.replace(t, "person", used.as_bytes(), other.as_bytes(), T0)
+            .unwrap()
+    );
+    assert_eq!(records(&f), before + 1);
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), other.as_bytes());
+
+    // Both rows go, so a new factor begins with its own count.
+    assert_eq!(*s.take(t, "person", T0).unwrap().unwrap(), other.as_bytes());
+    assert!(
+        f.vault
+            .kv_list("auth/Totp.use", None, 9)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(s.insert_new(t, "person", first, None, T0).unwrap());
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), first);
+}
+
+#[test]
+fn a_lost_count_lets_no_old_code_in() {
+    let f = fixture();
+    let t = Table::Totp;
+    let s = VaultStore::new(f.vault.clone());
+    assert!(
+        s.insert_new(t, "person", TOTP.as_bytes(), None, T0)
+            .unwrap()
+    );
+    let gone = KvOp::Delete {
+        collection: "auth/Totp.use".into(),
+        key: row("person"),
+        expected: None,
+    };
+    f.vault
+        .kv_write(&Context::system("test"), vec![gone], vec![])
+        .unwrap();
+    let step = format!(":{}", T0 / 30_000 + 1);
+    let whole = TOTP.replace(":7", &step);
+    // The time goes on, the floor of an open store does not: else a code of now would never work.
+    f.now.store(T0 + 90_000, Ordering::SeqCst);
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), whole.as_bytes());
+    let used = TOTP.replace(":7", &format!(":{}", T0 / 30_000 + 3));
+    assert!(
+        s.replace(t, "person", whole.as_bytes(), used.as_bytes(), T0)
+            .unwrap()
+    );
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), used.as_bytes());
+}
+
+#[test]
+fn of_two_uses_of_a_code_one_wins() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let t = Table::Totp;
+    assert!(
+        s.insert_new(t, "person", TOTP.as_bytes(), None, T0)
+            .unwrap()
+    );
+    let used = TOTP.replace(":7", ":8");
+    let won: usize = std::thread::scope(|scope| {
+        let use_it = || {
+            s.replace(t, "person", TOTP.as_bytes(), used.as_bytes(), T0)
+                .unwrap()
+        };
+        let all: Vec<_> = (0..8).map(|_| scope.spawn(use_it)).collect();
+        all.into_iter()
+            .map(|h| usize::from(h.join().unwrap()))
+            .sum()
+    });
+    assert_eq!(won, 1);
+}
+
+#[test]
+fn a_record_of_an_older_version_moves_at_its_next_use() {
+    let f = fixture();
+    let t = Table::Totp;
+    let old = KvOp::Put {
+        collection: collection(t),
+        key: row("person"),
+        value: wrap("person", TOTP.as_bytes()),
+        expires_at: None,
+        expected: Some(0),
+    };
+    f.vault
+        .kv_write(&Context::system("test"), vec![old], vec![])
+        .unwrap();
+    let s = VaultStore::new(f.vault.clone());
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), TOTP.as_bytes());
+    let mut now = TOTP.to_owned();
+    for step in [8, 9, 10] {
+        let next = TOTP.replace(":7", &format!(":{step}"));
+        assert!(
+            s.replace(t, "person", now.as_bytes(), next.as_bytes(), T0)
+                .unwrap()
+        );
+        assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), next.as_bytes());
+        now = next;
+    }
+    let main = f
+        .vault
+        .kv_get(&collection(t), &row("person"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        main.revision, 2,
+        "only the first use writes the lasting row"
+    );
+}
+
+/// Requests of a Microsoft sign-in stay in memory, and the ones of a test and of a real sign-in are strangers.
+#[test]
+fn open_requests_of_microsoft_are_neither_on_the_disk_nor_shared_with_the_test() {
+    let f = fixture();
+    let real = SplitStore::new(f.vault.clone(), 0);
+    let test = real.beside();
+    let t = Table::OidcRequest;
+    assert!(real.insert_new(t, "a", b"real", Some(T0 + 10), T0).unwrap());
+    assert!(test.insert_new(t, "a", b"test", Some(T0 + 10), T0).unwrap());
+    assert_eq!(VaultStore::new(f.vault.clone()).count(t).unwrap(), 0);
+    assert_eq!(test.take(t, "a", T0).unwrap().unwrap().as_slice(), b"test");
+    assert_eq!(real.get(t, "a", T0).unwrap().unwrap().as_slice(), b"real");
+    assert_eq!(test.count(t).unwrap(), 0);
+    assert!(test.insert_new(t, "b", b"x", Some(T0 + 10), T0).unwrap());
+    assert!(test.purge_expired(T0 + 10).unwrap() >= 1);
+    // Everything else is the same storage: a test uses the accepted signing keys.
+    let kept = Table::OidcKeys;
+    assert!(real.insert_new(kept, "k", b"key", None, T0).unwrap());
+    assert_eq!(test.get(kept, "k", T0).unwrap().unwrap().as_slice(), b"key");
 }

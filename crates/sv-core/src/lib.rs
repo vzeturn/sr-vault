@@ -25,6 +25,7 @@ mod engine;
 mod error;
 mod gaps;
 mod limits;
+mod lost;
 mod model;
 pub mod policy;
 mod protect;

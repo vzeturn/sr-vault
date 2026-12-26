@@ -354,18 +354,19 @@ pub struct SealStatus {
     pub clock_behind_ms: i64,
 }
 
-/// What the audit chain holds about a stored grant or secret that it does not prove.
+/// What the audit chain holds about a row that came through a recovery. It helps the owner to decide and proves
+/// nothing: an old file has old records that fit it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChainSays {
-    /// Nothing that decides: the records are removed, damaged or cut off.
+    /// Nothing against it: the last record fits, or there is none. That is no proof.
     Nothing,
     /// The last record of it tells something else: this is an older or foreign row.
     Changed,
     /// It was removed.
     Removed,
 }
-/// A grant or secret that came through a recovery without proof. An owner looks at it and then calls
+/// A grant or secret that came through a recovery. An owner looks at it and then calls
 /// `confirm_unproven`, or removes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unproven {
@@ -384,12 +385,15 @@ pub enum UnprovenItem {
         stored: ProtectionChange,
     },
 }
-/// A row of the key-value collection that came through a recovery without proof. `kv_get` does not know it
+/// A row of the key-value collection that came through a recovery. `kv_get` does not know it
 /// until `confirm_unproven`; `remove_unproven_row` refuses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnprovenRow {
     pub id: Id,
     pub chain: ChainSays,
+    /// The row is damaged or gone in the file. There is no value to show and nothing to confirm. It can be
+    /// written again without a condition, or removed. Empty names: nobody can say which row it was.
+    pub lost: bool,
     pub collection: String,
     /// What the row said.
     pub item: KvItem,
@@ -402,7 +406,7 @@ pub struct Accepted {
     pub unproven: Vec<Unproven>,
     /// Requests and releases are never taken over.
     pub approvals_removed: u64,
-    /// Rows of the key-value collection that are switched off now, because nothing proves them. The list is
+    /// Lasting rows of the key-value collection: all of them are switched off now. The list is
     /// `unproven_collection`. Rows with an end, such as sessions, are removed and not counted here.
     pub collection_unproven: u64,
     /// Grants, secrets and lasting rows of the collection that the chain knows and that are not in the file.

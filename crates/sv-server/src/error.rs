@@ -3,6 +3,7 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::borrow::Cow;
+use sv_auth::oidc::explain;
 use sv_auth::{AuthError, Refusal};
 use sv_types::ApiError;
 
@@ -26,6 +27,7 @@ fails! {
     bad_credentials = UNAUTHORIZED, "bad_credentials", "The name or password is wrong.";
     bad_code = UNAUTHORIZED, "bad_code", "The code is wrong.";
     expired = UNAUTHORIZED, "expired", "This sign-in took too long. Start again.";
+    sign_in_refused = UNAUTHORIZED, "sign_in_refused", "The sign-in at Microsoft was not accepted. Start again.";
     forbidden = FORBIDDEN, "forbidden", "Not allowed.";
     csrf = FORBIDDEN, "csrf", "The request does not come from the signed-in page.";
     two_codes_needed = FORBIDDEN, "two_codes_needed", "Type the code of the app, wait for the next one and type it too.";
@@ -50,6 +52,7 @@ fails! {
     audit_unavailable = SERVICE_UNAVAILABLE, "audit_unavailable", "The audit record cannot be written, so nothing is returned.";
     shares_not_confirmed = CONFLICT, "shares_unconfirmed", "Give enough of the new shares back first. Until then no secret can be stored.";
     recovery = SERVICE_UNAVAILABLE, "recovery", "The stored data must be confirmed with recovery shares on the console.";
+    off_after_recovery = SERVICE_UNAVAILABLE, "off_after_recovery", "This sign-in is switched off since a recovery. An owner must confirm its settings.";
     disk_full = SERVICE_UNAVAILABLE, "disk_full", "The disk is almost full. Changes are switched off.";
     sign_in_unavailable = SERVICE_UNAVAILABLE, "sign_in_unavailable", "The sign-in service cannot be reached.";
     not_configured = NOT_FOUND, "not_configured", "This is not switched on.";
@@ -80,6 +83,14 @@ impl Fail {
     #[must_use]
     pub const fn conflict_because(message: &'static str) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", message)
+    }
+    /// A Microsoft sign-in that was refused. Only what Microsoft or an administrator has to put right gets its own code and
+    /// text; everything about the token, the state and the browser looks the same from outside.
+    fn microsoft(e: &AuthError, why: Refusal) -> Self {
+        match explain(why) {
+            Some(text) => Self::new(StatusCode::FORBIDDEN, e.public_code(), text),
+            None => Self::sign_in_refused(),
+        }
     }
     /// All places are taken. Answered at once, nobody waits in a queue.
     #[must_use]
@@ -157,6 +168,7 @@ impl From<sv_core::Error> for Fail {
 fn from_store(code: &str) -> Fail {
     match code {
         "sealed" => Fail::sealed(),
+        "recovery" => Fail::recovery(),
         "busy" => Fail::overloaded(),
         "storage" => Fail::audit_unavailable(),
         other => {
@@ -210,6 +222,14 @@ impl From<AuthError> for Fail {
                     "Microsoft sent a link instead of the groups, because the account is in too many. \
                      An administrator must assign application roles or limit the groups.",
                 ),
+                Refusal::VaultTotpRequired => Self::new(
+                    StatusCode::FORBIDDEN,
+                    "vault_totp_required",
+                    "This needs a sign-in with the code of the vault, not one at Microsoft.",
+                ),
+                Refusal::LinkRequestUnknown => Self::not_found(),
+                Refusal::NotAdministrator => Self::forbidden(),
+                _ if e.audit_reason().starts_with("oidc_") => Self::microsoft(&e, r),
                 _ => Self::bad_credentials(),
             },
             AuthError::StepUpTooOld { .. } => Self::step_up_too_old(),

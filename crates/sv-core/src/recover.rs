@@ -1,15 +1,17 @@
-//! The way back from a state that cannot be proven. Nothing from the file is trusted there except what the
-//! audit chain proves: every record of a change names the content of the changed row (`RowMark`), so the last
-//! record of a grant or secret tells whether its row is the one that was written last. Everything else gives
-//! no right: grants and rows of the collection (settings, accounts) are switched off, secrets get the full
-//! protection, requests, releases and sessions go, and an owner decides one by one. Owners come from the people with the recovery shares, not from the file.
+//! The way back from a state that cannot be proven. Nothing from the file is trusted there, whatever its head
+//! or its audit chain says: somebody with an old copy can put back an old head together with the records that
+//! fit it, and all of it is genuine. So no row gives a right: grants and rows of the collection (settings,
+//! accounts) are switched off, secrets get the full protection, requests, releases and sessions go. The people
+//! with the recovery shares name an owner, and he decides one by one. What the chain holds about a row is
+//! shown to him; it decides nothing.
 use crate::{
     access::{self, StoredGrant, denied, lasting, parse_id},
-    audit::{AuditEpoch, Chain, HEAD_LOST, Row, RowChange, SPOOLED, epoch_of, seq_of},
+    audit::{AuditEpoch, Chain, Row, RowChange, SPOOLED, epoch_of, seq_of},
     collection,
     confirm::our_roots,
     engine::{Engine, lock, place, rd, wr},
     error::{Error, Result},
+    lost::{self, Name},
     model::*,
     protect,
     rekey::own,
@@ -19,7 +21,6 @@ use crate::{
     store::{self, T, row},
     vault::Vault,
 };
-use aws_lc_rs::constant_time::verify_slices_are_equal as same;
 use redb::ReadTransaction;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -30,75 +31,72 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const ACCEPT: &str = "vault.accept_state";
-/// Detail of `ACCEPT`: could the end of the chain have been cut off? Then no older record proves anything.
-const CHAIN: &str = "chain";
-const CUT: &str = "the end may be missing";
 
-/// The last record of every grant, secret and lasting row of the collection.
-struct History {
+pub(crate) struct Mark {
+    seq: u64,
+    /// None: the row was removed, or has an end since then.
+    pub mac: Option<String>,
+    pub name: Option<Name>,
+}
+/// The last readable record of every grant, secret and lasting row of the collection. For the list that the
+/// owner reads, and for the names of rows that are gone.
+pub(crate) struct History {
     epochs: Arc<Vec<AuditEpoch>>,
-    /// Only records from here on prove something: from there to the end none is missing.
-    from: u64,
-    last: BTreeMap<(u8, String), (u64, Option<String>)>,
+    last: BTreeMap<(u8, String), Mark>,
+    /// Every record since the first one was there and could be read.
+    pub whole: bool,
 }
 impl History {
-    fn read(txn: &ReadTransaction, chain: &Chain) -> Result<Self> {
+    pub fn read(txn: &ReadTransaction, chain: &Chain) -> Result<Self> {
         let epochs = chain.epochs.clone();
-        let (mut from, mut last) = (chain.base.seq + 1, BTreeMap::new());
-        let (mut seq, mut prev) = (chain.base.seq, Some(chain.base.hash.to_vec()));
+        let mut last: BTreeMap<_, Mark> = BTreeMap::new();
+        let mut count = 0;
         store::scan(txn, T::Audit, |k, v| {
-            let found = seq_of(k)?;
-            let good = Row::open(&epochs, k, v).and_then(|r| {
-                let mac = epoch_of(&epochs, found)?.mac(&[r.prev(), r.json()]);
-                same(&mac, r.hash()).map_err(|_| Error::Integrity)?;
-                Ok((r.body()?, r))
-            });
-            let follows = found == seq + 1;
-            seq = found;
-            let Ok((body, r)) = good else {
-                (from, prev) = (found + 1, None);
+            let seq = seq_of(k)?;
+            let Ok(body) = Row::open(&epochs, k, v).and_then(|r| r.body()) else {
                 return Ok(());
             };
-            if !follows || prev.as_deref() != Some(r.prev()) {
-                from = found;
-            }
-            prev = Some(r.hash().to_vec());
-            if body.details.contains_key(SPOOLED) {
-                return Ok(());
-            }
-            if body.action == ACCEPT && body.details.get(CHAIN).is_some_and(|c| c == CUT) {
-                from = found;
-            }
-            for m in body.rows {
-                last.insert((m.table, m.id), (found, m.mac));
+            count += 1;
+            // Everybody who can write the file can write into the spool.
+            if !body.details.contains_key(SPOOLED) {
+                for m in body.rows {
+                    let id = (m.table, m.id);
+                    // A row keeps its name for its whole life.
+                    let name = m.name.or_else(|| last.get(&id)?.name.clone());
+                    let mac = m.mac;
+                    last.insert(id, Mark { seq, mac, name });
+                }
             }
             Ok(())
         })?;
-        if end_lost(chain) || (seq, prev.as_deref()) != (chain.seq, Some(&chain.hash[..])) {
-            from = u64::MAX;
-        }
-        Ok(Self { epochs, from, last })
+        let whole = chain.base.seq == 0 && count == chain.seq;
+        Ok(Self {
+            epochs,
+            last,
+            whole,
+        })
+    }
+    pub fn mark(&self, t: T, id: &Uuid) -> Option<&Mark> {
+        self.last.get(&(t as u8, id.to_string()))
+    }
+    pub fn names(&self) -> impl Iterator<Item = &Name> {
+        self.last.values().filter_map(|m| m.name.as_ref())
     }
 
-    /// None: the chain proves this content.
-    fn judge(&self, t: T, id: &Uuid, plain: &[u8]) -> Option<ChainSays> {
-        let Some((seq, mac)) = self.last.get(&(t as u8, id.to_string())) else {
-            return Some(ChainSays::Nothing);
+    /// `before` is what an earlier recovery found: its own record of the row must not hide that.
+    fn says(&self, t: T, id: &Uuid, plain: &[u8], before: Option<ChainSays>) -> ChainSays {
+        let Some(Mark { seq, mac, .. }) = self.mark(t, id) else {
+            return before.unwrap_or(ChainSays::Nothing);
         };
         let Some(mac) = mac else {
-            return Some(ChainSays::Removed);
+            return ChainSays::Removed;
         };
         let keys = epoch_of(&self.epochs, *seq).ok();
-        let same = keys.is_some_and(|k| k.row_mac(t, id, plain) == *mac);
-        match (same, *seq >= self.from) {
-            (true, true) => None,
-            (true, false) => Some(ChainSays::Nothing),
-            (false, _) => Some(ChainSays::Changed),
+        match keys.is_some_and(|k| k.row_mac(t, id, plain) == *mac) {
+            true => before.unwrap_or(ChainSays::Nothing),
+            false => ChainSays::Changed,
         }
     }
-}
-fn end_lost(chain: &Chain) -> bool {
-    chain.recovery.as_deref() == Some(HEAD_LOST)
 }
 
 /// What the accepted state will be. Made before anything is written.
@@ -109,52 +107,32 @@ struct Plan {
     approvals: Vec<Vec<u8>>,
     /// Rows of the collection with an end: sessions, codes and the like.
     ended: Vec<Vec<u8>>,
-    owner_stays: bool,
     grants_off: u64,
     secrets_closed: u64,
     collection: u64,
     missing: u64,
 }
 
-fn plan(
-    txn: &ReadTransaction,
-    ring: &crate::crypto::KeyRing,
-    chain: &Chain,
-    state: &State,
-) -> Result<Plan> {
+fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> Result<Plan> {
     let mut plan = Plan::default();
-    let all = chain.recovery.is_some();
-    let wrong: BTreeSet<(T, Vec<u8>)> = match all {
-        true => BTreeSet::new(),
-        false => state
-            .compare(txn)?
-            .into_iter()
-            .map(|(t, k, _)| (t, k))
-            .collect(),
-    };
-    let doubted = |t: T, k: &[u8]| all || wrong.contains(&(t, k.to_vec()));
-    let history = match all || !wrong.is_empty() {
-        true => Some(History::read(txn, chain)?),
-        false => None,
-    };
-    let judge = |t: T, k: &[u8], id: &Uuid, plain: &[u8]| {
-        let history = history.as_ref().filter(|_| doubted(t, k))?;
-        history.judge(t, id, plain)
-    };
-    let mut seen = BTreeSet::new();
+    let history = History::read(txn, chain)?;
+    let (mut seen, mut unread) = (BTreeSet::new(), BTreeSet::new());
 
     store::scan(txn, T::Grants, |k, v| {
         let Some((id, plain, mut g)) = open::<StoredGrant>(ring, T::Grants, k, v) else {
             return Ok(());
         };
         seen.insert((T::Grants as u8, id.to_string()));
-        let Some(says) = judge(T::Grants, k, &id, &plain) else {
-            plan.owner_stays |= g.unproven.is_none() && lasting(&g.grant);
-            return Ok(());
-        };
+        let says = history.says(T::Grants, &id, &plain, g.unproven);
         g.unproven = Some(says);
         let event = access::describe(&g.grant, "grant.unproven", Outcome::Failure);
-        plan.add(T::Grants, id, json(&g)?, event.detail("chain", said(says)));
+        plan.add(
+            T::Grants,
+            id,
+            None,
+            json(&g)?,
+            event.detail("chain", said(says)),
+        );
         plan.grants_off += 1;
         Ok(())
     })?;
@@ -163,9 +141,8 @@ fn plan(
             return Ok(());
         };
         seen.insert((T::Secrets as u8, id.to_string()));
-        let Some(says) = judge(T::Secrets, k, &id, &plain) else {
-            return Ok(());
-        };
+        let before = rec.unproven.as_ref().map(|d| d.chain);
+        let says = history.says(T::Secrets, &id, &plain, before);
         let old = rec.clone();
         let stored = rec
             .unproven
@@ -184,6 +161,7 @@ fn plan(
         plan.add(
             T::Secrets,
             id,
+            None,
             json(&rec)?,
             protect::describe(event, &old, &rec),
         );
@@ -191,48 +169,65 @@ fn plan(
         Ok(())
     })?;
     store::scan(txn, T::Approvals, |k, _| {
-        if doubted(T::Approvals, k) {
-            plan.approvals.push(k.to_vec());
-        }
+        plan.approvals.push(k.to_vec());
         Ok(())
     })?;
     store::scan(txn, T::Kv, |k, v| {
-        let Some((id, plain)) = plain_of(ring, T::Kv, k, v) else {
+        let row = plain_of(ring, T::Kv, k, v);
+        let row = row.and_then(|(id, p)| Some((id, collection::decode(&p).ok()?, p)));
+        let Some((id, mut r, plain)) = row else {
+            unread.extend(Uuid::from_slice(k).ok());
             return Ok(());
         };
-        let Ok(mut r) = collection::decode(&plain) else {
-            return Ok(());
-        };
-        seen.insert((T::Kv as u8, id.to_string()));
-        if r.expires_at.is_some() {
-            if doubted(T::Kv, k) {
-                plan.ended.push(k.to_vec());
-            }
+        let marked = history.mark(T::Kv, &id).is_some_and(|m| m.mac.is_some());
+        if marked && (lost::marked(&r).is_some() || r.expires_at.is_some()) {
+            // The marker of an earlier accept, or a version from before the row lasted: the row is gone.
             return Ok(());
         }
-        let Some(says) = judge(T::Kv, k, &id, &plain) else {
+        seen.insert((T::Kv as u8, id.to_string()));
+        if r.expires_at.is_some() {
+            plan.ended.push(k.to_vec());
             return Ok(());
-        };
+        }
+        let says = history.says(T::Kv, &id, &plain, r.unproven);
         r.unproven = Some(says);
         let event = collection::describe("collection.unproven", &id, &r, Outcome::Failure);
+        let event = event.detail("chain", said(says));
         let plain = collection::encode(&r);
-        plan.add(T::Kv, id, plain, event.detail("chain", said(says)));
+        plan.add(T::Kv, id, Some((r.collection, r.key)), plain, event);
         plan.collection += 1;
         Ok(())
     })?;
-    if let Some(h) = &history {
-        let there = |(id, (_, mac)): &(&(u8, String), &(u64, Option<String>))| {
-            mac.is_some() && !seen.contains(*id)
-        };
-        plan.missing = h.last.iter().filter(there).count() as u64;
+    for (key, mark) in &history.last {
+        if mark.mac.is_none() || seen.contains(key) {
+            continue;
+        }
+        plan.missing += 1;
+        let id = Uuid::parse_str(&key.1).ok();
+        let id = id.filter(|id| key.0 == T::Kv as u8 && !unread.contains(id));
+        // The new tree does not know the row, so a marker keeps its name.
+        if let Some(id) = id {
+            let r = lost::marker(mark.name.clone());
+            let event = collection::describe("collection.lost", &id, &r, Outcome::Failure);
+            let plain = collection::encode(&r);
+            plan.add(T::Kv, id, mark.name.clone(), plain, event);
+        }
     }
     Ok(plan)
 }
 impl Plan {
-    fn add(&mut self, t: T, id: Uuid, plain: Zeroizing<Vec<u8>>, e: AuditEvent) {
+    fn add(
+        &mut self,
+        t: T,
+        id: Uuid,
+        name: Option<Name>,
+        plain: Zeroizing<Vec<u8>>,
+        e: AuditEvent,
+    ) {
         let change = RowChange {
             table: t,
             id,
+            name,
             plain: Some(plain),
         };
         self.rows.push((change, e));
@@ -275,12 +270,12 @@ impl Vault {
     /// Ends `SealStatus::recovery`, or a time that a wrong clock put too far ahead. Console only
     /// (`Context::system`), with enough recovery shares.
     ///
-    /// Only what the audit chain proves stays in force. Every other grant is switched off, every other secret
-    /// gets the full protection, every other setting and account of the collection is switched off, requests,
+    /// Nothing from the file stays in force, also when it was only the clock. Every grant is switched off, every
+    /// secret gets the full protection, every setting and account of the collection is switched off, requests,
     /// releases and rows with an end (sessions) are removed, automatic unseal and new shares that wait are gone.
     /// The answer and the audit chain name each of them; an owner then calls `confirm_unproven` or
-    /// removes it. When no owner is proven the call is refused with `Conflict` until `owner` names one: a
-    /// grant with the role Owner and without end date. It counts at once, because the shares stand for it.
+    /// removes it. `owner` is always needed: a grant with the role Owner and without end date. It counts at
+    /// once, because the shares stand for it. Without one the call is refused with `Conflict`.
     pub fn accept_state(
         &self,
         ctx: &Context,
@@ -313,7 +308,15 @@ impl Vault {
                         Err(Error::WrongShares)
                     });
                 }
-                e.accept_state(&ctx, config, owner)
+                let Some(owner) = owner else {
+                    let event = AuditEvent::new(ACCEPT, Outcome::Failure);
+                    let event = event.detail("why", "no_owner_named");
+                    e.run_now(move |tx| Ok(tx.log(&ctx, event)))?;
+                    return Err(Error::Conflict(
+                        "name an owner: nothing in the file proves one, the recovery shares stand for him",
+                    ));
+                };
+                e.accept_state(&ctx, config, &owner)
             })?;
         Ok(Accepted {
             status: self.status(),
@@ -325,7 +328,7 @@ impl Vault {
         })
     }
 
-    /// Grants and secrets that came through a recovery without proof. Owner, auditor or system.
+    /// Grants and secrets that came through a recovery and wait for an owner. Owner, auditor or system.
     pub fn unproven(&self, ctx: &Context) -> Result<Vec<Unproven>> {
         use SystemRole::*;
         self.authorize(ctx, &[Owner, Auditor], "vault.unproven")?;
@@ -399,34 +402,21 @@ impl Engine {
         &mut self,
         ctx: &Context,
         mut config: SealConfig,
-        owner: Option<Grant>,
+        owner: &Grant,
     ) -> Result<(u64, u64, u64, u64)> {
         let shared = self.shared.clone();
         let ring = shared.ring()?;
         let (chain, state) = (self.chain.take(), self.state.take());
         let (chain, state) = chain.zip(state).ok_or(Error::Sealed)?;
-        let made = self.reading(|txn| plan(txn, &ring, &chain, &state));
-        let recovery = chain.recovery.is_some();
+        let made = self.reading(|txn| plan(txn, &ring, &chain));
         if !shared.failed.load(Ordering::Acquire) {
             (self.chain, self.state) = (Some(chain), Some(state));
         }
         let mut plan = made?;
-        if owner.is_none() && !plan.owner_stays && (recovery || plan.grants_off > 0) {
-            let event = AuditEvent::new(ACCEPT, Outcome::Failure).detail("why", "no_proven_owner");
-            let c = ctx.clone();
-            self.run_now(move |tx| Ok(tx.log(&c, event)))?;
-            return Err(Error::Conflict(
-                "no owner is proven: name one, the recovery shares stand for him",
-            ));
-        }
-        if let Some(g) = &owner {
-            let event = access::describe(g, "grant.create", Outcome::Success);
-            let event = event.detail("by", "recovery shares");
-            plan.add(T::Grants, parse_id(&g.id)?, json(g)?, event);
-        }
-        if recovery {
-            config.only_proven();
-        }
+        let event = access::describe(owner, "grant.create", Outcome::Success);
+        let event = event.detail("by", "recovery shares");
+        plan.add(T::Grants, parse_id(&owner.id)?, None, json(owner)?, event);
+        config.only_proven();
         let json = serde_json::to_vec(&config).map_err(|_| Error::Crypto)?;
         lock(&shared.newest).reset();
         let now = shared.now();
@@ -436,6 +426,9 @@ impl Engine {
                 let value = ring.open_value(id, u32::from_be_bytes(*n), v);
                 value.is_ok_and(|v| SecretValues::decode(&v).is_ok())
             }),
+            // The same types that `plan` reads: what it leaves out as not understood gets no proof either.
+            T::Grants => open::<StoredGrant>(&ring, t, k, v).is_some(),
+            T::Secrets => open::<SecretRec>(&ring, t, k, v).is_some(),
             T::Kv => ring
                 .open_meta(place(t, k), v)
                 .is_ok_and(|p| collection::decode(&p).is_ok()),
@@ -460,15 +453,10 @@ impl Engine {
                 }
             }
             let (mut state, unreadable) = State::accept(txn, &ring.current.state, opens)?;
-            let end = match end_lost(&chain) {
-                true => CUT,
-                false => "read to its end",
-            };
             let was = chain.recovery.take();
             chain.latest = now;
             let event = AuditEvent::new(ACCEPT, Outcome::Success)
                 .detail("was", was.as_deref().unwrap_or("nothing"))
-                .detail(CHAIN, end)
                 .detail("grants_off", plan.grants_off)
                 .detail("secrets_closed", plan.secrets_closed)
                 .detail("approvals_removed", plan.approvals.len())
@@ -494,5 +482,104 @@ impl Engine {
             plan.missing,
             unreadable,
         ))
+    }
+}
+
+#[cfg(test)]
+mod review_fifth {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use sv_types::{SubjectKind, SystemRole};
+
+    fn role(subject: &str) -> Grant {
+        Grant {
+            id: String::new(),
+            subject_kind: SubjectKind::User,
+            subject: subject.into(),
+            subject_display: subject.into(),
+            folder: "/".into(),
+            capabilities: Vec::new(),
+            system_role: Some(SystemRole::Owner),
+            expires_at: None,
+        }
+    }
+
+    /// A grant of a newer version: this one opens it and does not know the role. The accept may not give it a
+    /// fresh proof without a mark, or it is in force after the next update and no owner ever saw it.
+    #[test]
+    fn a_grant_that_is_not_understood_gets_no_new_proof() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.db");
+        let options = Options {
+            reserve_bytes: 0,
+            ..Options::default()
+        };
+        let sys = Context::system("test");
+        let v = Vault::open(&path, options.clone()).unwrap();
+        let shares = v.init(&sys, ShareOptions::default()).unwrap();
+        for s in &shares[..3] {
+            v.confirm_share(&sys, s.expose(), None).unwrap();
+        }
+        v.put_grant(&sys, role("owner")).unwrap();
+        let id = Uuid::new_v4();
+        let c = sys.clone();
+        v.writer
+            .submit(move |tx| {
+                let g = Grant {
+                    id: id.to_string(),
+                    ..role("eve")
+                };
+                let text = String::from_utf8(json(&g)?.to_vec()).unwrap();
+                let text = text.replace("\"owner\"", "\"super_owner\"");
+                assert!(text.contains("super_owner"));
+                tx.put_sealed(T::Grants, id.as_bytes(), text.as_bytes())?;
+                tx.log(&c, AuditEvent::new("grant.create", Outcome::Success));
+                Ok(())
+            })
+            .unwrap();
+        drop(v);
+        let db = redb::Database::open(&path).unwrap();
+        let txn = db.begin_write().unwrap();
+        let meta: redb::TableDefinition<'_, &[u8], &[u8]> = redb::TableDefinition::new("meta");
+        let gone = txn
+            .open_table(meta)
+            .unwrap()
+            .remove(&b"audit_head"[..])
+            .unwrap()
+            .is_some();
+        assert!(gone);
+        txn.commit().unwrap();
+        drop(db);
+        let v = Vault::open(&path, options).unwrap();
+        let texts: Vec<&str> = shares[..3].iter().map(|s| s.expose()).collect();
+        for s in &texts {
+            v.unseal_share(&sys, s).unwrap();
+        }
+        assert!(v.status().recovery.is_some());
+        let got = v.accept_state(&sys, &texts, Some(&role("new"))).unwrap();
+        let seen = got.unproven.iter().any(|u| u.id == id.to_string());
+        let ring = v.shared.ring().unwrap();
+        let (proven, plain) = v
+            .writer
+            .alone(move |e| {
+                let shared = e.shared.clone();
+                let txn = store::begin_read(&shared.db)?;
+                let row = store::fetch(&txn, T::Grants, id.as_bytes())?.unwrap();
+                let proven = e
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .check(T::Grants, id.as_bytes(), &row);
+                let plain = ring.open_meta(place(T::Grants, id.as_bytes()), &row)?;
+                Ok((proven.is_ok(), String::from_utf8(plain.to_vec()).unwrap()))
+            })
+            .unwrap();
+        let marked = plain.contains("unproven");
+        println!(
+            "proven {proven}, marked {marked}, listed {seen}, unreadable {}",
+            got.unreadable
+        );
+        assert!(!proven || marked, "a fresh proof without a mark");
+        assert!(seen || got.unreadable > 0, "nobody is told");
     }
 }

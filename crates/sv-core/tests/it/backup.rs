@@ -43,6 +43,10 @@ fn restore_into_an_empty_directory() {
     let v = Vault::open(&file, rig.options.clone()).unwrap();
     assert!(v.status().sealed);
     unseal(&v, &rig.shares);
+    // The whole, authentic file needs no recovery, so nothing is switched off.
+    assert_eq!(v.status().recovery, None);
+    assert!(v.unproven(&user("owner")).unwrap().is_empty());
+    assert!(v.unproven_collection(&user("owner")).unwrap().is_empty());
     let got = v.reveal(&user("ann"), &id, &ask(None)).unwrap();
     assert_eq!(password(&got), big);
     assert!(

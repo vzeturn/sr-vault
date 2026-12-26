@@ -1,5 +1,5 @@
 //! Findings N2 and r5 for the key-value collection: settings, accounts and machines follow the same rule as
-//! grants. What the audit chain does not prove is off and listed; what has an end does not survive.
+//! grants. A recovery switches them off and lists them; what has an end does not survive.
 use crate::{common::*, review_recovery::*};
 use sv_core::*;
 use sv_types::*;
@@ -29,6 +29,9 @@ fn get(rig: &Rig, collection: &str, key: &str) -> Option<String> {
 fn off(rig: &Rig) -> Vec<UnprovenRow> {
     rig.v().unproven_collection(&user("owner")).unwrap()
 }
+fn of_key(rig: &Rig, key: &str) -> UnprovenRow {
+    off(rig).into_iter().find(|r| r.item.key == key).unwrap()
+}
 /// The raw row that a change just made or changed.
 fn row_of(rig: &mut Rig, change: impl FnOnce(&Rig)) -> Row {
     let before = table(rig, "kv");
@@ -49,19 +52,19 @@ fn a_removed_account_put_back_is_off_and_listed() {
         rig.v().kv_get("settings", "ldap").err(),
         Some(Error::Recovery)
     );
-    let got = accept(&rig, None).unwrap();
+    let got = accept_owner(&rig);
     assert_eq!(
         (got.collection_unproven, got.missing, got.unreadable),
-        (1, 0, 0)
+        (2, 0, 0)
     );
     for _ in 0..2 {
         assert_eq!(get(&rig, "accounts", "eve"), None);
         assert!(rig.v().kv_list("accounts", None, 10).unwrap().is_empty());
-        // What the chain proves stays.
-        assert_eq!(get(&rig, "settings", "ldap").as_deref(), Some("good"));
-        let list = off(&rig);
-        assert_eq!(list.len(), 1);
-        let row = &list[0];
+        // Nothing speaks against this one, and it is off all the same.
+        assert_eq!(get(&rig, "settings", "ldap"), None);
+        assert_eq!(of_key(&rig, "ldap").chain, ChainSays::Nothing);
+        assert_eq!(off(&rig).len(), 2);
+        let row = of_key(&rig, "eve");
         assert_eq!(
             (row.collection.as_str(), row.chain),
             ("accounts", ChainSays::Removed)
@@ -70,18 +73,24 @@ fn a_removed_account_put_back_is_off_and_listed() {
             (row.item.key.as_str(), row.item.value.expose()),
             ("eve", &b"hash"[..])
         );
-        let named = &rig.log("collection.unproven")[0];
-        assert_eq!(named.target_id.as_deref(), Some(row.id.as_str()));
+        let log = rig.log("collection.unproven");
+        let of_eve = |r: &&AuditRecord| r.target_id.as_deref() == Some(row.id.as_str());
+        let named = log.iter().find(of_eve).unwrap();
         assert_eq!(named.target_name.as_deref(), Some("accounts/eve"));
         assert_eq!(named.details["chain"], "removed later");
         rig.reopen();
     }
-    // Off and proven as off: another recovery does not bring it back either.
+    // Another recovery names both again, and still knows what the first one found.
     spoil(&mut rig, |_| ());
     in_recovery(&rig);
-    assert_eq!(accept(&rig, None).unwrap().collection_unproven, 0);
-    assert_eq!((get(&rig, "accounts", "eve"), off(&rig).len()), (None, 1));
+    assert_eq!(accept_owner(&rig).collection_unproven, 2);
+    assert_eq!((get(&rig, "accounts", "eve"), off(&rig).len()), (None, 2));
+    assert_eq!(of_key(&rig, "eve").chain, ChainSays::Removed);
 
+    let owner = user("owner");
+    let ldap = of_key(&rig, "ldap").id;
+    rig.v().confirm_unproven(&owner, &ldap).unwrap();
+    assert_eq!(get(&rig, "settings", "ldap").as_deref(), Some("good"));
     let id = off(&rig)[0].id.clone();
     for nobody in ["ann", "stranger"] {
         let by = user(nobody);
@@ -89,7 +98,6 @@ fn a_removed_account_put_back_is_off_and_listed() {
         assert_eq!(rig.v().confirm_unproven(&by, &id), Err(Error::Denied));
         assert_eq!(rig.v().remove_unproven_row(&by, &id), Err(Error::Denied));
     }
-    let owner = user("owner");
     rig.v().remove_unproven_row(&owner, &id).unwrap();
     assert_eq!(
         rig.v().remove_unproven_row(&owner, &id),
@@ -99,8 +107,8 @@ fn a_removed_account_put_back_is_off_and_listed() {
     assert!(off(&rig).is_empty());
     spoil(&mut rig, |t| put_raw(t, "kv", &k, Some(&old)));
     in_recovery(&rig);
-    accept(&rig, None).unwrap();
-    assert_eq!(off(&rig)[0].chain, ChainSays::Removed);
+    accept_owner(&rig);
+    assert_eq!(of_key(&rig, "eve").chain, ChainSays::Removed);
     assert!(rig.check().ok);
 }
 
@@ -111,7 +119,7 @@ fn an_older_setting_is_off_until_an_owner_confirms_it() {
     put(&rig, "settings", "ldap", "new", None);
     spoil(&mut rig, |t| put_raw(t, "kv", &k, Some(&old)));
     in_recovery(&rig);
-    assert_eq!(accept(&rig, None).unwrap().collection_unproven, 1);
+    assert_eq!(accept_owner(&rig).collection_unproven, 1);
     assert_eq!(get(&rig, "settings", "ldap"), None);
     let row = off(&rig).remove(0);
     assert_eq!(
@@ -140,12 +148,12 @@ fn an_older_setting_is_off_until_an_owner_confirms_it() {
         assert!(off(&rig).is_empty());
         rig.reopen();
     }
-    // What the owner confirmed is proven.
+    // Another recovery starts again, also for what the owner confirmed.
     spoil(&mut rig, |_| ());
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
-    assert_eq!((got.collection_unproven, got.missing), (0, 0));
-    assert_eq!(get(&rig, "settings", "ldap").as_deref(), Some("old"));
+    let got = accept_owner(&rig);
+    assert_eq!((got.collection_unproven, got.missing), (1, 0));
+    assert_eq!(get(&rig, "settings", "ldap"), None);
 }
 
 #[test]
@@ -185,7 +193,13 @@ fn with_a_lost_head_every_setting_and_account_is_off() {
     unseal(rig.v(), &rig.shares);
     let got = accept(&rig, Some(&role("owner", SystemRole::Owner))).unwrap();
     assert_eq!((got.collection_unproven, got.missing), (2, 1));
-    assert!(off(&rig).iter().all(|r| r.chain == ChainSays::Nothing));
+    // The chain that is left knows of "eve" and not of the removal: a lost row.
+    let (lost, there): (Vec<_>, Vec<_>) = off(&rig).into_iter().partition(|r| r.lost);
+    assert!(there.iter().all(|r| r.chain == ChainSays::Nothing));
+    let names: Vec<_> = lost.iter().map(|r| r.item.key.as_str()).collect();
+    assert_eq!((there.len(), names), (2, vec!["eve"]));
+    let eve = rig.v().kv_get("accounts", "eve");
+    assert_eq!(eve.err(), Some(Error::Integrity));
     assert_eq!(
         (get(&rig, "settings", "a"), get(&rig, "accounts", "b")),
         (None, None)
@@ -193,7 +207,7 @@ fn with_a_lost_head_every_setting_and_account_is_off() {
     assert_eq!(get(&rig, "sessions", "c"), None);
     spoil(&mut rig, |t| put_raw(t, "kv", &k, Some(&old)));
     in_recovery(&rig);
-    accept(&rig, None).unwrap();
+    accept_owner(&rig);
     assert_eq!(get(&rig, "accounts", "eve"), None);
     let eve = off(&rig).into_iter().find(|r| r.item.key == "eve").unwrap();
     assert_eq!(eve.chain, ChainSays::Nothing);
@@ -213,8 +227,8 @@ fn rows_with_an_end_do_not_survive() {
     delete(&rig, "sessions", "s");
     spoil(&mut rig, |t| put_raw(t, "kv", &gone, Some(&session)));
     in_recovery(&rig);
-    let got = accept(&rig, None).unwrap();
-    assert_eq!((got.collection_unproven, got.missing), (0, 0));
+    let got = accept_owner(&rig);
+    assert_eq!((got.collection_unproven, got.missing), (1, 0));
     assert_eq!(
         rig.log("vault.accept_state")[0].details["sessions_removed"],
         "2"
@@ -223,11 +237,15 @@ fn rows_with_an_end_do_not_survive() {
         (get(&rig, "sessions", "s"), get(&rig, "c", "was lasting")),
         (None, None)
     );
-    assert_eq!(get(&rig, "c", "had an end").as_deref(), Some("4"));
+    let row = of_key(&rig, "had an end");
+    assert_eq!(
+        (row.chain, row.item.value.expose()),
+        (ChainSays::Nothing, &b"4"[..])
+    );
     spoil(&mut rig, |t| put_raw(t, "kv", &k, Some(&old)));
     in_recovery(&rig);
-    accept(&rig, None).unwrap();
-    assert_eq!(off(&rig)[0].chain, ChainSays::Removed);
+    accept_owner(&rig);
+    assert_eq!(of_key(&rig, "was lasting").chain, ChainSays::Removed);
 }
 
 /// Every change of a lasting row has a record with the content, whoever wrote it: so two states of the
@@ -288,11 +306,13 @@ fn one_old_setting_follows_the_same_rule_without_a_recovery() {
     put(&rig, "settings", "a", "new", None);
     rig.attack(|t| put_raw(t, "kv", &k, Some(&old)));
     assert_eq!(rig.v().status().recovery, None);
-    assert_eq!(get(&rig, "settings", "a"), None);
-    assert_eq!(accept(&rig, None).unwrap().collection_unproven, 1);
-    assert_eq!(off(&rig)[0].chain, ChainSays::Changed);
-    assert_eq!(get(&rig, "settings", "other").as_deref(), Some("1"));
-    assert_eq!(get(&rig, "sessions", "s").as_deref(), Some("1"));
+    let a = rig.v().kv_get("settings", "a");
+    assert_eq!(a.err(), Some(Error::Integrity));
+    assert_eq!(accept_owner(&rig).collection_unproven, 2);
+    assert_eq!(of_key(&rig, "a").chain, ChainSays::Changed);
+    assert_eq!(of_key(&rig, "other").chain, ChainSays::Nothing);
+    assert_eq!(get(&rig, "settings", "other"), None);
+    assert_eq!(get(&rig, "sessions", "s"), None);
 }
 
 /// The root key changes while a row is off: it stays off and its value moves along.
@@ -312,6 +332,6 @@ fn a_row_that_is_off_goes_through_a_rotation() {
     assert_eq!(off(&rig)[0].item.value.expose(), b"1");
     spoil(&mut rig, |_| ());
     in_recovery(&rig);
-    accept(&rig, None).unwrap();
+    accept_owner(&rig);
     assert_eq!((get(&rig, "settings", "a"), off(&rig).len()), (None, 1));
 }

@@ -26,6 +26,7 @@ Written before the code. Attack cases are marked (A). "Where" names the test fil
 | S8 | Auto-unseal works, failure leaves the shares path, disable removes the blob | seal |
 | S9 | New shares after rekey: old ones refused, new ones open, also after reopen | seal |
 | S10 | Bad threshold/count (0, 1 of n, threshold above count) refused | seal |
+| S11 | (A) Shares of a seal record that carries our vault id and our share set, but another root key: they do not prove the shares of the vault in use; too few of our own do not either | seal unit |
 
 ## Policy
 | # | Case | Where |
@@ -145,30 +146,30 @@ Written before the fixes. The number is the finding. The review showed the wrong
 | L9 | (A) A forged share spoils only the set of its own session; the number of open sets is limited | review_shares |
 | L10 | (A) The record of a restore is in the chain itself, not in the plain spool | review_audit |
 
-## Cases from the third review: recovery trusts only the chain
-Written before the fixes; where a proof of the review exists it is taken over with the expectation turned round.
+## Cases from the third review: recovery
+Written before the fixes; where a proof of the review exists it is taken over with the expectation turned round. After the fourth review the chain proves nothing any more: N2 and N3 say what holds now.
 | # | Case | Where |
 |---|---|---|
 | N1a | (A) A share set of somebody else planted as "waiting", one proof removed: gone after the accept, it can not be confirmed, the real shares still open; the same without recovery | review_recovery |
 | N1b | (A) A disabled automatic unseal put back, one proof removed: it does not open; still off after the accept and a restart; switching it on again works | review_recovery |
 | N1c | (A) A waiting set with a root key of another vault, however it got there: refused, the real shares still open | confirm unit |
-| N2a | (A) A removed grant put back: off, marked "removed", named in the answer, in `unproven` and in the audit chain; no reveal; on only through an owner; it can be removed; same after a restart | review_recovery |
+| N2a | (A) A removed grant put back: off, marked "removed", named in the answer, in `unproven` and in the audit chain; no reveal; on only through an owner; it can be removed; same after a restart; all other grants are off too until confirmed | review_recovery |
 | N2b | (A) An older version of a changed grant: off, marked "changed" | review_recovery |
-| N2c | The chain is whole: untouched grants and protection stay, the owner stays without being named, a rotation of the root key in between changes nothing | review_recovery |
-| N2d | (A) The head row is lost, so the end may be cut off: nothing is proven; without a named owner refused and nothing changed; with one he gets in and confirms the others; a later recovery does not trust the records before this one | review_recovery |
+| N2c | The chain is whole, with a rotation of the root key in it: it gives no right either; every grant and secret is off and named with "nothing against it"; without a named owner refused; twice | review_recovery |
+| N2d | (A) The head row is lost: without a named owner refused and nothing changed; with one he gets in and confirms the others; a later recovery starts again, also for what was confirmed | review_recovery |
 | N2l | (A) The removal of a grant is cut off with the head and the grant is left away, so the accept names nothing; put back afterwards, in a second recovery its old record does not count: off, "nothing" | review_recovery |
 | N2e | (A) An older secret row with less protection: reason, approval and highest sensitivity, nothing for programs; what the row said is listed; after the confirmation programs read, the protection stays | review_recovery |
 | N2f | (A) Requests and releases never survive a recovery | review_recovery |
-| N2g | (A) One damaged row, no recovery, accept because of a wrong clock: the same rule for this row, the others stay | review_recovery |
+| N2g | (A) One damaged row, no recovery, accept because of a wrong clock: the same rule, for every row; without a named owner refused and nothing changed | review_recovery |
 | N2h | (A) A record written into the plain spool with a mark for a removed grant proves nothing | review_recovery |
 | N2i | An admin, a user or a stranger cannot confirm; an unknown id is NotFound; the call for the accept takes only an owner without end date | review_recovery |
 | N2j | Rows that the chain knows and that are gone are counted | review_recovery |
-| N2k | The records of a grant were exported and removed: nothing proves it, off | review_recovery |
-| N3a | (A) A removed account put back: off, listed with what it says, named in the audit chain; same after a restart and after another recovery; only an owner sees the list, confirms or removes; what the chain proves stays on | review_collection |
-| N3b | (A) An older setting put back: off, "changed"; a newer one under the same name is never replaced (Conflict); after the confirmation it is used and proven | review_collection |
+| N2k | The records of a grant were exported and removed: off like the others, "nothing" | review_recovery |
+| N3a | (A) A removed account put back: off, listed with what it says, named in the audit chain; same after a restart; another recovery still says "removed"; only an owner sees the list, confirms or removes; the settings that nothing speaks against are off too | review_collection |
+| N3b | (A) An older setting put back: off, "changed"; a newer one under the same name is never replaced (Conflict); after the confirmation it is used, until the next recovery | review_collection |
 | N3c | (A) Lost head: every setting and account is off, sessions are gone; a removal that was cut off does not come back later | review_collection |
 | N3d | (A) Rows with an end (sessions, codes) do not survive a recovery; a row that lost its end lasts, one that got an end does not; an ended row does not hold the name of one that is off | review_collection |
-| N3e | One old setting without a recovery: not used; the accept because of a wrong clock lists it and leaves the others and the sessions | review_collection |
+| N3e | One old setting without a recovery: not used; the accept because of a wrong clock lists all settings and removes the sessions | review_collection |
 | N3f | (A) Every change of a lasting row has a record, with or without an event of the caller; an old file with old settings differs from the outside copy | review_collection |
 | N3g | A change with an event gets no second record; sessions get none, so signing in does not fill the audit chain | review_collection |
 | N3h | A row that is off goes through a rotation of the root key and stays off | review_collection |
@@ -181,11 +182,45 @@ Written before the fixes; where a proof of the review exists it is taken over wi
 | F5 | No secret before the shares are confirmed, also without values: a second init stays possible | review_followup |
 | F6 | The record of merged refusals names what was asked for, up to 20 names, and says when there were more | review_followup |
 
+## Cases from the fourth review: old, genuine and whole (R1)
+Written before the change. "(A)" is an attack with an older copy of the file.
+| # | Case | Where |
+|---|---|---|
+| R1a | (A) Old head, audit chain, checkpoints, grants and accounts put back beside newer secrets, the end cut off: the removed owner has no role, no account, no value and cannot confirm; she is named | review_fourth |
+| R1b | (A) The whole old file with the newer secrets put into it: it opens as the old file, the newer secret is not found and cannot be confirmed; an accept takes it in, then as R1a | review_fourth |
+| R1c | (A) A version from another branch of the same vault: its secret is named and closed, never given out silently | review_fourth |
+| R1d | No owner named: refused in every state (tree, head, wrong clock), logged, nothing changed. Refusals keep their order: not the console, too few shares, no owner | review_fourth, review_recovery, review_state |
+| R1e | Twice: everything is off again, also what was confirmed; an older finding ("removed") stays in the list | review_recovery, review_collection |
+| R1f | A restore of a whole, authentic backup asks for no recovery and switches nothing off; a damaged one is refused | backup |
+
+Cannot happen, no test of its own: stopped half way (the whole accept is one transaction, see crash) and two accepts at once (one writer; the second one finds a normal state and does the same again).
+
+## Cases from the fifth review: lost rows (C1) and rows that are not understood (C2)
+A lasting row of the collection that is damaged or gone in the file was given to the caller as "was never set".
+
+| Case | Expected | Test |
+|---|---|---|
+| C1a | Row gone, one wrong bit, or an old version put back: get, a write with a condition and the list of its collection say Integrity | lost |
+| C1b | Other rows of the collection, new names and other collections work as before | lost |
+| C1c | The name is learned from the audit chain, again at each start, and is in the audit record of the damage | lost |
+| C1d | The owner sees the row as lost. Others cannot remove it, nobody can confirm it. After he removes it (audited) the name counts as never set, also after a restart; twice is refused | lost |
+| C1e | A write without a condition takes the place of the row, or removes it, also after a restart | lost |
+| C1f | A row with an end stays harmless: left out, not lost | lost |
+| C1g | Deleted by the server, got an end, over and purged, or put back after a delete: no loss | lost |
+| C1h | An accept keeps the loss, also a second one, and does not take an old version with an end for the row | lost |
+| C1i | Nobody can name the row: what is not there in a collection of lasting rows is Integrity, and so is each new lasting row; what is there still answers, so an owner can sign in and remove the entry | lost |
+| C1j | Time of an unseal with 10,000 lasting rows, all good and one gone | lost (measurement, run by hand) |
+| C2a | A grant or secret that opens and is not understood gets no new proof in an accept | recover (unit test) |
+
+Cannot happen, no test of its own: stopped half way (a write, a removal and an accept are one transaction each, see crash) and two at once (one writer; a reader looks at the losses before the index, and a loss only goes away while the vault runs).
+
 ## Open
 Known, not repaired, kept here so that nobody takes them for new.
-- Rows of the collection with an end (sessions, codes) have no mark. A copy of the whole file from the same number of records can bring back a session that was ended since; it lives until its own end date.
+- Rows of the collection with an end (sessions, codes) have no mark. A copy of the whole file from the same number of records can bring back a session that was ended since; it lives until its own end date. One that is damaged or gone is given as "not there", so work that must not be lost is written without an end.
+- The name of a lost row comes from the audit chain. When the records are removed by the retention time or damaged, the row has no name (C1i). A collection that had no other lasting row and is named in no record is then not known as one, and an absent row there is given as "not there". A damaged row with an end cannot be told from a lasting one then and closes the same names until the owner removes it.
+- An accept knows a missing row only from its record. When that is gone too, the loss is not seen.
 - A recovery removes them all, also markers against a second use of a signed request or answer. Within the few minutes in which such a request is valid it could be used a second time after a recovery.
-- A grant, secret or lasting row of the collection whose last record was exported and removed counts as unproven at a recovery and must be confirmed by hand.
+- An accept writes one record for each grant, secret and lasting row in one transaction. How long this takes in a very large vault is not measured.
 - 100 new versions of one secret in a day block more versions for up to 24 hours. This is decided (H3): the other way, removing young versions, lets one writer push out every good value within minutes. A program in a loop blocks only its own secret, reading goes on, and each refusal is in the audit chain.
 - A caller whose write waits behind a long job (rotation of the root key, accept, removal) waits until the job gives way or ends; there is no time limit of its own. Accepted: the number and the bytes of what waits are limited, so more callers get Busy at once, seal() has its own limit of 10 seconds, and giving up a write that may still happen would be worse than waiting for its answer.
 - A forged row with a very high record number makes the check name a very long missing part. Accepting it is one part; nothing is repaired by hand.

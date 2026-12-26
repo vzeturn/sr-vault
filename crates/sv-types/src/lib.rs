@@ -11,9 +11,14 @@ pub type TimeMs = i64;
 macro_rules! dto { ($(#[$m:meta])* $v:vis struct $n:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? }) => {
     $(#[$m])* #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] $v struct $n { $($(#[$fm])* pub $f: $t),* }
 }; }
-/// Like `dto!` for types that carry a secret: they have no derived Debug, see `shown!`.
-macro_rules! secret_dto { ($(#[$m:meta])* $v:vis struct $n:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? }) => {
+/// Like `dto!` without a derived Debug, see `shown!`.
+macro_rules! shut_dto { ($(#[$m:meta])* $v:vis struct $n:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? }) => {
     $(#[$m])* #[derive(Clone, PartialEq, Serialize, Deserialize)] $v struct $n { $($(#[$fm])* pub $f: $t),* }
+}; }
+/// For types that carry a secret: like `shut_dto!`, and they wipe their memory.
+macro_rules! secret_dto { ($(#[$m:meta])* $v:vis struct $n:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? }) => {
+    shut_dto!($(#[$m])* $v struct $n { $($(#[$fm])* $f: $t),* });
+    $crate::wipe::wiped!($n { $($f),* });
 }; }
 /// Debug that shows only the fields that are named.
 macro_rules! shown { ($n:ident $(, $f:ident)*) => {
@@ -32,8 +37,10 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,
 pub mod admin;
 pub mod microsoft;
 pub mod readiness;
+pub mod recovery;
 pub mod rotation;
 pub mod services;
+mod wipe;
 pub use admin::{
     AppSecret, ApprovalDecision, ApprovalInput, Brand, BrandAsset, BrandColours, BrandFonts,
     BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest, CsrAnswer,
@@ -167,6 +174,10 @@ dto!(
         shares_given: u8,
         auto_unseal: bool,
         time: TimeMs,
+        /// Set: the state on the disk cannot be proven, so nobody signs in until the people with the shares have accepted
+        /// a recovery on the console. The text is the reason in one word.
+        #[serde(default)]
+        recovery: Option<String>,
     }
 );
 
@@ -193,7 +204,9 @@ dto!(
         allowed: Vec<Capability>,
     }
 );
-secret_dto!(
+shut_dto!(
+    /// Not wiped by itself, because the core takes it apart: it moves `values`, the only secret part, at once into a
+    /// type that is. Who drops one before that calls `wipe` first.
     pub struct SecretInput {
         name: String,
         kind: SecretKind,
@@ -208,6 +221,17 @@ secret_dto!(
     }
 );
 shown!(SecretInput, name, kind, sensitivity);
+wipe::wiped!(only SecretInput {
+    name,
+    description,
+    tags,
+    values
+});
+impl SecretInput {
+    pub fn wipe(&mut self) {
+        wipe::Wipe::wipe(self);
+    }
+}
 dto!(
     pub struct RevealRequest {
         fields: Vec<String>,
@@ -296,6 +320,9 @@ dto!(
         /// The page may go to the identity provider without a click; its own rules say when it must not.
         #[serde(default)]
         auto_sign_in: bool,
+        /// Ways that a recovery has switched off: "saml", "ldap", "microsoft". They come back when an owner confirms their settings.
+        #[serde(default)]
+        off_after_recovery: Vec<String>,
     }
 );
 secret_dto!(

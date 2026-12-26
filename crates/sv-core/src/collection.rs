@@ -3,8 +3,11 @@
 //! There is no policy here: the server checks who may read or write.
 //!
 //! A row without an end (settings, accounts, machines) lasts: every change of it is marked in the audit chain,
-//! as it is for grants and secrets, so a recovery can tell which one was written last. A row with an end
-//! (sessions, codes) has no mark and does not survive a recovery.
+//! as it is for grants and secrets, so the owner sees after a recovery whether a row is an older one.
+//! Every such row is off then until he confirms it. A row with an end (sessions, codes) has no mark and does
+//! not survive a recovery.
+//!
+//! A lasting row that is damaged or gone in the file is not the same as one that was never set: see `lost`.
 use crate::{
     access::parse_id,
     crypto::SecretBytes,
@@ -118,12 +121,17 @@ fn check_names(collection: &str, key: &str) -> Result<()> {
 }
 
 impl Vault {
+    /// None: there is no such row, and that is proven. `Integrity`: the row is damaged or gone in the file, so
+    /// nobody can say what it held. The owner finds it in `unproven_collection`.
     pub fn kv_get(&self, collection: &str, key: &str) -> Result<Option<KvItem>> {
         self.shared.trusted_ring()?;
         let id = (collection.to_owned(), key.to_owned());
+        // First: while the vault runs a lost row can only come back.
+        let hidden = rd(&self.shared.cache).kv_lost.hides(&id);
         let index = rd(&self.shared.kv).get(&id).copied();
         match index {
             Some(i) => self.kv_open(&id, i),
+            None if hidden => Err(Error::Integrity),
             None => Ok(None),
         }
     }
@@ -154,7 +162,8 @@ impl Vault {
         }))
     }
 
-    /// Sorted by key, starting after `after`.
+    /// Sorted by key, starting after `after`. `Integrity` when a row of the collection is damaged or gone in
+    /// the file: a shorter list would hide that. The other rows still answer to `kv_get`.
     pub fn kv_list(
         &self,
         collection: &str,
@@ -162,6 +171,9 @@ impl Vault {
         limit: usize,
     ) -> Result<Vec<KvItem>> {
         self.shared.trusted_ring()?;
+        if rd(&self.shared.cache).kv_lost.hides_in(collection) {
+            return Err(Error::Integrity);
+        }
         let now = self.shared.now();
         let start = (collection.to_owned(), after.unwrap_or_default().to_owned());
         let found: Vec<_> = rd(&self.shared.kv)
@@ -243,9 +255,22 @@ impl Vault {
                 };
                 let id = (collection, key);
                 let old = tx.kv_index(&id);
-                let lasted = old.is_some_and(|i| i.expires_at.is_none());
                 let lasts = matches!(put, Some((_, None)));
                 let live = old.filter(|i| !over(i.expires_at, tx.now));
+                let lost = tx.cache.kv_lost.clone();
+                if expected.is_some() && live.is_none() {
+                    // The caller would learn that nothing is there, or that somebody changed it.
+                    if lost.hides(&id) || (lasts && lost.unnamed()) {
+                        return Err(Error::Integrity);
+                    }
+                }
+                // Without a condition the write takes the place of a lost row.
+                let lost = lost.row_of(&id).filter(|_| old.is_none());
+                if let Some(row) = &lost {
+                    Arc::make_mut(&mut tx.cache.kv_lost).remove(row);
+                }
+                let lasted = lost.is_some() || old.is_some_and(|i| i.expires_at.is_none());
+                let row = old.map(|i| i.row).or(lost);
                 if expected.is_some_and(|e| e != live.map_or(0, |i| i.revision)) {
                     return Err(Error::StaleRevision);
                 }
@@ -253,7 +278,7 @@ impl Vault {
                     Some((value, expires_at)) => {
                         // Revisions go on after an expired record, so an old one can never match again.
                         let revision = old.map_or(0, |i| i.revision) + 1;
-                        let row = old.map_or_else(Uuid::new_v4, |i| i.row);
+                        let row = row.unwrap_or_else(Uuid::new_v4);
                         let r = KvRow {
                             collection: id.0.clone(),
                             key: id.1.clone(),
@@ -266,7 +291,7 @@ impl Vault {
                         tx.put_sealed(T::Kv, row.as_bytes(), &plain)?;
                         if lasts || lasted {
                             lasting.insert(r.collection);
-                            tx.mark(row, lasts.then_some(plain));
+                            tx.mark(row, Some(id.clone()), lasts.then_some(plain));
                         }
                         let index = KvIndex {
                             row,
@@ -277,11 +302,11 @@ impl Vault {
                         out.push(revision);
                     }
                     None => {
-                        if let Some(i) = old {
-                            tx.remove(T::Kv, i.row.as_bytes());
+                        if let Some(row) = row {
+                            tx.remove(T::Kv, row.as_bytes());
                             if lasted {
                                 lasting.insert(id.0.clone());
-                                tx.mark(i.row, None);
+                                tx.mark(row, Some(id.clone()), None);
                             }
                             tx.set_kv_index(id, None);
                         }
@@ -330,10 +355,12 @@ impl Vault {
 /// Rows that came through a recovery without proof.
 impl Vault {
     /// Every lasting row that a recovery switched off, with what it says, so that the server can show people
-    /// what it is. Owner or system.
+    /// what it is. Then the rows that are damaged or gone (`lost`): only their name is known, at most.
+    /// Owner or system.
     pub fn unproven_collection(&self, ctx: &Context) -> Result<Vec<UnprovenRow>> {
         self.authorize(ctx, &[SystemRole::Owner], "vault.unproven")?;
-        let off = self.shared.view()?.kv_off;
+        let view = self.shared.view()?;
+        let (off, lost) = (view.kv_off, view.kv_lost);
         self.shared.guarded(|| {
             let txn = store::begin_read(&self.shared.db)?;
             let ring = self.shared.ring()?;
@@ -347,6 +374,7 @@ impl Vault {
                 out.extend(r.unproven.map(|chain| UnprovenRow {
                     id: id.to_string(),
                     chain,
+                    lost: false,
                     collection: r.collection,
                     item: KvItem {
                         key: r.key,
@@ -356,24 +384,44 @@ impl Vault {
                     },
                 }));
             }
+            out.extend(lost.rows().iter().map(|(id, name)| {
+                let (collection, key) = name.clone().unwrap_or_default();
+                UnprovenRow {
+                    id: id.to_string(),
+                    chain: ChainSays::Changed,
+                    lost: true,
+                    collection,
+                    item: KvItem {
+                        key,
+                        revision: 0,
+                        value: SecretBytes::new(Vec::new()),
+                        expires_at: None,
+                    },
+                }
+            }));
             Ok(out)
         })
     }
 
-    /// Refuses a row of `unproven_collection`: it is removed. Owner or system.
+    /// Refuses a row of `unproven_collection`: it is removed. For a lost row this says that the owner knows of
+    /// it: from then on, also after a restart, its name counts as never set. Owner or system.
     pub fn remove_unproven_row(&self, ctx: &Context, id: &str) -> Result<()> {
         let id = parse_id(id)?;
         let ctx = ctx.clone();
         self.writer.submit_urgent(move |tx| {
             tx.trusted()?;
             tx.need_role(&ctx, &[SystemRole::Owner], "vault.remove_unproven")?;
-            let off = tx.cache.kv_off.get(&id).cloned().ok_or(Error::NotFound)?;
+            let off = tx.cache.kv_off.get(&id);
+            let off = off.map(|r| Some((r.collection.clone(), r.key.clone())));
+            let name = off.or_else(|| tx.cache.kv_lost.rows().get(&id).cloned());
+            let name = name.ok_or(Error::NotFound)?;
             tx.remove(T::Kv, id.as_bytes());
-            tx.mark(id, None);
             Arc::make_mut(&mut tx.cache.kv_off).remove(&id);
-            let name = format!("{}/{}", off.collection, off.key);
+            Arc::make_mut(&mut tx.cache.kv_lost).remove(&id);
+            let text = name.as_ref().map(|(c, k)| format!("{c}/{k}"));
+            tx.mark(id, name, None);
             let event = AuditEvent::new("collection.remove", Outcome::Success);
-            tx.log(&ctx, event.target(&id.to_string(), Some(&name)));
+            tx.log(&ctx, event.target(&id.to_string(), text.as_deref()));
             Ok(())
         })
     }
@@ -393,7 +441,7 @@ pub(crate) fn confirm(tx: &mut Tx<'_>, ctx: &Context, id: Uuid) -> Result<()> {
     r.revision += 1;
     let plain = encode(&r);
     tx.put_sealed(T::Kv, id.as_bytes(), &plain)?;
-    tx.mark(id, Some(plain));
+    tx.mark(id, Some(name.clone()), Some(plain));
     let index = KvIndex {
         row: id,
         revision: r.revision,

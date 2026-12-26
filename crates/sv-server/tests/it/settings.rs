@@ -189,6 +189,11 @@ fn settings_open_only_for_the_roles_that_are_written_here() {
         ("GET", "settings/syslog", READ, false),
         ("PUT", "settings/syslog", ONE, true),
         ("POST", "settings/syslog/test", ONE, true),
+        ("GET", "settings/microsoft", READ, false),
+        ("PUT", "settings/microsoft", TWO, true),
+        ("POST", "settings/microsoft/test/start", TWO, true),
+        ("POST", "settings/microsoft/test/redeem", TWO, false),
+        ("POST", "settings/microsoft/test/finish", TWO, false),
         ("GET", "settings/backup", STATE, false),
         ("PUT", "settings/backup", TWO, true),
         ("PUT", "settings/brand", TWO, false),
@@ -200,8 +205,9 @@ fn settings_open_only_for_the_roles_that_are_written_here() {
         ("POST", "tls/import", TWO, true),
         ("GET", "backups", STATE, false),
         ("POST", "backup", MAKE, true),
-        ("GET", "backups/{id}/file", TWO, false),
+        ("GET", "backups/{id}/file", TWO, true),
         ("POST", "restore", ONE, true),
+        ("POST", "restore/reviewed", ONE, true),
         ("DELETE", "restore", ONE, true),
     ];
     let groups = ["settings", "tls", "backup", "backups", "restore"];
