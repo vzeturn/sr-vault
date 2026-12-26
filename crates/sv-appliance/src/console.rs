@@ -15,6 +15,8 @@ pub trait Backend {
 #[derive(Default)]
 pub struct Real {
     client: Option<Client>,
+    /// Under this the server collects the shares that were given here.
+    shares: Option<SecretText>,
 }
 impl Backend for Real {
     fn call(&mut self, r: Request) -> Result<Response, ClientError> {
@@ -35,7 +37,7 @@ impl Backend for Real {
         https::vault_status()
     }
     fn unseal(&mut self, share: &SecretText) -> io::Result<bool> {
-        https::unseal(share)
+        https::unseal(share, &mut self.shares)
     }
 }
 

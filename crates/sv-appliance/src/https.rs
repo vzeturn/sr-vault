@@ -1,6 +1,7 @@
 //! Small HTTPS client for 127.0.0.1 only: health, seal state, one unseal share and the fingerprint of the certificate.
 //! The certificate is not checked against a CA, because its fingerprint is what the console shows. Port 443 on the loopback
 //! address can only be opened by sr-vaultd (CAP_NET_BIND_SERVICE).
+use crate::secret::SecretText;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, IpAddr, ServerName, UnixTime};
@@ -65,7 +66,13 @@ pub fn fingerprint(der: &[u8]) -> String {
         .join(":")
 }
 
-fn call(port: u16, method: &str, path: &str, body: &[u8]) -> io::Result<Answer> {
+fn call(
+    port: u16,
+    method: &str,
+    path: &str,
+    cookie: Option<&SecretText>,
+    body: &[u8],
+) -> io::Result<Answer> {
     let provider = Arc::new(aws_lc_rs::default_provider());
     let config = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
@@ -144,12 +151,12 @@ fn parse(raw: &[u8]) -> Option<(u16, Vec<u8>)> {
 }
 
 pub fn healthy() -> bool {
-    call(PORT, "GET", "/api/v1/health", b"").is_ok_and(|a| a.status == 200)
+    call(PORT, "GET", "/api/v1/health", None, b"").is_ok_and(|a| a.status == 200)
 }
 
 /// Seal state and certificate fingerprint of the running server.
 pub fn vault_status() -> io::Result<(sv_types::Status, String)> {
-    let a = call(PORT, "GET", "/api/v1/status", b"")?;
+    let a = call(PORT, "GET", "/api/v1/status", None, b"")?;
     if a.status != 200 {
         return Err(io::Error::other(format!("HTTP {}", a.status)));
     }
@@ -157,7 +164,11 @@ pub fn vault_status() -> io::Result<(sv_types::Status, String)> {
 }
 
 /// Sends `{"share": "..."}` to POST /api/v1/unseal. True when the server took it.
-pub fn unseal(share: &crate::secret::SecretText) -> io::Result<bool> {
+pub fn unseal(share: &SecretText, set: &mut Option<SecretText>) -> io::Result<bool> {
+    unseal_at(PORT, share, set)
+}
+
+fn unseal_at(port: u16, share: &SecretText, _set: &mut Option<SecretText>) -> io::Result<bool> {
     #[derive(serde::Serialize)]
     struct Body<'a> {
         share: &'a str,
@@ -165,7 +176,7 @@ pub fn unseal(share: &crate::secret::SecretText) -> io::Result<bool> {
     let mut body = serde_json::to_vec(&Body {
         share: share.expose(),
     })?;
-    let r = call(PORT, "POST", "/api/v1/unseal", &body);
+    let r = call(port, "POST", "/api/v1/unseal", None, &body);
     body.zeroize();
     Ok(r?.status < 300)
 }
@@ -194,8 +205,15 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tls_round_trip() {
+    /// A TLS server that gives one reply to each connection and returns the requests it got.
+    fn server(
+        end: &'static [u8],
+        replies: &'static [&'static [u8]],
+    ) -> (
+        u16,
+        CertificateDer<'static>,
+        std::thread::JoinHandle<Vec<String>>,
+    ) {
         let k = rcgen::generate_simple_self_signed(vec!["vault".into()]).unwrap();
         let der = k.cert.der().clone();
         let config =
@@ -209,28 +227,68 @@ mod tests {
                         .into(),
                 )
                 .unwrap();
+        let config = Arc::new(config);
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let t = std::thread::spawn(move || {
-            let (s, _) = l.accept().unwrap();
-            let mut s =
-                StreamOwned::new(rustls::ServerConnection::new(Arc::new(config)).unwrap(), s);
-            let mut b = [0u8; 2048];
-            let mut got = Vec::new();
-            while !got.ends_with(b"body") {
-                let n = s.read(&mut b).unwrap();
-                got.extend(&b[..n]);
-            }
-            s.write_all(b"HTTP/1.1 201 Created\r\n\r\n{}").unwrap();
-            s.conn.send_close_notify();
-            s.flush().unwrap();
+            let answer = |reply: &&[u8]| {
+                let (s, _) = l.accept().unwrap();
+                let c = rustls::ServerConnection::new(config.clone()).unwrap();
+                let mut s = StreamOwned::new(c, s);
+                let mut b = [0u8; 2048];
+                let mut got = Vec::new();
+                while !got.ends_with(end) {
+                    let n = s.read(&mut b).unwrap();
+                    assert!(n > 0, "the request stopped before its end");
+                    got.extend(&b[..n]);
+                }
+                s.write_all(reply).unwrap();
+                s.conn.send_close_notify();
+                s.flush().unwrap();
+                String::from_utf8(got).unwrap()
+            };
+            replies.iter().map(answer).collect()
         });
-        let a = call(port, "POST", "/x", b"body").unwrap();
+        (port, der, t)
+    }
+
+    #[test]
+    fn tls_round_trip() {
+        let (port, der, t) = server(b"body", &[b"HTTP/1.1 201 Created\r\n\r\n{}"]);
+        let a = call(port, "POST", "/x", None, b"body").unwrap();
         t.join().unwrap();
         assert_eq!(
             (a.status, a.body.as_slice(), a.fingerprint),
             (201, &b"{}"[..], fingerprint(&der))
         );
-        assert!(call(port, "GET", "/", b"").is_err());
+        assert!(call(port, "GET", "/", None, b"").is_err());
+    }
+
+    /// The server collects the shares of one person under a cookie: each later share has to bring it back, also after a
+    /// share that was not taken.
+    #[test]
+    fn shares_are_one_set() {
+        let (port, _, t) = server(
+            b"}",
+            &[
+                b"HTTP/1.1 200 OK\r\nset-cookie: other=no; Path=/\r\nset-cookie: __Host-sv-shares=AbC-9; Path=/; Secure\r\n\r\n{}",
+                b"HTTP/1.1 401 No\r\n\r\n{}",
+                b"HTTP/1.1 200 OK\r\n\r\n{}",
+            ],
+        );
+        let share = SecretText::new("made-up".into());
+        let mut set = None;
+        let taken: Vec<bool> = (0..3)
+            .map(|_| unseal_at(port, &share, &mut set).unwrap())
+            .collect();
+        assert_eq!(taken, [true, false, true]);
+        let got = t.join().unwrap();
+        assert!(!got[0].contains("\r\nCookie:"), "{}", got[0]);
+        for next in &got[1..] {
+            assert!(
+                next.contains("\r\nCookie: __Host-sv-shares=AbC-9\r\n"),
+                "{next}"
+            );
+        }
     }
 }
