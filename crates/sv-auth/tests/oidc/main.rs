@@ -1,7 +1,8 @@
-//! Microsoft sign-in with an existing app registration: cases O1 to P28 of docs/tests/sv-auth.md.
+//! Microsoft sign-in with an existing app registration: cases O1 to P29 of docs/tests/sv-auth.md.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod fixture;
 mod flow;
+mod half_way;
 mod keys;
 mod keys_now;
 mod person;

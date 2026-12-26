@@ -40,6 +40,7 @@ pub fn minute(app: &App) {
     {
         tracing::error!(code = e.0, "old sign-in records cannot be removed");
     }
+    crate::restore::expire(app);
     match app.tls.refresh(&app.config.tls_names) {
         Ok(true) => tracing::info!("the internal CA made a new server certificate"),
         Ok(false) => {}

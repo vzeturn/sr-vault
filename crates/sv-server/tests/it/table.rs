@@ -11,9 +11,10 @@ use sv_server::routes::{self, Access, Audit, Route};
 use sv_types::{AuditRecord, Outcome, SystemRole};
 use tokio::task::JoinSet;
 
-/// The two steps of the setup need a vault that is not set up yet.
+/// The steps of the setup need a vault that is not set up yet.
 fn setup(r: &Route) -> bool {
-    r.method == Method::POST && r.path.starts_with("/api/v1/init")
+    r.method == Method::POST
+        && (r.path.starts_with("/api/v1/init") || r.path == "/api/v1/restore/new")
 }
 fn name(r: &Route) -> String {
     format!("{} {}", r.method, r.path)
@@ -89,6 +90,14 @@ fn the_table_is_sound() {
             }
             Access::Roles(roles) => assert!(!roles.is_empty(), "{}", name(r)),
         }
+        // Nobody without an identity sends a file unasked.
+        let upload = matches!(r.body, routes::Body::Upload(_));
+        assert_eq!(
+            r.before.is_some(),
+            upload && !needs_session(r),
+            "{}",
+            name(r)
+        );
         // A second factor belongs to people.
         assert!(!r.step_up || by_person(r), "{}", name(r));
     }
@@ -275,7 +284,7 @@ async fn every_success_is_recorded_and_nothing_secret_is_logged() {
         let all = all.clone();
         async move {
             if setup(r) {
-                // On a server of its own, see foundation.rs.
+                // On a server of its own, see foundation.rs and backup.rs.
                 return;
             }
             let w = World::new().await;
@@ -336,6 +345,10 @@ async fn every_success_is_recorded_and_nothing_secret_is_logged() {
 async fn without_the_audit_nothing_leaves() {
     each(|r| async move {
         let Audit::Record(_) = r.audit else { return };
+        if r.path == "/api/v1/restore/new" {
+            // There is no chain yet. The restored vault writes the restore into its own, see backup.rs.
+            return;
+        }
         let reply = if setup(r) {
             let disk = Disk::default();
             let s = on_disk(&disk).await;

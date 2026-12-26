@@ -288,9 +288,29 @@ impl World {
                 | "api/v1/status"
                 | "api/v1/init/confirm"
                 | "api/v1/auth/methods"
-                | "api/v1/brand",
+                | "api/v1/brand"
+                | "api/v1/restore",
             ) => (nobody(), 200, Value::Null),
-            ("POST", "api/v1/init" | "api/v1/init/confirm") => {
+            ("GET", "api/v1/backups/{id}/file") => {
+                let path = self.backup().await.0;
+                let c = self.owner.client.clone();
+                return Some(Call::new(c, method, path, Bytes::new(), 200));
+            }
+            ("POST", "api/v1/restore") => {
+                let file = self.backup().await.1;
+                let c = self.owner.step_up(s).await.client.clone();
+                return Some(Call::new(c, method, route.into(), file, 200));
+            }
+            ("DELETE", "api/v1/restore") => {
+                self.waiting_backup().await;
+                let c = self.owner.step_up(s).await.client.clone();
+                return Some(Call::new(c, method, route.into(), Bytes::new(), 204));
+            }
+            ("POST", "api/v1/restore/shares") => {
+                self.waiting_backup().await;
+                (nobody(), 200, json!({ "share": self.shares[0] }))
+            }
+            ("POST", "api/v1/init" | "api/v1/init/confirm" | "api/v1/restore/new") => {
                 // On a server of its own, see table.rs.
                 return None;
             }
@@ -429,6 +449,16 @@ impl World {
                 "GET",
                 "auth/saml/metadata"
                 | "auth/me"
+                | "dashboard"
+                | "backups"
+                | "settings/saml"
+                | "settings/sso"
+                | "settings/ldap"
+                | "settings/session"
+                | "settings/syslog"
+                | "settings/backup"
+                | "tls"
+                | "tls/ca"
                 | "secrets"
                 | "secrets/{id}"
                 | "secrets/{id}/versions"
@@ -478,7 +508,25 @@ impl World {
                 owner.post("/api/v1/people/link", &both).await.is(200);
                 (204, json!({ "identity": both["saml"] }))
             }
-            ("POST", "audit/export") => (200, json!({})),
+            ("POST", "audit/export" | "backup") => (200, json!({})),
+            ("PUT", "settings/backup") => (
+                200,
+                json!({ "enabled": true, "hour": 4, "minute": 5, "keep": 3 }),
+            ),
+            ("POST", "tls/csr") => (
+                200,
+                json!({ "common_name": "", "names": ["vault.corp.example"] }),
+            ),
+            ("POST", "tls/import") => {
+                // Its own one, which the clients of the test know. It holds the key too.
+                let file = s.app().config.data_dir.join("tls/server.pem");
+                let pem = std::fs::read_to_string(file).unwrap();
+                (
+                    200,
+                    json!({ "certificate_pem": pem, "private_key_pem": null,
+                        "pfx_base64": null, "pfx_password": null }),
+                )
+            }
             ("PUT", "settings/brand") => (200, brand("#112233")),
             ("PUT", "settings/saml") | ("POST", "settings/saml/test") => {
                 (200, json!(self.idp.settings()))
@@ -509,6 +557,21 @@ impl World {
             id: me["id"].as_str().unwrap().to_owned(),
             totp: String::new(),
         }
+    }
+    /// Path and content of a new backup.
+    async fn backup(&self) -> (String, Bytes) {
+        self.owner.step_up(&self.s).await;
+        let r = self.owner.post("/api/v1/backup", &json!({})).await.is(200);
+        let id = r.json()["id"].as_str().unwrap().to_owned();
+        let path = format!("/api/v1/backups/{id}/file");
+        let file = self.owner.get(&path).await.is(200).body;
+        (path, file)
+    }
+    async fn waiting_backup(&self) {
+        let file = self.backup().await.1;
+        let c = &self.owner.step_up(&self.s).await.client;
+        let r = c.send(Method::POST, "/api/v1/restore", file).await;
+        r.is(200);
     }
     async fn two_ways_in(&self) -> Value {
         json!({ "saml": self.saml_session().await.id, "ldap": self.bob.id })

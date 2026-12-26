@@ -252,7 +252,7 @@ async fn it_goes_on_after_a_restart_and_finds_an_old_copy_of_the_database() {
     put.is(200);
     log.until(head(&s)).await;
     let s = s.again().await;
-    let db = s.dir.path().join("data/vault.db");
+    let db = sv_server::setup::vault_file(&s.app().config.data_dir);
     s.shares("/api/v1/unseal", &shares[..3]).await;
     let end = head(&s);
     log.until(end).await;
@@ -312,6 +312,13 @@ async fn it_goes_on_after_a_restart_and_finds_an_old_copy_of_the_database() {
         .with("x-csrf-token", owner.client.header("x-csrf-token"));
     let d: Dashboard = c.get("/api/v1/dashboard").await.is(200).to();
     assert!(d.warnings.iter().any(|w| w.code == "chain_broken"));
-    let report: ChainReport = c.get("/api/v1/audit/verify").await.is(200).to();
-    assert_eq!(report.state, ChainState::Damaged);
+    // The records of the other chain were forwarded and confirmed since. That does not make it the right one.
+    log.until(head(&s)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..2 {
+        let report: ChainReport = c.get("/api/v1/audit/verify").await.is(200).to();
+        assert_eq!(report.state, ChainState::Damaged);
+        let d: Dashboard = c.get("/api/v1/dashboard").await.is(200).to();
+        assert!(d.warnings.iter().any(|w| w.code == "chain_broken"));
+    }
 }

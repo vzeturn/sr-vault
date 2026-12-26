@@ -169,6 +169,15 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
         }
     }
     syslog::warnings(app, &mut out)?;
+    crate::backup::warnings(app, &mut out)?;
+    if count(counts, |a, _| a == "backup.restored") > 0 {
+        out.push(warn(
+            Critical,
+            "restored",
+            "A backup was put back in the last 24 hours. Rights and accounts that were taken away since that backup are \
+             there again.",
+        ));
+    }
     let alerts = [
         "auth.wrong_passwords",
         "auth.wrong_codes",

@@ -36,6 +36,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 /// A server that never confirms gets the same batch again and again, so not often.
 const UNCONFIRMED_PAUSE: Duration = Duration::from_secs(600);
 const STEP: Duration = Duration::from_secs(10);
+/// Ten years. Every batch begins them again.
+const MARK_MS: i64 = 10 * 365 * 86_400_000;
 
 /// The last record that the server has confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,9 +250,13 @@ fn beside(app: &App) -> PathBuf {
     app.config.data_dir.join(BESIDE)
 }
 pub const BESIDE: &str = "forwarded.json";
+/// The mark that did not fit the chain. The forwarding goes on with the chain that is there and writes new marks, so
+/// without this file the proof of an exchanged database would be gone after a minute. A restore over this machine
+/// removes it, and otherwise only somebody at the console.
+pub const DIFFERED: &str = "forwarded-differs.json";
 
-fn read_beside(app: &App) -> Option<Mark> {
-    serde_json::from_slice(&std::fs::read(beside(app)).ok()?).ok()
+fn read_mark(path: &std::path::Path) -> Option<Mark> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 fn read_inside(vault: &Vault) -> Result<Option<Mark>, sv_core::Error> {
     let item = vault.kv_get(COLLECTION, KEY)?;
@@ -259,9 +265,13 @@ fn read_inside(vault: &Vault) -> Result<Option<Mark>, sv_core::Error> {
 
 /// The last record that the server has confirmed, for the check of the chain.
 pub fn confirmed(app: &App) -> Option<AuditAnchor> {
-    let inside = read_inside(&app.vault).ok().flatten();
-    let newest = [inside, read_beside(app)].into_iter().flatten();
-    newest.max_by_key(|m| m.seq).map(|m| AuditAnchor {
+    let differed = read_mark(&app.config.data_dir.join(DIFFERED));
+    let newest = || {
+        let inside = read_inside(&app.vault).ok().flatten();
+        let both = [inside, read_mark(&beside(app))].into_iter().flatten();
+        both.max_by_key(|m| m.seq)
+    };
+    differed.or_else(newest).map(|m| AuditAnchor {
         seq: m.seq,
         hash: m.hash,
     })
@@ -345,6 +355,16 @@ fn compare(app: &App) -> Result<(), sv_core::Error> {
     }
     tracing::error!("the audit chain is not the one that was forwarded");
     app.chain_damaged.store(true, Relaxed);
+    let kept = app.config.data_dir.join(DIFFERED);
+    if !kept.exists() {
+        let mark = Mark {
+            seq: mark.seq,
+            hash: mark.hash.clone(),
+        };
+        let text = serde_json::to_vec(&mark).map_err(|_| sv_core::Error::Integrity)?;
+        // Without it nothing is forwarded, so the old mark stays where it is.
+        crate::tls::write_private(&kept, &text)?;
+    }
     let event = AuditEvent::new("audit.differs", Outcome::Failure).detail("forwarded", mark.seq);
     app.vault.record(&system, event).map(drop)
 }
@@ -357,11 +377,12 @@ fn note(app: &App, mark: &Mark) -> Result<(), sv_core::Error> {
         collection: COLLECTION.into(),
         key: KEY.into(),
         value: SecretBytes::new(text.clone()),
-        expires_at: None,
+        // With an end the core writes no audit record of its own for it. That would have to be forwarded, and so on for
+        // ever.
+        expires_at: Some(app.now() + MARK_MS),
         expected: None,
     };
     let system = Context::system("forwarding");
-    // No audit record: it would have to be forwarded, and so on for ever.
     app.vault.kv_write(&system, vec![op], Vec::new())?;
     if let Err(e) = crate::tls::write_private(&beside(app), &text) {
         tracing::warn!(kind = %e.kind(), "the mark of the forwarding cannot be written");

@@ -3,21 +3,21 @@ use crate::{common::*, seal::FakeTpm};
 use sv_core::*;
 use sv_types::*;
 
-type Row = (Vec<u8>, Vec<u8>);
-fn key(id: &str) -> Vec<u8> {
+pub type Row = (Vec<u8>, Vec<u8>);
+pub fn key(id: &str) -> Vec<u8> {
     uuid::Uuid::parse_str(id).unwrap().as_bytes().to_vec()
 }
-fn table(rig: &mut Rig, name: &'static str) -> Vec<Row> {
+pub fn table(rig: &mut Rig, name: &'static str) -> Vec<Row> {
     rig.close();
     let all = rows(&rig.path(), name);
     rig.reopen();
     all
 }
-fn of(all: &[Row], key: &[u8]) -> Vec<u8> {
+pub fn of(all: &[Row], key: &[u8]) -> Vec<u8> {
     all.iter().find(|(k, _)| k == key).unwrap().1.clone()
 }
 /// Changes the raw file and leaves the vault sealed.
-fn raw(rig: &mut Rig, change: impl FnOnce(&redb::WriteTransaction)) {
+pub fn raw(rig: &mut Rig, change: impl FnOnce(&redb::WriteTransaction)) {
     rig.close();
     let db = redb::Database::open(rig.path()).unwrap();
     let txn = db.begin_write().unwrap();
@@ -27,7 +27,7 @@ fn raw(rig: &mut Rig, change: impl FnOnce(&redb::WriteTransaction)) {
     rig.open();
 }
 /// The changes together with a missing proof, so that the state as a whole cannot be proven.
-fn spoil(rig: &mut Rig, change: impl FnOnce(&redb::WriteTransaction)) {
+pub fn spoil(rig: &mut Rig, change: impl FnOnce(&redb::WriteTransaction)) {
     rig.close();
     let all = rows(&rig.path(), "proofs");
     let proof = all.into_iter().find(|(k, _)| k[0] == 3).unwrap().0;
@@ -36,20 +36,20 @@ fn spoil(rig: &mut Rig, change: impl FnOnce(&redb::WriteTransaction)) {
         put_raw(t, "proofs", &proof, None);
     });
 }
-fn lose_head(rig: &mut Rig) {
+pub fn lose_head(rig: &mut Rig) {
     raw(rig, |t| put_raw(t, "meta", b"audit_head", Some(b"junk")));
     unseal(rig.v(), &rig.shares);
     assert_eq!(rig.v().status().recovery.as_deref(), Some("audit_head"));
 }
-fn accept(rig: &Rig, owner: Option<&Grant>) -> Result<Accepted> {
+pub fn accept(rig: &Rig, owner: Option<&Grant>) -> Result<Accepted> {
     rig.v()
         .accept_state(&sys(), &texts(&rig.shares)[..3], owner)
 }
-fn in_recovery(rig: &Rig) {
+pub fn in_recovery(rig: &Rig) {
     unseal(rig.v(), &rig.shares);
     assert_eq!(rig.v().status().recovery.as_deref(), Some("state"));
 }
-fn allow(rig: &Rig, who: &str, caps: &[Capability]) -> Grant {
+pub fn allow(rig: &Rig, who: &str, caps: &[Capability]) -> Grant {
     let g = grant(SubjectKind::User, who, "erp", caps);
     rig.v().put_grant(&sys(), g).unwrap()
 }
@@ -459,19 +459,44 @@ fn a_forged_spool_record_proves_nothing() {
     assert_eq!(try_read(&rig, "eve", &id), Some(Error::NotFound));
 }
 
+/// The rule "after a lost head no older record proves anything". The attacker cuts off the removal of his
+/// grant together with the head, but leaves the grant itself away, so the accept has nothing to name. He puts
+/// the grant back later, when the head is whole again: its old record must not speak for it.
 #[test]
-fn missing_rows_and_settings_are_counted() {
+fn a_record_from_before_a_lost_head_proves_nothing_later() {
+    let mut rig = Rig::new();
+    let id = rig.secret("erp/sa", "x").meta.id;
+    let g = allow(&rig, "eve", &[Capability::Reveal]);
+    let k = key(&g.id);
+    let old = of(&table(&mut rig, "grants"), &k);
+    let seq = rig.v().audit_head().unwrap().seq;
+    rig.v().delete_grant(&sys(), &g.id).unwrap();
+    rig.close();
+    let cut: Vec<_> = rows(&rig.path(), "audit")
+        .into_iter()
+        .filter(|(k, _)| u64::from_be_bytes(k[..].try_into().unwrap()) > seq)
+        .collect();
+    raw(&mut rig, |t| {
+        put_raw(t, "meta", b"audit_head", None);
+        cut.iter().for_each(|(k, _)| put_raw(t, "audit", k, None));
+    });
+    unseal(rig.v(), &rig.shares);
+    let got = accept(&rig, Some(&role("olga", SystemRole::Owner))).unwrap();
+    assert_eq!(says(&got.unproven, &g.id), None, "it is not in the file");
+    assert_eq!(got.missing, 1);
+
+    spoil(&mut rig, |t| put_raw(t, "grants", &k, Some(&old)));
+    in_recovery(&rig);
+    let got = accept(&rig, None).unwrap();
+    assert_eq!(says(&got.unproven, &g.id), Some(ChainSays::Nothing));
+    assert_eq!(try_read(&rig, "eve", &id), Some(Error::NotFound));
+}
+
+#[test]
+fn missing_rows_are_counted() {
     let mut rig = Rig::new();
     let (a, b) = (rig.secret("a", "x").meta.id, rig.secret("b", "y").meta.id);
     let g = allow(&rig, "bob", &[Capability::Reveal]);
-    let put = KvOp::Put {
-        collection: "settings".into(),
-        key: "k".into(),
-        value: SecretBytes::new(b"v".to_vec()),
-        expires_at: None,
-        expected: None,
-    };
-    rig.v().kv_write(&sys(), vec![put], vec![]).unwrap();
     rig.v().delete_grant(&sys(), &g.id).unwrap();
     let g = allow(&rig, "bob", &[Capability::Reveal]);
     spoil(&mut rig, |t| {
@@ -481,8 +506,7 @@ fn missing_rows_and_settings_are_counted() {
     in_recovery(&rig);
     let got = accept(&rig, None).unwrap();
     // The grant that was removed in the usual way does not count.
-    assert_eq!((got.missing, got.collection_unproven), (2, 1));
-    assert!(rig.v().kv_get("settings", "k").unwrap().is_some());
+    assert_eq!(got.missing, 2);
     assert_eq!(rig.read(&b).unwrap(), "y");
 }
 

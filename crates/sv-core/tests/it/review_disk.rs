@@ -230,10 +230,21 @@ fn more_waiting_bytes_than_allowed_are_refused_at_once() {
     };
     assert_eq!(put(60_000).err(), Some(Error::Busy));
     put(1000).unwrap();
+    // Names, descriptions and tags wait in the memory too.
+    let rig = Rig::with(|o| o.queue_bytes = 2_000);
+    let mut long = input("d", None);
+    long.description = "x".repeat(1_900);
+    long.tags = [("k".to_owned(), "v".repeat(100))].into();
+    let made = rig.v().create_secret(&user("ann"), long.clone(), None);
+    assert_eq!(made.err(), Some(Error::Busy));
+    let id = make(rig.v(), "e", "x").unwrap();
+    let by = user("ann");
+    let changed = rig.v().update_secret(&by, &id, long, None);
+    assert_eq!(changed.err(), Some(Error::Busy));
     assert!(rig.check().ok);
 }
 
-/// On a real small file system: set SV_SMALL_DISK to an empty directory on one of 80 to 200 MiB, which is
+/// On a real small file system: set SV_SMALL_DISK to an empty directory on one of 80 MiB or more, which is
 /// filled completely, once under the running vault and once while it is closed.
 #[test]
 #[ignore = "needs a small file system in SV_SMALL_DISK"]
@@ -268,10 +279,12 @@ fn take_all(filler: &Path) {
 }
 fn fill_up(dir: &Path, closed: bool) {
     let (now, time) = clock();
+    let disk = rustix::fs::statvfs(dir).unwrap();
     let options = Options {
         clock: now,
-        // A quarter of it is more than a file system may call free and still refuse to give.
-        reserve_bytes: 24 * MIB,
+        // A reserve is made only when three times its size is free. A quarter of it is more than a file system
+        // may call free and still refuse to give.
+        reserve_bytes: (disk.f_bavail * disk.f_frsize / 4).min(24 * MIB),
         ..Options::default()
     };
     let open = || Vault::open(&dir.join("vault.db"), options.clone());
