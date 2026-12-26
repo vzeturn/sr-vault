@@ -157,9 +157,20 @@ pub struct Records {
     inner: MemoryStore,
     /// Runs once after the next write to this table.
     after: Mutex<Option<(Table, Hook)>>,
+    /// Lasting records that are damaged or gone, by key.
+    lost: Mutex<HashSet<(Table, String)>>,
 }
 
 impl Records {
+    /// What the vault answers for the name of a lost record.
+    fn whole(&self, table: Table, key: &str) -> Result<(), StoreError> {
+        let lost = self.lost.lock().unwrap();
+        if lost.contains(&(table, key.to_owned())) {
+            return Err(StoreError("integrity"));
+        }
+        Ok(())
+    }
+
     fn written(&self, table: Table) {
         let mut hook = self.after.lock().unwrap();
         let now = hook.take_if(|(t, _)| *t == table);
@@ -172,6 +183,7 @@ impl Records {
 
 impl Store for Records {
     fn get(&self, table: Table, key: &str, now: i64) -> Result<Option<Bytes>, StoreError> {
+        self.whole(table, key)?;
         self.inner.get(table, key, now)
     }
 
@@ -183,6 +195,7 @@ impl Store for Records {
         expires_at: Option<i64>,
         now: i64,
     ) -> Result<bool, StoreError> {
+        self.whole(table, key)?;
         let done = self.inner.insert_new(table, key, value, expires_at, now)?;
         if done {
             self.written(table);
@@ -198,6 +211,7 @@ impl Store for Records {
         value: &[u8],
         now: i64,
     ) -> Result<bool, StoreError> {
+        self.whole(table, key)?;
         let done = self.inner.replace(table, key, expected, value, now)?;
         if done {
             self.written(table);
@@ -206,6 +220,7 @@ impl Store for Records {
     }
 
     fn take(&self, table: Table, key: &str, now: i64) -> Result<Option<Bytes>, StoreError> {
+        self.whole(table, key)?;
         let taken = self.inner.take(table, key, now)?;
         if taken.is_some() {
             self.written(table);
@@ -214,6 +229,9 @@ impl Store for Records {
     }
 
     fn list(&self, table: Table, now: i64) -> Result<Vec<(String, Bytes)>, StoreError> {
+        if self.lost.lock().unwrap().iter().any(|(t, _)| *t == table) {
+            return Err(StoreError("integrity"));
+        }
         self.inner.list(table, now)
     }
 
@@ -331,6 +349,19 @@ impl World {
     /// Does something between the next write to this table and the rest of that call.
     pub fn after(&self, table: Table, run: impl FnOnce() + Send + 'static) {
         *self.store.after.lock().unwrap() = Some((table, Box::new(run)));
+    }
+
+    /// This record is damaged from now on: the vault answers for its name and for the list of its group as
+    /// `tests/it/lost.rs` of sv-core shows.
+    pub fn lose(&self, table: Table, key: &str) {
+        let new = self.store.lost.lock().unwrap().insert((table, key.into()));
+        assert!(new, "lost already");
+    }
+
+    /// An owner takes the damaged record out of the vault: now there is none.
+    pub fn take_out(&self, table: Table, key: &str) {
+        assert!(self.store.lost.lock().unwrap().remove(&(table, key.into())));
+        self.store.take(table, key, self.clock.now_ms()).unwrap();
     }
 
     /// Did what waited for a write happen?

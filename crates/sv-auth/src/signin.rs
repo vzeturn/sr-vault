@@ -2,7 +2,7 @@
 //! be guessed. The HTTP layer calls this and does not combine the parts itself.
 use crate::alert::{Alert, AlertSink};
 use crate::crypto::Secret;
-use crate::error::{AuthError, Refusal};
+use crate::error::{AuthError, Refusal, unless_lost};
 use crate::ldap::{AccountGate, PasswordDirectory};
 use crate::local::LocalAccounts;
 use crate::oidc::OidcService;
@@ -206,7 +206,7 @@ impl SignIn {
 
     fn first_factor(&self, mut holder: Holder) -> Result<FirstFactor, AuthError> {
         let p = &self.parts;
-        holder.principal.person = p.people.person_of(&holder.principal.id)?;
+        holder.principal.person = self.person_now(&holder.principal)?;
         let enrolled = p.totp.is_enrolled(holder.principal.factor_key())?;
         let purpose = if enrolled {
             Purpose::Totp
@@ -219,6 +219,19 @@ impl SignIn {
             principal: holder.principal,
             link: None,
         })
+    }
+
+    /// The person of somebody who signs in. While the link cannot be read nobody gets in as somebody who
+    /// might be wrong, but a break-glass account is a person of its own then: it has a password and a
+    /// second factor of its own, and is the way to take the damaged link out of the vault.
+    fn person_now(&self, who: &Principal) -> Result<String, AuthError> {
+        match self.parts.people.person_of(&who.id) {
+            Err(e) if e.is_lost() && who.method == AuthMethod::BreakGlass => {
+                tracing::warn!("person link damaged, the break-glass account signs in as itself");
+                Ok(who.id.clone())
+            }
+            person => person,
+        }
     }
 
     /// One guess at a code of a person, counted for the person and the address. While the person has to
@@ -396,7 +409,7 @@ impl SignIn {
         let (p, who) = (&self.parts, &holder.principal);
         Ok(
             (who.method != AuthMethod::BreakGlass || p.local.is_current(holder)?)
-                && p.people.person_of(&who.id)? == who.person
+                && self.person_now(who)? == who.person
                 && self.still_backed(who)?
                 && holder
                     .link
@@ -554,9 +567,8 @@ impl SignIn {
     /// Ends everything that is open of a person: tickets, sessions, reports of signing keys and waiting
     /// links. To be called when a role is taken away. The second factor stays.
     pub fn withdraw(&self, identity: &str) -> Result<(), AuthError> {
-        let person = self.parts.people.person_of(identity)?;
         self.end_all(identity)?;
-        self.end_all(&person)
+        self.end_all(&self.parts.people.person_of(identity)?)
     }
 
     fn link(
@@ -571,9 +583,9 @@ impl SignIn {
             return Ok(());
         };
         // Its own second factor is of no use any more: the person's counts now. A break-glass account
-        // keeps its own.
+        // keeps its own. A damaged one is no way in, and the link is made already.
         if !moved.starts_with("local:") {
-            p.totp.reset(&moved)?;
+            unless_lost(p.totp.reset(&moved), "second factor")?;
         }
         self.end_all(&moved)?;
         p.alerts.raise(Alert::PersonsLinked {
@@ -629,13 +641,15 @@ impl SignIn {
         }
         self.end_all(&person)?;
         self.end_all(identity)?;
-        // Not known who enrolled it counts as "through the link".
-        let own = match self.parts.totp.enrolled_by(&person)? {
-            Some(by) => self.parts.people.person_of(&by)? == person,
-            None => false,
-        };
-        if !own {
-            self.parts.totp.reset(&person)?;
+        // Not known who enrolled it counts as "through the link", also when a record of it is damaged. A
+        // damaged factor lets nobody in and cannot be enrolled anew before an owner takes it out.
+        let by = unless_lost(self.parts.totp.enrolled_by(&person), "second factor")?.flatten();
+        let by = by.map(|id| self.parts.people.person_of(&id));
+        let by = by
+            .map(|found| unless_lost(found, "person link"))
+            .transpose()?;
+        if by.flatten().as_ref() != Some(&person) {
+            unless_lost(self.parts.totp.reset(&person), "second factor")?;
         }
         self.parts.alerts.raise(Alert::PersonsUnlinked {
             identity: identity.to_owned(),
@@ -662,9 +676,11 @@ impl SignIn {
     /// Removes the second factor of a person (lost phone) and ends everything that is open.
     pub fn reset_factor(&self, identity: &str) -> Result<bool, AuthError> {
         let factor = self.factor_of(identity)?;
-        let was = self.parts.totp.reset(&factor)?;
+        // The sessions end also when the record of the factor is damaged. The error stays: the person can
+        // enrol again only after an owner took the record out.
+        let was = self.parts.totp.reset(&factor);
         self.end_all(&factor)?;
-        Ok(was)
+        was
     }
 
     /// Lets a factor work again that was blocked after too many wrong codes.
@@ -694,8 +710,9 @@ impl SignIn {
             return Ok(false);
         };
         self.end_all(&id)?;
-        self.parts.totp.reset(&id)?;
-        self.parts.people.unlink(&id)?;
+        // The account is gone, and no other one ever gets its identity.
+        unless_lost(self.parts.totp.reset(&id), "second factor")?;
+        unless_lost(self.parts.people.unlink(&id), "person link")?;
         Ok(true)
     }
 

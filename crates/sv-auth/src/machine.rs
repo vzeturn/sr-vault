@@ -2,7 +2,7 @@
 use crate::cidr::{Cidr, allowed};
 use crate::clock::Clock;
 use crate::crypto::{Secret, random, random_token, same, sha256_hex};
-use crate::error::{AuthError, Refusal};
+use crate::error::{AuthError, Refusal, unless_lost};
 use crate::principal::Principal;
 use crate::session::{Session, SessionKind};
 use crate::store::{Store, Table, decode, load, save_new, update};
@@ -335,7 +335,7 @@ impl Machines {
         })?
         .ok_or(Refusal::UnknownAccount)?;
         for k in before.iter().filter(|k| !after.contains(k)) {
-            self.store.take(Table::MachineIndex, k, now)?;
+            self.drop_row(Table::MachineIndex, k, now)?;
         }
         Ok(view)
     }
@@ -354,8 +354,15 @@ impl Machines {
             Ok::<_, AuthError>(before)
         })?
         .ok_or(Refusal::UnknownAccount)?;
-        self.store.take(Table::AwsKey, &replaced, now)?;
+        self.drop_row(Table::AwsKey, &replaced, now)?;
         Ok(c.shown)
+    }
+
+    /// Takes an index or a key away whose machine does not name it any more. One that is damaged opens
+    /// nothing, so it must not stop the rest.
+    fn drop_row(&self, table: Table, key: &str, now: i64) -> Result<(), AuthError> {
+        let done = self.store.take(table, key, now).map_err(AuthError::from);
+        unless_lost(done, "way in of a machine").map(|_| ())
     }
 
     /// Removes the machine and every way in. Close its sessions as well.
@@ -366,11 +373,15 @@ impl Machines {
         };
         let r: Record = decode(&raw)?;
         for k in r.index_keys() {
-            self.store.take(Table::MachineIndex, &k, now)?;
+            self.drop_row(Table::MachineIndex, &k, now)?;
         }
-        for (key, raw) in self.store.list(Table::AwsKey, now)? {
-            if decode::<KeyRecord>(&raw)?.machine_id == id {
-                self.store.take(Table::AwsKey, &key, now)?;
+        self.drop_row(Table::AwsKey, &r.access_key_id, now)?;
+        // Its temporary keys. Those that cannot be listed work no more either: their machine is gone.
+        let all = self.store.list(Table::AwsKey, now).map_err(AuthError::from);
+        for (key, raw) in unless_lost(all, "keys of machines")?.unwrap_or_default() {
+            let read = decode::<KeyRecord>(&raw).map_err(AuthError::from);
+            if unless_lost(read, "key of a machine")?.is_some_and(|k| k.machine_id == id) {
+                self.drop_row(Table::AwsKey, &key, now)?;
             }
         }
         Ok(true)

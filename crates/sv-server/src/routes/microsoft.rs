@@ -429,8 +429,11 @@ fn link_account(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .target(&who.id, Some(&who.login))
         .detail("microsoft", &link.microsoft.id)
         .detail("next", if first.enrolled { "code" } else { "enrolment" });
-    app.vault
-        .kv_write(&req.ctx, vec![people::seen(app, who)?], vec![event])?;
+    app.vault.kv_write(
+        &req.ctx,
+        Vec::from_iter(people::seen(app, who)?),
+        vec![event],
+    )?;
     ok(&MicrosoftLinkFactor {
         ticket: first.ticket.expose().to_owned(),
         enrolled: first.enrolled,
