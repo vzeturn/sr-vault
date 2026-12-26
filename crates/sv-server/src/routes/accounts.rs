@@ -1,6 +1,6 @@
 //! Break-glass accounts. Only an owner sees and changes them; their roles are grants like all others.
 use super::{Access, Route, SMALL};
-use crate::authstore::audited;
+use crate::authstore::{Change, audited};
 use crate::dispatch::{Req, done, ok, page};
 use crate::error::{Fail, admin_fail};
 use crate::identity::local_id;
@@ -11,6 +11,7 @@ use axum::response::Response;
 use std::sync::Arc;
 use sv_auth::Secret;
 use sv_auth::local::LocalAccount as Stored;
+use sv_auth::store::Table;
 use sv_core::{AuditEvent, Context};
 use sv_types::{Grant, LocalAccount, LocalAccountInput, Outcome, SubjectKind, SystemRole};
 
@@ -141,9 +142,13 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
     let event = event("account.create", "", input.username.trim());
     // The hash of the password takes a while, so nothing is written before it is ready.
-    let account = audited(&app.vault, &req.ctx, event, || {
-        wait(auth.local.create(&input.username, password)).map_err(admin_fail)
-    })?;
+    let account = audited(
+        app,
+        &req.ctx,
+        Change::Put(Table::LocalAccount),
+        event,
+        || wait(auth.local.create(&input.username, password)).map_err(admin_fail),
+    )?;
     save_display(app, &req.ctx, &account, &input.display)?;
     set_roles(app, &req.ctx, &account, &input.roles)?;
     if !input.enabled {
@@ -205,15 +210,23 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let sign_in = &auth.sign_in;
     if let Some(password) = password {
         let event = event(ACTION, &account.id, &account.username).detail("changed", "password");
-        audited(&app.vault, &req.ctx, event, || {
-            wait(sign_in.set_local_password(&account.username, password)).map_err(admin_fail)
-        })?;
+        audited(
+            app,
+            &req.ctx,
+            Change::Put(Table::LocalAccount),
+            event,
+            || wait(sign_in.set_local_password(&account.username, password)).map_err(admin_fail),
+        )?;
     }
     if account.enabled != input.enabled {
         let event = event(ACTION, &account.id, &account.username).detail("enabled", input.enabled);
-        audited(&app.vault, &req.ctx, event, || {
-            sign_in.set_local_enabled(&account.username, input.enabled)
-        })?;
+        audited(
+            app,
+            &req.ctx,
+            Change::Put(Table::LocalAccount),
+            event,
+            || sign_in.set_local_enabled(&account.username, input.enabled),
+        )?;
     }
     save_display(app, &req.ctx, &account, &input.display)?;
     set_roles(app, &req.ctx, &account, &input.roles)?;
@@ -234,9 +247,13 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         app.vault.delete_grant(&req.ctx, &g.id)?;
     }
     let event = event("account.delete", &account.id, &account.username);
-    audited(&app.vault, &req.ctx, event, || {
-        auth.sign_in.delete_local(&account.username)
-    })?;
+    audited(
+        app,
+        &req.ctx,
+        Change::Delete(Table::LocalAccount),
+        event,
+        || auth.sign_in.delete_local(&account.username),
+    )?;
     let gone = Known::forget(&local_id(&account.id));
     app.vault.kv_write(&req.ctx, vec![gone], vec![])?;
     done()

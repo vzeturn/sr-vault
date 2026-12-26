@@ -145,7 +145,7 @@ fn different_people(app: &App, req: &Req, a: &ApprovalRecord) -> Result<(), Fail
         .target(&a.secret_id, Some(&a.secret_name))
         .detail("approval", &a.id)
         .detail("why", e.audit_reason());
-    app.vault.record(&req.ctx, event)?;
+    app.refused(&req.ctx, event);
     Err(e.into())
 }
 
@@ -182,14 +182,12 @@ fn changes(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 fn request_change(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    let input: ChangeInput = req.json()?;
-    if let Some(values) = input.change.values {
-        // Wipes them.
-        drop(sv_core::SecretValues::new(values));
+    let mut input: ChangeInput = req.json()?;
+    if input.change.values.is_some() {
         return Err(Fail::invalid());
     }
     let change = ProtectionChange {
-        name: input.change.name,
+        name: std::mem::take(&mut input.change.name),
         sensitivity: input.change.sensitivity,
         require_reason: input.change.require_reason,
         require_approval: input.change.require_approval,

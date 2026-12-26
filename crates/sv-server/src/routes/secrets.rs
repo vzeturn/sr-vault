@@ -174,7 +174,9 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 fn restore(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    answer(&app.vault.restore_secret(&req.ctx, req.param("id"))?)
+    let old = meta(app, req)?;
+    guard(app, req, &old, Capability::Manage, "secret.restore")?;
+    answer(&app.vault.restore_secret(&req.ctx, &old.id)?)
 }
 
 fn versions(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {

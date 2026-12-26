@@ -6,7 +6,9 @@
 //! Open SAML requests, tickets between two factors and used AWS signatures stay in memory. A stranger can create
 //! the first kind without signing in, so they must not reach the disk; and an answer to a request that a restart
 //! has forgotten is refused, so nothing can be used twice.
+use crate::denials::Denials;
 use crate::error::Fail;
+use crate::state::App;
 use std::cell::RefCell;
 use std::sync::Arc;
 use sv_auth::store::Bytes;
@@ -19,33 +21,78 @@ const PAGE: usize = 1000;
 /// Tries when another call changes the same record at the same time.
 const TRIES: usize = 32;
 
-thread_local! {
-    /// Audit records that go into the next write of this thread, see [`audited`].
-    static ATTACHED: RefCell<Option<(Context, AuditEvent)>> = const { RefCell::new(None) };
+/// The one write that makes an administrative change true.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// The record is new or gets a new value.
+    Put(Table),
+    Delete(Table),
 }
 
-/// Runs one administrative change. Its audit record is written in the same transaction as the first change that
-/// `change` makes: there is no moment with the change on the disk and without its record.
+struct Attached {
+    to: Change,
+    ctx: Context,
+    event: AuditEvent,
+}
+
+thread_local! {
+    /// The audit record that goes into a coming write of this thread, see [`audited`].
+    static ATTACHED: RefCell<Option<Attached>> = const { RefCell::new(None) };
+}
+
+/// Nothing stays attached when the change ends, not even after a panic: the thread goes on with other requests.
+struct Detach;
+impl Drop for Detach {
+    fn drop(&mut self) {
+        ATTACHED.take();
+    }
+}
+
+/// Runs one administrative change. Its audit record is written in the same transaction as the write `to`: there is no
+/// moment with the change on the disk and without its record. Other writes on the way, such as the "last seen" of the
+/// administrator's session or an index, never carry it, so a change that ends before `to` leaves no success behind.
+/// If `to` was not needed, the record says so in `nothing_changed`.
 pub fn audited<T, E: Into<Fail>>(
-    vault: &Vault,
+    app: &App,
     ctx: &Context,
+    to: Change,
     event: AuditEvent,
     change: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, Fail> {
-    ATTACHED.set(Some((ctx.clone(), event.clone())));
+    audited_in(&app.vault, &app.denials, ctx, to, event, change)
+}
+
+fn audited_in<T, E: Into<Fail>>(
+    vault: &Vault,
+    denials: &Denials,
+    ctx: &Context,
+    to: Change,
+    event: AuditEvent,
+    change: impl FnOnce() -> Result<T, E>,
+) -> Result<T, Fail> {
+    let _detach = Detach;
+    ATTACHED.set(Some(Attached {
+        to,
+        ctx: ctx.clone(),
+        event: event.clone(),
+    }));
     let result = change().map_err(Into::into);
     let left = ATTACHED.take();
     match result {
         Ok(done) => {
-            if let Some((ctx, event)) = left {
-                vault.record(&ctx, event)?;
+            if let Some(a) = left {
+                vault.record(&a.ctx, a.event.detail("nothing_changed", true))?;
             }
             Ok(done)
         }
         Err(fail) => {
             let mut failed = event.detail("why", fail.code);
+            if left.is_none() {
+                // The change is on the disk with its record, but something that belongs to it did not work.
+                failed = failed.detail("changed", "partly");
+            }
             failed.outcome = Outcome::Failure;
-            vault.record(ctx, failed)?;
+            denials.refused(vault, ctx, failed);
             Err(fail)
         }
     }
@@ -110,19 +157,20 @@ impl VaultStore {
     }
 
     /// False: somebody else was faster.
-    fn write(&self, op: KvOp) -> Result<bool, StoreError> {
-        let (ctx, events) = match ATTACHED.take() {
-            Some((ctx, event)) => (ctx, vec![event]),
+    fn write(&self, change: Change, op: KvOp) -> Result<bool, StoreError> {
+        let attached = ATTACHED.with_borrow_mut(|a| a.take_if(|a| a.to == change));
+        let (ctx, events) = match &attached {
+            Some(a) => (a.ctx.clone(), vec![a.event.clone()]),
             None => (Context::system("auth"), Vec::new()),
         };
-        let keep = events.first().cloned();
-        match self.vault.kv_write(&ctx, vec![op], events) {
+        let done = self.vault.kv_write(&ctx, vec![op], events);
+        if done.is_err() && attached.is_some() {
+            // Nothing was written, so the audit record waits for the next try.
+            ATTACHED.set(attached);
+        }
+        match done {
             Ok(_) => Ok(true),
-            Err(Error::StaleRevision) => {
-                // Nothing was written, so the audit record waits for the next try.
-                ATTACHED.set(keep.map(|e| (ctx, e)));
-                Ok(false)
-            }
+            Err(Error::StaleRevision) => Ok(false),
             Err(e) => Err(broken(e)),
         }
     }
@@ -141,13 +189,14 @@ impl Store for VaultStore {
         expires_at: Option<i64>,
         _now: i64,
     ) -> Result<bool, StoreError> {
-        self.write(KvOp::Put {
+        let op = KvOp::Put {
             collection: collection(table),
             key: row(key),
             value: wrap(key, value),
             expires_at,
             expected: Some(0),
-        })
+        };
+        self.write(Change::Put(table), op)
     }
 
     fn replace(
@@ -164,13 +213,14 @@ impl Store for VaultStore {
         if !sv_auth::crypto::same(&old.value, expected) {
             return Ok(false);
         }
-        self.write(KvOp::Put {
+        let op = KvOp::Put {
             collection: collection(table),
             key: row(key),
             value: wrap(key, value),
             expires_at: old.expires_at,
             expected: Some(old.revision),
-        })
+        };
+        self.write(Change::Put(table), op)
     }
 
     fn take(&self, table: Table, key: &str, _now: i64) -> Result<Option<Bytes>, StoreError> {
@@ -178,12 +228,12 @@ impl Store for VaultStore {
             let Some(old) = self.find(table, key)? else {
                 return Ok(None);
             };
-            let gone = self.write(KvOp::Delete {
+            let op = KvOp::Delete {
                 collection: collection(table),
                 key: row(key),
                 expected: Some(old.revision),
-            })?;
-            if gone {
+            };
+            if self.write(Change::Delete(table), op)? {
                 return Ok(Some(old.value));
             }
         }

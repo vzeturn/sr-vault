@@ -142,9 +142,17 @@ async fn no_route_opens_without_the_right_session() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_change_without_the_csrf_token() {
-    let w = World::new().await;
-    for r in routes::all().filter(|r| by_person(r) && is_change(r)) {
-        let c = w.owner.client.with("content-type", "application/json");
+    let all: Vec<_> = routes::all()
+        .filter(|r| by_person(r) && is_change(r))
+        .collect();
+    // Refusals of one person are joined into one record after 20 in a minute, so each gets a few routes.
+    let mut w = World::new().await;
+    for (n, r) in all.into_iter().enumerate() {
+        if n % 24 == 23 {
+            w = World::new().await;
+        }
+        let p = [&w.owner, &w.admin, &w.operator, &w.auditor][n % 4];
+        let c = p.client.with("content-type", "application/json");
         for c in [
             c.without("x-csrf-token"),
             c.with("x-csrf-token", ""),
@@ -203,10 +211,15 @@ async fn no_route_opens_for_a_wrong_role() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn administration_asks_for_a_fresh_second_factor() {
-    let w = World::new().await;
+    let mut w = World::new().await;
     w.s.clock.advance(6 * 60_000);
     let mut asked = 0;
     for r in routes::all().filter(|r| r.step_up) {
+        // Refusals of one person are joined into one record after 20 in a minute.
+        if asked % 15 == 14 {
+            w = World::new().await;
+            w.s.clock.advance(6 * 60_000);
+        }
         let reply = plain(&w, &w.owner, r).await;
         assert_eq!(
             (reply.status.as_u16(), reply.code().as_str()),

@@ -4,11 +4,12 @@
 //! A refused one is recorded with the reason and a fingerprint of the typed name, because people type passwords
 //! into the wrong field.
 use super::{Access, Route, SMALL};
-use crate::authstore::audited;
+use crate::authstore::{Change, audited};
 use crate::back::HOME;
 use crate::dispatch::{self, COOKIE, CSRF_HEADER, Req, bucket, done, ok, set_cookie};
 use crate::error::Fail;
 use crate::limits::{Pool, counted};
+use crate::opened::{close, or_closed};
 use crate::setup::{self, wait};
 use crate::state::{App, Auth};
 use crate::{identity, people};
@@ -19,6 +20,7 @@ use std::time::Instant;
 use sv_auth::saml::{BROWSER_COOKIE, SamlStart};
 use sv_auth::session::{NewSession, Session, StepUpPurpose as Purpose};
 use sv_auth::signin::{Realm, SamlOutcome};
+use sv_auth::store::Table;
 use sv_auth::totp::Codes;
 use sv_auth::{AuthError, Refusal, Secret};
 use sv_core::AuditEvent;
@@ -135,6 +137,7 @@ pub static ROUTES: &[Route] = &[
         machine,
     )
     .pool(Pool::Machine)
+    .signs_in()
     .json(SMALL),
 ];
 
@@ -144,7 +147,8 @@ fn refuse(app: &App, req: &Req, action: &'static str, name: Option<&str>, e: Aut
     let outcome = match e {
         // Guesses that nobody looked at are only counted: they can be many.
         AuthError::Throttled { .. } | AuthError::Overloaded => {
-            app.denials.add(counted(req.ip), action, why);
+            let event = AuditEvent::new(action, Outcome::Denied).detail("why", why);
+            app.denials.count(&req.ctx, event);
             return e.into();
         }
         AuthError::Refused(_) | AuthError::StepUpTooOld { .. } => Outcome::Denied,
@@ -154,9 +158,7 @@ fn refuse(app: &App, req: &Req, action: &'static str, name: Option<&str>, e: Aut
     if let Some(print) = name.and_then(|n| app.vault.fingerprint(&n.trim().to_lowercase()).ok()) {
         event = event.detail("name_fingerprint", print);
     }
-    if let Err(e) = app.vault.record(&req.ctx, event) {
-        tracing::error!(code = e.code(), "a refused sign-in could not be recorded");
-    }
+    app.refused(&req.ctx, event);
     e.into()
 }
 
@@ -234,17 +236,11 @@ fn opened(
         set_cookie(&mut res, &session_cookie(new.token.expose(), ""))?;
         Ok(res)
     };
-    let done = finish();
-    let to_close = match &done {
-        Ok(_) => dispatch::cookie(&req.headers, COOKIE),
-        Err(_) => Some(new.token.clone()),
-    };
-    if let Some(token) = to_close
-        && let Err(e) = sessions.close(token.expose())
-    {
-        tracing::error!(reason = e.audit_reason(), "a session could not be closed");
+    let res = or_closed(sessions, new.token.expose(), finish)?;
+    if let Some(before) = dispatch::cookie(&req.headers, COOKIE) {
+        close(sessions, before.expose());
     }
-    done
+    Ok(res)
 }
 
 fn methods(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
@@ -287,8 +283,9 @@ fn saml_start(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 /// Asks for a fresh confirmation of the open session. The page has shown its CSRF token; it goes to `url` then.
 fn saml_step_up(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    let SamlStepUpRequest { purpose, return_to } = req.json()?;
-    let purpose = match purpose {
+    let mut input: SamlStepUpRequest = req.json()?;
+    let return_to = std::mem::take(&mut input.return_to);
+    let purpose = match input.purpose {
         StepUpPurpose::Critical => Purpose::Critical,
         StepUpPurpose::Enrol => Purpose::Enrol,
     };
@@ -346,7 +343,11 @@ fn saml_finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             let event = AuditEvent::new("auth.step_up", Outcome::Success)
                 .detail("signer", signer)
                 .detail("purpose", purpose_name(purpose));
-            app.vault.record(&ctx, event)?;
+            if let Err(e) = app.vault.record(&ctx, event) {
+                // The token is not here (the browser sends no cookie along), so every session of the person ends.
+                auth.sign_in.sessions().close_all(&session.principal.id)?;
+                return Err(e.into());
+            }
             redirect(&page)
         }
         Err(e) => {
@@ -375,8 +376,9 @@ fn saml_metadata(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
 }
 
 fn password(app: &Arc<App>, req: &Req, realm: Realm) -> Result<Response, Fail> {
-    let PasswordSignIn { username, password } = req.json()?;
-    let password = Secret::new(password);
+    let mut input: PasswordSignIn = req.json()?;
+    let username = std::mem::take(&mut input.username);
+    let password = Secret::new(std::mem::take(&mut input.password));
     let auth = app.auth()?;
     let first = wait(auth.sign_in.password(realm, &username, &password, req.ip))
         .map_err(|e| refuse(app, req, "auth.password", Some(&username), e))?;
@@ -394,12 +396,9 @@ fn password(app: &Arc<App>, req: &Req, realm: Realm) -> Result<Response, Fail> {
 
 /// The code of an enrolled person, or the first code of an enrolment. The ticket knows which of the two it is for.
 fn totp(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    let TotpAnswer {
-        ticket,
-        code,
-        next_code,
-    } = req.json()?;
-    let (ticket, typed) = (Secret::new(ticket), Typed::new(code, next_code));
+    let mut input: TotpAnswer = req.json()?;
+    let ticket = Secret::new(std::mem::take(&mut input.ticket));
+    let typed = Typed::new(std::mem::take(&mut input.code), input.next_code.take());
     let auth = app.auth()?;
     let sign_in = &auth.sign_in;
     let mut enrolled = false;
@@ -422,9 +421,12 @@ fn totp(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     const ACTION: &str = "auth.enrol";
-    let TotpEnrolRequest { ticket, enrol_code } = req.json()?;
-    let ticket = Secret::new(ticket);
-    let code = enrol_code.map(|c| Secret::new(c.trim().to_owned()));
+    let mut input: TotpEnrolRequest = req.json()?;
+    let ticket = Secret::new(std::mem::take(&mut input.ticket));
+    let code = input
+        .enrol_code
+        .take()
+        .map(|c| Secret::new(c.trim().to_owned()));
     let auth = app.auth()?;
     let (ctx, begun) = match code.filter(|c| !c.is_empty()) {
         Some(code) => {
@@ -435,8 +437,12 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         }
         None => {
             let (session, _) = dispatch::person(app, req)?;
-            session.check_csrf(req.header(CSRF_HEADER))?;
             let ctx = identity::signed_in(&req.ctx, &session);
+            if let Err(e) = session.check_csrf(req.header(CSRF_HEADER)) {
+                let event = AuditEvent::new(ACTION, Outcome::Denied).detail("why", "csrf");
+                app.refused(&ctx, event);
+                return Err(e.into());
+            }
             (ctx, auth.sign_in.enrol_from_session(&session))
         }
     };
@@ -452,16 +458,18 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn step_up(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     const ACTION: &str = "auth.step_up";
-    let StepUpRequest { code, next_code } = req.json()?;
-    let typed = Typed::new(code, next_code);
+    let mut input: StepUpRequest = req.json()?;
+    let typed = Typed::new(std::mem::take(&mut input.code), input.next_code.take());
     let (_, token) = req.session()?;
     let auth = app.auth()?;
     let session = auth
         .sign_in
         .step_up_totp(token.expose(), typed.codes(), req.ip)
         .map_err(|e| refuse(app, req, ACTION, None, e))?;
-    app.vault
-        .record(&req.ctx, AuditEvent::new(ACTION, Outcome::Success))?;
+    or_closed(auth.sign_in.sessions(), token.expose(), || {
+        let event = AuditEvent::new(ACTION, Outcome::Success);
+        Ok(app.vault.record(&req.ctx, event)?)
+    })?;
     ok(&describe(app, &session, 0)?)
 }
 
@@ -497,10 +505,15 @@ fn enrol_code(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let event = AuditEvent::new(ACTION, Outcome::Success)
         .target(&who.id, Some(&who.login))
         .detail("replaces_factor", enrolled);
-    let code = audited(&app.vault, &req.ctx, event, || {
-        if enrolled {
-            sign_in.reset_factor(&who.id)?;
-        }
+    if enrolled {
+        // Taking a factor away counts by itself, also when the code after it fails.
+        let reset = AuditEvent::new("auth.factor_reset", Outcome::Success)
+            .target(&who.id, Some(&who.login));
+        audited(app, &req.ctx, Change::Delete(Table::Totp), reset, || {
+            sign_in.reset_factor(&who.id)
+        })?;
+    }
+    let code = audited(app, &req.ctx, Change::Put(Table::EnrolCode), event, || {
         sign_in.issue_enrol_code(&who.id)
     })?;
     ok(&EnrolCode {
@@ -515,11 +528,17 @@ fn machine(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
     let (name, found) = if req.body.is_empty() {
         let leaf = req.certificate.as_ref().ok_or_else(Fail::invalid)?;
-        (None, auth.machines.check_certificate(leaf, req.ip))
+        let check = || auth.machines.check_certificate(leaf, req.ip);
+        (
+            None,
+            app.machine_tries.run(&app.limiter.known, req.ip, check),
+        )
     } else {
-        let MachineSignIn { role_id, secret_id } = req.json()?;
-        let secret_id = Secret::new(secret_id);
-        let found = auth.machines.check_secret(&role_id, &secret_id, req.ip);
+        let mut input: MachineSignIn = req.json()?;
+        let role_id = std::mem::take(&mut input.role_id);
+        let secret_id = Secret::new(std::mem::take(&mut input.secret_id));
+        let check = || auth.machines.check_secret(&role_id, &secret_id, req.ip);
+        let found = app.machine_tries.run(&app.limiter.known, req.ip, check);
         (Some(role_id), found)
     };
     let who = found.map_err(|e| refuse(app, req, ACTION, name.as_deref(), e))?;
@@ -527,11 +546,10 @@ fn machine(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let sessions = auth.sign_in.sessions();
     let new = sessions.open_machine(&who)?;
     let ctx = identity::signed_in(&req.ctx, &new.session);
-    let event = AuditEvent::new(ACTION, Outcome::Success);
-    if let Err(e) = app.vault.record(&ctx, event) {
-        sessions.close(new.token.expose())?;
-        return Err(e.into());
-    }
+    or_closed(sessions, new.token.expose(), || {
+        let event = AuditEvent::new(ACTION, Outcome::Success);
+        Ok(app.vault.record(&ctx, event)?)
+    })?;
     app.limiter.known.add(counted(req.ip), Instant::now());
     let left = (new.session.expires_at - app.now()).max(0) / 1000;
     ok(&MachineToken {

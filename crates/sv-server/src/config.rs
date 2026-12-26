@@ -84,6 +84,8 @@ pub struct Limits {
     /// Requests of one address, all kinds together.
     pub requests: Rate,
     pub sign_ins: Rate,
+    /// Sign-ins of machines from one address, right or wrong. Many applications can stand behind one address.
+    pub machine_sign_ins: Rate,
     pub person: Rate,
     pub machine: Rate,
     pub pool_open: usize,
@@ -117,6 +119,7 @@ impl Default for Limits {
             penalty_ms: 10_000,
             requests: Rate::new(300, 1_000),
             sign_ins: Rate::new(2, 30),
+            machine_sign_ins: Rate::new(10, 100),
             person: Rate::new(50, 300),
             machine: Rate::new(200, 1_000),
             pool_open: 64,
@@ -177,6 +180,7 @@ impl Config {
             l.new_connections,
             l.requests,
             l.sign_ins,
+            l.machine_sign_ins,
             l.person,
             l.machine,
         ];

@@ -76,6 +76,33 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - W2 The same for the other account of the person, which shares the second factor.
 - W3 The groups of an account are not known (stored by an older version) and a group holds the role: an owner is needed. No group
   holds it: an administrator is enough.
+- W4 The person joined the group after the last sign-in. A directory account: the directory is asked again, and what it says now
+  counts together with what the last sign-in said. The directory does not answer, refuses the account or is switched off: as W3.
+- W5 A SAML account: nobody can be asked, so its groups count as not known, whatever the last sign-in said.
+- W6 A Microsoft account has the groups of the directory account behind it, never those of a SAML grant; alone it has none.
+
+## Refusals and records (denials.rs, refusals.rs, authstore.rs)
+- R1 4000 wrong sign-ins of a machine from one address: at most 25 records, and their numbers together are 4000. The right machine
+  at the same address, known from before, still gets in.
+- R2 The same for a missing CSRF token, an unknown AWS operation, a missing step-up, a machine that is not allowed any more, a
+  decision about one's own request, a machine that somebody may not manage, and a failed administrative change.
+- R3 Many addresses, or many actors: fixed memory, a fixed number of records, no refusal without a count. IPv6 counts as /64.
+- R4 One actor does not hide another: each has 20 records of its own in a minute.
+- R5 The record cannot be written: the refusal stays counted and is written later. Before the seal and at the stop it is written.
+- R6 Wrong sign-ins of machines are slowed down per address; a sign-in too much is refused before its body is read.
+- R7 Enrolment from a session without the CSRF token: refused and recorded.
+- R8 The success record of an administrative change goes into the transaction of this very change. A write of another table (the
+  "last seen" of the session), another change of the same table (the old code that is removed), a change that is refused half way
+  and a change that stopped with a panic never carry it.
+- R9 Every caller of `audited` names its write: no success record says that the write did not happen.
+- R10 A new factor code for somebody who has a factor: the end of the old factor has a record of its own.
+
+## Guards that must not go unnoticed (guards.rs)
+- G1 Restoring a deleted critical secret needs a fresh second factor; a normal one does not.
+- G2 The seal needs no fresh second factor: closing the vault must be possible at once.
+- G3 A body without an announced length is cut off at the limit of the route.
+- G4 The audit cannot be written: the new session of a person and of a machine is closed again; no session is left.
+- G5 Types with secrets are wiped when they are dropped, and none of them can be added without that.
 
 ## Secrets, approvals, administration (secrets.rs, admin.rs)
 - S1 Create, list, edit, versions, delete, restore; answers never hold values; only reveal does.

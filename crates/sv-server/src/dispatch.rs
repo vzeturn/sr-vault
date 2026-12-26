@@ -140,7 +140,7 @@ impl Req {
         let event = AuditEvent::new(action, Outcome::Denied)
             .target(&on.id, Some(&on.name))
             .detail("why", "step_up");
-        app.vault.record(&self.ctx, event)?;
+        app.refused(&self.ctx, event);
         Err(Fail::step_up())
     }
 }
@@ -404,8 +404,13 @@ async fn serve(
         }
     }
     let ip = counted(call.ip);
-    if route.pool == Pool::SignIn
-        && let Err(wait) = app.limiter.take(&app.limiter.sign_ins, ip, Instant::now())
+    let tries = match route.pool {
+        Pool::SignIn => Some(&app.limiter.sign_ins),
+        Pool::Machine if route.signs_in => Some(&app.limiter.machine_sign_ins),
+        _ => None,
+    };
+    if let Some(tries) = tries
+        && let Err(wait) = app.limiter.take(tries, ip, Instant::now())
     {
         app.denials.add(ip, "http.refused", "sign_in_rate");
         return Err(Fail::rate_limited(wait));
@@ -677,12 +682,7 @@ fn refused(app: &App, req: &Req, route: &Route, why: &str) {
         .detail("route", route.path)
         .detail("method", &route.method)
         .detail("why", why);
-    if let Err(e) = app.vault.record(&req.ctx, event) {
-        tracing::error!(
-            code = e.code(),
-            "a refusal could not be written to the audit chain"
-        );
-    }
+    app.refused(&req.ctx, event);
 }
 
 #[cfg(test)]
