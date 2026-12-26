@@ -198,6 +198,8 @@ impl People {
         if chain.last() == self.chain(to, false)?.last() {
             return Ok(None);
         }
+        // No new link while one of them is damaged or gone: it could be the one that speaks against this.
+        self.list()?;
         let record = Record {
             to: to.to_owned(),
             source,

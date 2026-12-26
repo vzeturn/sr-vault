@@ -103,6 +103,23 @@ refusals! {
     LinkRequestUnknown => "link_request_unknown",
     /// Two ways in without a link: nobody can say that these are two people.
     PersonsNotLinked => "persons_not_linked",
+    /// The record of the break-glass account is damaged or gone.
+    AccountUnreadable => "account_record_damaged",
+}
+
+/// For work that must be done although a record of it is damaged or gone: None then, with a line in the
+/// log. Every other error stays one.
+pub(crate) fn unless_lost<T>(
+    done: Result<T, AuthError>,
+    what: &'static str,
+) -> Result<Option<T>, AuthError> {
+    match done {
+        Err(e) if e.is_lost() => {
+            tracing::warn!(what, "a record is damaged or gone, the rest is done");
+            Ok(None)
+        }
+        done => done.map(Some),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -1,7 +1,7 @@
 //! Break-glass accounts: Argon2id password here, TOTP always after it.
 use crate::clock::Clock;
 use crate::crypto::{Secret, random, same};
-use crate::error::{AuthError, Refusal};
+use crate::error::{AuthError, Refusal, unless_lost};
 use crate::principal::Principal;
 use crate::store::{Store, Table, decode, load, save_new, update};
 use crate::ticket::Holder;
@@ -283,6 +283,21 @@ impl LocalAccounts {
         }))
     }
 
+    /// The account with this identity, if it still has this name. Reads no other record.
+    pub(crate) fn of_identity(
+        &self,
+        id: &str,
+        login: &str,
+    ) -> Result<Option<LocalAccount>, AuthError> {
+        let now = self.clock.now_ms();
+        let r: Option<Record> = load(&*self.store, Table::LocalAccount, login, now)?;
+        Ok(r.filter(|r| identity(&r.id) == id).map(|r| LocalAccount {
+            id: r.id,
+            username: login.to_owned(),
+            enabled: r.enabled,
+        }))
+    }
+
     pub fn list(&self) -> Result<Vec<LocalAccount>, AuthError> {
         self.store
             .list(Table::LocalAccount, self.clock.now_ms())?
@@ -309,15 +324,23 @@ impl LocalAccounts {
         }
         let now = self.clock.now_ms();
         let name = name_of(username);
-        let record: Option<Record> = match &name {
-            Some(n) => load(&*self.store, Table::LocalAccount, n, now)?,
-            None => None,
+        let read: Result<Option<Record>, _> = match &name {
+            Some(n) => load(&*self.store, Table::LocalAccount, n, now),
+            None => Ok(None),
         };
-        let stored = record.as_ref().map_or(&self.decoy, |r| &r.password).clone();
+        let stored = match &read {
+            Ok(Some(r)) => r.password.clone(),
+            _ => self.decoy.clone(),
+        };
         let given = password.clone();
         let right = self
             .hashing(move || check_hash(given.expose(), &stored))
             .await?;
+        // To the caller the same as a wrong password: that there is such an account is not told.
+        let record = match unless_lost(read.map_err(AuthError::from), "break-glass account")? {
+            Some(record) => record,
+            None => return Err(Refusal::AccountUnreadable.into()),
+        };
         match (record, name) {
             (Some(r), Some(login)) if right && r.enabled => Ok(Holder {
                 principal: Principal::new(
