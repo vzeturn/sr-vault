@@ -3,7 +3,7 @@
 use crate::{
     access::StoredGrant,
     audit::{Chain, Head, absorb_spool},
-    collection,
+    collection::{self, KvOff},
     crypto::{Key, KeyRing, Subkeys, hex},
     engine::{Cache, Engine, KvIndex, KvMap, Map, lock, place, rd, wr},
     error::{Error, Result},
@@ -111,17 +111,23 @@ fn load(txn: &ReadTransaction, ring: &KeyRing, faults: &mut Vec<Fault>) -> Resul
     let on = on
         .into_iter()
         .map(|(id, g)| (*id, Arc::new(g.grant.clone())));
-    let cache = Cache {
+    let mut cache = Cache {
         names: Arc::new(names.collect()),
         grants: Arc::new(on.collect()),
         off: Arc::new(off.into_iter().map(|(id, g)| (*id, g.clone())).collect()),
         secrets,
         approvals: load_table(txn, ring, T::Approvals, |a: &ApprovalRecord| &a.id, faults)?,
+        kv_off: Arc::default(),
     };
-    let mut kv = KvMap::new();
+    let (mut kv, mut kv_off) = (KvMap::new(), BTreeMap::new());
     scan_good(txn, T::Kv, faults, |k, v| {
         let row = Uuid::from_slice(k).ok()?;
         let r = collection::decode(&ring.open_meta(place(T::Kv, k), v).ok()?).ok()?;
+        if r.unproven.is_some() {
+            let (collection, key) = (r.collection, r.key);
+            kv_off.insert(row, Arc::new(KvOff { collection, key }));
+            return Some(());
+        }
         let index = KvIndex {
             row,
             revision: r.revision,
@@ -130,6 +136,7 @@ fn load(txn: &ReadTransaction, ring: &KeyRing, faults: &mut Vec<Fault>) -> Resul
         kv.insert((r.collection, r.key), index);
         Some(())
     })?;
+    cache.kv_off = Arc::new(kv_off);
     Ok((cache, kv))
 }
 

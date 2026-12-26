@@ -32,7 +32,6 @@ fn settings(metadata: String) -> SamlSettings {
         group_attribute: String::new(),
         object_guid_claim: GUID.into(),
         idp_cert_expiry: vec![],
-        step_up_tolerance_seconds: 60,
     }
 }
 

@@ -384,6 +384,16 @@ pub enum UnprovenItem {
         stored: ProtectionChange,
     },
 }
+/// A row of the key-value collection that came through a recovery without proof. `kv_get` does not know it
+/// until `confirm_unproven`; `remove_unproven_row` refuses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnprovenRow {
+    pub id: Id,
+    pub chain: ChainSays,
+    pub collection: String,
+    /// What the row said.
+    pub item: KvItem,
+}
 /// Answer of `accept_state`. All of it is in the audit chain too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Accepted {
@@ -392,10 +402,10 @@ pub struct Accepted {
     pub unproven: Vec<Unproven>,
     /// Requests and releases are never taken over.
     pub approvals_removed: u64,
-    /// Rows of the key-value collection that were taken over although nothing proves them. The core cannot
-    /// judge them: the server must end sessions and let people look at settings and accounts.
+    /// Rows of the key-value collection that are switched off now, because nothing proves them. The list is
+    /// `unproven_collection`. Rows with an end, such as sessions, are removed and not counted here.
     pub collection_unproven: u64,
-    /// Grants and secrets that the chain knows and that are not in the file.
+    /// Grants, secrets and lasting rows of the collection that the chain knows and that are not in the file.
     pub missing: u64,
     /// Rows that do not open. They are not used.
     pub unreadable: u64,
