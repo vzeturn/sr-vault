@@ -2,6 +2,7 @@ pub mod access;
 pub mod accounts;
 pub mod approvals;
 pub mod audit;
+pub mod backup;
 pub mod branding;
 pub mod changes;
 pub mod dashboard;

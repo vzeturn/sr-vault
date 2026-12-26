@@ -142,6 +142,7 @@ mod tests {
         get::<NtpSettings>(s, "/settings/ntp")?;
         get::<FirewallSettings>(s, "/settings/firewall")?;
         get::<SyslogSettings>(s, "/settings/syslog")?;
+        get::<BackupSettings>(s, "/settings/backup")?;
         get::<NetworkState>(s, "/settings/network")?;
         get::<MicrosoftStatus>(s, "/settings/microsoft")?;
         get::<Page<MicrosoftLinkInfo>>(s, "/auth/microsoft/links")?;

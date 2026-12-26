@@ -129,6 +129,8 @@ pub const CALLS: &[Call] = &[
     call(Post, "/recovery/remove"),
     part(Get, "/update", Part::Update),
     part(Post, "/update", Part::Update),
+    part(Get, "/settings/backup", Part::Backup),
+    part(Put, "/settings/backup", Part::Backup),
     part(Get, "/backups", Part::Backup),
     part(Post, "/backup", Part::Backup),
     part(Get, "/backups/{}/file", Part::Backup),

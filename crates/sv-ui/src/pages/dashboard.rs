@@ -1,10 +1,12 @@
+use crate::api;
 use crate::i18n::{L, t};
 use crate::icons::{Icon, icon};
 use crate::labels;
 use crate::pages::audit::action_text;
 use crate::parts::{Part, on};
 use crate::route::Route;
-use crate::ui::{blank, fetch, page_head, show, table, tag, when};
+use crate::state::app;
+use crate::ui::{Fetch, Job, blank, button, fetch, page_head, show, table, tag, when};
 use crate::{k, t};
 use leptos::prelude::*;
 use sv_types::*;
@@ -15,11 +17,11 @@ pub fn page() -> impl IntoView {
         {page_head(k!(nav_dashboard), k!(dash_lead), ())}
         {on(Part::Readiness).then(crate::pages::readiness::overview_line)}
         {crate::pages::recovery::unproven()}
-        {show(data, content)}
+        {show(data, move |d| content(d, data))}
     }
 }
 
-fn content(d: Dashboard) -> impl IntoView {
+fn content(d: Dashboard, data: Fetch<Dashboard>) -> impl IntoView {
     let critical = d
         .warnings
         .iter()
@@ -39,7 +41,7 @@ fn content(d: Dashboard) -> impl IntoView {
                 list.sort_by_key(|w| std::cmp::Reverse(w.severity));
                 view! {
                     <ul class={if critical > 0 { "warnings critical" } else { "warnings" }}>
-                        {list.into_iter().map(warning).collect_view()}
+                        {list.into_iter().map(|w| warning(w, data)).collect_view()}
                     </ul>
                 }
                 .into_any()
@@ -84,7 +86,25 @@ fn figure(n: impl Into<Option<u64>>, label: L, to: Option<Route>, alarm: bool) -
 }
 
 /// Known warnings in the language of the reader; the text of the server for the rest.
-fn warning(w: Warning) -> impl IntoView {
+/// An owner says that what came back with a restored backup has been looked through; until then the server keeps
+/// the warning.
+fn reviewed(data: Fetch<Dashboard>) -> impl IntoView {
+    let job = Job::new();
+    let send = move || {
+        job.run(
+            || async {
+                api::post::<_, serde_json::Value>("/restore/reviewed", &serde_json::json!({})).await
+            },
+            move |_| data.reload(),
+        );
+    };
+    view! {
+        {button("btn small", k!(bak.reviewed), send)}
+        {job.error_line()}
+    }
+}
+
+fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
     let (known, to): (Option<L>, &'static str) = match w.code.as_str() {
         "recovery" => (Some(k!(live.warn_recovery)), "#/system"),
         "shares_unconfirmed" => (Some(k!(live.warn_shares)), "#/system"),
@@ -95,6 +115,9 @@ fn warning(w: Warning) -> impl IntoView {
         "saml_cert_expiring" => (Some(k!(warn_saml)), "#/settings/saml"),
         "disk_80" => (Some(k!(warn_disk)), "#/system"),
         "backup_old" => (Some(k!(warn_backup)), "#/system"),
+        "backup_failed" => (Some(k!(bak.warn_failed)), "#/audit"),
+        "backup_off" => (Some(k!(bak.warn_off)), "#/settings/backup"),
+        "restored" => (Some(k!(bak.warn_restored)), "#/system"),
         "rotation_failed" => (Some(k!(warn_rotation)), "#/rotation"),
         "syslog_down" => (Some(k!(warn_syslog)), "#/settings/syslog"),
         "clock_drift" => (Some(k!(warn_clock)), "#/settings/ntp"),
@@ -111,12 +134,14 @@ fn warning(w: Warning) -> impl IntoView {
         Severity::Warning => k!(sev_warning),
         Severity::Info => k!(sev_info),
     };
+    let confirm = w.code == "restored" && app().has_role(&[SystemRole::Owner]);
     let text = w.message;
     view! {
         <li>
             {tag(tone, level)}
             <span>{move || known.map_or_else(|| text.clone(), |l| l(crate::i18n::tx()).to_owned())}</span>
             {(Route::parse(to) != Route::Missing).then(|| view! { <a href=to>{t!(look)}</a> })}
+            {confirm.then(|| reviewed(data))}
         </li>
     }
 }

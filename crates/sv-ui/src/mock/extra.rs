@@ -88,6 +88,15 @@ pub fn settings(now: i64, microsoft: bool) -> BTreeMap<String, Value> {
             }),
         ),
         (
+            "backup",
+            json!(BackupSettings {
+                enabled: true,
+                hour: 1,
+                minute: 0,
+                keep: 7
+            }),
+        ),
+        (
             "syslog",
             json!(SyslogSettings {
                 enabled: true,

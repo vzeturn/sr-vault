@@ -4,7 +4,7 @@ use crate::forms::{check, choice, field, problem};
 use crate::i18n::L;
 use crate::labels;
 use crate::logic::{host_ok, overlay, subnet_ok};
-use crate::pages::{branding, microsoft, missing, network, saml, tls};
+use crate::pages::{backup, branding, microsoft, missing, network, saml, tls};
 use crate::parts::{Part, has, on};
 use crate::route::Route;
 use crate::shell::admin_only;
@@ -17,7 +17,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use sv_types::*;
 
 /// Name in the address, title, and the part it belongs to.
-pub const TABS: [(&str, L, Option<Part>); 10] = [
+pub const TABS: [(&str, L, Option<Part>); 11] = [
     ("microsoft", |x| x.ms.tab, Some(Part::Microsoft)),
     ("saml", |x| x.set_saml, None),
     ("ldap", |x| x.set_ldap, None),
@@ -28,6 +28,7 @@ pub const TABS: [(&str, L, Option<Part>); 10] = [
     ("tls", |x| x.set_tls, Some(Part::Certificate)),
     ("syslog", |x| x.set_syslog, None),
     ("branding", |x| x.set_branding, None),
+    ("backup", |x| x.bak.tab, Some(Part::Backup)),
 ];
 
 pub fn page() -> impl IntoView {
@@ -58,6 +59,7 @@ pub fn page() -> impl IntoView {
                     "branding" => branding::page().into_any(),
                     "saml" => saml::page().into_any(),
                     "microsoft" if on(Part::Microsoft) => microsoft::page().into_any(),
+                    "backup" if on(Part::Backup) => backup::page().into_any(),
                     _ => missing().into_any(),
                 })}
             </div>
