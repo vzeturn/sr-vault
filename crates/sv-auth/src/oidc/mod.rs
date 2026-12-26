@@ -494,6 +494,11 @@ impl OidcService {
         self.keys.reporters()
     }
 
+    /// An error while the record of the signing keys is damaged or gone.
+    pub(crate) fn keys_are_whole(&self) -> Result<(), AuthError> {
+        self.keys.is_whole()
+    }
+
     /// Drops the open reports and the waiting links that rest on an identity, a person or a signing key.
     pub(crate) fn forget(&self, key: &str) -> Result<(), AuthError> {
         self.keys.forget(key)?;

@@ -21,6 +21,7 @@ mod foundation;
 mod guards;
 mod idp;
 mod lost;
+mod lost_auth;
 mod microsoft;
 mod microsoft_people;
 mod microsoft_sign_in;

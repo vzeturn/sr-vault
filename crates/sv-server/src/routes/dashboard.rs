@@ -46,9 +46,9 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let stats = app.vault.stats()?;
     (out.secrets, out.expiring) = (stats.secrets, stats.expiring_30d);
-    // Null when a record is damaged: then the number is not known. A warning says it.
+    // One damaged record must not take the whole page away. Without the list there is no number.
     out.machines = match app.auth()?.machines.list().map_err(Fail::from) {
-        Err(f) if f == Fail::internal() => None,
+        Err(f) if f.damaged() => None,
         other => Some(other?.len() as u64),
     };
     let counts = app.vault.audit_counts(ctx, app.now() - DAY)?;
@@ -242,8 +242,8 @@ fn lost(app: &App, out: &mut Vec<Warning>) -> Result<(), Fail> {
         let n = others.len();
         out.push(warn(
             Severity::Critical,
-            "records_lost",
-            format!("{n} records are damaged or gone. An owner looks at them in the list after a recovery."),
+            "record_damaged",
+            format!("{n} stored records are damaged or gone. An owner finds them on the list of the recovery and can remove them there."),
         ));
     }
     Ok(())

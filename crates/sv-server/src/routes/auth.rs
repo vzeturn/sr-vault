@@ -270,7 +270,7 @@ pub(super) fn opened(
     let sessions = auth.sign_in.sessions();
     let finish = || {
         app.vault
-            .kv_write(&ctx, vec![people::seen(app, who)?], vec![event])?;
+            .kv_write(&ctx, Vec::from_iter(people::seen(app, who)?), vec![event])?;
         app.limiter.known.add(req.ip, Instant::now());
         let mut res = answer(&new.session)?;
         set_cookie(&mut res, &session_cookie(new.token.expose(), ""))?;
@@ -433,8 +433,11 @@ fn password(app: &Arc<App>, req: &Req, realm: Realm) -> Result<Response, Fail> {
     let event = AuditEvent::new("auth.password", Outcome::Success)
         .target(&who.id, Some(&who.login))
         .detail("next", if first.enrolled { "code" } else { "enrolment" });
-    app.vault
-        .kv_write(&req.ctx, vec![people::seen(app, who)?], vec![event])?;
+    app.vault.kv_write(
+        &req.ctx,
+        Vec::from_iter(people::seen(app, who)?),
+        vec![event],
+    )?;
     ok(&NextFactor {
         ticket: first.ticket.expose().to_owned(),
         enrolled: first.enrolled,

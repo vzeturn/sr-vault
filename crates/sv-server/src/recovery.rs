@@ -115,7 +115,7 @@ fn failed(e: sv_auth::StoreError) -> Fail {
 /// What was found, or nothing when a record of it is lost. Only for a look: whoever decides on it has to refuse then.
 fn whole<T: Default>(found: Result<T, sv_auth::AuthError>) -> Result<T, Fail> {
     match found.map_err(Fail::from) {
-        Err(f) if f == Fail::internal() => Ok(T::default()),
+        Err(f) if f.damaged() => Ok(T::default()),
         other => other,
     }
 }

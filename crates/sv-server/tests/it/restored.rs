@@ -2,11 +2,12 @@
 use crate::backup::{
     HOUR, NEW, RESTORE, SHARES, codes, finish, later, make, send, state, with_secret,
 };
-use crate::people::{DIRECTORY_PASSWORD, Person};
+use crate::people::{DIRECTORY_PASSWORD, Directory, Person};
 use crate::samples::{Disk, on_disk, open_notice};
-use crate::support::{OWNER, PASSWORD, Reply, Server};
+use crate::support::{OWNER, PASSWORD, Reply, Server, hooks};
 use hyper::body::Bytes;
 use serde_json::json;
+use std::sync::Arc;
 use sv_core::{Context, ShareOptions};
 use sv_types::{Dashboard, Outcome, SystemRole};
 
@@ -23,6 +24,24 @@ fn change_shares(s: &Server, shares: &[String]) -> Vec<String> {
         vault.confirm_share(&ctx, share, None).unwrap();
     }
     new
+}
+/// The same server after another start, with its directory.
+async fn restarted(s: Server) -> Server {
+    let Server {
+        running,
+        clock,
+        dir,
+    } = s;
+    let config = running.app.config.clone();
+    running.stop().await;
+    let mut hooks = hooks(&clock);
+    hooks.directory = Some(Arc::new(Directory));
+    let running = sv_server::start(config, hooks).await.unwrap();
+    Server {
+        running,
+        clock,
+        dir,
+    }
 }
 /// The file with another head. Its content stays, so only the head can say what it says.
 fn with_head(file: &Bytes, change: impl FnOnce(&mut serde_json::Value)) -> Bytes {
@@ -135,7 +154,7 @@ async fn the_notice_of_a_restore_ends_only_with_an_owner() {
     let first = later(&s, &owner, 25 * HOUR).await;
     assert!(told(&first).await);
     // Another start changes nothing.
-    let s = s.again().await;
+    let s = restarted(s).await;
     s.shares("/api/v1/unseal", &shares[..3]).await;
     let owner = later(&s, &owner, HOUR).await;
     let d: Dashboard = owner.get("/api/v1/dashboard").await.is(200).to();

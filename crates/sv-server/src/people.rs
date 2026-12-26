@@ -79,7 +79,10 @@ pub fn get(vault: &Vault, id: &str) -> Result<Option<Known>, Fail> {
 }
 
 /// The change that notes a sign-in. The caller writes it together with the audit record.
-pub fn seen(app: &App, who: &Principal) -> Result<KvOp, Fail> {
+///
+/// None for a break-glass account whose record is damaged: it gets in, and no record with a made-up name takes the
+/// place of the damaged one before an owner has seen it.
+pub fn seen(app: &App, who: &Principal) -> Result<Option<KvOp>, Fail> {
     let mut known = Known {
         id: who.id.clone(),
         login: who.login.clone(),
@@ -89,12 +92,15 @@ pub fn seen(app: &App, who: &Principal) -> Result<KvOp, Fail> {
         groups: Some(who.groups.clone()),
     };
     // The display name of a break-glass account comes from an administrator, not from the sign-in.
-    if who.method == AuthMethod::BreakGlass
-        && let Some(old) = get(&app.vault, &who.id)?
-    {
-        known.display = old.display;
+    if who.method == AuthMethod::BreakGlass {
+        match get(&app.vault, &who.id) {
+            Ok(Some(old)) => known.display = old.display,
+            Ok(None) => {}
+            Err(e) if e.code == Fail::record_damaged().code => return Ok(None),
+            Err(e) => return Err(e),
+        }
     }
-    known.save(app.now())
+    known.save(app.now()).map(Some)
 }
 
 /// The account as a request of it could look now. Somebody can join a group after the last sign-in, so the stored
@@ -187,7 +193,7 @@ pub fn guard(app: &App, ctx: &Context, ids: &[&str], action: &str) -> Result<(),
 /// When a record is damaged that says what belongs to somebody, the sessions of everybody end.
 pub fn role_taken(app: &App, kind: SubjectKind, subject: &str) -> Result<(), Fail> {
     match end_open(app, kind, subject) {
-        Err(f) if f == Fail::internal() => crate::withdrawals::everybody(app),
+        Err(f) if f.damaged() => crate::withdrawals::everybody(app),
         other => other,
     }
 }

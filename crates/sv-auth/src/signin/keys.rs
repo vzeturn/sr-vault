@@ -2,7 +2,7 @@
 //! administrator is asked here, and for a key that comes in also what that person is at this moment: the
 //! session of an administrator can be older than the end of the role.
 use super::SignIn;
-use crate::error::{AuthError, Refusal};
+use crate::error::{AuthError, Refusal, unless_lost};
 use crate::oidc::{KeyChanges, Reporter, SigningKey, Standing};
 use crate::person::PersonMatch;
 use crate::principal::{MicrosoftSignIn, Principal};
@@ -39,10 +39,12 @@ fn bare(id: &str, through: Option<&str>) -> Principal {
 
 impl SignIn {
     /// What a person is at this moment, whatever an open session says. `silent`: the directory gave no
-    /// answer before in this call, so nobody waits for it again.
+    /// answer before in this call, so nobody waits for it again. `login`: the name of a break-glass
+    /// account, if it is known, so that no other account needs to be read.
     async fn standing(
         &self,
         reporter: &Reporter,
+        login: Option<&str>,
         silent: &mut bool,
     ) -> Result<Standing, AuthError> {
         let (p, oidc) = (&self.parts, self.oidc_service()?);
@@ -53,13 +55,16 @@ impl SignIn {
             return Ok(Standing::Gone(Refusal::OidcKeyUnknown));
         }
         let mut who = bare(&reporter.by, through);
-        who.person = p.people.person_of(&who.id)?;
+        who.person = self.person_now(&who)?;
         // Rights that only a token or an assertion named cannot be looked up here.
         let mut all_known = true;
         if who.method == AuthMethod::BreakGlass {
-            let all = p.local.list()?;
             let own = |id: &str| reporter.by.strip_prefix("local:") == Some(id);
-            match all.into_iter().find(|a| own(&a.id)) {
+            let account = match login {
+                Some(login) => p.local.of_identity(&reporter.by, login)?,
+                None => p.local.list()?.into_iter().find(|a| own(&a.id)),
+            };
+            match account {
                 Some(a) if a.enabled => {
                     who.login.clone_from(&a.username);
                     who.display = a.username;
@@ -119,7 +124,8 @@ impl SignIn {
     pub(super) async fn still_administrator(&self, session: &Session) -> Result<(), AuthError> {
         let who = &session.principal;
         let by_directory = who.method == AuthMethod::Ldap || who.microsoft.is_some();
-        match self.standing(&reporter(who), &mut false).await? {
+        let login = Some(who.login.as_str());
+        match self.standing(&reporter(who), login, &mut false).await? {
             Standing::Gone(why) => Err(why.into()),
             Standing::Unknown if by_directory && who.person.starts_with("ldap:") => {
                 Err(AuthError::Unavailable("directory_silent"))
@@ -177,7 +183,15 @@ impl SignIn {
         for _ in 0..ROUNDS {
             for one in [me.clone()].into_iter().chain(oidc.reporters()?) {
                 if judged.iter().all(|(r, _)| *r != one) {
-                    let standing = self.standing(&one, &mut silent).await?;
+                    let login = (one == me).then_some(session.principal.login.as_str());
+                    let found = self.standing(&one, login, &mut silent).await;
+                    // Of somebody else a damaged record says nothing: the report does not count now and
+                    // stays. The one who reports now is told.
+                    let standing = if one == me {
+                        found?
+                    } else {
+                        unless_lost(found, "author of a report")?.unwrap_or(Standing::Unknown)
+                    };
                     judged.push((one, standing));
                 }
             }

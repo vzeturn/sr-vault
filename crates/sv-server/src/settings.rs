@@ -32,7 +32,7 @@ pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, 
 /// sign in go on. [`get`] has written it to the log.
 pub fn readable<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
     match get(vault, name) {
-        Err(f) if f == Fail::internal() => Ok(None),
+        Err(f) if f.damaged() => Ok(None),
         other => other,
     }
 }
@@ -48,7 +48,7 @@ pub const STRICT_SESSION: SessionSettings = SessionSettings {
 pub fn is_damaged<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<bool, Fail> {
     match get::<T>(vault, name) {
         Ok(_) => Ok(false),
-        Err(f) if f == Fail::internal() => Ok(true),
+        Err(f) if f.damaged() => Ok(true),
         Err(f) => Err(f),
     }
 }

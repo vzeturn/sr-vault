@@ -330,7 +330,7 @@ fn next(app: &App) -> Result<Option<Batch>, Trouble> {
         return Ok(None);
     }
     let settings = settings(app).map_err(|f| {
-        if f == Fail::internal() {
+        if f.damaged() {
             Trouble::Damaged
         } else {
             Trouble::Vault

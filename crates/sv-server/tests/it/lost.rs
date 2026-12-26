@@ -357,7 +357,7 @@ async fn a_lost_account_or_machine_leaves_the_pages_that_repair_it() {
         let owner = owner_of(&r.s, &r.owner).await;
         let page = owner.get(FIRST_PAGE).await.is(200).json();
         assert_eq!(page["machines"].is_null(), !machines, "{page}");
-        assert!(warnings(&owner).await.contains_key("records_lost"));
+        assert!(warnings(&owner).await.contains_key("record_damaged"));
         let all = owner.get(LIST).await.is(200).json();
         assert_eq!(all["items"][0]["lost"], true, "{all}");
         r.s.running.stop().await;
