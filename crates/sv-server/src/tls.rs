@@ -3,6 +3,8 @@
 //!
 //! The keys are files with mode 0600 on the encrypted data partition: the server has to speak TLS while the vault
 //! is still sealed.
+use crate::certificate;
+use crate::error::Fail;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
@@ -19,8 +21,8 @@ use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use sv_types::TlsInfo;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use sv_types::{TlsImport, TlsInfo};
 use time::{Duration, OffsetDateTime};
 use x509_parser::prelude::{FromDer as _, GeneralName, X509Certificate};
 use zeroize::Zeroizing;
@@ -40,6 +42,16 @@ pub enum TlsError {
     Rustls(#[from] rustls::Error),
     #[error("certificate: {0}")]
     Wrong(&'static str),
+}
+
+impl From<TlsError> for Fail {
+    fn from(e: TlsError) -> Self {
+        tracing::error!(error = %e, "the certificate cannot be used");
+        match e {
+            TlsError::Io(e) => crate::dispatch::disk(e),
+            _ => Self::internal(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -101,7 +113,7 @@ fn read_private(path: &Path) -> Result<Zeroizing<String>, TlsError> {
     Ok(text)
 }
 
-fn names_of(cert: &X509Certificate<'_>) -> Vec<String> {
+pub(crate) fn names_of(cert: &X509Certificate<'_>) -> Vec<String> {
     let Ok(Some(ext)) = cert.subject_alternative_name() else {
         return Vec::new();
     };
@@ -124,7 +136,7 @@ fn names_of(cert: &X509Certificate<'_>) -> Vec<String> {
         .collect()
 }
 
-fn parse(der: &[u8]) -> Result<X509Certificate<'_>, TlsError> {
+pub(crate) fn parse(der: &[u8]) -> Result<X509Certificate<'_>, TlsError> {
     X509Certificate::from_der(der)
         .map(|(_, c)| c)
         .map_err(|_| TlsError::Wrong("not a certificate"))
@@ -139,8 +151,6 @@ impl TlsState {
         let provider = Arc::new(aws_lc_rs::default_provider());
         let bundle = dir.join("server.pem");
         if !bundle.exists() {
-            fs::write(&bundle, "").ok();
-            fs::remove_file(&bundle).ok();
             write_private(&bundle, issue(&dir, names)?.as_bytes())?;
         }
         let first = load(&provider, &read_private(&bundle)?)?;
@@ -163,8 +173,51 @@ impl TlsState {
         fs::read_to_string(self.dir.join("ca.pem"))
     }
 
+    /// The key of a request for a certificate. It waits here for the answer of the CA and never leaves.
+    fn request_key(&self) -> PathBuf {
+        self.dir.join("request.key")
+    }
+
+    pub fn keep_request_key(&self, pem: &str) -> std::io::Result<()> {
+        let _one = self.one();
+        write_private(&self.request_key(), pem.as_bytes())
+    }
+
+    fn one(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Exchanges the certificate for one from outside. `record` writes the audit when everything about it is fine; if
+    /// it fails, nothing changes.
+    pub fn import(
+        &self,
+        input: &TlsImport,
+        record: impl FnOnce(&TlsInfo) -> Result<(), Fail>,
+    ) -> Result<TlsInfo, Fail> {
+        let _one = self.one();
+        let waiting = match read_private(&self.request_key()) {
+            Ok(pem) => Some(pem),
+            Err(TlsError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        let waiting = waiting.as_ref().map(|p| p.as_str());
+        let bundle = certificate::read(&self.provider, input, waiting)?;
+        let new = load(&self.provider, &bundle.pem)?;
+        let info = self.describe(&new)?;
+        record(&info)?;
+        self.store(&bundle.pem, new)?;
+        if bundle.of_request
+            && let Err(e) = crate::setup::remove(&self.request_key())
+        {
+            tracing::warn!(kind = %e.kind(), "the key of an answered request stays");
+        }
+        Ok(info)
+    }
+
     /// Call at the start, when the names change and once a day.
     pub fn refresh(&self, names: &[String]) -> Result<bool, TlsError> {
+        // From the first look to the last write, or an import in between would be lost.
+        let _one = self.one();
         let info = self.info()?;
         if !info.self_issued {
             return Ok(false);
@@ -179,15 +232,18 @@ impl TlsState {
             return Ok(false);
         }
         let bundle = issue(&self.dir, names)?;
-        self.install(&bundle)?;
+        self.store(&bundle, load(&self.provider, &bundle)?)?;
         Ok(true)
     }
 
     /// Checks a certificate chain with its key (PEM), stores it and uses it for the next connection. Open
     /// connections go on. A bad one changes nothing.
     pub fn install(&self, pem: &str) -> Result<(), TlsError> {
-        let _one = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
-        let new = load(&self.provider, pem)?;
+        let _one = self.one();
+        self.store(pem, load(&self.provider, pem)?)
+    }
+
+    fn store(&self, pem: &str, new: CertifiedKey) -> Result<(), TlsError> {
         write_private(&self.bundle(), pem.as_bytes())?;
         self.set(new);
         Ok(())
@@ -195,6 +251,7 @@ impl TlsState {
 
     /// Reads the file again, for a change made by another program (SIGHUP).
     pub fn reload(&self) -> Result<(), TlsError> {
+        let _one = self.one();
         self.set(load(&self.provider, &read_private(&self.bundle())?)?);
         Ok(())
     }
@@ -208,7 +265,10 @@ impl TlsState {
     }
 
     pub fn info(&self) -> Result<TlsInfo, TlsError> {
-        let key = self.current.get();
+        self.describe(&self.current.get())
+    }
+
+    fn describe(&self, key: &CertifiedKey) -> Result<TlsInfo, TlsError> {
         let der = key.cert.first().ok_or(TlsError::Wrong("empty chain"))?;
         let cert = parse(der)?;
         let own = match self.ca_pem() {

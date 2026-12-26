@@ -13,6 +13,7 @@ pub mod app;
 pub mod approvals;
 pub mod audit;
 pub mod auth;
+pub mod backup;
 pub mod brand;
 pub mod dashboard;
 pub mod grants;
@@ -22,6 +23,7 @@ pub mod persons;
 pub mod secrets;
 pub mod settings;
 pub mod system;
+pub mod tls;
 
 /// Who may call. The text says why nothing more is asked here; every other check is in the handler or in `sv-core`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +55,7 @@ pub enum Body {
     Json(usize),
     /// Form of a browser, for the answer of the SAML identity provider.
     Form(usize),
-    /// Goes to a file ([`Req::upload`]) and may take long. Not for callers without identity.
+    /// Goes to a file ([`Req::upload`]) and may take long. Without an identity only behind a [`Route::before`].
     Upload(u64),
 }
 
@@ -63,6 +65,8 @@ pub const SMALL: usize = 16 * 1024;
 pub const NORMAL: usize = 1024 * 1024;
 
 pub type Handler = fn(&Arc<App>, &Req) -> Result<Response, Fail>;
+/// Looks at the head of a request before a byte of its body is taken.
+pub type Before = fn(&App, &Req) -> Result<(), Fail>;
 
 pub struct Route {
     pub method: Method,
@@ -71,6 +75,8 @@ pub struct Route {
     pub access: Access,
     /// Asks for a second factor of the last minutes.
     pub step_up: bool,
+    /// Every open route that takes a file has one.
+    pub before: Option<Before>,
     /// Also works before the setup and while the vault is sealed.
     pub while_sealed: bool,
     /// Reads the whole vault or chain: gets the time of an upload.
@@ -90,6 +96,7 @@ impl Route {
             pool: Pool::Ui,
             access,
             step_up: false,
+            before: None,
             while_sealed: false,
             slow: false,
             background: false,
@@ -145,6 +152,10 @@ impl Route {
         self.pool = pool;
         self
     }
+    pub const fn before(mut self, check: Before) -> Self {
+        self.before = Some(check);
+        self
+    }
     pub const fn step_up(mut self) -> Self {
         self.step_up = true;
         self
@@ -179,7 +190,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 15] {
+fn tables() -> [&'static [Route]; 17] {
     [
         system::ROUTES,
         auth::ROUTES,
@@ -191,10 +202,12 @@ fn tables() -> [&'static [Route]; 15] {
         accounts::ROUTES,
         persons::ROUTES,
         audit::ROUTES,
+        backup::ROUTES,
         brand::ROUTES,
         dashboard::ROUTES,
         settings::ROUTES,
         microsoft::ROUTES,
+        tls::ROUTES,
         crate::aws::ROUTES,
     ]
 }

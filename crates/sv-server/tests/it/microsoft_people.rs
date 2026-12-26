@@ -271,7 +271,7 @@ async fn a_report_in_the_background_keeps_no_session_alive() {
     o.s.clock.advance(4 * 60_000);
     o.owner.post(&quiet, &list).await.is(401);
     // The report itself counted.
-    let admin = o.s.again("admin", &o.admin).await;
+    let admin = o.s.new_session("admin", &o.admin).await;
     let known = Entra::new("key-2").of(&admin.get(KEYS).await.is(200));
     assert_eq!(known["state"], "reported");
 }

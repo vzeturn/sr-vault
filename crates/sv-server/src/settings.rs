@@ -14,6 +14,7 @@ pub const SYSLOG: &str = "syslog";
 pub const MICROSOFT: &str = "microsoft";
 /// Not a setting: the last test sign-in that passed.
 pub const MICROSOFT_TEST: &str = "microsoft-test";
+pub const BACKUP: &str = "backup";
 
 pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
     match vault.kv_get(COLLECTION, name)? {
