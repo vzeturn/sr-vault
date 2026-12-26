@@ -115,7 +115,8 @@ async fn l4_no_new_link_while_the_list_is_not_whole() {
     w.link(CARL, "carl", &d.password).await;
     w.lose(Table::PersonLink, &microsoft(CARL));
 
-    assert!(damaged(w.s.link_persons(admin, ANN_AD, BOB_AD)), "by hand");
+    let other = "saml:https://idp.test/|bob";
+    assert!(damaged(w.s.link_persons(admin, other, BOB_AD)), "by hand");
     let ticket = w.ticket(BOB).await;
     let done = match w.begin(&ticket, "bob", &d.password, 1).await {
         Ok(first) => w.second(&first),
