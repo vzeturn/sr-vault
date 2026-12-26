@@ -36,6 +36,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 /// A server that never confirms gets the same batch again and again, so not often.
 const UNCONFIRMED_PAUSE: Duration = Duration::from_secs(600);
 const STEP: Duration = Duration::from_secs(10);
+/// Ten years. Every batch begins them again.
+const MARK_MS: i64 = 10 * 365 * 86_400_000;
 
 /// The last record that the server has confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,11 +377,12 @@ fn note(app: &App, mark: &Mark) -> Result<(), sv_core::Error> {
         collection: COLLECTION.into(),
         key: KEY.into(),
         value: SecretBytes::new(text.clone()),
-        expires_at: None,
+        // With an end the core writes no audit record of its own for it. That would have to be forwarded, and so on for
+        // ever.
+        expires_at: Some(app.now() + MARK_MS),
         expected: None,
     };
     let system = Context::system("forwarding");
-    // No audit record: it would have to be forwarded, and so on for ever.
     app.vault.kv_write(&system, vec![op], Vec::new())?;
     if let Err(e) = crate::tls::write_private(&beside(app), &text) {
         tracing::warn!(kind = %e.kind(), "the mark of the forwarding cannot be written");
