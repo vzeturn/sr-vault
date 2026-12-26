@@ -444,23 +444,33 @@ mod tests {
         assert!(busy > 0);
     }
 
-    /// R24: with four strangers hashing, the owner waits in line instead of being sent away.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    /// R24: while strangers fill all hash places the owner waits in line instead of being sent away. The
+    /// places are held here and the clock stands still, so the speed of the machine plays no part.
+    #[tokio::test(start_paused = true)]
     async fn a_few_strangers_do_not_crowd_out_the_owner() {
-        let l = Arc::new(setup(HashCost {
-            memory_kib: 8 * 1024,
-            passes: 1,
-            lanes: 1,
-        }));
+        let l = Arc::new(setup(CHEAP));
         let good = fresh();
         l.create("root", good.clone()).await.unwrap();
-        let strangers: Vec<_> = (0..12)
-            .map(|_| {
-                let l = Arc::clone(&l);
-                tokio::spawn(async move { l.check_password("x", &"y".into()).await })
-            })
-            .collect();
-        assert!(l.check_password("root", &good).await.is_ok());
+        let before = l.hashes_done();
+        let all_places = u32::try_from(PARALLEL_HASHES).unwrap();
+        let held = Arc::clone(&l.slots).acquire_many_owned(all_places).await;
+        let come = |name: &'static str, password: Secret| {
+            let l = Arc::clone(&l);
+            tokio::spawn(async move { l.check_password(name, &password).await })
+        };
+        let mut strangers: Vec<_> = (0..6).map(|_| come("x", "y".into())).collect();
+        let owner = come("root", good);
+        strangers.extend((0..6).map(|_| come("x", "y".into())));
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        let sent_away = strangers.iter().filter(|s| s.is_finished()).count();
+        assert_eq!((owner.is_finished(), sent_away), (false, 0), "all wait");
+        assert_eq!(l.line.available_permits() + 13, WAITING, "in the line");
+        assert_eq!(l.hashes_done(), before, "nobody hashes yet");
+
+        drop(held);
+        assert!(owner.await.unwrap().is_ok());
         for s in strangers {
             let e = s.await.unwrap().unwrap_err();
             assert_eq!(e.refusal(), Some(Refusal::UnknownAccount));
