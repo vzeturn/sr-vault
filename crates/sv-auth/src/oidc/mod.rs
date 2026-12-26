@@ -512,6 +512,14 @@ impl OidcService {
         self.keys.is_whole()
     }
 
+    /// Whether a person of this source ("oidc:TENANT") can come in now: the tenant is the one of the settings, and
+    /// there is a key to check the answer with.
+    pub(crate) fn takes(&self, source: &str) -> Result<bool, AuthError> {
+        Ok(self.enabled
+            && source.strip_prefix("oidc:") == Some(self.tenant.to_string().as_str())
+            && self.keys.has_accepted()?)
+    }
+
     /// Drops the open reports and the waiting links that rest on an identity, a person or a signing key.
     pub(crate) fn forget(&self, key: &str) -> Result<(), AuthError> {
         self.keys.forget(key)?;

@@ -269,6 +269,55 @@ async fn k5_two_administrators_bring_a_new_key() {
 }
 
 /// Reports from sessions that rest on the very key do not count.
+/// Two reports renew what an owner has accepted. They never begin it, also not after the last key was removed.
+#[tokio::test]
+async fn k5_two_reports_never_begin_the_trust() {
+    let d = Directory::new();
+    let w = World::new(Some(d.clone()), T0);
+    let root = w.root("root").await;
+    let ann = w.admin(&d.password, "ann").await;
+    let bob = w.admin(&d.password, "bob").await;
+    let nothing = || {
+        for one in [&ann, &bob, &ann] {
+            let changes = w.report(one, &both());
+            assert!(changes.accepted.is_empty(), "nobody typed a code");
+        }
+    };
+    nothing();
+    assert_eq!(w.state(&MAIN), Some(KeyState::Reported));
+    w.accept(&root, &[&MAIN]);
+    assert_eq!(w.report(&ann, &both()).accepted.len(), 1, "a renewal");
+    assert!(w.remove(&root, &MAIN).unwrap());
+    assert!(w.remove(&root, &NEXT).unwrap());
+    nothing();
+    assert_eq!(w.state(&NEXT), Some(KeyState::Removed));
+}
+
+/// Who can come in now: only a person of this tenant, and only while there is a key to check the answer with.
+#[tokio::test]
+async fn k5_nobody_comes_from_microsoft_without_a_key_or_from_another_tenant() {
+    let w = World::new(None, T0);
+    let root = w.root("root").await;
+    let comes = |id: &str| w.s.takes_from_source_of(id).unwrap();
+    let ann = format!("oidc:{TENANT}|{ANN}");
+    w.report(&root, &both());
+    assert!(!comes(&ann), "a key that is only reported");
+    w.accept(&root, &[&MAIN]);
+    assert!(comes(&ann));
+    let other = format!("oidc:cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee|{ANN}");
+    for id in [
+        other.as_str(),
+        "saml:https://idp.test|a1",
+        "local:x",
+        "",
+        "oidc:",
+    ] {
+        assert!(!comes(id), "{id}");
+    }
+    assert!(w.remove(&root, &MAIN).unwrap());
+    assert!(!comes(&ann));
+}
+
 #[tokio::test]
 async fn k5_a_key_does_not_speak_for_itself() {
     let (w, root) = World::ready(None, T0).await;

@@ -169,6 +169,8 @@ Keys
   still reported, and the list says `needs_owner`. An operator, a session
   without the code of the vault and a wrong code change nothing.
 - MS32 The decision names the fingerprint that was on the screen and the id of the key: they must belong together.
+- MS31b An administrator who saves other ids: 403, only an owner may do this; label, on and off stay with the administrators. A registration
+  without an accepted key: the reports of an administrator and of an owner leave the key reported, an owner has to type a code.
 - MS31a The daily report of a page that is open (quiet=1) counts and keeps no session alive: after the idle time it is over.
 - MS33 A list that is too long, holds no usable key or two keys with one id is refused.
 
@@ -462,7 +464,8 @@ is a file that was really damaged.
 - LR9 The recovery list shows a lost row by its name as lost. It cannot be confirmed, only removed; then it is gone from the list.
 - LR10 Lost account or machine: the recovery list and the first page still open, and the first page says that records are lost.
 - LR11 Console: an owner whose own account or second factor is lost cannot sign in, so the shares open the way back. A lost record
-  of somebody else does not: the owner is found by name and the step stays closed.
+  of somebody else does not: the owner is found by name and the step stays closed. An owner whose way to sign in is not set up any
+  more cannot sign in either and does not close the step.
 - LR12 Note of a withdrawal: nobody knows whose sessions had to end, so all end, once per lost note; later sign-ins stay.
 - LR13 Link of a person: a role is taken away and nobody knows what belongs to that person, so all sessions end.
 - LR14 Second factor: the right password alone does not get in and cannot enrol a new factor.

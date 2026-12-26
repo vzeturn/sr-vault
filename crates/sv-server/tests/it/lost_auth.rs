@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use sv_auth::store::Table;
 use sv_core::{Context, Error, KvItem, KvOp};
 use sv_server::{authstore::collection, state::lasting};
+use sv_types::{SubjectKind, SystemRole};
 
 const KV: redb::TableDefinition<&[u8], &[u8]> = redb::TableDefinition::new("kv");
 const LIST: &str = "/api/v1/recovery/unproven";
@@ -287,6 +288,29 @@ async fn reader_the_shares_help_an_only_owner_without_his_account() {
 #[tokio::test(flavor = "multi_thread")]
 async fn reader_the_shares_help_an_only_owner_without_his_factor() {
     sole_owner(Table::Totp).await;
+}
+
+/// LR11: the only break-glass owner loses the account. The other owner came through SAML, which is not set up any more:
+/// nobody can sign in as an owner, so the shares have to decide.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_of_a_way_that_is_off_does_not_close_the_recovery() {
+    let disk = Disk::default();
+    let s = on_disk(&disk).await;
+    let code = s.setup_code();
+    let shares = s.set_up().await;
+    s.enrol("local", OWNER, PASSWORD, &code).await;
+    let old = (SubjectKind::User, "saml:https://idp.test|a1");
+    s.put_grant(old, "", &[], Some(SystemRole::Owner));
+    let place = place(&s, &disk, Table::LocalAccount, OWNER);
+    let s = damage(s, &disk, &shares, &[place]).await;
+    let r = s.password("local", OWNER, PASSWORD).await;
+    assert_ne!(r.status.as_u16(), 200);
+    let c = recover(&s, &shares[..3], NEXT, NEXT_PASSWORD).await;
+    assert!(
+        c["recovered"].is_object(),
+        "no owner can sign in, and the shares are refused: {}",
+        c["code"]
+    );
 }
 
 /// LR15

@@ -65,9 +65,12 @@ fn ids(
             guid_ok(v) || (v.is_empty() && !is_on)
         })
     };
+    let owner = app().has_role(&[SystemRole::Owner]);
     let wrong = move || {
         if !(good(tenant) && good(client)) {
             Some(k!(ms.id_bad))
+        } else if changed.get() && !owner {
+            Some(k!(ms.ids_owner))
         } else if is_on && changed.get() {
             Some(k!(ms.off_first))
         } else if label.with(|l| l.trim().chars().count() > LABEL_MAX) {

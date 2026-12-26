@@ -162,6 +162,10 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     // The account that is the way back must not go in this moment.
     let _accounts = app.accounts();
     let old = microsoft::load(app)?;
+    // Whoever holds the registration can have tokens made for any account of its tenant, so it is chosen by an owner.
+    if (&new.tenant_id, &new.client_id) != (&old.tenant_id, &old.client_id) {
+        people::owner(app, &req.ctx, CHANGE)?;
+    }
     if new.enabled {
         microsoft::may_be_on(app, &*app.auth()?, &old, &new)?;
     }
@@ -530,7 +534,7 @@ fn shown(app: &App, k: SigningKey) -> Result<MicrosoftKeyInfo, Fail> {
     };
     let (by, reported_by) = (names(&k.by)?, names(&k.reported_by)?);
     let accepted = k.state == KeyState::Accepted;
-    // With an owner among them the key would be accepted by now.
+    // It would be accepted by now, if one of them were an owner and another key were accepted already.
     let needs_owner = k.state == KeyState::Reported && reported_by.len() >= 2;
     Ok(MicrosoftKeyInfo {
         kid: k.kid,

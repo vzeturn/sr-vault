@@ -506,6 +506,38 @@ async fn an_administrator_does_not_become_an_owner_with_a_key_of_their_own() {
     assert_eq!(r.json()["me"]["id"], oidc_id(ANN));
 }
 
+/// MS31b. Attack: an administrator saves the ids of an app registration of their own in the same tenant, whose signing key
+/// they hold, and reports that key. An owner only presses "check this browser". Only an owner chooses the registration, and
+/// its first key needs the typed code of an owner: two reports renew what an owner has accepted, they never begin it.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_reports_never_bring_in_the_first_key_of_a_registration() {
+    let o = Office::open().await;
+    let eve = o.s.person("eve").await;
+    let _role = o.s.give_role(&eve, SystemRole::Owner);
+    let mut ids = settings(false);
+    ids["client_id"] = json!("cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+    o.admin.step_up(&o.s).await;
+    o.admin.put(SETTINGS, &ids).await.fails(403, "forbidden");
+    let mut tenant = settings(false);
+    tenant["tenant_id"] = json!("cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+    o.admin.put(SETTINGS, &tenant).await.fails(403, "forbidden");
+    // The rest stays with the administrators.
+    let mut label = settings(false);
+    label["label"] = json!("Another name");
+    o.admin.put(SETTINGS, &label).await.is(200);
+    o.owner.step_up(&o.s).await;
+    o.owner.put(SETTINGS, &ids).await.is(200);
+    let own = Entra::new("key-own");
+    let key = own.report(&o.admin).await;
+    assert_eq!(key["state"], "reported");
+    let key = own.report(&eve).await;
+    assert_eq!(
+        (&key["state"], &key["needs_owner"]),
+        (&json!("reported"), &json!(true)),
+        "nobody typed a code for the first key of this registration"
+    );
+}
+
 /// MS31: two administrators report a key. It waits for an owner, the list says so, and an owner who reports it too
 /// is enough.
 #[tokio::test(flavor = "multi_thread")]
@@ -514,9 +546,14 @@ async fn two_administrators_wait_for_an_owner() {
     let cem = o.s.person("cem").await;
     let _role = o.s.give_role(&cem, SystemRole::Admin);
     let new = Entra::new("key-2");
-    let key = new.report(&o.admin).await;
+    // Microsoft lists the old key and the new one for a while.
+    let report = async |p: &Person| {
+        let keys = json!({ "keys": [o.entra.entry(), new.entry()] });
+        new.of(&p.post(KEYS, &keys).await.is(200))
+    };
+    let key = report(&o.admin).await;
     assert_eq!(key["needs_owner"], false);
-    let key = new.report(&cem).await;
+    let key = report(&cem).await;
     assert_eq!(
         (&key["state"], &key["needs_owner"]),
         (&json!("reported"), &json!(true))
@@ -526,11 +563,11 @@ async fn two_administrators_wait_for_an_owner() {
     let r = o.finish(&round, &token).await;
     assert!(r.status.as_u16() >= 400);
     // An emergency account is proved to be nobody else, so its report is no second person.
-    let key = new.report(&o.owner).await;
+    let key = report(&o.owner).await;
     assert_eq!(key["state"], "reported");
     let owner = o.s.person("eve").await;
     let _role = o.s.give_role(&owner, SystemRole::Owner);
-    let key = new.report(&owner).await;
+    let key = report(&owner).await;
     assert_eq!(
         (&key["state"], &key["needs_owner"]),
         (&json!("accepted"), &json!(false))

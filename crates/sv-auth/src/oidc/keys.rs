@@ -206,7 +206,8 @@ pub struct KeyChanges {
     /// Seen for the first time, not accepted yet.
     pub reported: Vec<SigningKey>,
     pub accepted: Vec<SigningKey>,
-    /// Reported by two administrators, neither of them an owner: an owner has to accept it.
+    /// Reported by two administrators, but neither is an owner or no key is accepted yet: an owner has to
+    /// accept it with a code.
     pub waiting: Vec<SigningKey>,
     /// Not listed any more, removed after two reports.
     pub removed: Vec<SigningKey>,
@@ -384,6 +385,11 @@ impl KeyStore {
         Ok(self.read()?.keys.iter().map(Record::view).collect())
     }
 
+    pub(super) fn has_accepted(&self) -> Result<bool, AuthError> {
+        let set = self.read()?;
+        Ok(set.keys.iter().any(|r| r.state == KeyState::Accepted))
+    }
+
     pub(super) fn accepted(&self, kid: &str) -> Result<Vec<Key>, AuthError> {
         let all = self.read()?.keys.into_iter();
         Ok(all
@@ -403,7 +409,9 @@ impl KeyStore {
     /// What the browser of an administrator reads at Microsoft. One that is gone is removed when two people
     /// reported it from sessions that do not rest on that very key, and both are administrators at this
     /// moment. A new one is accepted in the same way if one of the two is an owner at this moment, because
-    /// a key opens the account of an owner as well. None: `judged` lacks somebody, ask again.
+    /// a key opens the account of an owner as well, and only next to a key that is accepted already: reports
+    /// renew what an owner confirmed with a code, they never begin it. Otherwise whoever holds the key of a
+    /// new registration needs only an owner whose browser reports. None: `judged` lacks somebody, ask again.
     pub(super) fn report(
         &self,
         who: &Reporter,
@@ -415,6 +423,7 @@ impl KeyStore {
         let done = self.change(|set| {
             (judged.alive)()?;
             let mut changes = KeyChanges::default();
+            let begun = set.keys.iter().any(|r| r.state == KeyState::Accepted);
             for record in &mut set.keys {
                 record.reports.retain(|r| r.at + REPORT_TTL_MS > now);
                 for report in &record.reports {
@@ -452,11 +461,13 @@ impl KeyStore {
                         record.note(who, now);
                         match (pair(&record.reports, judged)?, is_listed) {
                             (Pair::None, _) => {}
-                            (Pair::WithOwner(both), true) => {
+                            (Pair::WithOwner(both), true) if begun => {
                                 record.turn(KeyState::Accepted, both, now);
                                 changes.accepted.push(record.view());
                             }
-                            (Pair::Administrators(_), true) => changes.waiting.push(record.view()),
+                            (Pair::Administrators(_) | Pair::WithOwner(_), true) => {
+                                changes.waiting.push(record.view());
+                            }
                             (Pair::Administrators(both) | Pair::WithOwner(both), false) => {
                                 record.turn(KeyState::Removed, both, now);
                                 changes.removed.push(record.view());

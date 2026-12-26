@@ -11,14 +11,22 @@ use sv_appliance::measure;
 use sv_appliance::secret::{SecretText, code};
 use sv_appliance::slots::ROOT_B;
 
-// Numbers of the console menu.
-const NETWORK: usize = 2;
-const CLIENTS: usize = 3;
-const UNSEAL: usize = 4;
-const UPDATE: usize = 6;
-const PREVIOUS: usize = 8;
-const RESTART: usize = 10;
-const POWER_OFF: usize = 11;
+// Lines of the console menu. Their numbers are read from the screen.
+const NETWORK: &str = "Change network";
+const CLIENTS: &str = "Change allowed networks";
+const UNSEAL: &str = "Unseal with key shares";
+const UPDATE: &str = "Update from medium (label SVUPDATE)";
+const PREVIOUS: &str = "Go back to the previous version";
+const RESTART: &str = "Restart";
+const POWER_OFF: &str = "Power off";
+
+/// The number that the menu on the screen gives to this line.
+fn number_of(line: &str, screen: &str) -> Option<usize> {
+    screen.lines().find_map(|l| {
+        let (number, name) = l.trim().split_once(") ")?;
+        (name.trim() == line).then(|| number.parse().ok())?
+    })
+}
 
 /// What the settings file says about the key of the data partition.
 #[derive(Clone, Copy)]
@@ -190,8 +198,10 @@ impl Test {
     }
 
     /// Chooses an action of the console and gives the password when it is asked. `next` is the text that follows.
-    fn action(&self, vm: &mut Vm<'_>, number: usize, sure: Option<&str>, next: &str) -> Res<()> {
-        vm.state()?;
+    fn action(&self, vm: &mut Vm<'_>, line: &str, sure: Option<&str>, next: &str) -> Res<()> {
+        let screen = vm.state()?;
+        let number =
+            number_of(line, &screen).ok_or_else(|| format!("no {line:?} in:\n{screen}"))?;
         vm.send(&number.to_string())?;
         if let Some(title) = sure {
             vm.pick(title, 2)?;
@@ -757,7 +767,15 @@ impl Test {
 
 #[cfg(test)]
 mod tests {
-    use super::updates;
+    use super::{RESTART, UPDATE, number_of, updates};
+
+    #[test]
+    fn the_number_of_a_menu_line_comes_from_the_screen() {
+        let screen = "07:35  1) Show\n  5) Update from medium (label SVUPDATE)\n  9) Restart\n#> ";
+        assert_eq!(number_of(UPDATE, screen), Some(5));
+        assert_eq!(number_of(RESTART, screen), Some(9));
+        assert_eq!(number_of("Power off", screen), None);
+    }
 
     #[test]
     fn after_a_candidate_comes_its_release() {

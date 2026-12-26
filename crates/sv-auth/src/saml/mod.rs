@@ -155,6 +155,11 @@ fn check_https(text: &str, what: &str) -> Result<(), AuthError> {
 }
 
 impl SamlService {
+    /// The first part of every identity that comes from here.
+    pub(crate) fn idp_entity_id(&self) -> &str {
+        self.sp.idp_entity_id()
+    }
+
     /// Checks the settings and the metadata file of the identity provider.
     pub fn new(
         settings: &SamlSettings,

@@ -351,7 +351,9 @@ async fn it_goes_on_only_after_a_passed_test_of_these_ids() {
     for key in ["tenant_id", "client_id"] {
         let mut other = settings(true);
         other[key] = json!("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee");
-        put(&other).await.fails(409, "conflict");
+        put(&other).await.fails(403, "forbidden");
+        o.owner.step_up(&o.s).await;
+        o.owner.put(SETTINGS, &other).await.fails(409, "conflict");
     }
     // Another address of the vault is another thing, too.
     let good = o.admin.get(SETTINGS).await.is(200).json()["test_valid_until"].clone();
@@ -573,7 +575,8 @@ async fn switching_off_ends_what_came_through_microsoft() {
     let ann = o.signed_in(ANN).await;
     let mut other = settings(false);
     other["client_id"] = json!("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee");
-    o.admin.put(SETTINGS, &other).await.is(200);
+    o.owner.step_up(&o.s).await;
+    o.owner.put(SETTINGS, &other).await.is(200);
     ann.get(ME).await.fails(401, "unauthenticated");
 }
 
@@ -624,10 +627,11 @@ async fn the_test_proves_the_settings_and_opens_nothing() {
     let round = leave_for_test(s, &o.admin).await;
     let mut other = settings(false);
     other["client_id"] = json!("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee");
-    o.admin.put(SETTINGS, &other).await.is(200);
+    o.owner.step_up(&o.s).await;
+    o.owner.put(SETTINGS, &other).await.is(200);
     let r = o.test_ends(&o.admin, &round, &o.token(&round, ANN)).await;
     assert_eq!(r.is(200).json()["ok"], false);
-    o.admin.put(SETTINGS, &settings(false)).await.is(200);
+    o.owner.put(SETTINGS, &settings(false)).await.is(200);
     let state = async || o.admin.get(SETTINGS).await.is(200).json()["test_valid_until"].clone();
     assert!(state().await.is_null());
 

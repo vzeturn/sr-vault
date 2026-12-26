@@ -6,7 +6,7 @@ use crate::crypto::{Secret, same};
 use crate::error::{AuthError, Refusal, unless_lost};
 use crate::oidc::{AccountChoice, OidcExchange, OidcService, OidcSignIn, OidcStart};
 use crate::oidc::{hash_of_browser, set_cookie};
-use crate::person::LinkSource;
+use crate::person::{LinkSource, source_of};
 use crate::principal::Principal;
 use crate::session::{LinkResult, NewSession};
 use crate::ticket::{Holder, Purpose};
@@ -93,6 +93,20 @@ impl SignIn {
             Some(()) => Ok(oidc),
             None => Err(AuthError::Unavailable("signing_keys_damaged")),
         }
+    }
+
+    /// Whether a SAML or Microsoft identity is one of the provider that is set up now. Whoever came through an earlier
+    /// provider or tenant cannot sign in any more.
+    pub fn takes_from_source_of(&self, identity: &str) -> Result<bool, AuthError> {
+        let Some(source) = source_of(identity) else {
+            return Ok(false);
+        };
+        if let Some(issuer) = source.strip_prefix("saml:") {
+            let saml = self.parts.saml.as_ref();
+            return Ok(saml.is_some_and(|s| s.idp_entity_id() == issuer));
+        }
+        let oidc = self.parts.oidc.as_ref();
+        oidc.map_or(Ok(false), |o| o.takes(source))
     }
 
     /// True for everybody who did not come through Microsoft, and for a Microsoft sign-in that would be

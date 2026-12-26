@@ -78,7 +78,7 @@ pub(crate) fn ldap_identity(directory: &str, guid: &Uuid) -> String {
 
 /// "saml:ISSUER", "oidc:TENANT", "ldap:DIRECTORY", "local" or "machine". Two different identities of one source are
 /// two accounts. None: not an identity.
-fn source_of(identity: &str) -> Option<&str> {
+pub(crate) fn source_of(identity: &str) -> Option<&str> {
     let (kind, rest) = identity.split_once(':')?;
     match kind {
         "saml" | "oidc" | "ldap" => {

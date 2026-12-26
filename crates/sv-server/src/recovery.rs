@@ -3,9 +3,10 @@
 //! list from which that owner takes back what is right.
 use crate::authstore::{self, Change, audited, collection};
 use crate::error::{Fail, admin_fail};
+use crate::identity::LOCAL;
 use crate::people::{self, Known};
 use crate::setup::wait;
-use crate::state::App;
+use crate::state::{App, Auth};
 use crate::{brand, identity, settings};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -153,7 +154,8 @@ fn whole<T: Default>(found: Result<T, sv_auth::AuthError>) -> Result<T, Fail> {
     }
 }
 
-/// Accepting switches everything off, so it is not for a vault in use. An owner who comes from elsewhere counts too.
+/// Accepting switches everything off, so it is not for a vault in use. An owner who comes from elsewhere counts too, but
+/// only while the way of this owner is on: otherwise nobody could sign in, and the shares would be refused for good.
 fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
     let auth = app.auth()?;
     // The record of one account may be lost, and the list with it. Each owner is looked up by name, so that the lost
@@ -186,14 +188,50 @@ fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
         {
             continue;
         }
-        if !g.subject.starts_with(&identity::local_id("")) {
-            return Ok(true);
+        if !g.subject.starts_with(LOCAL) {
+            if comes_from_elsewhere(&auth, &g)? {
+                return Ok(true);
+            }
+            continue;
         }
         if enabled(&g)? && whole(auth.sign_in.totp().is_enrolled(&g.subject))? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Whether the way of an owner without an account of the vault is on at this moment. Two names of one person do not
+/// count for each other: when in doubt, the shares decide.
+fn comes_from_elsewhere(auth: &Auth, g: &Grant) -> Result<bool, Fail> {
+    let on = &auth.methods;
+    let (way, is_on) = match g.subject_kind {
+        SubjectKind::SamlGroup => (settings::SAML, on.saml),
+        SubjectKind::LdapGroup => (settings::LDAP, on.ldap),
+        SubjectKind::Machine => return Ok(false),
+        SubjectKind::User if g.subject.starts_with("saml:") => (settings::SAML, on.saml),
+        SubjectKind::User if g.subject.starts_with("ldap:") => (settings::LDAP, on.ldap),
+        SubjectKind::User if g.subject.starts_with("oidc:") => (settings::MICROSOFT, on.microsoft),
+        SubjectKind::User => return Ok(false),
+    };
+    if !is_on || on.off_after_recovery.iter().any(|w| w == way) {
+        return Ok(false);
+    }
+    // Somebody of an earlier provider or tenant cannot come in, and nobody comes from Microsoft without a signing key.
+    let named = g.subject_kind == SubjectKind::User && way != settings::LDAP;
+    if named && !whole(auth.sign_in.takes_from_source_of(&g.subject))? {
+        return Ok(false);
+    }
+    // Never enrolled is no hindrance, a lost factor is one.
+    match auth
+        .sign_in
+        .totp()
+        .is_enrolled(&g.subject)
+        .map_err(Fail::from)
+    {
+        Err(f) if f.damaged() => Ok(false),
+        other => other.map(|_| true),
+    }
 }
 
 /// Sign-in ways whose settings are off or damaged, until an owner confirms or removes them or saves new ones.

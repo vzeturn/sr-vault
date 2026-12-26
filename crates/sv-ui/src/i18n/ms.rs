@@ -141,8 +141,10 @@ catalogue! {
     auto: "Tự chuyển tới trang đăng nhập của công ty" | "Go to the company sign-in automatically";
     auto_hint: "Ai đã đăng nhập Microsoft trên máy thì vào thẳng kho. Khi Microsoft hỏng, trang đăng nhập hiện đủ các cách, hoặc mở /signin?manual=1." | "Whoever is signed in to Microsoft on the PC goes straight into the vault. When Microsoft is down, the sign-in page shows all ways, or open /signin?manual=1.";
 
+    ids_owner: "Chỉ chủ sở hữu đổi được Tenant ID và Client ID." | "Only an owner can change the tenant ID and the client ID.";
+
     keys: "Khóa ký của Microsoft" | "Signing keys of Microsoft";
-    keys_text: "Kho chỉ tin những khóa đã được chấp nhận: khi hai người cùng gửi một khóa và một trong hai là chủ sở hữu, hoặc khi một chủ sở hữu xác nhận tại đây." | "The vault trusts accepted keys only: when two people report the same key and one of them is an owner, or when an owner confirms it here.";
+    keys_text: "Kho chỉ tin những khóa đã được chấp nhận: khi hai người cùng gửi một khóa và một trong hai là chủ sở hữu, hoặc khi một chủ sở hữu xác nhận tại đây. Khóa đầu tiên luôn cần chủ sở hữu xác nhận." | "The vault trusts accepted keys only: when two people report the same key and one of them is an owner, or when an owner confirms it here. The first key always needs an owner to confirm it.";
     keys_none: "Chưa có khóa nào" | "No keys yet";
     keys_none_text: "Hãy bấm Kiểm tra kết nối để trình duyệt này đọc khóa từ Microsoft." | "Choose Check the connection, so this browser reads the keys from Microsoft.";
     k_print: "Dấu vân tay" | "Fingerprint";
