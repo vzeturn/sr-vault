@@ -69,10 +69,6 @@ pub enum Request {
     UnlockData {
         recovery_key: SecretText,
     },
-    /// Lets the break-glass account sign in for some minutes; sr-vaultd reads /run/sv/break-glass.json.
-    BreakGlass {
-        minutes: u16,
-    },
     /// The code for the first setup. sr-vaultd makes it and deletes it when the vault is set up.
     SetupCode,
     /// Events for the audit chain with a number above `after`.
@@ -194,7 +190,6 @@ pub struct Status {
     /// Names of failed systemd units, at most 10.
     pub failed_units: Vec<String>,
     pub setup_open: bool,
-    pub break_glass_until: Option<i64>,
 }
 
 /// Things that happened below the server. It copies them into the audit chain and remembers the last number.
@@ -316,7 +311,6 @@ mod tests {
             Request::UnlockData {
                 recovery_key: s("x"),
             },
-            Request::BreakGlass { minutes: 5 },
             Request::Confirm {
                 change_id: "c".into(),
                 local_ip: None,

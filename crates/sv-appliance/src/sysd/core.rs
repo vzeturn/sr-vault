@@ -85,7 +85,6 @@ pub struct Core<R: Runner> {
     ticks: u32,
     wrong: u32,
     next_login: u64,
-    break_glass: Option<i64>,
 }
 
 impl<R: Runner> Core<R> {
@@ -114,7 +113,6 @@ impl<R: Runner> Core<R> {
             ticks: 0,
             wrong: 0,
             next_login: 0,
-            break_glass: None,
         }
     }
 
@@ -159,15 +157,17 @@ impl<R: Runner> Core<R> {
     fn state_file(&self, name: &str) -> PathBuf {
         PathBuf::from(&self.paths.state).join(name)
     }
-    fn run_file(&self, name: &str) -> PathBuf {
-        PathBuf::from(&self.paths.run).join(name)
-    }
 
     /// /data is mounted: read the state and apply the settings.
     pub fn opened(&mut self) {
         self.data = DataState::Open;
         match Events::load(self.state_file("events.jsonl")) {
-            Ok(e) => self.events = e,
+            Ok(e) => {
+                let early = std::mem::replace(&mut self.events, e);
+                if let Err(e) = self.events.take_over(early) {
+                    note(&format!("events: {e}"));
+                }
+            }
             Err(e) => note(&format!("events: {e}")),
         }
         self.after_update_start();
@@ -376,9 +376,6 @@ impl<R: Runner> Core<R> {
 
     pub fn tick(&mut self) {
         self.bans.expire(boot_ms());
-        if self.break_glass.is_some_and(|t| t <= wall_ms()) {
-            self.close_break_glass();
-        }
         if let Ok(Some(o)) = self.with_commit(|c, h| c.tick(h)) {
             self.outcomes([o]);
         }
@@ -397,13 +394,6 @@ impl<R: Runner> Core<R> {
             if now != self.dns && self.with_host(|h| h.load_firewall(&c)).is_ok() {
                 self.dns = now;
             }
-        }
-    }
-
-    fn close_break_glass(&mut self) {
-        self.break_glass = None;
-        if let Err(e) = store::remove(&self.run_file("break-glass.json")) {
-            note(&format!("break-glass: {e}"));
         }
     }
 
@@ -613,23 +603,12 @@ impl<R: Runner> Core<R> {
                     unlock::with_recovery(&self.runner, &self.boot.id, &recovery_key, keep_other)
                 {
                     note(&format!("recovery key: {e}"));
+                    self.event("data.unlock", by, false, "wrong recovery key".into());
                     return Err(self.wrong_answer());
                 }
                 self.wrong = 0;
                 self.opened();
                 self.event("data.unlock", by, true, "recovery key".into());
-                done()
-            }
-            Request::BreakGlass { minutes } => {
-                if !(1..=60).contains(&minutes) {
-                    return Err(error(ErrorCode::Invalid, "from 1 to 60 minutes"));
-                }
-                let until = wall_ms() + i64::from(minutes) * 60_000;
-                let text = format!("{{\"until\":{until}}}\n");
-                store::write_bytes(&self.run_file("break-glass.json"), text.as_bytes(), 0o644)
-                    .map_err(failed)?;
-                self.break_glass = Some(until);
-                self.event("break_glass.open", by, true, format!("{minutes} minutes"));
                 done()
             }
             Request::SetupCode => Ok((Response::SetupCode(self.setup_code()), After::Nothing)),
@@ -782,7 +761,6 @@ impl<R: Runner> Core<R> {
                 .map(String::from)
                 .collect(),
             setup_open: self.setup_code().is_some(),
-            break_glass_until: self.break_glass,
         }
     }
 }

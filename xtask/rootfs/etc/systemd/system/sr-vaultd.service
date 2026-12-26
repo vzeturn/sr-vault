@@ -17,7 +17,7 @@ User=sv-vault
 Group=sv-vault
 SupplementaryGroups=tss
 WorkingDirectory=/data/vault
-Environment=SV_UPDATES_DIR=/data/updates SV_SYSD_SOCKET=/run/sv/sysd.sock
+Environment=SV_SYSD_SOCKET=/run/sv/sysd.sock
 UMask=0077
 LimitCORE=0
 LimitMEMLOCK=infinity

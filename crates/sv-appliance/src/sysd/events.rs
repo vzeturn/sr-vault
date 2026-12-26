@@ -6,13 +6,25 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 const KEEP: usize = 5000;
+/// Events of one answer. With the limits of the texts, a full page stays well under what the client reads.
+const PAGE: usize = 500;
+const NAME_CHARS: usize = 64;
+const DETAIL_CHARS: usize = 256;
+
+/// A text of an event: bounded, on one line.
+fn clip(s: &str, max: usize) -> String {
+    s.chars()
+        .take(max)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
 
 #[derive(Debug, Default)]
 pub struct Events {
     path: PathBuf,
     list: Vec<Event>,
     next: u64,
-    /// Highest number the server has said it stored.
+    /// What the last question of the server said it has stored.
     seen: u64,
 }
 
@@ -40,6 +52,20 @@ impl Events {
         })
     }
 
+    /// Adds what happened before this list could be read, under new numbers.
+    pub fn take_over(&mut self, early: Self) -> io::Result<()> {
+        // A list with a file is already on the disk.
+        if !early.path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        let mut result = Ok(());
+        for e in early.list {
+            let added = self.add(e.time, &e.action, &e.by, e.ok, e.detail);
+            result = result.and(added);
+        }
+        result
+    }
+
     pub fn add(
         &mut self,
         time: i64,
@@ -51,10 +77,10 @@ impl Events {
         let e = Event {
             seq: self.next,
             time,
-            action: action.into(),
-            by: by.into(),
+            action: clip(action, NAME_CHARS),
+            by: clip(by, NAME_CHARS),
             ok,
-            detail,
+            detail: clip(&detail, DETAIL_CHARS),
         };
         self.next += 1;
         // Into the list first: the server must hear of it even when the disk cannot be written.
@@ -72,20 +98,28 @@ impl Events {
             f.write_all(&line)?;
             f.sync_all()?;
         }
-        if self.list.len() > KEEP * 2 && self.seen > 0 {
+        if self.list.len() > KEEP * 2 && self.list.first().is_some_and(|e| e.seq <= self.seen) {
             self.compact()?;
         }
         Ok(())
     }
 
-    /// Asking with `after` says that everything up to it is in the audit chain.
+    /// Asking with `after` says that everything up to it is in the audit chain. The last question counts: a server
+    /// that went back (a restored backup) asks for less.
     pub fn after(&mut self, after: u64) -> Vec<Event> {
-        self.seen = self.seen.max(after.min(self.next.saturating_sub(1)));
+        self.seen = after.min(self.next.saturating_sub(1));
         self.list
             .iter()
             .filter(|e| e.seq > after)
-            .take(500)
-            .cloned()
+            .take(PAGE)
+            .map(|e| Event {
+                seq: e.seq,
+                time: e.time,
+                action: clip(&e.action, NAME_CHARS),
+                by: clip(&e.by, NAME_CHARS),
+                ok: e.ok,
+                detail: clip(&e.detail, DETAIL_CHARS),
+            })
             .collect()
     }
 
@@ -123,6 +157,40 @@ mod tests {
         let mut e = Events::load(p).unwrap();
         assert_eq!(e.after(1).iter().map(|x| x.seq).collect::<Vec<_>>(), [2, 3]);
         assert!(e.after(3).is_empty());
+    }
+
+    #[test]
+    fn a_page_is_bounded_and_fits_what_the_client_reads() {
+        let mut e = Events {
+            next: 1,
+            ..Events::default()
+        };
+        for _ in 0..PAGE + 3 {
+            let long = "\u{1}\"\n\u{10ffff}".repeat(20_000);
+            e.add(i64::MAX, &long, &long, false, long.clone()).unwrap();
+        }
+        let page = e.after(0);
+        assert_eq!(page.len(), PAGE);
+        assert!(page[0].detail.chars().count() <= DETAIL_CHARS);
+        assert!(!page[0].detail.chars().any(char::is_control));
+        let line = serde_json::to_vec(&crate::proto::Response::Events(page)).unwrap();
+        assert!((line.len() as u64) < crate::proto::MAX_LINE * 64);
+        assert_eq!(e.after(PAGE as u64).len(), 3);
+    }
+
+    #[test]
+    fn events_from_before_the_opening_are_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("events.jsonl");
+        let mut stored = Events::load(p.clone()).unwrap();
+        stored.add(1, "a", "system", true, String::new()).unwrap();
+        let mut early = Events::default();
+        early.add(2, "b", "console", false, String::new()).unwrap();
+        let mut e = Events::load(p.clone()).unwrap();
+        e.take_over(early).unwrap();
+        let again = Events::load(p).unwrap().after(0);
+        let got: Vec<_> = again.iter().map(|x| (x.seq, x.action.as_str())).collect();
+        assert_eq!(got, [(1, "a"), (2, "b")]);
     }
 
     #[test]
