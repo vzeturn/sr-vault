@@ -211,6 +211,59 @@ pub const REMOVED: &[&str] = &[
     "var/log",
 ];
 
+/// Virtual hardware that a start needs: in the initramfs or in the kernel itself. Hyper-V, VMware (all disk controllers, network cards
+/// and CD drives it offers), KVM and Proxmox.
+pub const BOOT_DRIVERS: &[&str] = &[
+    "hv_vmbus",
+    "hv_storvsc",
+    "hv_netvsc",
+    "hyperv_keyboard",
+    "vmw_pvscsi",
+    "mptspi",
+    "mptsas",
+    "vmxnet3",
+    "e1000",
+    "e1000e",
+    "virtio_pci",
+    "virtio_blk",
+    "virtio_scsi",
+    "virtio_net",
+    "ata_piix",
+    "ahci",
+    "nvme",
+    "sd_mod",
+    "sr_mod",
+    "tpm_tis",
+    "tpm_crb",
+    "dm_mod",
+    "dm_verity",
+    "squashfs",
+    "overlay",
+    "loop",
+    "vfat",
+    "isofs",
+    "softdog",
+];
+/// Needed after the start only: the screens of the same machines, the time of the host.
+pub const SYSTEM_DRIVERS: &[&str] = &["vmwgfx", "hyperv_drm", "virtio_gpu", "hv_utils"];
+
+/// Drivers that are neither a file in `files` nor part of the kernel (`modules.builtin`). Both are lists of paths, one in a line.
+pub fn missing_drivers(wanted: &[&str], files: &str, builtin: &str) -> Vec<String> {
+    let there: std::collections::HashSet<String> = files
+        .lines()
+        .chain(builtin.lines())
+        .filter_map(|l| {
+            let (name, end) = l.trim().rsplit('/').next()?.split_once(".ko")?;
+            (end.is_empty() || end.starts_with('.')).then(|| name.replace('-', "_"))
+        })
+        .collect();
+    wanted
+        .iter()
+        .filter(|w| !there.contains(**w))
+        .map(ToString::to_string)
+        .collect()
+}
+
 /// Must not exist in the finished image.
 pub const FORBIDDEN: &[&str] = &[
     "usr/sbin/sshd",
@@ -334,6 +387,36 @@ mod tests {
                 .chain(MODULES_OUT)
                 .all(|p| !p.starts_with('/') && !p.contains("..") && !p.is_empty())
         );
+    }
+
+    #[test]
+    fn a_missing_driver_is_found() {
+        let files = "usr/lib/modules/6/kernel/drivers/scsi/vmw_pvscsi.ko.xz\nusr/lib/modules/6/kernel/drivers/md/dm-verity.ko\nusr/lib/modules/6/x/ahci.kobold\nusr/share/nvme";
+        let builtin = "kernel/drivers/char/tpm/tpm_crb.ko\n";
+        let wanted = [
+            "vmw_pvscsi",
+            "dm_verity",
+            "tpm_crb",
+            "vmxnet3",
+            "ahci",
+            "nvme",
+        ];
+        assert_eq!(
+            missing_drivers(&wanted, files, builtin),
+            ["vmxnet3", "ahci", "nvme"]
+        );
+        assert_eq!(missing_drivers(&wanted, "", "").len(), wanted.len());
+    }
+
+    #[test]
+    fn every_module_named_for_the_initramfs_is_checked() {
+        let list = include_str!("../rootfs/etc/initramfs-tools/modules");
+        for m in list
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            assert!(BOOT_DRIVERS.contains(&m), "{m}");
+        }
     }
 
     #[test]

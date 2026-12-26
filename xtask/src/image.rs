@@ -362,6 +362,20 @@ impl Builder {
         }
         inside(&["systemctl", "--root=/", "preset-all"])?;
         inside(&["update-initramfs", "-c", "-k", &kernel])?;
+        let initrd = format!("/boot/initrd.img-{kernel}");
+        let inner = c.output(&["chroot", R, "lsinitramfs", &initrd])?;
+        let modules = r(&format!("usr/lib/modules/{kernel}"));
+        let builtin = c.output(&["cat", &format!("{modules}/modules.builtin")])?;
+        let system = c.output(&["find", &modules, "-name", "*.ko*"])?;
+        for (wanted, files, place) in [
+            (BOOT_DRIVERS, &inner, "initramfs"),
+            (SYSTEM_DRIVERS, &system, "system"),
+        ] {
+            let gone = missing_drivers(wanted, files, &builtin);
+            if !gone.is_empty() {
+                return Err(format!("drivers missing in the {place}: {}", gone.join(", ")).into());
+            }
+        }
         c.run(&["umount", &r("proc")])?;
         c.run(&[
             "mv",

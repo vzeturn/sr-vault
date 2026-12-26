@@ -10,6 +10,8 @@ Unit tests (`cargo test -p xtask`), no container needed:
 Checks in every image build:
 - Needed files exist, forbidden programs do not exist, no set-id and no world-writable file, exactly one kernel.
 - The manifest is verified with the public key that is in the image.
+- Every driver that Hyper-V, VMware, KVM and Proxmox need for the start is in the initramfs or in the kernel (disk controllers, CD, network
+  cards, TPM, dm-verity); the drivers for their screens are in the system.
 
 `cargo xtask vm-test`, QEMU without internet (the container is cut off from the network, the guest network is restricted):
 
@@ -32,7 +34,14 @@ Checks in every image build:
 | Attack: changed root file system: no start | same |
 | The disk as it was before opens again without a key | same |
 | Another TPM (copied disk): data stays locked, the recovery key opens it, the next start needs nobody | same |
-| Installation with the screens over the serial port, gateway outside of the subnet refused | BIOS, no TPM, pvscsi, vmxnet3 |
+| Same installation, start, address, no failed unit; the disk has no serial number and is named by its path | VMware with UEFI: Secure Boot, TPM (TIS interface), pvscsi, vmxnet3, SATA CD, screen and DMI texts of VMware |
+| After the first start every TPM entry has registers 4, 7 and 9; the next start opens the data without anybody | same |
+| The machine is moved without its TPM: data stays locked, the recovery key opens it | same, TPM taken out |
+| Installation without a recovery key, start with the key from the disk, restart | VMware with UEFI, no TPM |
+| Installation with the screens over the serial port, gateway outside of the subnet refused | VMware with BIOS: no TPM, pvscsi, vmxnet3, DMI texts of VMware |
 | Start from the disk, key from the disk | same |
 
-Not covered by a machine: Hyper-V (drivers are only checked for presence), real hardware, the full screen form of the installer (looked at by picture).
+The good update is the release of the version under test when that is a release candidate (0.1.0-rc.1 to 0.1.0), else the next patch.
+
+Not covered by a machine: Hyper-V (drivers are only checked for presence), VMware itself (the machines above are QEMU with the devices
+of VMware; firmware, TPM and CPU of ESXi are not the real ones), real hardware, the full screen form of the installer (looked at by picture).

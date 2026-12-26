@@ -32,22 +32,24 @@ pub fn run(args: &[String]) -> Res<()> {
     let out = root().join("build/vm");
     fs::create_dir_all(&out)?;
     let v = version()?;
-    let next = |n: u64| semver::Version::new(v.major, v.minor, v.patch + n);
-    let versions = [v.clone(), next(1), next(2)].map(|v| v.to_string());
+    let [good, bad] = updates(&v);
+    let versions = [&v, &good, &bad].map(ToString::to_string);
+    let only = args
+        .iter()
+        .position(|a| a == "--only")
+        .map(|i| args.get(i + 1).map_or("", String::as_str));
+    if only.is_some_and(|o| !["uefi", "vmware", "bios"].contains(&o)) {
+        return Err("--only needs uefi, vmware or bios".into());
+    }
     if !args.iter().any(|a| a == "--reuse") {
         let b = Builder::new()?;
         let image = b.image(&v, Server::Real)?;
         fs::rename(iso::make(&b, &image)?, out.join("test.iso"))?;
-        b.image(&next(1), Server::Stub)?
+        b.image(&good, Server::Stub)?
             .write_bundle(&out.join("good.svu"))?;
-        b.image(&next(2), Server::Broken)?
+        b.image(&bad, Server::Broken)?
             .write_bundle(&out.join("bad.svu"))?;
     }
-    let only = args
-        .iter()
-        .position(|a| a == "--only")
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str);
     let t = Test {
         host: Host::start()?,
         out,
@@ -58,10 +60,14 @@ pub fn run(args: &[String]) -> Res<()> {
         started: Instant::now(),
     };
     t.host.c.copy_in(&t.out.join("test.iso"), "/vm/test.iso")?;
-    if only != Some("bios") {
+    let wanted = |part: &str| only.is_none_or(|o| o == part);
+    if wanted("uefi") {
         t.uefi()?;
     }
-    if only != Some("uefi") {
+    if wanted("vmware") {
+        t.vmware()?;
+    }
+    if wanted("bios") {
         t.bios()?;
     }
     say(&format!(
@@ -72,6 +78,12 @@ pub fn run(args: &[String]) -> Res<()> {
         println!("   ok  {d}");
     }
     Ok(())
+}
+
+/// Versions of the good and the bad update. After a release candidate comes the release itself.
+fn updates(v: &semver::Version) -> [semver::Version; 2] {
+    let first = u64::from(v.pre.is_empty());
+    [first, first + 1].map(|n| semver::Version::new(v.major, v.minor, v.patch + n))
 }
 
 impl Test {
@@ -104,15 +116,16 @@ impl Test {
         Ok(())
     }
 
-    fn setup_medium(&self, recovery: bool) -> Res<()> {
+    fn setup_medium(&self, kind: Kind, recovery: bool) -> Res<()> {
         let key = if recovery {
             format!("recovery_key = \"{}\"\n", self.recovery.expose())
         } else {
             String::new()
         };
         let text = format!(
-            "version = 1\nlanguage = \"en\"\ndisk = \"SVTEST1\"\nconsole_password = \"{}\"\nserial_console = true\n{key}timezone = \"Asia/Ho_Chi_Minh\"\nfinish = \"power_off\"\n\
+            "version = 1\nlanguage = \"en\"\ndisk = \"{}\"\nconsole_password = \"{}\"\nserial_console = true\n{key}timezone = \"Asia/Ho_Chi_Minh\"\nfinish = \"power_off\"\n\
              [network]\nhostname = \"vault\"\naddress = \"10.0.2.50/24\"\ngateway = \"10.0.2.2\"\ndns = [\"10.0.2.3\"]\n[firewall]\nclients = [\"10.0.2.0/24\"]\n",
+            kind.disk(),
             self.password.expose()
         );
         let f = self.out.join("sv-setup.toml");
@@ -161,7 +174,7 @@ impl Test {
             second: Some("/vm/setup.img"),
         };
 
-        self.setup_medium(false)?;
+        self.setup_medium(kind, false)?;
         let log = self.log("uefi-1-refused");
         let mut vm = self.host.boot(kind, install, &log)?;
         let line = vm
@@ -178,7 +191,7 @@ impl Test {
             .succeeds(&["cmp", "-n", "1073741824", "/vm/disk.img", "/dev/zero"]);
         self.check(empty, "the refused installation wrote nothing to the disk")?;
 
-        self.setup_medium(true)?;
+        self.setup_medium(kind, true)?;
         let mut vm = self.host.boot(kind, install, &self.log("uefi-2-install"))?;
         vm.expect("sv-installer: finished", 600)?;
         vm.wait_off(120)?;
@@ -399,30 +412,17 @@ impl Test {
         let mut vm = self
             .host
             .boot(kind, Media::default(), &self.log("uefi-13-other-tpm"))?;
-        // The language is one of the settings on the closed partition: the console speaks Vietnamese until it is open.
-        vm.expect("KHÓA", 400)?;
-        vm.expect("#> ", 30)?;
-        self.ok("with another TPM the data partition stays locked");
-        vm.send("2")?;
-        vm.answer(
-            "Mở phân vùng dữ liệu bằng khóa khôi phục",
-            self.recovery.expose(),
-        )?;
-        vm.expect("Enter> ", 120)?;
-        vm.send("")?;
-        let s = vm.wait_state("https://10.0.2.50/", 120)?;
-        self.check(
-            !s.contains("LOCKED") && !s.contains("KHÓA"),
-            "the recovery key opens it",
-        )?;
+        self.locked_until_recovery(&mut vm, "with another TPM")?;
         vm.power_cut()?;
-        self.opens_by_itself("uefi-14-new-tpm", "from then on the other TPM opens it")
+        self.opens_by_itself(
+            kind,
+            "uefi-14-new-tpm",
+            "from then on the other TPM opens it",
+        )
     }
 
-    fn opens_by_itself(&self, log: &str, what: &str) -> Res<()> {
-        let mut vm = self
-            .host
-            .boot(Kind::Uefi, Media::default(), &self.log(log))?;
+    fn opens_by_itself(&self, kind: Kind, log: &str, what: &str) -> Res<()> {
+        let mut vm = self.host.boot(kind, Media::default(), &self.log(log))?;
         vm.expect("=== Console ===", 300)?;
         let s = vm.wait_state("https://10.0.2.50/", 60)?;
         self.check(!s.contains("LOCKED") && !s.contains("KHÓA"), what)?;
@@ -474,8 +474,92 @@ impl Test {
         h.flip(ROOT_B, 0)?;
 
         self.opens_by_itself(
+            Kind::Uefi,
             "uefi-12-as-before",
             "the disk as it was before opens again without a key",
+        )
+    }
+
+    /// Unattended installation and first start; gives the state of the console.
+    fn install_and_start(&self, kind: Kind, name: &str) -> Res<Vm<'_>> {
+        self.host.new_machine()?;
+        self.setup_medium(kind, kind == Kind::Vmware)?;
+        let install = Media {
+            iso: Some("/vm/test.iso"),
+            second: Some("/vm/setup.img"),
+        };
+        let log = self.log(&format!("{name}-1-install"));
+        let mut vm = self.host.boot(kind, install, &log)?;
+        vm.expect("sv-installer: finished", 600)?;
+        vm.wait_off(120)?;
+        drop(vm);
+        self.ok(&format!("{name}: unattended installation from the ISO"));
+
+        let log = self.log(&format!("{name}-2-start"));
+        let mut vm = self.host.boot(kind, Media::default(), &log)?;
+        vm.expect("=== Console ===", 300)?;
+        let s = vm.wait_state("https://10.0.2.50/", 60)?;
+        vm.picture(&self.out.join(format!("{name}.png")))?;
+        self.check(
+            s.contains("slot: a")
+                && s.contains("host: vault")
+                && !s.contains("LOCKED")
+                && !s.contains("Failed services")
+                && !s.contains("could not be applied"),
+            &format!("{name}: start from the disk, data open, no failed service, settings applied"),
+        )?;
+        Ok(vm)
+    }
+
+    fn vmware(&self) -> Res<()> {
+        say("the devices of VMware with UEFI and TPM, then without the TPM");
+        self.fresh_logs("vmware")?;
+        let mut vm = self.install_and_start(Kind::Vmware, "vmware-tpm")?;
+        self.check(
+            measure::complete(&self.host.luks_header()?),
+            "vmware-tpm: after the first start the TPM asks for the programs, Secure Boot and the files of the start",
+        )?;
+        self.action(&mut vm, POWER_OFF, Some("Power off"), "OK")?;
+        vm.wait_off(120)?;
+        drop(vm);
+        self.opens_by_itself(
+            Kind::Vmware,
+            "vmware-tpm-3-again",
+            "vmware-tpm: the next start opens the data without anybody",
+        )?;
+
+        let log = self.log("vmware-tpm-4-without");
+        let mut vm = self.host.boot(Kind::VmwareNoTpm, Media::default(), &log)?;
+        self.locked_until_recovery(&mut vm, "vmware-tpm: moved without its TPM")?;
+        vm.power_cut()?;
+
+        let mut vm = self.install_and_start(Kind::VmwareNoTpm, "vmware-no-tpm")?;
+        self.action(&mut vm, RESTART, Some("Restart"), "OK")?;
+        vm.wait_off(120)?;
+        drop(vm);
+        self.opens_by_itself(
+            Kind::VmwareNoTpm,
+            "vmware-no-tpm-3-again",
+            "vmware-no-tpm: after a restart the key from the disk opens the data",
+        )
+    }
+
+    /// The language is one of the settings on the closed partition: the console speaks Vietnamese until it is open.
+    fn locked_until_recovery(&self, vm: &mut Vm<'_>, case: &str) -> Res<()> {
+        vm.expect("KHÓA", 400)?;
+        vm.expect("#> ", 30)?;
+        self.ok(&format!("{case} the data partition stays locked"));
+        vm.send("2")?;
+        vm.answer(
+            "Mở phân vùng dữ liệu bằng khóa khôi phục",
+            self.recovery.expose(),
+        )?;
+        vm.expect("Enter> ", 120)?;
+        vm.send("")?;
+        let s = vm.wait_state("https://10.0.2.50/", 120)?;
+        self.check(
+            !s.contains("LOCKED") && !s.contains("KHÓA"),
+            &format!("{case} the recovery key opens it"),
         )
     }
 
@@ -551,5 +635,23 @@ impl Test {
         )?;
         self.action(&mut vm, POWER_OFF, Some("Power off"), "OK")?;
         vm.wait_off(120)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::updates;
+
+    #[test]
+    fn after_a_candidate_comes_its_release() {
+        for (from, good, bad) in [
+            ("0.1.0-rc.1", "0.1.0", "0.1.1"),
+            ("0.1.0", "0.1.1", "0.1.2"),
+        ] {
+            let v: semver::Version = from.parse().unwrap_or(semver::Version::new(9, 9, 9));
+            let u = updates(&v);
+            assert_eq!(u.each_ref().map(ToString::to_string), [good, bad]);
+            assert!(v < u[0] && u[0] < u[1]);
+        }
     }
 }

@@ -32,10 +32,60 @@ pub struct Host {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// UEFI with Secure Boot (Microsoft keys), TPM 2.0, virtio.
+    /// UEFI with Secure Boot (Microsoft keys), TPM 2.0 (CRB interface), virtio.
     Uefi,
-    /// BIOS, no TPM, the cards that VMware gives (pvscsi, vmxnet3).
+    /// Devices and DMI texts of a VMware machine: UEFI with Secure Boot, TPM 2.0 (TIS interface), pvscsi, vmxnet3, CD on SATA.
+    Vmware,
+    /// The same machine without the TPM.
+    VmwareNoTpm,
+    /// The devices of a VMware machine with BIOS and without TPM.
     Bios,
+}
+
+impl Kind {
+    fn uefi(self) -> bool {
+        self != Self::Bios
+    }
+    /// Device of the TPM.
+    fn tpm(self) -> Option<&'static str> {
+        match self {
+            Self::Uefi => Some("tpm-crb"),
+            Self::Vmware => Some("tpm-tis"),
+            Self::VmwareNoTpm | Self::Bios => None,
+        }
+    }
+    /// How the setup file names the disk. VMware gives the guest no serial number of a disk unless disk.EnableUUID is set.
+    pub fn disk(self) -> &'static str {
+        match self {
+            Self::Uefi | Self::Bios => "SVTEST1",
+            Self::Vmware | Self::VmwareNoTpm => "/dev/sda",
+        }
+    }
+}
+
+/// DMI texts as VMware gives them (hardware version 20). A comma is written twice for QEMU.
+fn vmware_dmi(uefi: bool) -> [String; 4] {
+    let (vendor, version, product) = if uefi {
+        (
+            "VMware,, Inc.",
+            "VMW201.00V.21805430.B64.2305221830",
+            "VMware20,,1",
+        )
+    } else {
+        (
+            "Phoenix Technologies LTD",
+            "6.00",
+            "VMware Virtual Platform",
+        )
+    };
+    [
+        format!("type=0,vendor={vendor},version={version}"),
+        format!(
+            "type=1,manufacturer=VMware,, Inc.,product={product},version=None,serial=VMware-56 4d 00 00 00 00 00 00-00 00 00 00 00 00 00 01"
+        ),
+        "type=2,manufacturer=Intel Corporation,product=440BX Desktop Reference Platform,version=None".into(),
+        "type=3,manufacturer=No Enclosure,version=N/A".into(),
+    ]
 }
 
 /// Media of one start. Without the ISO the disk starts.
@@ -167,7 +217,7 @@ impl Host {
     }
 
     pub fn boot(&self, kind: Kind, media: Media<'_>, log: &Path) -> Res<Vm<'_>> {
-        let mut a: Vec<String> = "qemu-system-x86_64 -nodefaults -display none -vga std -m 3072 -smp 2 -rtc base=utc -no-reboot \
+        let mut a: Vec<String> = "qemu-system-x86_64 -nodefaults -display none -m 3072 -smp 2 -rtc base=utc -no-reboot \
              -serial stdio -monitor unix:/vm/monitor,server=on,wait=off -object rng-random,id=rng,filename=/dev/urandom -device virtio-rng-pci,rng=rng"
             .split_whitespace()
             .map(String::from)
@@ -194,40 +244,59 @@ impl Host {
         add(&format!(
             "-netdev user,id=n0,restrict=on{forward} -drive if=none,id=d0,format=raw,file=/vm/disk.img"
         ));
-        match kind {
-            Kind::Uefi => {
-                self.c.run(&[
-                    "swtpm",
-                    "socket",
-                    "--tpm2",
-                    "--tpmstate",
-                    "dir=/vm/tpm",
-                    "--ctrl",
-                    "type=unixio,path=/vm/tpm.sock",
-                    "--daemon",
-                    "--terminate",
-                ])?;
-                add(
-                    "-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on \
-                     -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd -drive if=pflash,unit=1,format=raw,file=/vm/vars.fd \
-                     -chardev socket,id=tpm,path=/vm/tpm.sock -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0 \
-                     -device virtio-net-pci,netdev=n0 -device virtio-blk-pci,drive=d0,serial=SVTEST1,bootindex=2",
-                );
-            }
-            Kind::Bios => add(
-                "-machine pc -device vmxnet3,netdev=n0 -device pvscsi,id=scsi -device scsi-hd,bus=scsi.0,drive=d0,serial=SVTEST1,bootindex=2",
-            ),
+        add(if kind.uefi() {
+            "-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on \
+             -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd -drive if=pflash,unit=1,format=raw,file=/vm/vars.fd"
+        } else {
+            "-machine pc"
+        });
+        if let Some(device) = kind.tpm() {
+            self.c.run(&[
+                "swtpm",
+                "socket",
+                "--tpm2",
+                "--tpmstate",
+                "dir=/vm/tpm",
+                "--ctrl",
+                "type=unixio,path=/vm/tpm.sock",
+                "--daemon",
+                "--terminate",
+            ])?;
+            add(&format!(
+                "-chardev socket,id=tpm,path=/vm/tpm.sock -tpmdev emulator,id=tpm0,chardev=tpm -device {device},tpmdev=tpm0"
+            ));
         }
+        add(match kind {
+            Kind::Uefi => {
+                "-vga std -device virtio-net-pci,netdev=n0 -device virtio-blk-pci,drive=d0,serial=SVTEST1,bootindex=2"
+            }
+            Kind::Vmware | Kind::VmwareNoTpm => {
+                "-vga vmware -device vmxnet3,netdev=n0 -device pvscsi,id=scsi -device scsi-hd,bus=scsi.0,scsi-id=0,drive=d0,vendor=VMware,bootindex=2"
+            }
+            Kind::Bios => {
+                "-vga std -device vmxnet3,netdev=n0 -device pvscsi,id=scsi -device scsi-hd,bus=scsi.0,scsi-id=0,drive=d0,serial=SVTEST1,bootindex=2"
+            }
+        });
         if let Some(iso) = media.iso {
-            let bus = if kind == Kind::Uefi { "ide.0" } else { "ide.1" };
+            let bus = if kind.uefi() { "ide.0" } else { "ide.1" };
             add(&format!(
                 "-drive if=none,id=cd,media=cdrom,readonly=on,format=raw,file={iso} -device ide-cd,bus={bus},drive=cd,bootindex=1"
             ));
         }
         if let Some(m) = media.second {
+            let device = if kind == Kind::Uefi {
+                "virtio-blk-pci"
+            } else {
+                "scsi-hd,bus=scsi.0,scsi-id=1"
+            };
             add(&format!(
-                "-drive if=none,id=m0,format=raw,readonly=on,file={m} -device virtio-blk-pci,drive=m0"
+                "-drive if=none,id=m0,format=raw,readonly=on,file={m} -device {device},drive=m0"
             ));
+        }
+        if kind != Kind::Uefi {
+            for t in vmware_dmi(kind.uefi()) {
+                a.extend(["-smbios".into(), t]);
+            }
         }
         let args: Vec<&str> = a.iter().map(String::as_str).collect();
         let mut child = self.c.spawn(&args)?;
