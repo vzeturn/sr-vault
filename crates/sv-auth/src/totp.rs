@@ -393,8 +393,10 @@ impl TotpService {
     }
 
     /// One-time code that an administrator hands to a person for the first enrolment. A new code
-    /// replaces the one before.
+    /// replaces the one before. Refused while the record of the factor is damaged: whether there is one
+    /// cannot be said, and it has to be taken out first.
     pub fn issue_enrol_code(&self, factor_key: &str) -> Result<Secret, AuthError> {
+        self.is_enrolled(factor_key)?;
         let now = self.clock.now_ms();
         let code = random_token()?;
         let hash = sha256_hex(code.expose().as_bytes());

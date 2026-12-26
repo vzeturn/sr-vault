@@ -210,7 +210,8 @@ fn with_a_lost_head_every_setting_and_account_is_off() {
     accept_owner(&rig);
     assert_eq!(get(&rig, "accounts", "eve"), None);
     let eve = off(&rig).into_iter().find(|r| r.item.key == "eve").unwrap();
-    assert_eq!(eve.chain, ChainSays::Nothing);
+    // The first accept wrote down that the row is lost. What comes back later is not what the chain tells.
+    assert_eq!(eve.chain, ChainSays::Changed);
 }
 
 /// A session is removed, whatever it says. A lasting row that got an end and one that lost it are judged by

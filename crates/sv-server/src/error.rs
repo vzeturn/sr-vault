@@ -29,6 +29,7 @@ fails! {
     expired = UNAUTHORIZED, "expired", "This sign-in took too long. Start again.";
     sign_in_refused = UNAUTHORIZED, "sign_in_refused", "The sign-in at Microsoft was not accepted. Start again.";
     forbidden = FORBIDDEN, "forbidden", "Not allowed.";
+    record_damaged = CONFLICT, "record_damaged", "A stored record that this needs is damaged or gone, so nothing is shown or changed. An owner finds it on the list of the recovery and can remove it there.";
     csrf = FORBIDDEN, "csrf", "The request does not come from the signed-in page.";
     two_codes_needed = FORBIDDEN, "two_codes_needed", "Type the code of the app, wait for the next one and type it too.";
     step_up_too_old = FORBIDDEN, "step_up_too_old", "The identity provider did not ask you again, or its clock is wrong.";
@@ -155,7 +156,12 @@ impl From<sv_core::Error> for Fail {
             E::Recovery => Self::recovery(),
             E::Limited => Self::rate_limited(std::time::Duration::from_secs(60)),
             E::Storage => Self::audit_unavailable(),
-            // Integrity, crypto and everything new: say nothing more, but leave a trace.
+            // Never read as "there is none". The core says which one under /api/v1/recovery/unproven.
+            E::Integrity => {
+                tracing::error!("a stored record is damaged or gone");
+                Self::record_damaged()
+            }
+            // Crypto and everything new: say nothing more, but leave a trace.
             other => {
                 tracing::error!(code = other.code(), "the core refused with an inner error");
                 Self::internal()
@@ -171,6 +177,13 @@ fn from_store(code: &str) -> Fail {
         "recovery" => Fail::recovery(),
         "busy" => Fail::overloaded(),
         "storage" => Fail::audit_unavailable(),
+        "integrity" | "decode" => {
+            tracing::error!(
+                code,
+                "a stored record of the sign-in part is damaged or gone"
+            );
+            Fail::record_damaged()
+        }
         other => {
             tracing::error!(code = other, "storage of the sign-in part failed");
             Fail::internal()
@@ -281,6 +294,9 @@ mod tests {
         assert_eq!(auth("storage"), "audit_unavailable");
         assert_eq!(core(sv_core::Error::Sealed), "sealed");
         assert_eq!(auth("sealed"), "sealed");
+        assert_eq!(core(sv_core::Error::Integrity), "record_damaged");
+        assert_eq!(auth("integrity"), "record_damaged");
+        assert_eq!(auth("decode"), "record_damaged");
         assert_eq!(auth("something new"), "internal");
     }
 

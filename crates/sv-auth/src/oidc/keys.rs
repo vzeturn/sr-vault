@@ -2,7 +2,7 @@
 //! anybody, so a key counts only after administrators accepted it (ADR 0001).
 use crate::clock::Clock;
 use crate::crypto::sha256_hex;
-use crate::error::{AuthError, Refusal};
+use crate::error::{AuthError, Refusal, unless_lost};
 use crate::store::{Store, StoreError, Table, load, save_new, update};
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -324,19 +324,34 @@ impl KeyStore {
     /// Drops the open reports that rest on an identity, a person or a signing key, for every app
     /// registration. What two administrators brought about already stays.
     pub(super) fn forget(&self, key: &str) -> Result<(), AuthError> {
-        let (now, table) = (self.clock.now_ms(), Table::OidcKeys);
-        for (id, _) in self.store.list(table, now)? {
-            update(&*self.store, table, &id, now, |set: &mut Set| {
-                for record in &mut set.keys {
-                    record.reports.retain(|r| !r.who.answers_to(key));
-                }
-                // A key that nobody vouches for any more must not wait for a confirmation.
-                set.keys
-                    .retain(|r| r.state != KeyState::Reported || !r.reports.is_empty());
-                Ok::<_, AuthError>(())
-            })?;
+        // What is damaged opens nothing and takes no reports, and must not keep a session or an account
+        // open that is to end. The own record is dealt with also when that of another one is lost.
+        unless_lost(self.forget_in(&self.id, key), "signing keys")?;
+        let all = self.store.list(Table::OidcKeys, self.clock.now_ms());
+        let all = unless_lost(all.map_err(AuthError::from), "signing keys")?;
+        for (id, _) in all.unwrap_or_default() {
+            unless_lost(self.forget_in(&id, key), "signing keys")?;
         }
         Ok(())
+    }
+
+    fn forget_in(&self, id: &str, key: &str) -> Result<(), AuthError> {
+        let (now, table) = (self.clock.now_ms(), Table::OidcKeys);
+        update(&*self.store, table, id, now, |set: &mut Set| {
+            for record in &mut set.keys {
+                record.reports.retain(|r| !r.who.answers_to(key));
+            }
+            // A key that nobody vouches for any more must not wait for a confirmation.
+            set.keys
+                .retain(|r| r.state != KeyState::Reported || !r.reports.is_empty());
+            Ok::<_, AuthError>(())
+        })?;
+        Ok(())
+    }
+
+    /// An error while the record of the keys is damaged or gone.
+    pub(super) fn is_whole(&self) -> Result<(), AuthError> {
+        self.read().map(|_| ())
     }
 
     pub(super) fn list(&self) -> Result<Vec<SigningKey>, AuthError> {

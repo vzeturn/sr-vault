@@ -3,7 +3,7 @@
 use super::{EnrolStart, FirstFactor, Realm, SignIn};
 use crate::alert::Alert;
 use crate::crypto::{Secret, same};
-use crate::error::{AuthError, Refusal};
+use crate::error::{AuthError, Refusal, unless_lost};
 use crate::oidc::{AccountChoice, OidcExchange, OidcService, OidcSignIn, OidcStart};
 use crate::oidc::{hash_of_browser, set_cookie};
 use crate::person::LinkSource;
@@ -85,10 +85,13 @@ impl SignIn {
     pub(super) fn oidc(&self) -> Result<&OidcService, AuthError> {
         self.one_sso()?;
         let oidc = self.oidc_service()?;
-        if oidc.is_enabled() {
-            Ok(oidc)
-        } else {
-            Err(AuthError::Config("Microsoft sign-in is off".into()))
+        if !oidc.is_enabled() {
+            return Err(AuthError::Config("Microsoft sign-in is off".into()));
+        }
+        // Without its keys no answer of Microsoft can be checked, so nobody is sent there.
+        match unless_lost(oidc.keys_are_whole(), "signing keys")? {
+            Some(()) => Ok(oidc),
+            None => Err(AuthError::Unavailable("signing_keys_damaged")),
         }
     }
 
@@ -105,10 +108,12 @@ impl SignIn {
     /// Closes the sessions of a Microsoft sign-in that is switched off, belongs to another app registration
     /// or rests on a key that is gone, and says how many. [`SignIn::new`] does it, so new settings close
     /// them at once. If an instance with the old settings was still answering then, call this once more
-    /// when it is gone.
+    /// when it is gone. While the record of the keys is damaged none of them rests on a key that is known.
     pub fn close_unbacked_sessions(&self) -> Result<usize, AuthError> {
         let sessions = &self.parts.sessions;
-        sessions.close_where(|who| Ok(!self.still_backed(who)?))
+        sessions.close_where(|who| {
+            Ok(unless_lost(self.still_backed(who), "signing keys")? != Some(true))
+        })
     }
 
     /// See [`OidcService::start`].
@@ -330,11 +335,20 @@ impl SignIn {
             return Err(taken());
         }
         self.link(identity, account, LinkSource::Password, Some(by))?;
-        if people.microsoft_account_of(account, identity)?.is_some() {
-            self.undo_link(identity)?;
-            return Err(taken());
+        match people.microsoft_account_of(account, identity) {
+            Ok(None) => Ok(is_new),
+            Ok(Some(_)) => {
+                self.undo_link(identity)?;
+                Err(taken())
+            }
+            // Whether there is another one cannot be said. What was there before stays.
+            Err(e) => {
+                if is_new {
+                    self.undo_link(identity)?;
+                }
+                Err(e)
+            }
         }
-        Ok(is_new)
     }
 
     /// Something was taken away while the link was made. It must not stay, and the audit must not say that
