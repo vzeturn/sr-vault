@@ -1,7 +1,7 @@
 //! After a recovery of the vault nothing of the old file gives a right: every grant, account, machine and setting is off
 //! and every secret has the full protection. Here is the step of the people with the shares, who name an owner, and the
 //! list from which that owner takes back what is right.
-use crate::authstore::{self, audited, collection};
+use crate::authstore::{self, Change, audited, collection};
 use crate::error::{Fail, admin_fail};
 use crate::people::Known;
 use crate::setup::wait;
@@ -17,7 +17,8 @@ use sv_auth::{MemoryStore, Secret, Store, Table};
 use sv_core::{AuditEvent, ChainSays, Context, UnprovenItem, UnprovenRow, Vault};
 use sv_types::recovery::{OffChain, OffItem, OffKind, OffResult, RecoverRequest, Recovered};
 use sv_types::{
-    Grant, LdapSettings, Outcome, SamlSettings, SubjectKind, SyslogSettings, SystemRole,
+    Grant, LdapSettings, MicrosoftSettings, Outcome, SamlSettings, SubjectKind, SyslogSettings,
+    SystemRole,
 };
 use zeroize::Zeroizing;
 
@@ -27,14 +28,10 @@ pub const MOST_IDS: usize = 500;
 /// The step on the console. It names a new owner, who can sign in after it with the password and the code of the answer.
 ///
 /// Every step may be the last one before a stop. As long as no owner can sign in, the step can be done again.
-pub fn accept(app: &App, input: RecoverRequest) -> Result<Recovered, Fail> {
-    let RecoverRequest {
-        shares,
-        owner_username,
-        owner_password,
-    } = input;
+pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
+    let shares = std::mem::take(&mut input.shares);
     let shares: Vec<_> = shares.into_iter().map(Zeroizing::new).collect();
-    let password = Secret::new(owner_password);
+    let password = Secret::new(std::mem::take(&mut input.owner_password));
     let life = app.life();
     if app.backups.replaced() {
         return Err(Fail::restarting());
@@ -61,7 +58,7 @@ pub fn accept(app: &App, input: RecoverRequest) -> Result<Recovered, Fail> {
         Arc::clone(&app.hooks.clock),
         app.hooks.hash_cost,
     )?;
-    let owner = wait(accounts.create(&owner_username, password)).map_err(admin_fail)?;
+    let owner = wait(accounts.create(&input.owner_username, password)).map_err(admin_fail)?;
     let known = Known::local(&owner, "");
     let grant = Grant {
         id: String::new(),
@@ -83,7 +80,8 @@ pub fn accept(app: &App, input: RecoverRequest) -> Result<Recovered, Fail> {
     let made = trial.list(Table::LocalAccount, now).map_err(failed)?;
     let event = AuditEvent::new("account.create", Outcome::Success)
         .target(&known.id, Some(&owner.username));
-    audited(&app.vault, &system, event, || {
+    let to = Change::Put(Table::LocalAccount);
+    audited(app, &system, to, event, || {
         for (key, record) in &made {
             if !auth
                 .store()
@@ -118,8 +116,17 @@ fn failed(e: sv_auth::StoreError) -> Fail {
 fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
     let auth = app.auth()?;
     let accounts = auth.local.list()?;
+    // The list of the grants holds those that are off too.
+    let off: BTreeSet<_> = app
+        .vault
+        .unproven(system)?
+        .into_iter()
+        .map(|u| u.id)
+        .collect();
     for g in app.vault.list_grants(system)? {
-        if g.system_role != Some(SystemRole::Owner) || g.expires_at.is_some_and(|t| t <= app.now())
+        if off.contains(&g.id)
+            || g.system_role != Some(SystemRole::Owner)
+            || g.expires_at.is_some_and(|t| t <= app.now())
         {
             continue;
         }
@@ -141,7 +148,7 @@ pub fn ways_off(vault: &Vault) -> Result<Vec<String>, Fail> {
     let mut off = BTreeSet::new();
     for r in vault.unproven_collection(&Context::system("settings"))? {
         if r.collection == settings::COLLECTION
-            && [settings::SAML, settings::LDAP].contains(&r.item.key.as_str())
+            && [settings::SAML, settings::LDAP, settings::MICROSOFT].contains(&r.item.key.as_str())
             && vault.kv_get(settings::COLLECTION, &r.item.key)?.is_none()
         {
             off.insert(r.item.key);
@@ -359,8 +366,16 @@ fn setting(key: &str, value: &[u8]) -> Details {
         settings::LDAP => parse(value).map(|s: LdapSettings| {
             vec![
                 ("urls", s.urls.join(", ")),
-                ("bind_dn", s.bind_dn),
-                ("base_dn", s.base_dn),
+                ("bind_dn", s.bind_dn.clone()),
+                ("base_dn", s.base_dn.clone()),
+            ]
+        }),
+        settings::MICROSOFT => parse(value).map(|s: MicrosoftSettings| {
+            vec![
+                ("enabled", s.enabled.to_string()),
+                ("label", s.label),
+                ("tenant_id", s.tenant_id),
+                ("client_id", s.client_id),
             ]
         }),
         settings::SYSLOG => parse(value).map(|s: SyslogSettings| {

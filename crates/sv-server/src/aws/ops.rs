@@ -339,7 +339,7 @@ pub fn rotate(app: &Arc<App>, call: &Call) -> Done {
     let event = |o| AuditEvent::new("rotation.request", o).target(&s.id, Some(&s.name));
     if !s.allowed.contains(&Capability::Rotate) {
         let event = event(Outcome::Denied).detail("why", "no_capability");
-        app.vault.record(&call.ctx, event)?;
+        app.refused(&call.ctx, event);
         return Err(AwsFail::new("AccessDeniedException", "Not allowed."));
     }
     let start = app

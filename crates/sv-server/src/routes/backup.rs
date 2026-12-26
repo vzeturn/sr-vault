@@ -6,10 +6,11 @@ use super::{Access, Route, SMALL};
 use crate::backup;
 use crate::dispatch::{Req, disk, ok};
 use crate::error::Fail;
-use crate::limits::{Pool, counted};
+use crate::limits::Pool;
 use crate::restore::{self, Origin, RESTORE};
 use crate::settings::BACKUP;
 use crate::state::App;
+use crate::temp::Kind;
 use crate::wipe::FileBody;
 use crate::{identity, schedule, setup};
 use axum::body::Body;
@@ -52,7 +53,7 @@ pub static ROUTES: &[Route] = &[
     .pool(Pool::Open)
     .while_sealed(),
     Route::post("/api/v1/restore", OWNER, RESTORE, over)
-        .upload(MAX)
+        .restore(MAX)
         .step_up(),
     Route::delete("/api/v1/restore", OWNER, "backup.restore_cancel", cancel).step_up(),
     Route::post(
@@ -62,7 +63,7 @@ pub static ROUTES: &[Route] = &[
         fresh,
     )
     .pool(Pool::SignIn)
-    .upload(MAX)
+    .restore(MAX)
     .before(setup_code)
     .while_sealed(),
     Route::post(
@@ -99,6 +100,8 @@ fn file(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let id = req.param("id");
     let file = backup::open(app, id)?;
     let size = file.metadata().map_err(disk)?.len();
+    let (who, place) = (req.id(), req.place.clone());
+    let file = app.temp.lend(Kind::Backup, who, file, place)?;
     let event = AuditEvent::new("backup.download", Outcome::Success).target(id, None);
     app.vault.record(&req.ctx, event)?;
     let head = [
@@ -145,7 +148,8 @@ fn setup_code(app: &App, req: &Req) -> Result<(), Fail> {
     }
     let given = req.header(CODE_HEADER).unwrap_or_default();
     if !setup::code_is_right(&app.config.data_dir, given)? {
-        app.denials.add(req.ip, RESTORE, "bad_setup_code");
+        let source = app.limiter.caller(req.ip).address();
+        app.denials.add(source, RESTORE, "bad_setup_code");
         return Err(Fail::bad_setup_code());
     }
     Ok(())
@@ -169,10 +173,11 @@ fn share(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let input: UnsealRequest = req.json()?;
     let (ctx, set) = share_set(req)?;
     let id = set_of(&ctx).to_owned();
-    let given = restore::give(app, &ctx, counted(req.ip), &id, &input.share);
+    let source = app.limiter.caller(req.ip).address();
+    let given = restore::give(app, &ctx, source, &id, &input.share);
     let given = given.inspect_err(|f| {
         if f.code == "bad_share" {
-            app.denials.add(req.ip, "backup.restore_share", "bad_share");
+            app.denials.add(source, "backup.restore_share", "bad_share");
         }
     })?;
     with_set(ok(&given)?, &set)

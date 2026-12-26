@@ -6,6 +6,7 @@
     clippy::print_stdout
 )]
 mod admin;
+mod attacks;
 mod auth;
 mod aws;
 mod aws_sdk;
@@ -14,12 +15,18 @@ mod brand;
 mod browser;
 mod confirm;
 mod connections;
+mod entra;
 mod flood;
 mod foundation;
+mod guards;
 mod idp;
+mod microsoft;
+mod microsoft_people;
+mod microsoft_sign_in;
 mod outside;
 mod owners;
 mod people;
+mod refusals;
 mod samples;
 mod secrets;
 mod settings;
@@ -27,3 +34,4 @@ mod support;
 mod syslog;
 mod table;
 mod tls;
+mod withdrawals;

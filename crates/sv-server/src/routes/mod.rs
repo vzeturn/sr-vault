@@ -18,6 +18,7 @@ pub mod brand;
 pub mod dashboard;
 pub mod grants;
 pub mod machines;
+pub mod microsoft;
 pub mod persons;
 pub mod recovery;
 pub mod secrets;
@@ -57,6 +58,9 @@ pub enum Body {
     Form(usize),
     /// Goes to a file ([`Req::upload`]) and may take long. Without an identity only behind a [`Route::before`].
     Upload(u64),
+    /// The same for a backup that is brought back. It stays, and may be larger than the memory, so it goes to the disk
+    /// of the vault and leaves the reserve there.
+    Restore(u64),
 }
 
 /// For small requests, above all those without an identity.
@@ -75,14 +79,17 @@ pub struct Route {
     pub access: Access,
     /// Asks for a second factor of the last minutes.
     pub step_up: bool,
-    /// Every open route that takes a file has one.
-    pub before: Option<Before>,
     /// Also works before the setup and while the vault is sealed.
     pub while_sealed: bool,
     /// Reads the whole vault or chain: gets the time of an upload.
     pub slow: bool,
+    /// A page calls it by itself in the background: the call keeps no session alive.
+    pub background: bool,
     pub audit: Audit,
     pub body: Body,
+    /// For calls that name nobody whom the server could check before their body, see [`Route::before`]. Every open route
+    /// that takes a file has one.
+    pub before: Option<Before>,
     pub run: Handler,
 }
 
@@ -94,11 +101,12 @@ impl Route {
             pool: Pool::Ui,
             access,
             step_up: false,
-            before: None,
             while_sealed: false,
             slow: false,
+            background: false,
             audit: Audit::Read("shows no value"),
             body: Body::None,
+            before: None,
             run,
         }
     }
@@ -145,10 +153,15 @@ impl Route {
     pub const fn upload(self, max: u64) -> Self {
         self.with_body(Body::Upload(max))
     }
+    pub const fn restore(self, max: u64) -> Self {
+        self.with_body(Body::Restore(max))
+    }
     pub const fn pool(mut self, pool: Pool) -> Self {
         self.pool = pool;
         self
     }
+    /// What an open route can see from the head alone. A body costs a place and memory, so nobody gets them for
+    /// nothing. Used only for [`Access::Open`] and [`Access::Signed`]; for everybody else the identity comes first.
     pub const fn before(mut self, check: Before) -> Self {
         self.before = Some(check);
         self
@@ -163,6 +176,10 @@ impl Route {
     }
     pub const fn slow(mut self) -> Self {
         self.slow = true;
+        self
+    }
+    pub const fn background(mut self) -> Self {
+        self.background = true;
         self
     }
     pub const fn record(mut self, action: &'static str) -> Self {
@@ -183,7 +200,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 17] {
+fn tables() -> [&'static [Route]; 18] {
     [
         system::ROUTES,
         recovery::ROUTES,
@@ -200,6 +217,7 @@ fn tables() -> [&'static [Route]; 17] {
         brand::ROUTES,
         dashboard::ROUTES,
         settings::ROUTES,
+        microsoft::ROUTES,
         tls::ROUTES,
         crate::aws::ROUTES,
     ]

@@ -116,9 +116,11 @@ async fn read(stream: &mut UnixStream) -> io::Result<Option<Zeroizing<Vec<u8>>>>
 fn answer(app: &App, line: Option<Zeroizing<Vec<u8>>>) -> Zeroizing<Vec<u8>> {
     let done = || {
         let line = line.ok_or_else(Fail::too_large)?;
-        let request: ConsoleRequest = serde_json::from_slice(&line).map_err(|_| Fail::invalid())?;
+        let mut request: ConsoleRequest =
+            serde_json::from_slice(&line).map_err(|_| Fail::invalid())?;
         request
             .recover
+            .take()
             .map(|r| recovery::accept(app, r))
             .transpose()
     };

@@ -34,8 +34,9 @@ impl Vaultd {
         let (config, data) = (dir.join("sr-vaultd.toml"), dir.join("data"));
         let text = format!(
             "listen = \"127.0.0.1:{port}\"\nlisten_client_cert = \"127.0.0.1:0\"\ndata_dir = {:?}\n\
-             tls_names = [\"localhost\"]\nmemory_lock = false\n",
-            data.display().to_string()
+             temp_dir = {:?}\ntemp_on_data_disk = true\ntls_names = [\"localhost\"]\nmemory_lock = false\n",
+            data.display().to_string(),
+            dir.join("temp").display().to_string()
         );
         std::fs::write(&config, text).unwrap();
         let base = format!("https://localhost:{port}/");

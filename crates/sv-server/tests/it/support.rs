@@ -15,10 +15,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sv_auth::Clock as _;
 use sv_auth::clock::ManualClock;
 use sv_auth::local::HashCost;
+use sv_server::aws::WRITE_AHEAD_MS;
 use sv_server::limits::Rate;
 use sv_server::state::App;
 use sv_server::{Config, Hooks, Running, server};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
@@ -70,6 +71,8 @@ pub fn config(dir: &tempfile::TempDir) -> Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         listen_client_cert: Some("127.0.0.1:0".parse().unwrap()),
         data_dir: dir.path().join("data"),
+        temp_dir: dir.path().join("temp"),
+        temp_on_data_disk: true,
         tls_names: vec!["localhost".into(), "127.0.0.1".into()],
         memory_lock: false,
         ..Config::default()
@@ -78,6 +81,7 @@ pub fn config(dir: &tempfile::TempDir) -> Config {
     let much = Rate::new(100_000, 100_000);
     let l = &mut c.limits;
     (l.new_connections, l.requests, l.sign_ins) = (much, much, much);
+    l.machine_sign_ins = much;
     (l.person, l.machine) = (much, much);
     (l.handshakes, l.handshakes_per_ip) = (400, 400);
     l.connections_per_ip = 2_000;
@@ -95,6 +99,9 @@ pub fn hooks(clock: &Arc<ManualClock>) -> Hooks {
         ..Hooks::default()
     }
 }
+
+/// So long after the vault was opened the server takes no write over the AWS endpoint.
+pub const OPEN_LONG_ENOUGH_MS: i64 = WRITE_AHEAD_MS + 1_000;
 
 pub fn clock() -> Arc<ManualClock> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -243,11 +250,21 @@ impl Client {
     }
 
     pub async fn tls(&self, http2: bool) -> std::io::Result<TlsStream<TcpStream>> {
+        self.tls_over(TcpStream::connect(self.address).await?, http2)
+            .await
+    }
+    /// Takes little that nobody reads, so a small file is enough to fill the way.
+    pub async fn narrow(&self) -> std::io::Result<TlsStream<TcpStream>> {
+        let socket = TcpSocket::new_v4()?;
+        socket.set_recv_buffer_size(8 * 1024)?;
+        self.tls_over(socket.connect(self.address).await?, false)
+            .await
+    }
+    async fn tls_over(&self, tcp: TcpStream, http2: bool) -> std::io::Result<TlsStream<TcpStream>> {
         let mut config = (*self.tls).clone();
         if http2 {
             config.alpn_protocols = vec![b"h2".to_vec()];
         }
-        let tcp = TcpStream::connect(self.address).await?;
         tcp.set_nodelay(true)?;
         let name = ServerName::try_from("localhost").unwrap();
         TlsConnector::from(Arc::new(config))

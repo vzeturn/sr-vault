@@ -1,7 +1,7 @@
 //! Listeners and connections: who may connect, the TLS handshake, HTTP/1.1 and HTTP/2 with their limits.
 use crate::activity::{Activity, End, Stream, Watched, boxed};
 use crate::dispatch::{self, Peer};
-use crate::limits::{Place, counted, plain};
+use crate::limits::{Place, plain};
 use crate::state::{App, Hooks, StartError};
 use crate::{Config, background, console, schedule, syslog};
 use axum::Router;
@@ -158,14 +158,13 @@ async fn accept(on: Listener, mut stopped: watch::Receiver<bool>) {
 fn admit(app: &App, ip: IpAddr) -> Option<Place> {
     let l = &app.limiter;
     let proxy = app.proxies.iter().any(|c| c.contains(ip));
-    let who = counted(ip);
     if !proxy {
         let now = Instant::now();
-        if l.penalties.holds(who, now) || l.take(&l.new_connections, who, now).is_err() {
+        if l.punished(ip, now) || l.take(&l.new_connections, ip, now).is_err() {
             return None;
         }
     }
-    l.connect((!proxy).then_some(who)).ok()
+    l.connect((!proxy).then_some(ip)).ok()
 }
 
 /// Closes with a reset, so nothing of the connection stays in the memory of the system.
@@ -182,7 +181,7 @@ async fn connection(
     stopped: watch::Receiver<bool>,
 ) {
     let limits = &on.app.config.limits;
-    let Ok(hand) = on.app.limiter.handshake(counted(ip)) else {
+    let Ok(hand) = on.app.limiter.handshake(ip) else {
         return refuse(tcp);
     };
     let _ = tcp.set_nodelay(true);
@@ -313,10 +312,10 @@ fn protocol_error(app: &App, ip: IpAddr, e: &hyper::Error) {
 }
 
 fn punish(app: &App, ip: IpAddr) {
-    let who = counted(ip);
     if app.proxies.iter().any(|c| c.contains(ip)) {
         return;
     }
-    app.limiter.penalties.add(who, Instant::now());
-    app.denials.add(who, "http.refused", "misuse");
+    app.limiter.punish(ip, Instant::now());
+    app.denials
+        .add(app.limiter.caller(ip).address(), "http.refused", "misuse");
 }

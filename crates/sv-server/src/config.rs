@@ -14,6 +14,13 @@ pub struct Config {
     /// shows a confusing dialog. Serves only the calls of applications.
     pub listen_client_cert: Option<SocketAddr>,
     pub data_dir: PathBuf,
+    /// For exports and uploads while they are on their way. A directory of its own on another file system than
+    /// `data_dir`, so that nobody can fill the disk of the vault with them: a tmpfs or a small partition.
+    pub temp_dir: PathBuf,
+    /// Room in `temp_dir` for all of them. One export gets at most half of it.
+    pub temp_bytes: u64,
+    /// Lets `temp_dir` be on the file system of `data_dir`. For test machines only.
+    pub temp_on_data_disk: bool,
     /// Folder of the backups. Without it: "backups" in `data_dir`.
     pub backup_dir: Option<PathBuf>,
     /// Older backups are removed after a new one is complete.
@@ -38,6 +45,9 @@ impl Default for Config {
             listen: SocketAddr::new(any, 443),
             listen_client_cert: Some(SocketAddr::new(any, 8443)),
             data_dir: PathBuf::from("/var/lib/sr-vault"),
+            temp_dir: PathBuf::from("/run/sr-vault"),
+            temp_bytes: 512 * 1024 * 1024,
+            temp_on_data_disk: false,
             backup_dir: None,
             keep_backups: 7,
             disk_reserve_mib: 512,
@@ -66,6 +76,8 @@ pub struct Limits {
     /// One request in all, without uploads and downloads.
     pub request_ms: u64,
     pub upload_ms: u64,
+    /// One file that goes out, from the begin of its making to its last byte. At most one hour (SPEC section 10).
+    pub download_ms: u64,
     /// A new connection that sends no request.
     pub first_request_ms: u64,
     pub idle_ms: u64,
@@ -84,6 +96,8 @@ pub struct Limits {
     /// Requests of one address, all kinds together.
     pub requests: Rate,
     pub sign_ins: Rate,
+    /// Sign-ins of machines from one address, right or wrong. Many applications can stand behind one address.
+    pub machine_sign_ins: Rate,
     pub person: Rate,
     pub machine: Rate,
     pub pool_open: usize,
@@ -105,6 +119,7 @@ impl Default for Limits {
             body_ms: 10_000,
             request_ms: 30_000,
             upload_ms: 1_800_000,
+            download_ms: 900_000,
             first_request_ms: 10_000,
             idle_ms: 75_000,
             idle_under_pressure_ms: 5_000,
@@ -117,6 +132,7 @@ impl Default for Limits {
             penalty_ms: 10_000,
             requests: Rate::new(300, 1_000),
             sign_ins: Rate::new(2, 30),
+            machine_sign_ins: Rate::new(10, 100),
             person: Rate::new(50, 300),
             machine: Rate::new(200, 1_000),
             pool_open: 64,
@@ -168,6 +184,7 @@ impl Config {
             l.body_ms,
             l.request_ms,
             l.upload_ms,
+            l.download_ms,
             l.first_request_ms,
             l.idle_ms,
             l.idle_under_pressure_ms,
@@ -177,6 +194,7 @@ impl Config {
             l.new_connections,
             l.requests,
             l.sign_ins,
+            l.machine_sign_ins,
             l.person,
             l.machine,
         ];
@@ -194,6 +212,18 @@ impl Config {
         }
         if l.pool_open + l.pool_ui + l.pool_machine + l.pool_sign_in > 400 {
             return Err(ConfigError::Wrong("the pools together: at most 400"));
+        }
+        if l.download_ms > 3_600_000 {
+            return Err(ConfigError::Wrong("download_ms: at most one hour"));
+        }
+        if self.temp_bytes < 1024 * 1024 {
+            return Err(ConfigError::Wrong("temp_bytes: at least 1 MiB"));
+        }
+        let (temp, data) = (&self.temp_dir, &self.data_dir);
+        if temp.starts_with(data) || data.starts_with(temp) {
+            return Err(ConfigError::Wrong(
+                "temp_dir and data_dir must not be inside each other",
+            ));
         }
         if self.tls_names.is_empty() {
             return Err(ConfigError::Wrong("tls_names must hold a name or address"));
@@ -234,6 +264,11 @@ mod tests {
             "tls_names = []",
             "keep_backups = 0",
             "limits.pool_machine = 5000",
+            "limits.download_ms = 0",
+            "limits.download_ms = 3600001",
+            "temp_bytes = 0",
+            "temp_dir = \"/var/lib/sr-vault\"",
+            "temp_dir = \"/var/lib/sr-vault/tmp\"",
         ] {
             let c: Config = toml::from_str(bad).unwrap();
             assert!(c.check().is_err(), "{bad}");

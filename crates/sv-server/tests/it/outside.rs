@@ -3,7 +3,7 @@
 use crate::aws::{Key, everything_in_erp};
 use crate::people::Directory;
 use crate::samples::{Disk, World, machine_input};
-use crate::support::{Client, Server, clock};
+use crate::support::{Client, OPEN_LONG_ENOUGH_MS, Server, clock};
 use hyper::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -59,7 +59,7 @@ impl Outside {
             .stdout(Stdio::null())
             .spawn();
         let child = Process(child.unwrap());
-        for _ in 0..600 {
+        for _ in 0..1200 {
             if let Ok(text) = std::fs::read(&file) {
                 let facts = serde_json::from_slice(&text).unwrap();
                 return Self {
@@ -160,6 +160,8 @@ async fn serve() {
     };
     s.person("carol").await;
     let Server { running, dir, .. } = s;
+    // The applications of the tests write at once.
+    tokio::time::sleep(Duration::from_millis(OPEN_LONG_ENOUGH_MS as u64)).await;
     let facts = Facts {
         port,
         ca,
