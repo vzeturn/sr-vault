@@ -31,6 +31,7 @@ mod people;
 mod recovery;
 mod refusals;
 mod restored;
+mod rights;
 mod samples;
 mod secrets;
 mod settings;

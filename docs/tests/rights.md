@@ -1,0 +1,171 @@
+# What an administrator can never do alone
+
+An administrator sets the vault up, an owner decides who may open it. The two are different ranks: an administrator who
+could act as an owner would make the approval of a second person and the shares worthless. So every action that says who
+is an owner, how an owner signs in, or which key is trusted needs an owner. An administrator keeps what can only close
+something, or cause an outage that everybody sees.
+
+The test `the_table_of_rights_is_whole` (tests/it/rights.rs) compares this page with the routes of the server: a new route
+without a row, another role or a missing fresh code is an error, and so is a test that does not exist. A route that
+changes something and is open to an administrator needs a test of its own here. That a wrong role gets nothing is
+checked for every route by `no_route_opens_for_a_wrong_role`, and the fresh code by
+`administration_asks_for_a_fresh_second_factor`.
+
+## Accounts, grants, links and second factors
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/local-accounts` | owner | no | Closed to an administrator. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/local-accounts` | owner | yes | Closed: an emergency account can be an owner. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/local-accounts/{id}` | owner | yes | Closed. For an owner the last way in stays. | `the_last_way_in_stays` |
+| `DELETE /api/v1/local-accounts/{id}` | owner | yes | Closed. For an owner the last way in stays. | `the_last_way_in_stays` |
+| `GET /api/v1/grants` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/grants` | owner, administrator | yes | An administrator gives folder rights only, only where they manage, never to themself. A role is refused. | `an_administrator_reaches_no_right_of_an_owner` |
+| `PUT /api/v1/grants/{id}` | owner, administrator | yes | As above, for the old and the new form of the grant. For an owner the last way in stays. | `an_administrator_reaches_no_right_of_an_owner` |
+| `DELETE /api/v1/grants/{id}` | owner, administrator | yes | A grant with a role is refused. For an owner the last way in stays. | `the_last_way_in_stays_also_through_the_grants` |
+| `GET /api/v1/people` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/people/link` | owner, administrator | yes | `people::guard` asks for an owner when one of the two accounts belongs to one. An own account is refused. | `an_owner_by_group_is_an_owner_for_codes_and_links` |
+| `POST /api/v1/people/unlink` | owner, administrator | yes | Only closes: it ends sessions, and two accounts without a link are never proved to be two persons. The account of an owner is guarded. | `an_owner_by_group_is_an_owner_for_codes_and_links` |
+| `POST /api/v1/auth/enrol-codes` | owner, administrator | yes | `people::guard`: the code for an owner needs an owner, also when the directory is silent. Otherwise a new second factor would open the account of the owner. | `an_owner_by_group_is_an_owner_for_codes_and_links` |
+
+## Which key, issuer and server is trusted
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/settings/saml` | owner, administrator, auditor | no | Reads only. Passwords are never shown. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/saml` | owner | yes | Closed: a certificate of their own would sign an owner in. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/settings/saml/test` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/settings/sso` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/sso` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/settings/ldap` | owner, administrator, auditor | no | Reads only. Passwords are never shown. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/ldap` | owner | yes | Closed: a directory of their own would name them an owner. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/settings/ldap/test` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/settings/syslog` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/syslog` | owner | yes | Closed: the copy of the records would go elsewhere. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/settings/syslog/test` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/settings/microsoft` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/microsoft` | owner, administrator | yes | Weighed. The ids of a tenant of their own open nothing: a person is tenant and object id, so nobody of another tenant is an owner here, a link to an account of an owner needs an owner, and the signing keys of the tenant need an owner. It goes on only after a passed test and with a way back. What is left is an outage that everybody sees and that is on record. | `an_administrator_does_not_become_an_owner_with_a_key_of_their_own` |
+| `POST /api/v1/settings/microsoft/test/start` | owner, administrator | yes | The test opens no session and stores no key as accepted. | `the_test_proves_the_settings_and_opens_nothing` |
+| `POST /api/v1/settings/microsoft/test/redeem` | owner, administrator | no | Part of the test, bound to its start. | `the_test_proves_the_settings_and_opens_nothing` |
+| `POST /api/v1/settings/microsoft/test/finish` | owner, administrator | no | Part of the test, bound to its start. | `the_test_proves_the_settings_and_opens_nothing` |
+| `GET /api/v1/auth/microsoft/links` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/auth/microsoft/links` | owner, administrator | yes | `people::guard` for both accounts when it is confirmed. Refusing only closes. | `only_an_owner_confirms_the_link_to_an_account_of_an_owner` |
+| `GET /api/v1/auth/microsoft/keys` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/auth/microsoft/keys` | owner, administrator | no | A report opens nothing. The second report opens the key only when one of the two reporters is an owner at that moment. | `two_administrators_wait_for_an_owner` |
+| `POST /api/v1/auth/microsoft/keys/{kid}` | owner, administrator | yes | Accepting asks for an owner, in the route and in the sign-in. Removing only closes. | `an_administrator_does_not_become_an_owner_with_a_key_of_their_own` |
+| `GET /api/v1/tls` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/tls/ca` | every person | no | Reads only: a public certificate. | `a_request_is_answered_and_its_key_never_leaves` |
+| `POST /api/v1/tls/csr` | owner, administrator | yes | The new key stays on the machine. | `a_request_is_answered_and_its_key_never_leaves` |
+| `POST /api/v1/tls/import` | owner, administrator | yes | Weighed. Somebody who brings a certificate with its key had both before: they could answer in the name of the vault without this step, if the browsers trust the certificate. If they do not, every browser warns. The import gives no new power over an owner, what is left is a visible outage, and the fingerprint is on record. | `a_certificate_nobody_would_take_changes_nothing` |
+
+## Session times, look and page of the sign-in
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/settings/session` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/session` | owner, administrator | yes | Weighed. The times have fixed limits: 24 hours for a session, 60 minutes for a second factor. Longer times give nobody a session. The host name and the redirect address come from the settings of the machine and have no route. | `session_times_hold_at_once_and_have_limits` |
+| `GET /api/v1/brand` | everybody | no | Reads only. | `the_look_is_there_before_the_unseal_and_after_a_restart` |
+| `GET /brand/{*file}` | everybody | no | Reads only. | `the_look_is_there_before_the_unseal_and_after_a_restart` |
+| `PUT /api/v1/settings/brand` | owner, administrator | no | Names and colours only. | `a_bad_look_is_refused_and_the_old_one_stays` |
+| `DELETE /api/v1/settings/brand` | owner, administrator | no | Back to the look of the product. | `a_bad_look_is_refused_and_the_old_one_stays` |
+| `PUT /api/v1/settings/brand/assets/{slot}` | owner, administrator | no | A picture with a script, a link or a foreign address is refused. | `a_logo_that_does_something_is_refused` |
+| `DELETE /api/v1/settings/brand/assets/{slot}` | owner, administrator | no | Back to the look of the product. | `a_bad_look_is_refused_and_the_old_one_stays` |
+
+## Backup, restore, recovery, seal
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/backups` | owner, administrator, operator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/backup` | owner, administrator, operator | yes | Makes a file that only the shares open. | `a_backup_opens_on_a_new_machine` |
+| `GET /api/v1/backups/{id}/file` | owner, administrator | yes | Weighed. The file is sealed with the shares; the one who has it can read nothing. There is no recipient key and no target that could be changed. | `a_download_needs_a_fresh_second_factor` |
+| `GET /api/v1/settings/backup` | owner, administrator, operator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/backup` | owner, administrator | yes | Weighed. Only on or off, the time and the number kept: no target and no key. What is left is a missing backup, which the dashboard shows and which is on record. | `the_dashboard_counts_and_says_what_it_does_not_know` |
+| `GET /api/v1/restore` | everybody | no | Reads only: how far a restore is. | `a_restore_over_a_vault_in_use_waits_for_the_shares` |
+| `POST /api/v1/restore` | owner | yes | Closed: an old state would bring old rights back. | `reader_one_owner_alone_does_not_replace_the_vault_with_a_foreign_one` |
+| `DELETE /api/v1/restore` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/restore/reviewed` | owner | yes | Closed. | `the_notice_of_a_restore_ends_only_with_an_owner` |
+| `POST /api/v1/restore/new` | everybody | no | Before the setup only, with the code of the setup. | `no_route_opens_without_the_right_session` |
+| `POST /api/v1/restore/shares` | everybody | no | Takes the shares. An administrator has none of them by their role. | `a_backup_with_other_shares_is_not_taken_over_a_vault_in_use` |
+| `GET /api/v1/recovery/unproven` | owner | no | Closed. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/recovery/confirm` | owner | yes | Closed: it makes old rights valid again. | `the_owner_confirms_or_removes_what_the_list_shows` |
+| `POST /api/v1/recovery/remove` | owner | yes | Closed. | `the_owner_confirms_or_removes_what_the_list_shows` |
+| `POST /api/v1/unseal` | everybody | no | Takes the shares. An administrator has none of them by their role. | `after_a_restart_the_shares_open_the_vault` |
+| `POST /api/v1/seal` | owner, administrator | no | Only closes, for an emergency. The shares open it again. | `sealing_does_not_wait_for_a_second_factor` |
+| `POST /api/v1/init` | everybody | no | Before the setup only, with the code of the setup. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |
+| `GET /api/v1/init/confirm` | everybody | no | During the setup only. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |
+| `POST /api/v1/init/confirm` | everybody | no | During the setup only, with the new shares. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |
+| `GET /api/v1/health` | everybody | no | Reads only. | `a_new_server_is_healthy_not_set_up_and_serves_the_page` |
+| `GET /api/v1/status` | everybody | no | Reads only. | `a_new_server_is_healthy_not_set_up_and_serves_the_page` |
+
+## Sign-in
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/auth/methods` | everybody | no | Reads only. | `unknown_wrong_and_disabled_look_the_same` |
+| `GET /api/v1/auth/saml/start` | everybody | no | Opens nothing. | `saml_opens_a_session_only_for_the_browser_that_asked` |
+| `POST /api/v1/auth/saml/acs` | everybody | no | Needs an answer that the identity provider signed for this browser. | `saml_opens_a_session_only_for_the_browser_that_asked` |
+| `GET /api/v1/auth/saml/metadata` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/auth/saml/step-up` | every person | no | For the own session only. | `a_confirmation_is_good_for_its_purpose_only` |
+| `POST /api/v1/auth/ldap` | everybody | no | Needs the password of the person. | `unknown_wrong_and_disabled_look_the_same` |
+| `POST /api/v1/auth/local` | everybody | no | Needs the password of the emergency account. | `unknown_wrong_and_disabled_look_the_same` |
+| `POST /api/v1/auth/totp` | everybody | no | Needs the ticket of a password and a code of the same person. | `a_code_of_another_person_does_not_help` |
+| `POST /api/v1/auth/totp/enrol` | everybody | no | Needs the ticket and a code of enrolment, see `enrol-codes`. | `an_administrator_lets_a_person_enrol` |
+| `POST /api/v1/auth/machine` | everybody | no | Needs the secret or the certificate of the machine. A machine never has a role. | `machines_sign_in_with_a_secret` |
+| `POST /api/v1/auth/step-up` | every person | no | For the own session only. | `a_step_up_lasts_for_its_time` |
+| `POST /api/v1/auth/logout` | every person | no | For the own session only. | `a_session_ends_with_its_reason` |
+| `GET /api/v1/auth/me` | every person | no | Reads the own session only. | `no_route_opens_without_the_right_session` |
+| `GET /api/v1/auth/microsoft/start` | everybody | no | Opens nothing. | `an_answer_counts_once_and_in_its_own_browser` |
+| `POST /api/v1/auth/microsoft/redeem` | everybody | no | Bound to the browser that asked. | `an_answer_counts_once_and_in_its_own_browser` |
+| `POST /api/v1/auth/microsoft/finish` | everybody | no | Needs a token that an accepted key signed. | `wrong_tokens_open_nothing_and_look_the_same` |
+| `POST /api/v1/auth/microsoft/link` | everybody | no | Needs the ticket of this browser and the second factor of the directory account. | `the_ticket_of_a_link_is_for_one_browser_and_opens_nothing_alone` |
+
+## Work with secrets, machines and records
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/dashboard` | every person | no | Reads only. | `the_dashboard_counts_and_says_what_it_does_not_know` |
+| `GET /api/v1/secrets` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
+| `POST /api/v1/secrets` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
+| `GET /api/v1/secrets/{id}` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
+| `PUT /api/v1/secrets/{id}` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
+| `DELETE /api/v1/secrets/{id}` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
+| `POST /api/v1/secrets/{id}/restore` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
+| `GET /api/v1/secrets/{id}/versions` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
+| `POST /api/v1/secrets/{id}/versions` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
+| `POST /api/v1/secrets/{id}/reveal` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_value_after_reason_approval_and_second_factor` |
+| `GET /api/v1/folders` | every person | no | Reads only the folders with a grant. | `a_secret_from_first_to_last_day` |
+| `GET /api/v1/approvals` | every person | no | The core asks the grants, and never the person who asked. | `nobody_approves_for_themself_through_a_second_account` |
+| `POST /api/v1/approvals` | every person | no | The core asks the grants, and never the person who asked. | `nobody_approves_for_themself_through_a_second_account` |
+| `POST /api/v1/approvals/{id}/decide` | every person | no | The core asks the grants, and never the person who asked. | `nobody_approves_for_themself_through_a_second_account` |
+| `GET /api/v1/changes` | every person | no | The core asks the grants, and never the person who asked. A change is about a secret, never about a role. | `less_protection_needs_a_second_person` |
+| `POST /api/v1/changes` | every person | no | The core asks the grants, and never the person who asked. A change is about a secret, never about a role. | `less_protection_needs_a_second_person` |
+| `POST /api/v1/changes/{id}/decide` | every person | no | The core asks the grants, and never the person who asked. A change is about a secret, never about a role. | `less_protection_needs_a_second_person` |
+| `GET /api/v1/machines` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/machines` | owner, administrator | yes | A machine never has a role, so its key is never the right of an owner. The AWS key of a machine is made here too. | `machines_and_who_may_touch_them` |
+| `PUT /api/v1/machines/{id}` | owner, administrator | yes | A machine never has a role, so its key is never the right of an owner. The AWS key of a machine is made here too. | `machines_and_who_may_touch_them` |
+| `DELETE /api/v1/machines/{id}` | owner, administrator | yes | A machine never has a role, so its key is never the right of an owner. The AWS key of a machine is made here too. | `machines_and_who_may_touch_them` |
+| `POST /api/v1/machines/{id}/credentials` | owner, administrator | yes | A machine never has a role, so its key is never the right of an owner. The AWS key of a machine is made here too. | `machines_and_who_may_touch_them` |
+| `GET /api/v1/app/secrets/{*name}` | machine | no | The core asks the grants of the machine. | `an_application_reads_its_secret` |
+| `POST /` | AWS key | no | The signature, then the grants of the machine. | `every_operation_is_checked_and_recorded` |
+| `GET /api/v1/audit` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/audit/verify` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/audit/export` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
+
+## The console of the machine and what happens by itself
+
+These have no route, so nobody reaches them over the network. The console asks for the password of the console at the
+machine itself, which no role of the vault gives. The test above checks only that the named tests exist here.
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| Socket of the console: the state | the machine only | no | Reads only. | `the_socket_of_the_console_takes_nothing_strange` |
+| Socket of the console: `recover` | the machine only, with the shares | no | Makes the named person the only owner. It takes the shares, and an administrator has none of them by their role. | `only_the_owner_whom_the_shares_name_gets_in` |
+| Console: network, host name, addresses, unblocking | password of the console | no | Can move or cut off the vault. A role stays what it is in the vault. | `login_delay_and_rights` |
+| Console: restart, power off, the slot before | password of the console | no | An outage that everybody sees. The shares open the vault again. | `dangerous_actions_ask_twice_and_need_the_password` |
+| Console: update | password of the console | no | Only a package with the signature of the maker starts. | `bad_updates_never_start` |
+| A second report accepts a key of Microsoft | two people, one of them an owner at that moment | no | Two administrators wait for an owner. | `two_administrators_wait_for_an_owner` |
+| The look of every minute at roles that were taken away | the server | no | Only closes. | `a_role_that_is_taken_away` |
+| The daily backup | the server | no | The same file as by hand, sealed by the shares. | `the_daily_backup_comes_by_itself_and_only_once` |
+| The daily look at the certificate | the server | no | Renews only its own certificate, never an imported one. | `the_daily_look_does_not_undo_an_import` |
+| A link that waits ends | the server | no | Only closes. | `a_link_that_waits_can_be_refused_and_ends_by_itself` |
+| Records go to syslog | the server | no | Sends to the target that an owner set. | `every_record_arrives_once_and_in_order` |
