@@ -5,6 +5,10 @@
 //! `docker build -t sv-test-samba crates/sv-auth/tests/samba`, then
 //! `cargo test -p sv-auth --test ldap_ad -- --ignored`
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[allow(dead_code)]
+#[path = "oidc/fixture.rs"]
+mod microsoft;
+
 use std::io::Write as _;
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
@@ -462,6 +466,103 @@ fn servers(c: &Controller) {
     assert_eq!(unavailable(&down), "ldap_connection");
 }
 
+/// P12: the link and every later Microsoft sign-in against the real directory.
+async fn microsoft_sign_ins(c: &Controller) {
+    use microsoft::{ANN, BOB, MAIN, World, settings, why};
+    use sv_auth::Clock;
+    use sv_auth::signin::OidcOutcome;
+    let now = SystemClock.now_ms();
+    let directory = |d: LdapDirectory| -> Option<Arc<dyn PasswordDirectory>> { Some(Arc::new(d)) };
+    let (w, _) = World::ready(directory(c.directory(|_| {})), now).await;
+    let person = Secret::from(c.person.as_str());
+    let tool = |args: &[&str]| c.run(&[&["samba-tool"], args].concat());
+    // P18: the name at Microsoft is held against the principal name and the mail address.
+    let needs_administrator = async |name: &str| {
+        w.rename(ANN, name);
+        let ticket = w.ticket(ANN).await;
+        let first = w.begin(&ticket, "frank", &person, 1).await.unwrap();
+        first.link.unwrap().needs_administrator
+    };
+    assert!(needs_administrator("alice@vault.test").await);
+    assert!(needs_administrator("f.example@mail.test").await);
+    tool(&[
+        "user",
+        "rename",
+        "frank",
+        "--mail-address=f.example@mail.test",
+    ]);
+    assert!(!needs_administrator("F.Example@mail.test").await);
+    assert!(!needs_administrator("Frank@Vault.test").await);
+    let ticket = w.ticket(ANN).await;
+    let link = |name: &'static str, password: Secret, from: u8| {
+        let (w, t) = (&w, &ticket);
+        async move { w.begin(t, name, &password, from).await }
+    };
+    let r = link("frank", Secret::new(password()), 1).await;
+    assert_eq!(why(r), Some(Refusal::BadCredentials));
+    let r = link("bob", person.clone(), 2).await;
+    assert_eq!(why(r), Some(Refusal::AccountDisabled));
+    let r = link("carol", person.clone(), 3).await;
+    assert_eq!(why(r), Some(Refusal::AccountExpired));
+    // Password and code, with a Microsoft sign-in afterwards.
+    let begun = link("frank", person.clone(), 4).await.unwrap();
+    assert!(!begun.enrolled && w.s.people().list().unwrap().is_empty());
+    let new = w.second(&begun).unwrap().session.principal;
+    assert!(new.microsoft.is_none() && new.id.starts_with("ldap:vault.test|"));
+    let first = w.session(&MAIN, ANN).await.session.principal;
+    let group = |cn: &str| format!("cn={cn},cn=users,{}", BASE.to_ascii_lowercase());
+    assert_eq!(first.groups, [group("vault-other")]);
+    assert!(first.person.starts_with("ldap:vault.test|"));
+    let ticket = w.ticket(BOB).await;
+    let r = w.begin(&ticket, "frank", &person, 5).await;
+    assert_eq!(why(r), Some(Refusal::PersonConflict));
+    // Groups of now, nested ones too, and another name for the same account.
+    tool(&["group", "addmembers", "vault-inner", "frank"]);
+    tool(&["user", "rename", "frank", "--samaccountname=francis"]);
+    let later = w.session(&MAIN, ANN).await.session.principal;
+    assert_eq!(
+        (later.person.as_str(), later.login.contains("fran")),
+        (first.person.as_str(), true)
+    );
+    assert_eq!(later.groups.len(), 5, "{:?}", later.groups);
+    for g in ["vault-other", "vault-inner", "vault-team", "vault-admins"] {
+        assert!(later.groups.contains(&group(g)), "{g}");
+    }
+    // The user filter keeps people out here too, and a filter with other names finds the account.
+    let world = |change: fn(&mut LdapSettings)| {
+        World::on(
+            w.store.clone(),
+            directory(c.directory(change)),
+            now,
+            &settings(),
+        )
+    };
+    let without = world(|s| {
+        s.user_filter = "(&(sAMAccountName={user})(!(sAMAccountName=francis)))".into();
+    });
+    assert_eq!(why(without.come(ANN).await), Some(Refusal::UnknownAccount));
+    let bare = world(|s| s.user_filter = "sAMAccountName={user}".into());
+    assert!(bare.come(ANN).await.is_ok());
+    let down = world(|s| s.urls = vec!["ldaps://localhost:1".into()]);
+    let r = down.come(ANN).await;
+    assert!(matches!(r, Err(AuthError::Unavailable("ldap_connection"))));
+    let elsewhere = world(|s| s.base_dn = "CN=Users,DC=other,DC=test".into());
+    assert_eq!(
+        why(elsewhere.come(ANN).await),
+        Some(Refusal::UnknownAccount)
+    );
+    // Microsoft still says yes, the directory does not.
+    tool(&["user", "disable", "francis"]);
+    assert_eq!(why(w.come(ANN).await), Some(Refusal::AccountDisabled));
+    tool(&["user", "enable", "francis"]);
+    assert!(matches!(
+        w.come(ANN).await,
+        Ok(OidcOutcome::SignedIn { .. })
+    ));
+    tool(&["user", "delete", "francis"]);
+    assert_eq!(why(w.come(ANN).await), Some(Refusal::UnknownAccount));
+}
+
 #[test]
 #[ignore = "needs Docker and the image sv-test-samba, see the top of this file"]
 fn active_directory() {
@@ -470,4 +571,5 @@ fn active_directory() {
     refused_sign_ins(&c);
     equal_work(&c);
     servers(&c);
+    block(microsoft_sign_ins(&c));
 }

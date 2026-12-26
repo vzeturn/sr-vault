@@ -75,6 +75,13 @@ impl PasswordDirectory for FakeDirectory {
         self.asked.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move { answer })
     }
+
+    fn look_up<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
+        Box::pin(async { Err(Refusal::UnknownAccount.into()) })
+    }
 }
 
 struct World {
@@ -114,6 +121,7 @@ fn world() -> World {
         directory: Some(directory.clone()),
         local: local.clone(),
         saml: None,
+        oidc: None,
         people: People::new(store.clone(), clock.clone()),
         tickets: Tickets::new(store.clone(), clock.clone()),
         totp: TotpService::new(
@@ -127,7 +135,7 @@ fn world() -> World {
         alerts: alerts.clone(),
     });
     World {
-        s,
+        s: s.unwrap(),
         local,
         directory,
         clock,

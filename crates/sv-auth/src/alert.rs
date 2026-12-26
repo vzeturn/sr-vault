@@ -4,13 +4,12 @@
 #[non_exhaustive]
 pub enum Alert {
     /// Too many wrong codes in a row. The factor works again after an administrator has reset it.
-    FactorBlocked {
-        factor: String,
-    },
+    FactorBlocked { factor: String },
     /// The same for a break-glass account: it is not blocked, but every sign-in needs two codes now.
-    FactorSlowed {
-        factor: String,
-    },
+    FactorSlowed { factor: String },
+    /// The same for codes typed in sessions that came through Microsoft: these sessions take no code any
+    /// more until an administrator unblocks the factor. The directory sign-in goes on.
+    MicrosoftCodesBlocked { factor: String },
     /// Somebody who has the password is guessing, or a phone has the wrong time.
     WrongCodes {
         factor: String,
@@ -26,20 +25,55 @@ pub enum Alert {
         count: u32,
     },
     /// Tell the person: if it was not they who enrolled, the account is in wrong hands.
-    FactorEnrolled {
-        person: String,
-        login: String,
-    },
+    FactorEnrolled { person: String, login: String },
     PersonsLinked {
         identity: String,
         person: String,
-        /// None: through the claim of the identity provider.
+        /// None: through the claim of the identity provider. The directory account itself: the person
+        /// linked it with a full sign-in. Somebody else: an administrator made or confirmed the link.
+        /// Tell the person.
         by: Option<String>,
     },
     PersonsUnlinked {
         identity: String,
+        /// None: the link was undone before it was finished, because something changed meanwhile.
+        by: Option<String>,
+    },
+    /// A person wants to link a Microsoft account whose name is not the one in the directory. Nothing is
+    /// linked until an administrator confirms this pair.
+    LinkRequested {
+        identity: String,
+        person: String,
+        ends_at: i64,
+    },
+    /// An administrator refused it.
+    LinkRefused {
+        identity: String,
+        person: String,
         by: String,
     },
+    /// Microsoft has a key that is not accepted yet. An administrator should confirm it.
+    SigningKeyReported {
+        kid: String,
+        fingerprint: String,
+        by: String,
+    },
+    SigningKeyAccepted {
+        kid: String,
+        fingerprint: String,
+        /// One administrator who confirmed it, or the ones who reported it.
+        by: Vec<String>,
+    },
+    SigningKeyRemoved {
+        kid: String,
+        fingerprint: String,
+        by: Vec<String>,
+    },
+    /// Sign-ins with a key that is not accepted. Raised at most every ten minutes for each key id.
+    SigningKeyUnknown { kid: String },
+    /// So many different key ids that they are not told one by one any more: somebody makes them up, and
+    /// a new key of Microsoft could be among them. Raised at most every ten minutes.
+    SigningKeysUnknown,
 }
 
 impl Alert {
@@ -48,11 +82,19 @@ impl Alert {
         match self {
             Self::FactorBlocked { .. } => "factor_blocked",
             Self::FactorSlowed { .. } => "factor_slowed",
+            Self::MicrosoftCodesBlocked { .. } => "microsoft_codes_blocked",
             Self::WrongCodes { .. } => "wrong_codes",
             Self::WrongPasswords { .. } => "wrong_passwords",
             Self::FactorEnrolled { .. } => "factor_enrolled",
             Self::PersonsLinked { .. } => "persons_linked",
             Self::PersonsUnlinked { .. } => "persons_unlinked",
+            Self::LinkRequested { .. } => "link_requested",
+            Self::LinkRefused { .. } => "link_refused",
+            Self::SigningKeyReported { .. } => "signing_key_reported",
+            Self::SigningKeyAccepted { .. } => "signing_key_accepted",
+            Self::SigningKeyRemoved { .. } => "signing_key_removed",
+            Self::SigningKeyUnknown { .. } => "signing_key_unknown",
+            Self::SigningKeysUnknown => "signing_keys_unknown",
         }
     }
 }
