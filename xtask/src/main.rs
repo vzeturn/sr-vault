@@ -10,6 +10,7 @@ mod rootfs;
 mod sbom;
 mod sign;
 mod ui;
+mod vault;
 mod vm;
 mod vmtest;
 

@@ -1,5 +1,6 @@
 //! Installs from the ISO in virtual machines without internet and checks what the console says.
 use crate::image::{Builder, Server};
+use crate::vault::Vault;
 use crate::vm::{Host, Kind, Media, Vm};
 use crate::{Res, iso, root, say, version};
 use std::cell::RefCell;
@@ -250,6 +251,11 @@ impl Test {
             measure::complete(&self.host.luks_header()?),
             "after the first start the TPM asks for the programs, Secure Boot and the files of the start",
         )?;
+        let vault = if crate::ui::exists() {
+            Some(self.set_up(&mut vm)?)
+        } else {
+            None
+        };
 
         self.action(
             &mut vm,
@@ -275,10 +281,15 @@ impl Test {
             self.host.https(8050),
             "HTTPS answers on the address of the machine",
         )?;
-        self.check(
-            s.contains("Setup code: "),
-            "the console shows the setup code of the server",
-        )?;
+        if let Some(v) = &vault {
+            v.unseal(&self.host)?;
+            self.ok("after the update the same vault is there, closed; its shares open it");
+        } else {
+            self.check(
+                s.contains("Setup code: "),
+                "the console shows the setup code of the server",
+            )?;
+        }
         let closed = [8022, 8080, 8111, 8355].iter().all(|p| !self.host.open(*p));
         self.check(closed, "nothing answers on ports 22, 80, 111 and 5355")?;
 
@@ -414,6 +425,10 @@ impl Test {
             s.contains(&format!("SR Vault {}", self.versions[1])) && s.contains("slot: b"),
             "a bad update goes back to the old version by itself",
         )?;
+        if let Some(v) = &vault {
+            v.unseal(&self.host)?;
+            self.ok("after the way back the same vault is there, closed; its shares open it");
+        }
         self.action(&mut vm, POWER_OFF, Some("Power off"), "OK")?;
         vm.wait_off(120)?;
         drop(vm);
@@ -432,6 +447,32 @@ impl Test {
             "uefi-14-new-tpm",
             "from then on the other TPM opens it",
         )
+    }
+
+    /// First setup of the real server with the code from the console, which then is gone.
+    fn set_up(&self, vm: &mut Vm<'_>) -> Res<Vault> {
+        self.check(
+            self.host.https(8050),
+            "HTTPS answers on the address of the machine",
+        )?;
+        self.check(
+            self.host.has_ui(8050),
+            "the server gives the browser interface, not the placeholder",
+        )?;
+        let s = vm.wait_state("Setup code: ", 60)?;
+        let code = s
+            .split_once("Setup code: ")
+            .map_or("", |(_, t)| t.get(..23).unwrap_or_default());
+        let vault = Vault::set_up(&self.host, code)?;
+        self.ok(
+            "the vault is set up with the setup code from the console, a wrong code is refused",
+        );
+        let s = vm.state()?;
+        self.check(
+            !s.contains("Setup code"),
+            "after the setup the console shows no setup code",
+        )?;
+        Ok(vault)
     }
 
     fn opens_by_itself(&self, kind: Kind, log: &str, what: &str) -> Res<()> {

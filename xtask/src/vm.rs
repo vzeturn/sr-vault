@@ -361,6 +361,13 @@ impl Host {
             &format!("https://127.0.0.1:{port}/api/v1/health"),
         ])
     }
+    /// The first page loads the interface; the page of a server without one has no script.
+    pub fn has_ui(&self, port: u16) -> bool {
+        let url = format!("https://127.0.0.1:{port}/");
+        self.c
+            .output(&["curl", "-ksf", "-m", "10", &url])
+            .is_ok_and(|page| page.contains("<script"))
+    }
     pub fn open(&self, port: u16) -> bool {
         // telnet:// ends with 0 or 28 (time over) after a connection; the forwarder itself always accepts and then closes with 56 or 0
         // without data, so a real service is proved with a TLS or HTTP answer only.
