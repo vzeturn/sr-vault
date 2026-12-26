@@ -1,0 +1,24 @@
+//! Tests against a running server over real TLS connections. The cases are listed in docs/tests/sv-server.md.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout
+)]
+mod admin;
+mod auth;
+mod aws;
+mod aws_sdk;
+mod browser;
+mod confirm;
+mod connections;
+mod flood;
+mod foundation;
+mod idp;
+mod outside;
+mod owners;
+mod people;
+mod samples;
+mod secrets;
+mod support;
+mod table;

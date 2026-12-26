@@ -1,0 +1,95 @@
+//! Who may do what. The rules about owner and administrator are in `sv-core`; here a typed name becomes the identity
+//! that never changes.
+use super::{Access, Route, SMALL};
+use crate::dispatch::{Req, done, ok, page};
+use crate::error::Fail;
+use crate::state::App;
+use crate::{identity, people};
+use axum::response::Response;
+use std::sync::Arc;
+use sv_types::{Grant, GrantInput, SubjectKind, SystemRole};
+
+const MANAGERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
+
+pub static ROUTES: &[Route] = &[
+    Route::get(
+        "/api/v1/grants",
+        Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]),
+        list,
+    ),
+    Route::post("/api/v1/grants", MANAGERS, "grant.create", create)
+        .json(SMALL)
+        .step_up(),
+    Route::put("/api/v1/grants/{id}", MANAGERS, "grant.update", update)
+        .json(SMALL)
+        .step_up(),
+    Route::delete("/api/v1/grants/{id}", MANAGERS, "grant.delete", delete).step_up(),
+];
+
+fn list(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    page(app.vault.list_grants(&req.ctx)?)
+}
+
+/// Id and name of the subject. A name that the administrator types is used only for groups: the vault cannot ask the
+/// identity provider for theirs.
+fn subject(app: &App, input: &GrantInput) -> Result<(String, String), Fail> {
+    match input.subject_kind {
+        SubjectKind::User => {
+            let who = people::find(&app.vault, &input.subject)?;
+            Ok((who.id, who.login))
+        }
+        SubjectKind::Machine => {
+            let id = identity::subject(input.subject_kind, &input.subject);
+            let found = app.auth()?.machines.get(&id)?;
+            let found = found.ok_or(Fail::invalid_because("There is no such machine."))?;
+            Ok((found.id, found.name))
+        }
+        SubjectKind::SamlGroup | SubjectKind::LdapGroup => {
+            let id = identity::subject(input.subject_kind, &input.subject);
+            let name = match input.subject_display.trim() {
+                "" => id.clone(),
+                n => n.to_owned(),
+            };
+            Ok((id, name))
+        }
+    }
+}
+
+fn put(app: &App, req: &Req, old: Option<&Grant>) -> Result<Response, Fail> {
+    let input: GrantInput = req.json()?;
+    let same = old.filter(|g| {
+        g.subject_kind == input.subject_kind
+            && (g.subject == input.subject || g.subject_display == input.subject)
+    });
+    // Somebody who has left can still lose a right.
+    let (subject, subject_display) = match same {
+        Some(g) => (g.subject.clone(), g.subject_display.clone()),
+        None => subject(app, &input)?,
+    };
+    let grant = Grant {
+        id: old.map(|g| g.id.clone()).unwrap_or_default(),
+        subject_kind: input.subject_kind,
+        subject,
+        subject_display,
+        folder: input.folder,
+        capabilities: input.capabilities,
+        system_role: input.system_role,
+        expires_at: input.expires_at,
+    };
+    ok(&app.vault.put_grant(&req.ctx, grant)?)
+}
+
+fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    put(app, req, None)
+}
+
+fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let all = app.vault.list_grants(&req.ctx)?;
+    let old = all.iter().find(|g| g.id == req.param("id"));
+    put(app, req, Some(old.ok_or_else(Fail::not_found)?))
+}
+
+fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    app.vault.delete_grant(&req.ctx, req.param("id"))?;
+    done()
+}

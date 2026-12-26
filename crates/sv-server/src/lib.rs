@@ -1,0 +1,35 @@
+//! `sr-vaultd`: HTTPS server of SR Vault. See docs/SPEC.md sections 4, 5, 9, 11 and 13.
+//!
+//! How a request travels: [`server`] (connection limits, TLS, timeouts) -> [`dispatch::entry`] (request id, client
+//! address, rate limit, headers) -> the route table in [`routes`] -> [`dispatch`] (seal, session, CSRF, role,
+//! step-up, body limits, pool) -> one synchronous handler on a blocking thread -> `sv-core` policy and audit.
+//!
+//! To add a resource: a module under `routes/` with its own `ROUTES` table, one line in `routes::tables`, and one
+//! sample call per route in `tests/it/samples.rs`. The tests walk through the whole table.
+#![forbid(unsafe_code)]
+
+pub mod activity;
+mod assets;
+pub mod authstore;
+pub mod aws;
+pub mod back;
+pub mod background;
+pub mod config;
+pub mod denials;
+pub mod dispatch;
+pub mod error;
+pub mod identity;
+pub mod limits;
+pub mod logging;
+pub mod people;
+pub mod routes;
+pub mod server;
+pub mod settings;
+pub mod setup;
+pub mod state;
+pub mod tls;
+pub mod wipe;
+
+pub use config::Config;
+pub use server::{Running, start};
+pub use state::{App, Hooks};

@@ -1,0 +1,195 @@
+//! Life cycle: health, status, first setup, unseal and seal.
+use super::{Access, Route, SMALL};
+use crate::dispatch::{Req, cookie, ok, set_cookie};
+use crate::error::Fail;
+use crate::limits::Pool;
+use crate::setup;
+use crate::state::App;
+use axum::response::Response;
+use std::sync::Arc;
+use sv_auth::Secret;
+use sv_auth::crypto::{random_token, sha256_hex};
+use sv_core::{Context, SealStatus};
+use sv_types::{InitRequest, ShareCheck, Status, SystemRole, UnsealRequest};
+
+pub static ROUTES: &[Route] = &[
+    Route::get(
+        "/api/v1/health",
+        Access::Open("says only that the process answers"),
+        health,
+    )
+    .pool(Pool::Open)
+    .while_sealed(),
+    Route::get(
+        "/api/v1/status",
+        Access::Open("the browser needs it before the sign-in"),
+        status,
+    )
+    .pool(Pool::Open)
+    .while_sealed(),
+    Route::post(
+        "/api/v1/init",
+        Access::Open("asks for the setup code"),
+        "vault.init",
+        init,
+    )
+    .pool(Pool::SignIn)
+    .json(SMALL)
+    .while_sealed(),
+    Route::get(
+        "/api/v1/init/confirm",
+        Access::Open("says how many shares came back, never which"),
+        confirm_state,
+    )
+    .pool(Pool::Open),
+    Route::post(
+        "/api/v1/init/confirm",
+        Access::Open("asks for the new shares"),
+        "vault.confirm_share",
+        confirm,
+    )
+    .pool(Pool::SignIn)
+    .json(SMALL),
+    Route::post(
+        "/api/v1/unseal",
+        Access::Open("asks for the shares"),
+        "vault.unseal",
+        unseal,
+    )
+    .pool(Pool::SignIn)
+    .json(SMALL)
+    .while_sealed(),
+    Route::post(
+        "/api/v1/seal",
+        Access::Roles(&[SystemRole::Owner, SystemRole::Admin]),
+        "vault.seal",
+        seal,
+    )
+    .pool(Pool::Seal),
+];
+
+fn health(_: &Arc<App>, _: &Req) -> Result<Response, Fail> {
+    ok(&serde_json::json!({ "ok": true }))
+}
+
+fn state_of(app: &App, s: &SealStatus) -> Status {
+    Status {
+        initialised: s.initialised,
+        sealed: s.sealed,
+        version: env!("CARGO_PKG_VERSION").into(),
+        shares_needed: s.shares_needed,
+        shares_given: s.shares_given,
+        auto_unseal: s.auto_unseal,
+        time: app.now(),
+    }
+}
+
+fn check_of(s: &SealStatus) -> ShareCheck {
+    ShareCheck {
+        needed: s.shares_needed,
+        given: s.shares_given,
+        done: s.shares_confirmed && !s.new_shares_waiting,
+    }
+}
+
+/// Shares are collected per browser, so a forged share of a stranger spoils only the stranger's own set. The cookie
+/// is random; the audit gets its hash.
+const SET: &str = "__Host-sv-shares";
+
+fn share_set(req: &Req) -> Result<(Context, Secret), Fail> {
+    let old = cookie(&req.headers, SET).filter(|c| {
+        c.expose().len() == 43
+            && c.expose()
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && b != b'"')
+    });
+    let value = match old {
+        Some(v) => v,
+        None => random_token()?,
+    };
+    let mut ctx = req.ctx.clone();
+    let print = sha256_hex(value.expose().as_bytes());
+    ctx.session_id = Some(format!("shares-{}", &print[..32]));
+    Ok((ctx, value))
+}
+
+fn with_set(mut res: Response, set: &Secret) -> Result<Response, Fail> {
+    let text = format!(
+        "{SET}={}; Path=/; Max-Age=900; Secure; HttpOnly; SameSite=Strict",
+        set.expose()
+    );
+    set_cookie(&mut res, &Secret::new(text))?;
+    Ok(res)
+}
+
+fn status(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
+    ok(&state_of(app, &app.vault.status()))
+}
+
+fn init(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let input: InitRequest = req.json()?;
+    ok(&setup::init(app, &req.ctx, req.ip, &input)?)
+}
+
+fn confirm_state(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
+    ok(&check_of(&app.vault.status()))
+}
+
+/// Second half of the setup: the new shares come back one by one, which proves that somebody has them.
+fn confirm(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let input: UnsealRequest = req.json()?;
+    let (ctx, set) = share_set(req)?;
+    let _life = app.life();
+    let before = app.vault.status();
+    // New shares of a vault in use are for its owner to confirm, not for a stranger with a share.
+    if before.shares_confirmed || before.new_shares_waiting {
+        return Err(Fail::conflict_because("The shares are confirmed already."));
+    }
+    let system = Context {
+        actor: sv_core::Actor::system("setup"),
+        ..ctx
+    };
+    let auto = app
+        .hooks
+        .auto_unseal
+        .as_deref()
+        .filter(|_| before.auto_unseal);
+    let after = app.vault.confirm_share(&system, &input.share, auto)?;
+    end_setup(app);
+    with_set(ok(&check_of(&after))?, &set)
+}
+
+fn unseal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let input: UnsealRequest = req.json()?;
+    let life = app.life();
+    let before = app.vault.status();
+    if !before.initialised {
+        return Err(Fail::not_initialised());
+    }
+    if !before.sealed {
+        return ok(&state_of(app, &before));
+    }
+    let (ctx, set) = share_set(req)?;
+    let after = app.vault.unseal_share(&ctx, &input.share)?;
+    app.sync_auth(&life);
+    end_setup(app);
+    with_set(ok(&state_of(app, &after))?, &set)
+}
+
+/// Shares that open the vault are confirmed by that too. A code file that cannot be removed does no harm: the setup is
+/// refused by the state of the vault, and the next start tries again.
+fn end_setup(app: &App) {
+    if let Err(e) = setup::prepare_code(&app.config.data_dir, &app.vault) {
+        tracing::warn!(error = %e, "the file of the setup code cannot be removed");
+    }
+}
+
+fn seal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let life = app.life();
+    // Counted refusals still have to find the chain open.
+    app.denials.flush(&app.vault);
+    let done = app.vault.seal(&req.ctx);
+    app.sync_auth(&life);
+    done?;
+    ok(&state_of(app, &app.vault.status()))
+}

@@ -5,12 +5,52 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "sv_server"
+path = "src/lib.rs"
+
 [[bin]]
 name = "sr-vaultd"
 path = "src/main.rs"
 
 [dependencies]
 sv-types = { workspace = true }
+sv-core = { workspace = true }
+sv-auth = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+zeroize = { workspace = true }
+uuid = { workspace = true }
+aws-lc-rs = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+axum = { workspace = true, features = ["json"] }
+hyper = { workspace = true }
+hyper-util = { workspace = true, features = ["server-graceful", "http1", "http2"] }
+http-body-util = { workspace = true }
+bytes = { workspace = true }
+tower = { workspace = true }
+h2 = "0.4"
+form_urlencoded = "1"
+toml = { workspace = true }
+rcgen = { workspace = true, features = ["x509-parser"] }
+x509-parser = { workspace = true }
+base64 = { workspace = true }
+tempfile = { workspace = true }
+time = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["mm", "process"] }
+
+[dev-dependencies]
+# Reads the SAML request in the tests.
+flate2 = "1"
+hyper = { workspace = true, features = ["client"] }
+redb = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,0 +1,186 @@
+//! The people who have shown a correct password or signed in: which identity belongs to which name.
+//!
+//! Names can be given to somebody else later, so grants hold the identity. This list turns a typed name into one,
+//! and refuses when it is not clear who is meant.
+use crate::error::Fail;
+use crate::identity::{self, LOCAL};
+use crate::state::App;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use sv_auth::Principal;
+use sv_auth::crypto::sha256_hex;
+use sv_auth::local::LocalAccount;
+use sv_core::{Actor, Context, KvOp, SecretBytes, Vault};
+use sv_types::{AuthMethod, SubjectKind, SystemRole};
+
+const COLLECTION: &str = "people";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Known {
+    /// The identity, see [`Principal::id`].
+    pub id: String,
+    pub login: String,
+    pub display: String,
+    pub method: AuthMethod,
+    /// None: the account was made, but nobody has used it yet.
+    pub last_seen: Option<i64>,
+    /// The groups of the last sign-in. None: not known.
+    #[serde(default)]
+    pub groups: Option<Vec<String>>,
+}
+
+impl Known {
+    /// A break-glass account with the name that the administrators see.
+    #[must_use]
+    pub fn local(account: &LocalAccount, display: &str) -> Self {
+        let display = match display.trim() {
+            "" => &account.username,
+            d => d,
+        };
+        Self {
+            id: identity::local_id(&account.id),
+            login: account.username.clone(),
+            display: display.to_owned(),
+            method: AuthMethod::BreakGlass,
+            last_seen: None,
+            groups: Some(Vec::new()),
+        }
+    }
+    pub fn save(&self) -> Result<KvOp, Fail> {
+        Ok(KvOp::Put {
+            collection: COLLECTION.into(),
+            key: sha256_hex(self.id.as_bytes()),
+            value: SecretBytes::new(serde_json::to_vec(self).map_err(|_| Fail::internal())?),
+            expires_at: None,
+            expected: None,
+        })
+    }
+    #[must_use]
+    pub fn forget(id: &str) -> KvOp {
+        KvOp::Delete {
+            collection: COLLECTION.into(),
+            key: sha256_hex(id.as_bytes()),
+            expected: None,
+        }
+    }
+}
+
+fn read(raw: &SecretBytes) -> Result<Known, Fail> {
+    serde_json::from_slice(raw.expose()).map_err(|_| Fail::internal())
+}
+
+pub fn get(vault: &Vault, id: &str) -> Result<Option<Known>, Fail> {
+    let item = vault.kv_get(COLLECTION, &sha256_hex(id.as_bytes()))?;
+    item.map(|i| read(&i.value)).transpose()
+}
+
+/// The change that notes a sign-in. The caller writes it together with the audit record.
+pub fn seen(app: &App, who: &Principal) -> Result<KvOp, Fail> {
+    let mut known = Known {
+        id: who.id.clone(),
+        login: who.login.clone(),
+        display: who.display.clone(),
+        method: who.method,
+        last_seen: Some(app.now()),
+        groups: Some(who.groups.clone()),
+    };
+    // The display name of a break-glass account comes from an administrator, not from the sign-in.
+    if who.method == AuthMethod::BreakGlass
+        && let Some(old) = get(&app.vault, &who.id)?
+    {
+        known.display = old.display;
+    }
+    known.save()
+}
+
+/// The account as a request of it would look. One whose groups are not known counts as a member of every group that a
+/// grant names.
+fn actor(vault: &Vault, id: &str) -> Result<Actor, Fail> {
+    let known = get(vault, id)?;
+    let mut a = identity::nobody();
+    a.id = id.to_owned();
+    a.method = known.as_ref().map(|k| k.method);
+    if let Some(groups) = known.as_ref().and_then(|k| k.groups.clone()) {
+        match a.method {
+            Some(AuthMethod::Saml) => a.saml_groups = groups,
+            Some(AuthMethod::Ldap) => a.ldap_groups = groups,
+            _ => {}
+        }
+        return Ok(a);
+    }
+    for g in vault.list_grants(&Context::system("people"))? {
+        match g.subject_kind {
+            SubjectKind::SamlGroup => a.saml_groups.push(g.subject),
+            SubjectKind::LdapGroup => a.ldap_groups.push(g.subject),
+            SubjectKind::User | SubjectKind::Machine => {}
+        }
+    }
+    Ok(a)
+}
+
+/// Every role that the person behind an account can have, through any of the linked accounts and their groups. The core
+/// decides, as it does for a request.
+pub fn roles(app: &App, id: &str) -> Result<BTreeSet<SystemRole>, Fail> {
+    let auth = app.auth()?;
+    let links = auth.sign_in.people();
+    let person = links.person_of(id)?;
+    let mut accounts = BTreeSet::from([id.to_owned(), person.clone()]);
+    let linked = links.list()?.into_iter().filter(|l| l.linked_to == person);
+    accounts.extend(linked.map(|l| l.identity));
+    let mut out = BTreeSet::new();
+    for account in accounts {
+        out.extend(app.vault.roles(&actor(&app.vault, &account)?)?);
+    }
+    Ok(out)
+}
+
+/// For every change of what somebody proves their identity with: the second factor, and the links that share it. With a
+/// new factor and the password an administrator could become that person, so only an owner decides about another owner
+/// and about break-glass accounts.
+pub fn guard(app: &App, ctx: &Context, ids: &[&str], action: &str) -> Result<(), Fail> {
+    for id in ids {
+        if id.starts_with(LOCAL) || roles(app, id)?.contains(&SystemRole::Owner) {
+            app.vault.authorize(ctx, &[SystemRole::Owner], action)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn all(vault: &Vault) -> Result<Vec<Known>, Fail> {
+    const PAGE: usize = 1000;
+    let mut out = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = vault.kv_list(COLLECTION, after.as_deref(), PAGE)?;
+        let more = page.len() == PAGE;
+        after = page.last().map(|i| i.key.clone());
+        for item in &page {
+            out.push(read(&item.value)?);
+        }
+        if !more {
+            return Ok(out);
+        }
+    }
+}
+
+/// The one person that a typed text means: an identity, or a login name that only one account has.
+pub fn find(vault: &Vault, text: &str) -> Result<Known, Fail> {
+    let text = text.trim();
+    if let Some(known) = get(vault, text)? {
+        return Ok(known);
+    }
+    let mut found = all(vault)?
+        .into_iter()
+        .filter(|k| k.login.eq_ignore_ascii_case(text));
+    let one = found.next().ok_or_else(|| {
+        Fail::invalid_because(
+            "Nobody with this name has signed in yet. The person has to try once, then the vault knows the account.",
+        )
+    })?;
+    if found.next().is_some() {
+        return Err(Fail::conflict_because(
+            "More than one account has this name. Use the id of the account from the audit.",
+        ));
+    }
+    Ok(one)
+}

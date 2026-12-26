@@ -1,0 +1,233 @@
+//! Settings that are needed before the vault is open. Everything else lives encrypted in the vault
+//! ([`crate::settings`]).
+use crate::limits::Rate;
+use serde::Deserialize;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use sv_auth::cidr::Cidr;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub listen: SocketAddr,
+    /// Second listener that asks for a client certificate. Kept apart, because a browser that is asked for one
+    /// shows a confusing dialog. Serves only the calls of applications.
+    pub listen_client_cert: Option<SocketAddr>,
+    pub data_dir: PathBuf,
+    /// Names and addresses in the certificate of the internal CA.
+    pub tls_names: Vec<String>,
+    /// Only from these addresses is `X-Forwarded-For` believed. Normally empty.
+    pub trusted_proxies: Vec<String>,
+    /// Keep all memory out of swap. Needs LimitMEMLOCK=infinity in the service unit.
+    pub memory_lock: bool,
+    /// Filter for the log, for example "info" or "sv_server=debug".
+    pub log: String,
+    pub limits: Limits,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let any = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+        Self {
+            listen: SocketAddr::new(any, 443),
+            listen_client_cert: Some(SocketAddr::new(any, 8443)),
+            data_dir: PathBuf::from("/var/lib/sr-vault"),
+            tls_names: vec!["localhost".into()],
+            trusted_proxies: Vec::new(),
+            memory_lock: true,
+            log: "info".into(),
+            limits: Limits::default(),
+        }
+    }
+}
+
+/// SPEC section 9. Times in milliseconds.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    pub connections: usize,
+    pub connections_per_ip: usize,
+    pub new_connections: Rate,
+    pub handshakes: usize,
+    pub handshakes_per_ip: usize,
+    pub handshake_ms: u64,
+    /// From the first byte of a request to the end of its headers.
+    pub header_ms: u64,
+    pub body_ms: u64,
+    /// One request in all, without uploads and downloads.
+    pub request_ms: u64,
+    pub upload_ms: u64,
+    /// A new connection that sends no request.
+    pub first_request_ms: u64,
+    pub idle_ms: u64,
+    /// Used instead of the two above while three quarters of the connections are taken.
+    pub idle_under_pressure_ms: u64,
+    pub connection_age_ms: u64,
+    pub header_bytes: usize,
+    pub body_bytes: usize,
+    /// Memory for all request bodies that are held at one time.
+    pub bodies_total_bytes: usize,
+    pub h2_streams: u32,
+    /// Resets of streams that still ran, per connection, before the connection is closed.
+    pub h2_resets: u32,
+    /// An address that breaks a protocol limit may not connect for this long.
+    pub penalty_ms: u64,
+    /// Requests of one address, all kinds together.
+    pub requests: Rate,
+    pub sign_ins: Rate,
+    pub person: Rate,
+    pub machine: Rate,
+    pub pool_open: usize,
+    pub pool_ui: usize,
+    pub pool_machine: usize,
+    pub pool_sign_in: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            connections: 4096,
+            connections_per_ip: 128,
+            new_connections: Rate::new(30, 100),
+            handshakes: 64,
+            handshakes_per_ip: 16,
+            handshake_ms: 5_000,
+            header_ms: 5_000,
+            body_ms: 10_000,
+            request_ms: 30_000,
+            upload_ms: 1_800_000,
+            first_request_ms: 10_000,
+            idle_ms: 75_000,
+            idle_under_pressure_ms: 5_000,
+            connection_age_ms: 3_600_000,
+            header_bytes: 32 * 1024,
+            body_bytes: 1024 * 1024,
+            bodies_total_bytes: 64 * 1024 * 1024,
+            h2_streams: 64,
+            h2_resets: 100,
+            penalty_ms: 10_000,
+            requests: Rate::new(300, 1_000),
+            sign_ins: Rate::new(2, 30),
+            person: Rate::new(50, 300),
+            machine: Rate::new(200, 1_000),
+            pool_open: 64,
+            pool_ui: 32,
+            pool_machine: 128,
+            pool_sign_in: 24,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read the configuration: {0}")]
+    Read(#[from] std::io::Error),
+    #[error("configuration: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("configuration: {0}")]
+    Wrong(&'static str),
+}
+
+impl Config {
+    /// A missing file means the default settings; a file with a fault stops the start.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let config = match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(e.into()),
+        };
+        config.check()?;
+        Ok(config)
+    }
+
+    pub fn check(&self) -> Result<(), ConfigError> {
+        let l = &self.limits;
+        let sizes = [
+            l.connections,
+            l.connections_per_ip,
+            l.handshakes,
+            l.handshakes_per_ip,
+            l.pool_open,
+            l.pool_ui,
+            l.pool_machine,
+            l.pool_sign_in,
+            l.body_bytes,
+        ];
+        let times = [
+            l.handshake_ms,
+            l.header_ms,
+            l.body_ms,
+            l.request_ms,
+            l.upload_ms,
+            l.first_request_ms,
+            l.idle_ms,
+            l.idle_under_pressure_ms,
+            l.connection_age_ms,
+        ];
+        let rates = [
+            l.new_connections,
+            l.requests,
+            l.sign_ins,
+            l.person,
+            l.machine,
+        ];
+        if sizes.contains(&0)
+            || times.contains(&0)
+            || l.h2_streams == 0
+            || rates.iter().any(|r| r.per_second == 0 || r.burst == 0)
+        {
+            return Err(ConfigError::Wrong("a limit of 0 would stop all service"));
+        }
+        if l.header_bytes < 8192 || l.bodies_total_bytes < l.body_bytes {
+            return Err(ConfigError::Wrong(
+                "header_bytes from 8192, bodies_total_bytes from body_bytes",
+            ));
+        }
+        if l.pool_open + l.pool_ui + l.pool_machine + l.pool_sign_in > 400 {
+            return Err(ConfigError::Wrong("the pools together: at most 400"));
+        }
+        if self.tls_names.is_empty() {
+            return Err(ConfigError::Wrong("tls_names must hold a name or address"));
+        }
+        self.proxies().map(|_| ())
+    }
+
+    pub fn proxies(&self) -> Result<Vec<Cidr>, ConfigError> {
+        self.trusted_proxies
+            .iter()
+            .map(|c| Cidr::parse(c).map_err(|_| ConfigError::Wrong("trusted_proxies")))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn defaults_are_valid_and_faults_stop_the_start() {
+        Config::default().check().unwrap();
+        for bad in [
+            "limits.pool_ui = 0",
+            "limits.idle_ms = 0",
+            "limits.requests = { per_second = 0, burst = 5 }",
+            "trusted_proxies = [\"everything\"]",
+            "tls_names = []",
+            "limits.pool_machine = 5000",
+        ] {
+            let c: Config = toml::from_str(bad).unwrap();
+            assert!(c.check().is_err(), "{bad}");
+        }
+        assert!(toml::from_str::<Config>("listenn = \"0.0.0.0:1\"").is_err());
+    }
+
+    #[test]
+    fn a_missing_file_gives_the_defaults_and_a_broken_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sr-vaultd.toml");
+        assert_eq!(Config::load(&path).unwrap().listen.port(), 443);
+        std::fs::write(&path, "listen = 5").unwrap();
+        assert!(Config::load(&path).is_err());
+    }
+}

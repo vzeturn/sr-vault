@@ -1,0 +1,189 @@
+//! The route table. One module per resource, each with its own `ROUTES`.
+use crate::dispatch::Req;
+use crate::error::Fail;
+use crate::limits::Pool;
+use crate::state::App;
+use axum::http::Method;
+use axum::response::Response;
+use std::sync::Arc;
+use sv_types::SystemRole;
+
+pub mod accounts;
+pub mod app;
+pub mod approvals;
+pub mod audit;
+pub mod auth;
+pub mod grants;
+pub mod machines;
+pub mod persons;
+pub mod secrets;
+pub mod system;
+
+/// Who may call. The text says why nothing more is asked here; every other check is in the handler or in `sv-core`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// No identity.
+    Open(&'static str),
+    /// Any signed-in person.
+    Person(&'static str),
+    /// A signed-in person with one of these roles. A refusal is written to the audit chain.
+    Roles(&'static [SystemRole]),
+    /// A machine with a token from POST /auth/machine.
+    Machine(&'static str),
+    /// Every request carries its own AWS signature, which the handler checks.
+    Signed(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audit {
+    /// Every success leaves a record of this action with the id of the request.
+    Record(&'static str),
+    /// Leaves none, for this reason.
+    Read(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Body {
+    None,
+    /// At most so many bytes.
+    Json(usize),
+    /// Form of a browser, for the answer of the SAML identity provider.
+    Form(usize),
+    /// Goes to a file ([`Req::upload`]) and may take long. Not for callers without identity.
+    Upload(u64),
+}
+
+/// For small requests, above all those without an identity.
+pub const SMALL: usize = 16 * 1024;
+/// SPEC section 9.
+pub const NORMAL: usize = 1024 * 1024;
+
+pub type Handler = fn(&Arc<App>, &Req) -> Result<Response, Fail>;
+
+pub struct Route {
+    pub method: Method,
+    pub path: &'static str,
+    pub pool: Pool,
+    pub access: Access,
+    /// Asks for a second factor of the last minutes.
+    pub step_up: bool,
+    /// Also works before the setup and while the vault is sealed.
+    pub while_sealed: bool,
+    /// Reads the whole vault or chain: gets the time of an upload.
+    pub slow: bool,
+    pub audit: Audit,
+    pub body: Body,
+    pub run: Handler,
+}
+
+impl Route {
+    const fn new(method: Method, path: &'static str, access: Access, run: Handler) -> Self {
+        Self {
+            method,
+            path,
+            pool: Pool::Ui,
+            access,
+            step_up: false,
+            while_sealed: false,
+            slow: false,
+            audit: Audit::Read("shows no value"),
+            body: Body::None,
+            run,
+        }
+    }
+    pub const fn get(path: &'static str, access: Access, run: Handler) -> Self {
+        Self::new(Method::GET, path, access, run)
+    }
+    /// A POST without a body. Every change names the action that it writes to the audit chain.
+    pub const fn post(
+        path: &'static str,
+        access: Access,
+        action: &'static str,
+        run: Handler,
+    ) -> Self {
+        Self::new(Method::POST, path, access, run).record(action)
+    }
+    pub const fn put(
+        path: &'static str,
+        access: Access,
+        action: &'static str,
+        run: Handler,
+    ) -> Self {
+        Self::new(Method::PUT, path, access, run)
+            .record(action)
+            .json(NORMAL)
+    }
+    pub const fn delete(
+        path: &'static str,
+        access: Access,
+        action: &'static str,
+        run: Handler,
+    ) -> Self {
+        Self::new(Method::DELETE, path, access, run).record(action)
+    }
+    const fn with_body(mut self, body: Body) -> Self {
+        self.body = body;
+        self
+    }
+    pub const fn json(self, max: usize) -> Self {
+        self.with_body(Body::Json(max))
+    }
+    pub const fn form(self, max: usize) -> Self {
+        self.with_body(Body::Form(max))
+    }
+    pub const fn upload(self, max: u64) -> Self {
+        self.with_body(Body::Upload(max))
+    }
+    pub const fn pool(mut self, pool: Pool) -> Self {
+        self.pool = pool;
+        self
+    }
+    pub const fn step_up(mut self) -> Self {
+        self.step_up = true;
+        self
+    }
+    pub const fn while_sealed(mut self) -> Self {
+        self.while_sealed = true;
+        self
+    }
+    pub const fn slow(mut self) -> Self {
+        self.slow = true;
+        self
+    }
+    pub const fn record(mut self, action: &'static str) -> Self {
+        self.audit = Audit::Record(action);
+        self
+    }
+    pub const fn no_record(mut self, why: &'static str) -> Self {
+        self.audit = Audit::Read(why);
+        self
+    }
+
+    /// Served on the listener that asks for client certificates.
+    #[must_use]
+    pub fn for_applications(&self) -> bool {
+        matches!(self.access, Access::Machine(_) | Access::Signed(_))
+            || matches!(self.path, "/api/v1/auth/machine" | "/api/v1/health")
+    }
+}
+
+/// All tables. A new resource adds one line.
+fn tables() -> [&'static [Route]; 11] {
+    [
+        system::ROUTES,
+        auth::ROUTES,
+        secrets::ROUTES,
+        app::ROUTES,
+        approvals::ROUTES,
+        grants::ROUTES,
+        machines::ROUTES,
+        accounts::ROUTES,
+        persons::ROUTES,
+        audit::ROUTES,
+        crate::aws::ROUTES,
+    ]
+}
+
+pub fn all() -> impl Iterator<Item = &'static Route> {
+    tables().into_iter().flatten()
+}

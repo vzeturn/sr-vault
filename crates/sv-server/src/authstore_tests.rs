@@ -1,0 +1,177 @@
+#![allow(clippy::unwrap_used)]
+use super::*;
+use std::sync::atomic::{AtomicI64, Ordering};
+use sv_core::{AuditFilter, Options, ShareOptions};
+
+const T0: i64 = 1_800_000_000_000;
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    vault: Arc<Vault>,
+    now: Arc<AtomicI64>,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Arc::new(AtomicI64::new(T0));
+    let clock = Arc::clone(&now);
+    let options = Options {
+        clock: Arc::new(move || clock.load(Ordering::SeqCst)),
+        ..Options::default()
+    };
+    let vault = Arc::new(Vault::open(&dir.path().join("v.db"), options).unwrap());
+    let shares = ShareOptions::default();
+    vault.init(&Context::system("test"), shares).unwrap();
+    Fixture { dir, vault, now }
+}
+
+#[test]
+fn behaves_like_the_memory_store() {
+    let f = fixture();
+    let stores: [Box<dyn Store>; 2] = [
+        Box::new(MemoryStore::default()),
+        Box::new(VaultStore::new(f.vault.clone())),
+    ];
+    for s in stores {
+        f.now.store(T0, Ordering::SeqCst);
+        let t = Table::Session;
+        assert!(s.insert_new(t, "a", b"1", Some(T0 + 10), T0).unwrap());
+        assert!(!s.insert_new(t, "a", b"2", None, T0).unwrap());
+        assert!(s.insert_new(Table::Totp, "a", b"other", None, T0).unwrap());
+        assert_eq!(s.get(t, "a", T0).unwrap().unwrap().as_slice(), b"1");
+        assert!(!s.replace(t, "a", b"wrong", b"3", T0).unwrap());
+        assert!(s.replace(t, "a", b"1", b"3", T0).unwrap());
+        assert!(!s.replace(t, "none", b"1", b"3", T0).unwrap());
+        assert_eq!(s.list(t, T0).unwrap()[0].0, "a");
+        assert_eq!(s.count(t).unwrap(), 1);
+        // The replaced record keeps its end.
+        f.now.store(T0 + 10, Ordering::SeqCst);
+        assert!(s.get(t, "a", T0 + 10).unwrap().is_none());
+        assert!(!s.replace(t, "a", b"3", b"4", T0 + 10).unwrap());
+        assert!(s.take(t, "a", T0 + 10).unwrap().is_none());
+        assert!(s.insert_new(t, "a", b"5", None, T0 + 10).unwrap());
+        assert!(s.insert_new(t, "b", b"6", Some(T0 + 11), T0 + 10).unwrap());
+        f.now.store(T0 + 11, Ordering::SeqCst);
+        assert_eq!(s.purge_expired(T0 + 11).unwrap(), 1);
+        assert_eq!(s.take(t, "a", T0 + 11).unwrap().unwrap().as_slice(), b"5");
+        assert!(s.take(t, "a", T0 + 11).unwrap().is_none());
+        assert_eq!(s.count(Table::Totp).unwrap(), 1);
+    }
+}
+
+#[test]
+fn of_many_takers_only_one_gets_the_record() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    for round in 0..5 {
+        let key = format!("k{round}");
+        s.insert_new(Table::EnrolCode, &key, b"x", None, T0)
+            .unwrap();
+        let won: usize = std::thread::scope(|scope| {
+            let all: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| s.take(Table::EnrolCode, &key, T0).unwrap().is_some()))
+                .collect();
+            all.into_iter()
+                .map(|t| usize::from(t.join().unwrap()))
+                .sum()
+        });
+        assert_eq!(won, 1);
+    }
+}
+
+#[test]
+fn list_gives_more_than_one_page() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let put = |n: usize| KvOp::Put {
+        collection: collection(Table::Session),
+        key: row(&n.to_string()),
+        value: wrap(&n.to_string(), b"v"),
+        expires_at: None,
+        expected: None,
+    };
+    // Few transactions, because each one waits for the disk.
+    let all: Vec<usize> = (0..PAGE + 7).collect();
+    for part in all.chunks(100) {
+        let ops = part.iter().map(|n| put(*n)).collect();
+        f.vault
+            .kv_write(&Context::system("test"), ops, Vec::new())
+            .unwrap();
+    }
+    assert_eq!(s.count(Table::Session).unwrap(), PAGE + 7);
+}
+
+#[test]
+fn neither_keys_nor_values_reach_the_disk_in_clear() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    s.insert_new(
+        Table::LocalAccount,
+        "planted-name",
+        b"planted-value",
+        None,
+        T0,
+    )
+    .unwrap();
+    let raw = std::fs::read(f.dir.path().join("v.db")).unwrap();
+    for planted in ["planted-name", "planted-value", "LocalAccount"] {
+        assert!(!raw.windows(planted.len()).any(|w| w == planted.as_bytes()));
+    }
+}
+
+#[test]
+fn a_sealed_vault_answers_with_its_own_code() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    f.vault.seal(&Context::system("test")).unwrap();
+    let e = s.get(Table::Session, "a", T0).unwrap_err();
+    assert_eq!(e.0, "sealed");
+}
+
+#[test]
+fn a_change_has_exactly_one_audit_record() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let ctx = Context::system("test");
+    let event = |a: &str| AuditEvent::new(a, Outcome::Success);
+    let log = |a: &str| {
+        let filter = AuditFilter {
+            action: Some(a.into()),
+            ..AuditFilter::default()
+        };
+        let all = f.vault.audit_query(&ctx, &filter, None, 10).unwrap().items;
+        all.iter().map(|r| r.outcome).collect::<Vec<_>>()
+    };
+    // Two writes, one record.
+    audited(&f.vault, &ctx, event("t.two"), || {
+        s.insert_new(Table::Machine, "a", b"1", None, T0)?;
+        s.insert_new(Table::Machine, "b", b"1", None, T0)?;
+        Ok::<_, StoreErrorOr>(())
+    })
+    .unwrap();
+    assert_eq!(log("t.two"), [Outcome::Success]);
+    // Nothing to write: still recorded.
+    audited(&f.vault, &ctx, event("t.none"), || Ok::<_, Fail>(())).unwrap();
+    assert_eq!(log("t.none"), [Outcome::Success]);
+    // Refused: recorded as a failure only.
+    let r = audited(&f.vault, &ctx, event("t.bad"), || {
+        Err::<(), _>(Fail::conflict())
+    });
+    assert_eq!(r, Err(Fail::conflict()));
+    assert_eq!(log("t.bad"), [Outcome::Failure]);
+    // The next write of this thread carries no old record.
+    s.insert_new(Table::Machine, "c", b"1", None, T0).unwrap();
+    assert_eq!(log("t.bad").len() + log("t.two").len(), 2);
+}
+
+struct StoreErrorOr(StoreError);
+impl From<StoreError> for StoreErrorOr {
+    fn from(e: StoreError) -> Self {
+        Self(e)
+    }
+}
+impl From<StoreErrorOr> for Fail {
+    fn from(e: StoreErrorOr) -> Self {
+        sv_auth::AuthError::Store(e.0).into()
+    }
+}

@@ -1,0 +1,56 @@
+//! Settings kept in the vault, one JSON record per name. Checks of the content belong to the route that changes it.
+use crate::error::Fail;
+use serde::{Serialize, de::DeserializeOwned};
+use sv_auth::saml::SamlService;
+use sv_core::{AuditEvent, Context, KvOp, SecretBytes, Vault};
+use sv_types::SamlSettings;
+
+pub const COLLECTION: &str = "settings";
+pub const SAML: &str = "saml";
+pub const SSO: &str = "sso";
+pub const LDAP: &str = "ldap";
+pub const SESSION: &str = "session";
+
+pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
+    match vault.kv_get(COLLECTION, name)? {
+        None => Ok(None),
+        Some(item) => serde_json::from_slice(item.value.expose())
+            .map(Some)
+            .map_err(|_| {
+                tracing::error!(name, "a stored setting cannot be read");
+                Fail::internal()
+            }),
+    }
+}
+
+#[must_use]
+pub fn tolerance_ms(s: &SamlSettings) -> i64 {
+    i64::from(s.step_up_tolerance_seconds) * 1000
+}
+
+/// To be called by the route that saves the SAML settings: a wrong tolerance would switch SAML off.
+pub fn check_saml(s: &SamlSettings) -> Result<(), Fail> {
+    SamlService::check_step_up_tolerance(tolerance_ms(s))
+        .map(drop)
+        .map_err(|_| Fail::invalid_because("The clock tolerance is 0 to 120 seconds."))
+}
+
+/// The change and its audit record are one transaction.
+pub fn put<T: Serialize>(
+    vault: &Vault,
+    ctx: &Context,
+    name: &str,
+    value: &T,
+    event: AuditEvent,
+) -> Result<(), Fail> {
+    let bytes = serde_json::to_vec(value).map_err(|_| Fail::internal())?;
+    let op = KvOp::Put {
+        collection: COLLECTION.into(),
+        key: name.into(),
+        value: SecretBytes::new(bytes),
+        expires_at: None,
+        expected: None,
+    };
+    vault.kv_write(ctx, vec![op], vec![event])?;
+    Ok(())
+}

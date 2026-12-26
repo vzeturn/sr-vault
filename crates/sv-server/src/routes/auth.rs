@@ -1,0 +1,541 @@
+//! Sign-in and sign-out of people and machines (SPEC sections 5 to 7).
+//!
+//! A sign-in succeeds only when its audit record is on the disk: without it the new session is closed again.
+//! A refused one is recorded with the reason and a fingerprint of the typed name, because people type passwords
+//! into the wrong field.
+use super::{Access, Route, SMALL};
+use crate::authstore::audited;
+use crate::back::HOME;
+use crate::dispatch::{self, COOKIE, CSRF_HEADER, Req, bucket, done, ok, set_cookie};
+use crate::error::Fail;
+use crate::limits::{Pool, counted};
+use crate::setup::{self, wait};
+use crate::state::{App, Auth};
+use crate::{identity, people};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use std::sync::Arc;
+use std::time::Instant;
+use sv_auth::saml::{BROWSER_COOKIE, SamlStart};
+use sv_auth::session::{NewSession, Session, StepUpPurpose as Purpose};
+use sv_auth::signin::{Realm, SamlOutcome};
+use sv_auth::totp::Codes;
+use sv_auth::{AuthError, Refusal, Secret};
+use sv_core::AuditEvent;
+use sv_types::{
+    AuthMethod, EnrolCode, EnrolCodeRequest, MachineSignIn, MachineToken, Me, NextFactor, Outcome,
+    PasswordSignIn, SamlStepUpRequest, SamlStepUpStart, StepUpPurpose, StepUpRequest, SystemRole,
+    TotpAnswer, TotpEnrolRequest, TotpEnrolment,
+};
+use zeroize::Zeroizing;
+
+/// Answers of an identity provider hold two signatures, certificates and up to 150 groups.
+const SAML_ANSWER: usize = 256 * 1024;
+const ENROL_CODE_TTL_MS: i64 = 24 * 3_600_000;
+
+pub static ROUTES: &[Route] = &[
+    Route::get(
+        "/api/v1/auth/methods",
+        Access::Open("the sign-in page shows them"),
+        methods,
+    )
+    .pool(Pool::Open),
+    Route::get(
+        "/api/v1/auth/saml/start",
+        Access::Open("sends the browser to the identity provider"),
+        saml_start,
+    )
+    .pool(Pool::SignIn)
+    .no_record("opens nothing; the answer of the identity provider is recorded"),
+    Route::post(
+        "/api/v1/auth/saml/step-up",
+        Access::Person("confirms the own session at the identity provider"),
+        "auth.step_up_start",
+        saml_step_up,
+    )
+    .pool(Pool::SignIn)
+    .json(SMALL),
+    Route::post(
+        "/api/v1/auth/saml/acs",
+        Access::Open("carries the signed answer of the identity provider"),
+        "auth.sign_in",
+        saml_finish,
+    )
+    .pool(Pool::SignIn)
+    .form(SAML_ANSWER),
+    Route::get(
+        "/api/v1/auth/saml/metadata",
+        Access::Roles(&[SystemRole::Owner, SystemRole::Admin]),
+        saml_metadata,
+    ),
+    Route::post(
+        "/api/v1/auth/ldap",
+        Access::Open("carries name and password"),
+        "auth.password",
+        |app, req| password(app, req, Realm::Directory),
+    )
+    .pool(Pool::SignIn)
+    .json(SMALL),
+    Route::post(
+        "/api/v1/auth/local",
+        Access::Open("carries name and password"),
+        "auth.password",
+        |app, req| password(app, req, Realm::BreakGlass),
+    )
+    .pool(Pool::SignIn)
+    .json(SMALL),
+    Route::post(
+        "/api/v1/auth/totp",
+        Access::Open("carries the ticket of the first factor and a code"),
+        "auth.sign_in",
+        totp,
+    )
+    .pool(Pool::SignIn)
+    .json(SMALL),
+    Route::post(
+        "/api/v1/auth/totp/enrol",
+        Access::Open(
+            "carries the ticket of the first factor and a code of an administrator, or a session",
+        ),
+        "auth.enrol",
+        enrol,
+    )
+    .pool(Pool::SignIn)
+    .json(SMALL),
+    Route::post(
+        "/api/v1/auth/step-up",
+        Access::Person("confirms the own session"),
+        "auth.step_up",
+        step_up,
+    )
+    .json(SMALL),
+    Route::post(
+        "/api/v1/auth/logout",
+        Access::Person("ends the own session"),
+        "auth.sign_out",
+        logout,
+    ),
+    Route::get(
+        "/api/v1/auth/me",
+        Access::Person("shows the own session"),
+        me,
+    ),
+    Route::post(
+        "/api/v1/auth/enrol-codes",
+        Access::Roles(&[SystemRole::Owner, SystemRole::Admin]),
+        "auth.enrol_code",
+        enrol_code,
+    )
+    .json(SMALL)
+    .step_up(),
+    Route::post(
+        "/api/v1/auth/machine",
+        Access::Open("carries the credentials of a machine"),
+        "auth.machine",
+        machine,
+    )
+    .pool(Pool::Machine)
+    .json(SMALL),
+];
+
+/// Records why a sign-in was refused and gives the answer, which says less.
+fn refuse(app: &App, req: &Req, action: &'static str, name: Option<&str>, e: AuthError) -> Fail {
+    let why = e.audit_reason();
+    let outcome = match e {
+        // Guesses that nobody looked at are only counted: they can be many.
+        AuthError::Throttled { .. } | AuthError::Overloaded => {
+            app.denials.add(counted(req.ip), action, why);
+            return e.into();
+        }
+        AuthError::Refused(_) | AuthError::StepUpTooOld { .. } => Outcome::Denied,
+        _ => Outcome::Failure,
+    };
+    let mut event = AuditEvent::new(action, outcome).detail("why", why);
+    if let Some(print) = name.and_then(|n| app.vault.fingerprint(&n.trim().to_lowercase()).ok()) {
+        event = event.detail("name_fingerprint", print);
+    }
+    if let Err(e) = app.vault.record(&req.ctx, event) {
+        tracing::error!(code = e.code(), "a refused sign-in could not be recorded");
+    }
+    e.into()
+}
+
+/// People type codes with spaces, as the app shows them.
+fn typed(code: String) -> Secret {
+    let raw = Secret::new(code);
+    Secret::new(raw.expose().split_whitespace().collect())
+}
+
+/// One code, or two that the app shows one after the other.
+struct Typed(Secret, Option<Secret>);
+impl Typed {
+    fn new(code: String, next: Option<String>) -> Self {
+        Self(typed(code), next.map(typed).filter(|c| !c.is_empty()))
+    }
+    fn codes(&self) -> Codes<'_> {
+        Codes {
+            code: self.0.expose(),
+            next: self.1.as_ref().map(Secret::expose),
+        }
+    }
+}
+
+const fn purpose_name(p: Purpose) -> &'static str {
+    match p {
+        Purpose::Critical => "critical",
+        Purpose::Enrol => "enrol",
+    }
+}
+
+fn describe(app: &App, session: &Session, wrong_codes: u32) -> Result<Me, Fail> {
+    let who = &session.principal;
+    Ok(Me {
+        id: who.id.clone(),
+        display: who.display.clone(),
+        method: who.method,
+        roles: app.vault.roles(&identity::actor(who))?,
+        groups: who.groups.clone(),
+        csrf: session.csrf.expose().to_owned(),
+        expires_at: session.expires_at,
+        step_up_until: session.step_up_until,
+        enrol_until: session.enrol_until,
+        wrong_codes,
+    })
+}
+
+/// The session cookie. SameSite=Lax, because the way back from the identity provider starts on another site.
+fn session_cookie(token: &str, rest: &str) -> Secret {
+    Secret::new(format!(
+        "{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax{rest}"
+    ))
+}
+
+/// Last step of every sign-in of a person: the record, the end of the session before, the cookie.
+fn opened(
+    app: &App,
+    auth: &Auth,
+    req: &Req,
+    new: &NewSession,
+    event: AuditEvent,
+    mut answer: impl FnMut(&Session) -> Result<Response, Fail>,
+) -> Result<Response, Fail> {
+    let who = &new.session.principal;
+    let ctx = identity::signed_in(&req.ctx, &new.session);
+    let mut event = event.target(&who.id, Some(&who.login));
+    if new.wrong_codes > 0 {
+        event = event.detail("wrong_codes", new.wrong_codes);
+    }
+    let sessions = auth.sign_in.sessions();
+    let finish = || {
+        app.vault
+            .kv_write(&ctx, vec![people::seen(app, who)?], vec![event])?;
+        app.limiter.known.add(counted(req.ip), Instant::now());
+        let mut res = answer(&new.session)?;
+        set_cookie(&mut res, &session_cookie(new.token.expose(), ""))?;
+        Ok(res)
+    };
+    let done = finish();
+    let to_close = match &done {
+        Ok(_) => dispatch::cookie(&req.headers, COOKIE),
+        Err(_) => Some(new.token.clone()),
+    };
+    if let Some(token) = to_close
+        && let Err(e) = sessions.close(token.expose())
+    {
+        tracing::error!(reason = e.audit_reason(), "a session could not be closed");
+    }
+    done
+}
+
+fn methods(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
+    ok(&app.auth()?.methods)
+}
+
+fn redirect(to: &str) -> Result<Response, Fail> {
+    let mut to = HeaderValue::from_str(to).map_err(|_| Fail::internal())?;
+    to.set_sensitive(true);
+    let mut res = StatusCode::SEE_OTHER.into_response();
+    res.headers_mut().insert(header::LOCATION, to);
+    Ok(res)
+}
+
+/// Notes the page that the person asked for, under the state of this one way to the identity provider.
+fn come_back(app: &App, begun: &SamlStart, page: Option<String>) {
+    let url = begun.redirect_url.expose();
+    let query = url.split_once('?').map_or("", |(_, q)| q);
+    if let Some((_, state)) =
+        form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == "RelayState")
+    {
+        app.returns.keep(&state, page, app.now());
+    }
+}
+
+/// Only for a new sign-in: a link that a stranger sends must never confirm an open session, see [`saml_step_up`].
+fn saml_start(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let auth = app.auth()?;
+    let browser = dispatch::cookie(&req.headers, BROWSER_COOKIE);
+    let browser = browser.as_ref().map(Secret::expose);
+    if req.query("step_up").is_some() {
+        return Err(Fail::invalid());
+    }
+    let begun = auth.sign_in.saml_start(req.ip, browser)?;
+    come_back(app, &begun, req.query("return"));
+    let mut res = redirect(begun.redirect_url.expose())?;
+    set_cookie(&mut res, &begun.set_cookie())?;
+    Ok(res)
+}
+
+/// Asks for a fresh confirmation of the open session. The page has shown its CSRF token; it goes to `url` then.
+fn saml_step_up(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let SamlStepUpRequest { purpose, return_to } = req.json()?;
+    let purpose = match purpose {
+        StepUpPurpose::Critical => Purpose::Critical,
+        StepUpPurpose::Enrol => Purpose::Enrol,
+    };
+    let auth = app.auth()?;
+    let (_, token) = req.session()?;
+    let browser = dispatch::cookie(&req.headers, BROWSER_COOKIE);
+    let browser = browser.as_ref().map(Secret::expose);
+    let begun = auth
+        .sign_in
+        .saml_step_up(token.expose(), purpose, req.ip, browser)?;
+    come_back(app, &begun, return_to);
+    let event = AuditEvent::new("auth.step_up_start", Outcome::Success)
+        .detail("purpose", purpose_name(purpose));
+    app.vault.record(&req.ctx, event)?;
+    let mut res = ok(&SamlStepUpStart {
+        url: begun.redirect_url.expose().to_owned(),
+    })?;
+    set_cookie(&mut res, &begun.set_cookie())?;
+    Ok(res)
+}
+
+/// The form post of the identity provider. A person looks at the answer, so a refusal goes back to the page with the
+/// public code of the reason (`/?refused=step_up_too_old`). The clock goes to the log: when it is wrong, confirmations
+/// fail and nobody sees why.
+fn saml_finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let field = |name: &str| {
+        form_urlencoded::parse(&req.body)
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| Zeroizing::new(v.into_owned()))
+            .ok_or_else(Fail::invalid)
+    };
+    let (response, state) = (field("SAMLResponse")?, field("RelayState")?);
+    let browser = dispatch::cookie(&req.headers, BROWSER_COOKIE);
+    let browser = browser.as_ref().map_or("", Secret::expose);
+    let auth = app.auth()?;
+    let page = app.returns.take(&state, app.now());
+    match auth.sign_in.saml_finish(&response, &state, browser) {
+        Ok(SamlOutcome::SignedIn {
+            session,
+            signer,
+            clock,
+        }) => {
+            tracing::info!(%clock, "sign-in at the identity provider");
+            let event = AuditEvent::new("auth.sign_in", Outcome::Success).detail("signer", signer);
+            opened(app, &auth, req, &session, event, |_| redirect(&page))
+        }
+        Ok(SamlOutcome::SteppedUp {
+            session,
+            purpose,
+            signer,
+            clock,
+        }) => {
+            tracing::info!(%clock, "confirmation at the identity provider");
+            let ctx = identity::signed_in(&req.ctx, &session);
+            let event = AuditEvent::new("auth.step_up", Outcome::Success)
+                .detail("signer", signer)
+                .detail("purpose", purpose_name(purpose));
+            app.vault.record(&ctx, event)?;
+            redirect(&page)
+        }
+        Err(e) => {
+            if let AuthError::StepUpTooOld { clock } = &e {
+                tracing::warn!(%clock, "confirmation at the identity provider refused");
+            }
+            let action = match e.refusal() {
+                Some(Refusal::StepUpTooOld | Refusal::StepUpMismatch) => "auth.step_up",
+                _ => "auth.sign_in",
+            };
+            let code = e.refusal().map(|_| e.public_code());
+            let fail = refuse(app, req, action, None, e);
+            match code {
+                Some(code) => redirect(&format!("{HOME}?refused={code}")),
+                None => Err(fail),
+            }
+        }
+    }
+}
+
+fn saml_metadata(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
+    let auth = app.auth()?;
+    let saml = auth.saml.as_ref().ok_or_else(Fail::not_configured)?;
+    let kind = [(header::CONTENT_TYPE, "application/samlmetadata+xml")];
+    Ok((kind, saml.metadata_xml()?).into_response())
+}
+
+fn password(app: &Arc<App>, req: &Req, realm: Realm) -> Result<Response, Fail> {
+    let PasswordSignIn { username, password } = req.json()?;
+    let password = Secret::new(password);
+    let auth = app.auth()?;
+    let first = wait(auth.sign_in.password(realm, &username, &password, req.ip))
+        .map_err(|e| refuse(app, req, "auth.password", Some(&username), e))?;
+    let who = &first.principal;
+    let event = AuditEvent::new("auth.password", Outcome::Success)
+        .target(&who.id, Some(&who.login))
+        .detail("next", if first.enrolled { "code" } else { "enrolment" });
+    app.vault
+        .kv_write(&req.ctx, vec![people::seen(app, who)?], vec![event])?;
+    ok(&NextFactor {
+        ticket: first.ticket.expose().to_owned(),
+        enrolled: first.enrolled,
+    })
+}
+
+/// The code of an enrolled person, or the first code of an enrolment. The ticket knows which of the two it is for.
+fn totp(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let TotpAnswer {
+        ticket,
+        code,
+        next_code,
+    } = req.json()?;
+    let (ticket, typed) = (Secret::new(ticket), Typed::new(code, next_code));
+    let auth = app.auth()?;
+    let sign_in = &auth.sign_in;
+    let mut enrolled = false;
+    let new = match sign_in.second_factor(ticket.expose(), typed.codes(), req.ip) {
+        Err(AuthError::Refused(Refusal::TicketInvalid)) => {
+            enrolled = true;
+            sign_in.enrol_confirm(ticket.expose(), typed.codes().code, req.ip)
+        }
+        other => other,
+    }
+    .map_err(|e| refuse(app, req, "auth.sign_in", None, e))?;
+    let event = AuditEvent::new("auth.sign_in", Outcome::Success);
+    opened(app, &auth, req, &new, event, |s| {
+        if enrolled {
+            setup::owner_enrolled(app, &req.ctx, &s.principal)?;
+        }
+        ok(&describe(app, s, new.wrong_codes)?)
+    })
+}
+
+fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    const ACTION: &str = "auth.enrol";
+    let TotpEnrolRequest { ticket, enrol_code } = req.json()?;
+    let ticket = Secret::new(ticket);
+    let code = enrol_code.map(|c| Secret::new(c.trim().to_owned()));
+    let auth = app.auth()?;
+    let (ctx, begun) = match code.filter(|c| !c.is_empty()) {
+        Some(code) => {
+            let code = setup::owner_enrol_code(app, code.expose())?.unwrap_or(code);
+            let sign_in = &auth.sign_in;
+            let begun = sign_in.enrol_begin(ticket.expose(), code.expose(), req.ip);
+            (req.ctx.clone(), begun)
+        }
+        None => {
+            let (session, _) = dispatch::person(app, req)?;
+            session.check_csrf(req.header(CSRF_HEADER))?;
+            let ctx = identity::signed_in(&req.ctx, &session);
+            (ctx, auth.sign_in.enrol_from_session(&session))
+        }
+    };
+    let begun = begun.map_err(|e| refuse(app, req, ACTION, None, e))?;
+    app.vault
+        .record(&ctx, AuditEvent::new(ACTION, Outcome::Success))?;
+    ok(&TotpEnrolment {
+        ticket: begun.ticket.expose().to_owned(),
+        secret_base32: begun.enrolment.secret_base32.expose().to_owned(),
+        otpauth_uri: begun.enrolment.uri.expose().to_owned(),
+    })
+}
+
+fn step_up(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    const ACTION: &str = "auth.step_up";
+    let StepUpRequest { code, next_code } = req.json()?;
+    let typed = Typed::new(code, next_code);
+    let (_, token) = req.session()?;
+    let auth = app.auth()?;
+    let session = auth
+        .sign_in
+        .step_up_totp(token.expose(), typed.codes(), req.ip)
+        .map_err(|e| refuse(app, req, ACTION, None, e))?;
+    app.vault
+        .record(&req.ctx, AuditEvent::new(ACTION, Outcome::Success))?;
+    ok(&describe(app, &session, 0)?)
+}
+
+fn logout(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let (_, token) = req.session()?;
+    // The session ends in any case; a storage that fails is reported after that.
+    app.auth()?.sign_in.sessions().close(token.expose())?;
+    app.vault
+        .record(&req.ctx, AuditEvent::new("auth.sign_out", Outcome::Success))?;
+    let mut res = done()?;
+    set_cookie(&mut res, &session_cookie("", "; Max-Age=0"))?;
+    Ok(res)
+}
+
+fn me(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    ok(&describe(app, req.session()?.0, 0)?)
+}
+
+/// A one-time code for the first enrolment. For somebody who is enrolled (lost phone) the old factor and every open
+/// session end first.
+fn enrol_code(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    const ACTION: &str = "auth.enrol_code";
+    let input: EnrolCodeRequest = req.json()?;
+    let who = people::find(&app.vault, &input.username)?;
+    people::guard(app, &req.ctx, &[&who.id], ACTION)?;
+    let auth = app.auth()?;
+    let sign_in = &auth.sign_in;
+    let factor = match who.method {
+        AuthMethod::BreakGlass => who.id.clone(),
+        _ => sign_in.people().person_of(&who.id)?,
+    };
+    let enrolled = sign_in.totp().is_enrolled(&factor)?;
+    let event = AuditEvent::new(ACTION, Outcome::Success)
+        .target(&who.id, Some(&who.login))
+        .detail("replaces_factor", enrolled);
+    let code = audited(&app.vault, &req.ctx, event, || {
+        if enrolled {
+            sign_in.reset_factor(&who.id)?;
+        }
+        sign_in.issue_enrol_code(&who.id)
+    })?;
+    ok(&EnrolCode {
+        code: code.expose().to_owned(),
+        expires_at: app.now() + ENROL_CODE_TTL_MS,
+    })
+}
+
+/// With role id and secret id, or with an empty body and a client certificate.
+fn machine(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    const ACTION: &str = "auth.machine";
+    let auth = app.auth()?;
+    let (name, found) = if req.body.is_empty() {
+        let leaf = req.certificate.as_ref().ok_or_else(Fail::invalid)?;
+        (None, auth.machines.check_certificate(leaf, req.ip))
+    } else {
+        let MachineSignIn { role_id, secret_id } = req.json()?;
+        let secret_id = Secret::new(secret_id);
+        let found = auth.machines.check_secret(&role_id, &secret_id, req.ip);
+        (Some(role_id), found)
+    };
+    let who = found.map_err(|e| refuse(app, req, ACTION, name.as_deref(), e))?;
+    bucket(app, &who.principal, true)?;
+    let sessions = auth.sign_in.sessions();
+    let new = sessions.open_machine(&who)?;
+    let ctx = identity::signed_in(&req.ctx, &new.session);
+    let event = AuditEvent::new(ACTION, Outcome::Success);
+    if let Err(e) = app.vault.record(&ctx, event) {
+        sessions.close(new.token.expose())?;
+        return Err(e.into());
+    }
+    app.limiter.known.add(counted(req.ip), Instant::now());
+    let left = (new.session.expires_at - app.now()).max(0) / 1000;
+    ok(&MachineToken {
+        token: new.token.expose().to_owned(),
+        expires_in: u32::try_from(left).unwrap_or(u32::MAX),
+    })
+}

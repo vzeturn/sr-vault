@@ -23,10 +23,31 @@ macro_rules! shown { ($n:ident $(, $f:ident)*) => {
         }
     }
 }; }
-macro_rules! tags { ($(#[$m:meta])* $n:ident { $($v:ident),* $(,)? }) => {
+macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,)? }) => {
     $(#[$m])* #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")] pub enum $n { $($v),* }
+    #[serde(rename_all = "snake_case")] pub enum $n { $($(#[$vm])* $v),* }
 }; }
+
+/// `BackupInfo` is not exported here: the core has a type of the same name.
+pub mod admin;
+pub mod microsoft;
+pub mod readiness;
+pub mod rotation;
+pub mod services;
+pub use admin::{
+    AppSecret, ApprovalDecision, ApprovalInput, Brand, BrandAsset, BrandColours, BrandFonts,
+    BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest, CsrAnswer,
+    CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder, GrantInput, Identity,
+    InitRequest, InitResult, LinkInput, LinkSource, LocalAccount, LocalAccountInput,
+    MachineCreated, MachineInput, MachineSignIn, MachineToken, NetworkChange, NetworkConfirm,
+    NetworkState, NtpSettings, Person, RekeyRequest, RotationTargetInput, SamlStepUpRequest,
+    SamlStepUpStart, SessionSettings, ShareCheck, SsoSettings, StepUpRequest, TestResult,
+    TlsImport, TotpEnrolRequest, TotpEnrolment, UnlinkInput, UnsealRequest, UpdateInfo, Weakening,
+};
+pub use microsoft::*;
+pub use readiness::*;
+pub use rotation::*;
+pub use services::*;
 
 tags!(SecretKind {
     Login,
@@ -57,6 +78,10 @@ tags!(SystemRole {
     Operator,
     Auditor
 });
+tags!(
+    /// What a person confirms at the identity provider: critical actions, or the enrolment of a second factor.
+    StepUpPurpose { Critical, Enrol }
+);
 tags!(AuthMethod {
     Saml,
     Ldap,
@@ -248,6 +273,13 @@ secret_dto!(
         csrf: String,
         expires_at: TimeMs,
         step_up_until: Option<TimeMs>,
+        /// Until then a SAML session may enrol a second factor.
+        #[serde(default)]
+        enrol_until: Option<TimeMs>,
+        /// Only in the answer of a sign-in with a code: wrong codes since the last one. Above 0 the page warns the
+        /// person: codes that they did not type mean that somebody has the password.
+        #[serde(default)]
+        wrong_codes: u32,
     }
 );
 shown!(Me, id, method, roles, expires_at, step_up_until);
@@ -257,6 +289,12 @@ dto!(
         ldap: bool,
         local: bool,
         sso_label: String,
+        /// Sign-in with Microsoft by OIDC. Never together with `saml`.
+        #[serde(default)]
+        microsoft: bool,
+        /// The page may go to the identity provider without a click; its own rules say when it must not.
+        #[serde(default)]
+        auto_sign_in: bool,
     }
 );
 secret_dto!(
@@ -270,6 +308,10 @@ secret_dto!(
     pub struct TotpAnswer {
         ticket: String,
         code: String,
+        /// The code that the app shows directly after `code`. Only after the answer `two_codes_needed`; the ticket stays
+        /// the same.
+        #[serde(default)]
+        next_code: Option<String>,
     }
 );
 shown!(TotpAnswer);
@@ -411,8 +453,14 @@ dto!(
         #[serde(default)]
         object_guid_claim: String,
         idp_cert_expiry: Vec<TimeMs>,
+        /// How far the clock of the identity provider may differ when it confirms a person again, 0 to 120.
+        #[serde(default = "step_up_tolerance")]
+        step_up_tolerance_seconds: u16,
     }
 );
+const fn step_up_tolerance() -> u16 {
+    60
+}
 secret_dto!(
     pub struct LdapSettings {
         mode: LdapMode,
@@ -522,6 +570,7 @@ mod tests {
                 TotpAnswer {
                     ticket: hidden(),
                     code: hidden(),
+                    next_code: Some(hidden()),
                 }
             ),
             format!(
@@ -542,6 +591,8 @@ mod tests {
                     csrf: hidden(),
                     expires_at: 0,
                     step_up_until: None,
+                    enrol_until: None,
+                    wrong_codes: 0,
                 }
             ),
             format!(
