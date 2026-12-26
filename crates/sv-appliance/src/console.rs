@@ -3,13 +3,17 @@ use crate::client::{Client, ClientError};
 use crate::proto::{DataState, ErrorCode, Request, Response, Status, UpdateSource, UpdateState};
 use crate::secret::SecretText;
 use crate::ui::{Lang, Ui, ask};
-use crate::{https, wizard};
+use crate::{https, recover, wizard};
 use std::io;
+use std::path::Path;
+use sv_types::recovery::{ConsoleAnswer, ConsoleRequest};
 
 pub trait Backend {
     fn call(&mut self, r: Request) -> Result<Response, ClientError>;
     fn vault(&mut self) -> io::Result<(sv_types::Status, String)>;
     fn unseal(&mut self, share: &SecretText) -> io::Result<bool>;
+    /// One call on the recovery socket of the server.
+    fn recovery(&mut self, r: &ConsoleRequest) -> io::Result<ConsoleAnswer>;
 }
 
 #[derive(Default)]
@@ -38,6 +42,9 @@ impl Backend for Real {
     }
     fn unseal(&mut self, share: &SecretText) -> io::Result<bool> {
         https::unseal(share, &mut self.shares)
+    }
+    fn recovery(&mut self, r: &ConsoleRequest) -> io::Result<ConsoleAnswer> {
+        recover::call(Path::new(recover::SOCKET), r)
     }
 }
 
@@ -129,6 +136,12 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
             };
             o.push(format!("{}: {state}", l.t("Két", "Vault")));
             o.push(format!("TLS SHA-256: {print}"));
+            if let Some(reason) = &v.recovery {
+                o.push(format!(
+                    "! {}: {reason}",
+                    l.t("Két cần khôi phục", "The vault needs recovery")
+                ));
+            }
         }
         Err(_) if s.vault_running => o.push(l.t("Két: đang khởi động", "Vault: starting").into()),
         Err(_) => o.push(
@@ -220,6 +233,10 @@ enum Action {
     Network,
     Clients,
     Unseal,
+    /// The vault asks for it.
+    Recover,
+    /// The vault asks for nothing: for a code that was lost.
+    RecoverAgain,
     BreakGlass,
     Update,
     Downgrade,
@@ -254,6 +271,14 @@ impl Action {
             A::Network => l.t("Đổi mạng", "Change network"),
             A::Clients => l.t("Đổi mạng được phép kết nối", "Change allowed networks"),
             A::Unseal => l.t("Mở niêm phong bằng mảnh khóa", "Unseal with key shares"),
+            A::Recover => l.t(
+                "Khôi phục: tạo tài khoản khẩn cấp mới",
+                "Recovery: make a new emergency account",
+            ),
+            A::RecoverAgain => l.t(
+                "Mất mã khôi phục? Làm lại bước khôi phục",
+                "Lost the recovery code? Do the recovery again",
+            ),
             A::BreakGlass => l.t("Mở tài khoản khẩn cấp", "Open break-glass account"),
             A::Update => l.t(
                 "Cập nhật từ đĩa (nhãn SVUPDATE)",
@@ -406,6 +431,7 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
                 None => Ok(()),
             };
         }
+        A::Recover | A::RecoverAgain => return recover::run(ui, b, l),
         A::Unseal => {
             let hint = [l
                 .t("Nhập từng mảnh một.", "Give one share at a time.")
@@ -488,12 +514,22 @@ pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
         }
     });
     ui.language(l);
-    let actions: &[Action] = match s.as_ref().map(|s| s.data) {
-        None => &[A::Refresh],
-        Some(DataState::Open) => &OPEN,
-        Some(DataState::Locked) => &LOCKED,
-        Some(DataState::Damaged) => &DAMAGED,
+    let mut actions: Vec<Action> = match s.as_ref().map(|s| s.data) {
+        None => vec![A::Refresh],
+        Some(DataState::Open) => OPEN.to_vec(),
+        Some(DataState::Locked) => LOCKED.to_vec(),
+        Some(DataState::Damaged) => DAMAGED.to_vec(),
     };
+    if s.as_ref().is_some_and(|s| s.data == DataState::Open)
+        && let Ok((v, _)) = b.vault()
+        && v.initialised
+    {
+        if v.recovery.is_some() {
+            actions.insert(1, A::Recover);
+        } else if !v.sealed {
+            actions.push(A::RecoverAgain);
+        }
+    }
     let items: Vec<String> = actions.iter().map(|a| a.name(l)).collect();
     let n = ui.menu(
         l.t("Bảng điều khiển", "Console"),
@@ -508,7 +544,7 @@ pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::tests::sample;
     use crate::proto::{Change, Interface};
@@ -516,13 +552,13 @@ mod tests {
     use crate::slots::Slot;
     use crate::ui::testing::Script;
 
-    struct Fake {
+    pub(crate) struct Fake {
         status: Status,
         password: SecretText,
         login: bool,
         got: Vec<String>,
     }
-    fn fake(data: DataState) -> Fake {
+    pub(crate) fn fake(data: DataState) -> Fake {
         let status = Status {
             version: "1.0.0".into(),
             hostname: "vault".into(),
@@ -593,6 +629,9 @@ mod tests {
         fn unseal(&mut self, _: &SecretText) -> io::Result<bool> {
             self.got.push("share".into());
             Ok(true)
+        }
+        fn recovery(&mut self, _: &ConsoleRequest) -> io::Result<ConsoleAnswer> {
+            Err(io::ErrorKind::ConnectionRefused.into())
         }
     }
 

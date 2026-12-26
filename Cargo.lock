@@ -3201,9 +3201,11 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sv-server",
  "sv-types",
  "tempfile",
  "thiserror 2.0.24",
+ "tokio",
  "toml 1.2.3+spec-1.1.0",
  "zeroize",
 ]

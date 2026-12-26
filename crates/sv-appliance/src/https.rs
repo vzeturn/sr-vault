@@ -71,7 +71,7 @@ pub fn fingerprint(der: &[u8]) -> String {
         .join(":")
 }
 
-fn call(
+pub(crate) fn call(
     port: u16,
     method: &str,
     path: &str,

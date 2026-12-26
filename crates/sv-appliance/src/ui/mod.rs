@@ -45,6 +45,10 @@ pub trait Ui {
     ) -> io::Result<Option<String>>;
     /// Shows text until Enter.
     fn message(&mut self, title: &str, lines: &[String]) -> io::Result<()>;
+    /// Takes what was shown off the screen.
+    fn clear(&mut self) -> io::Result<()> {
+        Ok(())
+    }
     /// Shows text and goes on.
     fn progress(&mut self, title: &str, line: &str) -> io::Result<()>;
 }
@@ -122,6 +126,10 @@ pub mod testing {
         }
         fn message(&mut self, title: &str, lines: &[String]) -> io::Result<()> {
             self.seen.push(format!("{title}|{}", lines.join("|")));
+            Ok(())
+        }
+        fn clear(&mut self) -> io::Result<()> {
+            self.seen.push("clear".into());
             Ok(())
         }
         fn progress(&mut self, title: &str, line: &str) -> io::Result<()> {

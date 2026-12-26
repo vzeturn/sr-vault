@@ -27,6 +27,8 @@ pub mod https;
 #[cfg(feature = "bins")]
 pub mod install;
 #[cfg(feature = "bins")]
+pub mod recover;
+#[cfg(feature = "bins")]
 pub mod setup;
 #[cfg(feature = "bins")]
 pub mod sysd;

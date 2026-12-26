@@ -40,6 +40,9 @@ toml = { version = "1.2", optional = true }
 
 [dev-dependencies]
 rcgen = { workspace = true }
+# One test drives the recovery screens against the console socket of the real server.
+sv-server = { path = "../sv-server" }
+tokio = { workspace = true }
 tempfile = "3"
 
 [lints]

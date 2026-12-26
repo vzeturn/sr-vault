@@ -106,6 +106,12 @@ impl Ui for Plain {
         prompt("Enter")?;
         line().map(drop)
     }
+    fn clear(&mut self) -> io::Result<()> {
+        // The screen and what has scrolled away.
+        let mut o = stdout().lock();
+        o.write_all(b"\x1b[2J\x1b[3J\x1b[H")?;
+        o.flush()
+    }
     fn progress(&mut self, title: &str, text: &str) -> io::Result<()> {
         say(&format!("* {title}: {text}"))
     }
