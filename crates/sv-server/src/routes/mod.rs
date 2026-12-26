@@ -13,6 +13,7 @@ pub mod app;
 pub mod approvals;
 pub mod audit;
 pub mod auth;
+pub mod backup;
 pub mod brand;
 pub mod dashboard;
 pub mod grants;
@@ -21,6 +22,7 @@ pub mod persons;
 pub mod secrets;
 pub mod settings;
 pub mod system;
+pub mod tls;
 
 /// Who may call. The text says why nothing more is asked here; every other check is in the handler or in `sv-core`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,9 @@ pub enum Body {
     Form(usize),
     /// Goes to a file ([`Req::upload`]) and may take long. Without an identity only behind a [`Route::before`].
     Upload(u64),
+    /// The same for a backup that is brought back. It stays, and may be larger than the memory, so it goes to the disk
+    /// of the vault and leaves the reserve there.
+    Restore(u64),
 }
 
 /// For small requests, above all those without an identity.
@@ -78,7 +83,8 @@ pub struct Route {
     pub slow: bool,
     pub audit: Audit,
     pub body: Body,
-    /// For calls that name nobody whom the server could check before their body, see [`Route::before`].
+    /// For calls that name nobody whom the server could check before their body, see [`Route::before`]. Every open route
+    /// that takes a file has one.
     pub before: Option<Before>,
     pub run: Handler,
 }
@@ -142,6 +148,9 @@ impl Route {
     pub const fn upload(self, max: u64) -> Self {
         self.with_body(Body::Upload(max))
     }
+    pub const fn restore(self, max: u64) -> Self {
+        self.with_body(Body::Restore(max))
+    }
     pub const fn pool(mut self, pool: Pool) -> Self {
         self.pool = pool;
         self
@@ -182,7 +191,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 14] {
+fn tables() -> [&'static [Route]; 16] {
     [
         system::ROUTES,
         auth::ROUTES,
@@ -194,9 +203,11 @@ fn tables() -> [&'static [Route]; 14] {
         accounts::ROUTES,
         persons::ROUTES,
         audit::ROUTES,
+        backup::ROUTES,
         brand::ROUTES,
         dashboard::ROUTES,
         settings::ROUTES,
+        tls::ROUTES,
         crate::aws::ROUTES,
     ]
 }

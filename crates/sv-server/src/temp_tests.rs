@@ -1,4 +1,4 @@
-//! docs/tests/sv-server.md, M6 to M9.
+//! docs/tests/sv-server.md, M6 to M11 and M13.
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::limits::{Limiter, Pool};
@@ -113,6 +113,28 @@ fn the_space_has_an_end_and_comes_back() {
     let mut late = temp.begin(Kind::Export, "a").unwrap();
     std::thread::sleep(Duration::from_millis(5));
     assert_eq!(broken(late.write_all(&[0]).unwrap_err()).status, 408);
+}
+
+/// M13
+#[test]
+fn a_backup_that_comes_back_is_not_counted_here_but_leaves_the_reserve() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = config(dir.path());
+    (c.temp_bytes, c.disk_reserve_mib) = (1024 * 1024, 0);
+    let temp = Temp::open(&c).unwrap();
+    let mut file = temp.begin(Kind::Restore, "a").unwrap();
+    assert_eq!(code(temp.begin(Kind::Restore, "a")), "conflict");
+    file.write_all(&vec![0; 3 * 1024 * 1024]).unwrap();
+    assert_eq!((temp.used(), files(&c.temp_dir)), (0, 0));
+    assert_eq!(file.path().parent(), Some(c.data_dir.as_path()));
+    assert_eq!(broken(file.expect(u64::MAX).unwrap_err()).code, "disk_full");
+    drop(file);
+    assert_eq!(files(&c.data_dir), 0);
+
+    c.disk_reserve_mib = 1 << 40;
+    let temp = Temp::open(&c).unwrap();
+    assert_eq!(code(temp.begin(Kind::Restore, "a")), "disk_full");
+    assert!(temp.state().running.is_empty());
 }
 
 /// M10

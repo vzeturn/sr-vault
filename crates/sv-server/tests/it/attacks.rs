@@ -266,7 +266,7 @@ fn no_route_takes_much_from_somebody_unknown() {
         let size = match r.body {
             Body::None => continue,
             Body::Json(n) | Body::Form(n) => n,
-            Body::Upload(_) => usize::MAX,
+            Body::Upload(_) | Body::Restore(_) => usize::MAX,
         };
         match r.access {
             Access::Signed(_) => assert!(r.before.is_some(), "{name}"),
@@ -299,7 +299,10 @@ const EXPORT: &str = "/api/v1/audit/export";
 /// An export of which nobody reads more than the start.
 async fn unread(c: &Client) -> (Line, usize) {
     let c = c.with("content-type", "application/json");
-    let mut t = begin(&c, "POST", EXPORT, 2, "{}").await;
+    started(begin(&c, "POST", EXPORT, 2, "{}").await).await
+}
+/// Reads the start of a large answer, and gives its length.
+async fn started(mut t: Line) -> (Line, usize) {
     let mut start = [0; 1200];
     timeout(LONG, t.read_exact(&mut start))
         .await
@@ -495,4 +498,56 @@ async fn a_signed_write_is_not_done_again_after_seal_and_unseal() {
         assert_eq!(send(c).await, refused());
     }
     assert_eq!(send(&write(w.s.now() + 1_000)).await.0, 200);
+}
+
+/// M12
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_that_nobody_reads_keeps_its_place_and_is_the_only_one_of_its_person() {
+    let w = World::new().await;
+    fill(&w, 500);
+    w.owner.step_up(&w.s).await;
+    let r = w.owner.post("/api/v1/backup", &json!({})).await.is(200);
+    let path = format!("/api/v1/backups/{}/file", r.json()["id"].as_str().unwrap());
+    let (t, _) = started(begin(&w.owner.client, "GET", &path, 0, "").await).await;
+    assert_eq!(in_use(&w), (1, 0, 0));
+    for _ in 0..20 {
+        w.owner.get(&path).await.fails(409, "conflict");
+    }
+    assert_eq!(in_use(&w), (1, 0, 0));
+    // An export of the same person is another kind.
+    w.owner.post(EXPORT, &json!({})).await.is(200);
+    drop(t);
+    eventually(|| in_use(&w) == (0, 0, 0)).await;
+    let r = w.owner.get(&path).await.is(200);
+    assert_eq!(r.header("content-length"), r.body.len().to_string());
+}
+
+/// M13
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_that_comes_back_waits_on_the_disk_of_the_vault_one_for_a_person() {
+    let w = World::new().await;
+    w.owner.step_up(&w.s).await;
+    let c = w
+        .owner
+        .client
+        .with("content-type", "application/octet-stream");
+    let dir = w.s.app().config.data_dir.clone();
+    let waiting = || {
+        let all = std::fs::read_dir(&dir).unwrap();
+        let name = |f: std::io::Result<std::fs::DirEntry>| f.unwrap().file_name();
+        all.map(name)
+            .filter(|n| n.to_string_lossy().starts_with("upload-"))
+            .count()
+    };
+    let path = "/api/v1/restore";
+    let t = begin(&c, "POST", path, 1 << 30, "the start").await;
+    eventually(|| waiting() == 1).await;
+    // Neither a place of the pool nor bytes of the small directory.
+    eventually(|| in_use(&w) == (0, 0, 0)).await;
+    for _ in 0..5 {
+        c.send(Method::POST, path, "x").await.fails(409, "conflict");
+    }
+    assert_eq!(waiting(), 1);
+    drop(t);
+    eventually(|| waiting() == 0).await;
 }

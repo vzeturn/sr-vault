@@ -167,6 +167,7 @@ pub struct App {
     /// What the page looks like, also while the vault is sealed.
     pub look: crate::brand::Shown,
     pub forwarder: crate::syslog::Forwarder,
+    pub backups: crate::backup::Backups,
     /// The last check of the audit chain found damage.
     pub chain_damaged: AtomicBool,
     /// Requests since the start.
@@ -211,6 +212,7 @@ impl App {
             look: crate::brand::Shown::default(),
             changes: Mutex::new(()),
             forwarder: crate::syslog::Forwarder::default(),
+            backups: crate::backup::Backups::default(),
             chain_damaged: AtomicBool::new(false),
             requests: AtomicU64::new(0),
             restart: Notify::new(),
@@ -273,7 +275,8 @@ impl App {
             return;
         }
         if self.auth().is_err() {
-            match self.build_auth(None) {
+            // Without this step nobody may sign in.
+            match crate::restore::forget_sessions(self).and_then(|()| self.build_auth(None)) {
                 Ok(a) => {
                     self.set_auth(Some(a));
                     crate::brand::sync(self);

@@ -3,7 +3,7 @@ use crate::activity::{Activity, End, Stream, Watched, boxed};
 use crate::dispatch::{self, Peer};
 use crate::limits::{Place, plain};
 use crate::state::{App, Hooks, StartError};
-use crate::{Config, background, syslog};
+use crate::{Config, background, schedule, syslog};
 use axum::Router;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
@@ -58,6 +58,7 @@ pub async fn serve(app: Arc<App>) -> Result<Running, StartError> {
     let mut tasks = vec![
         tokio::spawn(background::run(Arc::clone(&app), stopped.clone())),
         tokio::spawn(syslog::run(Arc::clone(&app), stopped.clone())),
+        tokio::spawn(schedule::run(Arc::clone(&app), stopped.clone())),
         tokio::spawn(accept(Listener::new(&app, first, false)?, stopped.clone())),
     ];
     let mut address_client_cert = None;

@@ -96,7 +96,7 @@ fn check_of(s: &SealStatus) -> ShareCheck {
 /// is random; the audit gets its hash.
 const SET: &str = "__Host-sv-shares";
 
-fn share_set(req: &Req) -> Result<(Context, Secret), Fail> {
+pub(super) fn share_set(req: &Req) -> Result<(Context, Secret), Fail> {
     let old = cookie(&req.headers, SET).filter(|c| {
         c.expose().len() == 43
             && c.expose()
@@ -113,7 +113,7 @@ fn share_set(req: &Req) -> Result<(Context, Secret), Fail> {
     Ok((ctx, value))
 }
 
-fn with_set(mut res: Response, set: &Secret) -> Result<Response, Fail> {
+pub(super) fn with_set(mut res: Response, set: &Secret) -> Result<Response, Fail> {
     let text = format!(
         "{SET}={}; Path=/; Max-Age=900; Secure; HttpOnly; SameSite=Strict",
         set.expose()
@@ -126,8 +126,17 @@ fn status(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
     ok(&state_of(app, &app.vault.status()))
 }
 
+/// After a restore this process holds the old vault for its last moments. What is written into it would be lost.
+fn not_replaced(app: &App) -> Result<(), Fail> {
+    match app.backups.replaced() {
+        true => Err(Fail::restarting()),
+        false => Ok(()),
+    }
+}
+
 fn init(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let input: InitRequest = req.json()?;
+    not_replaced(app)?;
     ok(&setup::init(app, &req.ctx, req.ip, &input)?)
 }
 
@@ -140,6 +149,7 @@ fn confirm(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let input: UnsealRequest = req.json()?;
     let (ctx, set) = share_set(req)?;
     let _life = app.life();
+    not_replaced(app)?;
     let before = app.vault.status();
     // New shares of a vault in use are for its owner to confirm, not for a stranger with a share.
     if before.shares_confirmed || before.new_shares_waiting {
@@ -162,6 +172,7 @@ fn confirm(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn unseal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let input: UnsealRequest = req.json()?;
     let life = app.life();
+    not_replaced(app)?;
     let before = app.vault.status();
     if !before.initialised {
         return Err(Fail::not_initialised());

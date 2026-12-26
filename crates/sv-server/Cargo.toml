@@ -40,6 +40,8 @@ toml = { workspace = true }
 rcgen = { workspace = true, features = ["x509-parser"] }
 x509-parser = { workspace = true }
 base64 = { workspace = true }
+# Reads PFX files. Written in Rust.
+p12-keystore = "0.4.4"
 quick-xml = { version = "0.43", default-features = false }
 tempfile = { workspace = true }
 time = { workspace = true }

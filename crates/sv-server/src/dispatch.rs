@@ -89,7 +89,7 @@ impl Req {
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, Fail> {
         serde_json::from_slice(&self.body).map_err(|_| Fail::invalid())
     }
-    /// The uploaded file of a route with [`super::routes::Body::Upload`].
+    /// The uploaded file of a route with [`Wants::Upload`] or [`Wants::Restore`].
     pub fn file(&self) -> Result<&std::path::Path, Fail> {
         let f = self.upload.as_ref().ok_or_else(Fail::invalid)?;
         Ok(f.path())
@@ -360,7 +360,7 @@ async fn run(
     };
     let limits = &app.config.limits;
     let ms = match route.body {
-        Wants::Upload(_) => limits.upload_ms,
+        Wants::Upload(_) | Wants::Restore(_) => limits.upload_ms,
         _ if route.slow => limits.upload_ms,
         _ => limits.request_ms,
     };
@@ -457,14 +457,27 @@ async fn serve(
     if matches!(route.access, Access::Open(_) | Access::Signed(_)) {
         match route.before {
             Some(check) => out = blocking(place, move || check(&a, &out).map(|()| out)).await?,
+            // Nobody holds a place while sending slowly.
             None => drop(place),
         }
     } else {
-        // Nobody sends a body without a session, and nobody holds a place while sending slowly.
+        // Nobody sends a body without a session.
         out = blocking(place, move || identify(&a, route, &mut out).map(|()| out)).await?;
     }
     match route.body {
-        Wants::Upload(max) => out.upload = Some(spool(app, out.id(), body, max).await?),
+        Wants::Upload(max) | Wants::Restore(max) => {
+            let announced = length(&out.headers).unwrap_or(0);
+            if announced > max {
+                return Err(Fail::too_large());
+            }
+            let kind = match route.body {
+                Wants::Restore(_) => Kind::Restore,
+                _ => Kind::Upload,
+            };
+            let file = app.temp.begin(kind, out.id())?;
+            file.expect(announced).map_err(broken)?;
+            out.upload = Some(spool(file, body, max).await?);
+        }
         _ => (out.body, out._memory) = receive(app, route, ip, &out.headers, body).await?,
     }
     let (a, place) = (Arc::clone(app), enter()?);
@@ -495,7 +508,7 @@ async fn receive(
         }
         Wants::Json(n) => (n, &["application/json"]),
         Wants::Form(n) => (n, &["application/x-www-form-urlencoded"]),
-        Wants::None | Wants::Upload(_) => (0, &[]),
+        Wants::None | Wants::Upload(_) | Wants::Restore(_) => (0, &[]),
     };
     let max = max.min(app.config.limits.body_bytes);
     // Together with the rules of browsers for foreign pages, this also keeps their forms out.
@@ -554,9 +567,8 @@ pub fn disk(e: std::io::Error) -> Fail {
     }
 }
 
-/// A large upload goes to a file, see [`temp`]. The file is removed at the end.
-async fn spool(app: &App, who: &str, mut body: Body, max: u64) -> Result<Temporary, Fail> {
-    let mut file = app.temp.begin(Kind::Upload, who)?;
+/// A large upload goes to a file, see [`crate::temp`]. The file is removed at the end.
+async fn spool(mut file: Temporary, mut body: Body, max: u64) -> Result<Temporary, Fail> {
     let mut size = 0_u64;
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| Fail::invalid_because("The upload broke off."))?;

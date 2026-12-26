@@ -21,6 +21,12 @@ pub struct Config {
     pub temp_bytes: u64,
     /// Lets `temp_dir` be on the file system of `data_dir`. For test machines only.
     pub temp_on_data_disk: bool,
+    /// Folder of the backups. Without it: "backups" in `data_dir`.
+    pub backup_dir: Option<PathBuf>,
+    /// Older backups are removed after a new one is complete.
+    pub keep_backups: usize,
+    /// Backups, uploads and restores leave this much of the disk free, so that the vault can go on writing.
+    pub disk_reserve_mib: u64,
     /// Names and addresses in the certificate of the internal CA.
     pub tls_names: Vec<String>,
     /// Only from these addresses is `X-Forwarded-For` believed. Normally empty.
@@ -42,6 +48,9 @@ impl Default for Config {
             temp_dir: PathBuf::from("/run/sr-vault"),
             temp_bytes: 512 * 1024 * 1024,
             temp_on_data_disk: false,
+            backup_dir: None,
+            keep_backups: 7,
+            disk_reserve_mib: 512,
             tls_names: vec!["localhost".into()],
             trusted_proxies: Vec::new(),
             memory_lock: true,
@@ -215,7 +224,16 @@ impl Config {
         if self.tls_names.is_empty() {
             return Err(ConfigError::Wrong("tls_names must hold a name or address"));
         }
+        if self.keep_backups == 0 {
+            return Err(ConfigError::Wrong("keep_backups: at least 1"));
+        }
         self.proxies().map(|_| ())
+    }
+
+    #[must_use]
+    pub fn backups(&self) -> PathBuf {
+        let normal = || self.data_dir.join("backups");
+        self.backup_dir.clone().unwrap_or_else(normal)
     }
 
     pub fn proxies(&self) -> Result<Vec<Cidr>, ConfigError> {
@@ -240,6 +258,7 @@ mod tests {
             "limits.requests = { per_second = 0, burst = 5 }",
             "trusted_proxies = [\"everything\"]",
             "tls_names = []",
+            "keep_backups = 0",
             "limits.pool_machine = 5000",
             "limits.download_ms = 0",
             "limits.download_ms = 3600001",

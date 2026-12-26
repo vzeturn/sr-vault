@@ -87,7 +87,13 @@ fn changed<T: Serialize>(old: &T, new: &T) -> Result<String, Fail> {
     Ok(names.map(String::as_str).collect::<Vec<_>>().join(", "))
 }
 
-fn save<T: Serialize>(app: &App, req: &Req, name: &str, old: &T, new: &T) -> Result<(), Fail> {
+pub(super) fn save<T: Serialize>(
+    app: &App,
+    req: &Req,
+    name: &str,
+    old: &T,
+    new: &T,
+) -> Result<(), Fail> {
     let event = AuditEvent::new(CHANGE, Outcome::Success)
         .target(name, None)
         .detail("changed", changed(old, new)?);

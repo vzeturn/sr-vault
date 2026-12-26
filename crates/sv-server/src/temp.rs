@@ -6,6 +6,7 @@ use crate::config::{Config, ConfigError};
 use crate::dispatch::disk;
 use crate::error::Fail;
 use crate::limits::Place;
+use crate::space::{self, Room};
 use crate::state::StartError;
 use axum::http::StatusCode;
 use std::collections::HashSet;
@@ -24,6 +25,10 @@ const JOBS: usize = 4;
 pub enum Kind {
     Export,
     Upload,
+    /// A backup that is brought back. It stays on the disk of the vault, so it is written there and leaves the reserve.
+    Restore,
+    /// A backup on its way out. The file is there already, only its place is held.
+    Backup,
 }
 
 #[derive(Default)]
@@ -35,7 +40,10 @@ struct State {
 pub struct Temp {
     dir: PathBuf,
     max: u64,
-    /// For an export, from its first byte on the disk to the last one on the way. Uploads have the limit of their request.
+    /// The disk of the vault, for [`Kind::Restore`], and what stays free there.
+    data: (PathBuf, u64),
+    /// For files on their way out, from the first byte on the disk to the last one. Uploads have the limit of their
+    /// request.
     time: Duration,
     state: Mutex<State>,
 }
@@ -67,6 +75,7 @@ impl Temp {
         Ok(Arc::new(Self {
             dir: dir.clone(),
             max: config.temp_bytes,
+            data: (config.data_dir.clone(), space::reserve(config)),
             time: Duration::from_millis(config.limits.download_ms),
             state: Mutex::default(),
         }))
@@ -82,8 +91,8 @@ impl Temp {
         self.state().bytes
     }
 
-    /// An empty file for `who`, an id of a person or a machine.
-    pub fn begin(self: &Arc<Self>, kind: Kind, who: &str) -> Result<Temporary, Fail> {
+    /// One of the few places. It is given back when it is dropped.
+    fn job(self: &Arc<Self>, kind: Kind, who: &str) -> Result<Job, Fail> {
         let key = (kind, who.to_owned());
         {
             let mut s = self.state();
@@ -99,19 +108,45 @@ impl Temp {
             }
             s.running.insert(key.clone());
         }
-        // From here on the place is given back by its drop, also when the file cannot be made.
-        let job = Job {
+        Ok(Job {
             of: Arc::clone(self),
             key,
             bytes: 0,
             end: Instant::now() + self.time,
             full: false,
-        };
-        let file = tempfile::Builder::new()
-            .prefix(PREFIX)
-            .tempfile_in(&self.dir)
-            .map_err(disk)?;
+            room: None,
+        })
+    }
+
+    /// An empty file for `who`, an id of a person or a machine.
+    pub fn begin(self: &Arc<Self>, kind: Kind, who: &str) -> Result<Temporary, Fail> {
+        let mut job = self.job(kind, who)?;
+        let (mut dir, mut prefix) = (&self.dir, PREFIX);
+        if kind == Kind::Restore {
+            job.room = Some(Room::new(&self.data.0, self.data.1).map_err(disk)?);
+            (dir, prefix) = (&self.data.0, crate::setup::UPLOAD);
+        }
+        let file = tempfile::Builder::new().prefix(prefix).tempfile_in(dir);
+        let file = file.map_err(disk)?;
         Ok(Temporary { file, job })
+    }
+
+    /// A file that stays, for the way out: with a place, a time and the place in the pool of the request.
+    pub fn lend(
+        self: &Arc<Self>,
+        kind: Kind,
+        who: &str,
+        file: File,
+        pool: Option<Arc<Place>>,
+    ) -> Result<Outgoing, Fail> {
+        let job = self.job(kind, who)?;
+        let (file, end) = (Arc::new(file), job.end);
+        let held = Held {
+            _file: None,
+            _job: job,
+            _pool: pool,
+        };
+        Ok(Outgoing { file, held, end })
     }
 }
 
@@ -122,17 +157,22 @@ struct Job {
     bytes: u64,
     end: Instant,
     full: bool,
+    /// Set: written to the disk of the vault, and not counted among the bytes here.
+    room: Option<Room>,
 }
 
 impl Job {
     fn grow(&mut self, more: u64) -> io::Result<()> {
+        if let Some(room) = &mut self.room {
+            return room.take(more);
+        }
         // One export leaves room for another one.
         let share = match self.key.0 {
             Kind::Export if Instant::now() >= self.end => {
                 return Err(io::ErrorKind::TimedOut.into());
             }
             Kind::Export => self.of.max / 2,
-            Kind::Upload => self.of.max,
+            _ => self.of.max,
         };
         let mut s = self.of.state();
         if self.bytes.saturating_add(more) > share || s.bytes.saturating_add(more) > self.of.max {
@@ -166,6 +206,15 @@ impl Temporary {
         self.file.path()
     }
 
+    /// Refuses early what was announced and cannot fit.
+    pub fn expect(&self, bytes: u64) -> io::Result<()> {
+        match &self.job.room {
+            Some(_) => space::check(&self.job.of.data.0, bytes, self.job.of.data.1),
+            None if bytes > self.job.of.max => Err(io::ErrorKind::QuotaExceeded.into()),
+            None => Ok(()),
+        }
+    }
+
     /// It could not grow any more. For a writer in between that hides the reason.
     #[must_use]
     pub const fn full(&self) -> bool {
@@ -179,7 +228,8 @@ impl Temporary {
         self.file.rewind()?;
         let (end, file) = (self.job.end, Arc::new(self.file.reopen()?));
         let held = Held {
-            _temporary: self,
+            _file: Some(self.file),
+            _job: self.job,
             _pool: pool,
         };
         Ok((size, Outgoing { file, held, end }))
@@ -198,7 +248,9 @@ impl Write for Temporary {
 }
 
 struct Held {
-    _temporary: Temporary,
+    // The file goes before its place is free.
+    _file: Option<tempfile::NamedTempFile>,
+    _job: Job,
     _pool: Option<Arc<Place>>,
 }
 

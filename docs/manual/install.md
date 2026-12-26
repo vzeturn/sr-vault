@@ -104,7 +104,7 @@ For an installation without questions see "Unattended installation" in the docum
 4. Decide whether the vault opens by itself after a restart (needs a TPM). It is convenient at night, but somebody who takes the machine together with its TPM can then open it.
 5. Make the owner account and its second factor (an authenticator app).
 6. **Give each share to one person.** This page is shown once.
-7. Then set up: sign-in through your directory, a second emergency account, the certificate, the forwarding of the audit log, a backup. Try a restore on a second machine before real secrets go in.
+7. Then set up: sign-in through your directory, a second emergency account, the certificate, the forwarding of the audit log, a backup. Try a restore on a second machine before real secrets go in. See [backup and restore](backup-and-restore.md) and [the certificate](certificate.md).
 
 ## 6. What to keep safe
 | What | Where | If it is lost |

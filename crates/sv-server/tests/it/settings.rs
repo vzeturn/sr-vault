@@ -1,14 +1,17 @@
 //! Settings of the sign-in (docs/tests/sv-server.md, E).
 use crate::people::Person;
-use crate::samples::{BIND_PASSWORD, World, ldap};
+use crate::samples::{BIND_PASSWORD, World, ldap, syslog};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use sv_core::{AuditFilter, Context};
-use sv_types::{AuditRecord, SamlSettings};
+use sv_server::routes::{self, Access};
+use sv_types::{AuditRecord, SamlSettings, SystemRole};
+use tokio::io::AsyncWriteExt as _;
 
 const SAML: &str = "/api/v1/settings/saml";
 const LDAP: &str = "/api/v1/settings/ldap";
+const SYSLOG: &str = "/api/v1/settings/syslog";
 const SESSION: &str = "/api/v1/settings/session";
 
 fn last(w: &World, action: &str) -> AuditRecord {
@@ -46,6 +49,8 @@ async fn a_wrong_saml_setting_is_refused_and_the_old_one_works_on() {
     o.put(SAML, &bad).await.fails(400, "invalid");
     // The sign-in with the settings in use still works.
     w.saml_session().await;
+    // The fixture wrote its settings past the route. Saved by the route they hold the ends of the certificates.
+    o.put(SAML, &json!(now)).await.is(200);
     // Off and half filled in: kept for later. The administrators can still come in with their accounts.
     let mut draft = json!(now);
     draft["enabled"] = json!(false);
@@ -158,4 +163,125 @@ async fn session_times_hold_at_once_and_have_limits() {
         .get("/api/v1/auth/me")
         .await
         .fails(401, "unauthenticated");
+}
+
+/// E1, K11, Q7: who may read and change the settings of this machine. A route of these groups that is missing here fails.
+#[test]
+fn settings_open_only_for_the_roles_that_are_written_here() {
+    use SystemRole::{Admin, Auditor, Operator, Owner};
+    const ONE: &[SystemRole] = &[Owner];
+    const TWO: &[SystemRole] = &[Owner, Admin];
+    const READ: &[SystemRole] = &[Owner, Admin, Auditor];
+    const STATE: &[SystemRole] = &[Owner, Admin, Operator, Auditor];
+    const MAKE: &[SystemRole] = &[Owner, Admin, Operator];
+    // Method, path, roles, fresh second factor.
+    let want = [
+        ("GET", "settings/saml", READ, false),
+        ("PUT", "settings/saml", ONE, true),
+        ("POST", "settings/saml/test", ONE, true),
+        ("GET", "settings/sso", READ, false),
+        ("PUT", "settings/sso", ONE, true),
+        ("GET", "settings/ldap", READ, false),
+        ("PUT", "settings/ldap", ONE, true),
+        ("POST", "settings/ldap/test", ONE, true),
+        ("GET", "settings/session", READ, false),
+        ("PUT", "settings/session", TWO, true),
+        ("GET", "settings/syslog", READ, false),
+        ("PUT", "settings/syslog", ONE, true),
+        ("POST", "settings/syslog/test", ONE, true),
+        ("GET", "settings/backup", STATE, false),
+        ("PUT", "settings/backup", TWO, true),
+        ("PUT", "settings/brand", TWO, false),
+        ("DELETE", "settings/brand", TWO, false),
+        ("PUT", "settings/brand/assets/{slot}", TWO, false),
+        ("DELETE", "settings/brand/assets/{slot}", TWO, false),
+        ("GET", "tls", READ, false),
+        ("POST", "tls/csr", TWO, true),
+        ("POST", "tls/import", TWO, true),
+        ("GET", "backups", STATE, false),
+        ("POST", "backup", MAKE, true),
+        ("GET", "backups/{id}/file", TWO, false),
+        ("POST", "restore", ONE, true),
+        ("DELETE", "restore", ONE, true),
+    ];
+    let groups = ["settings", "tls", "backup", "backups", "restore"];
+    // Open to everybody or to every person by design: the state of a restore, its shares, a new machine, the public CA.
+    let open = [
+        "GET restore",
+        "POST restore/shares",
+        "POST restore/new",
+        "GET tls/ca",
+    ];
+    let mut seen = 0;
+    for r in routes::all() {
+        let Some(path) = r.path.strip_prefix("/api/v1/") else {
+            continue;
+        };
+        let name = format!("{} {path}", r.method);
+        let group = path.split('/').next().unwrap();
+        if !groups.contains(&group) || open.contains(&name.as_str()) {
+            continue;
+        }
+        let found = want
+            .iter()
+            .find(|w| (w.0, w.1) == (r.method.as_str(), path));
+        let (_, _, roles, step_up) = found.unwrap_or_else(|| panic!("{name} is not in this list"));
+        let Access::Roles(have) = r.access else {
+            panic!("{name} asks for no role");
+        };
+        let set = |s: &[SystemRole]| {
+            let mut s: Vec<String> = s.iter().map(|r| format!("{r:?}")).collect();
+            s.sort();
+            s
+        };
+        assert_eq!((set(have), r.step_up), (set(roles), *step_up), "{name}");
+        seen += 1;
+    }
+    assert_eq!(seen, want.len());
+}
+
+/// E6: a test route is no window into the network. Whatever answers there, its words do not come back, and nothing is
+/// asked before the setting has everything a real one needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_shows_nothing_of_what_the_other_side_says() {
+    const WORDS: &str = "planted-banner-of-an-inner-service";
+    let w = World::new().await;
+    let o = owner(&w).await;
+    let to = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = to.local_addr().unwrap().port();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = to.accept().await {
+            count.fetch_add(1, SeqCst);
+            tokio::spawn(async move {
+                let text = format!("HTTP/1.1 200 OK\r\nServer: {WORDS}\r\n\r\n{WORDS}");
+                let _ = s.write_all(text.as_bytes()).await;
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    let ca = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let test = async |path: &str, body: &Value| {
+        let r = o.post(&format!("{path}/test"), body).await.is(200);
+        assert!(!r.text().contains(WORDS), "{path}: {}", r.text());
+        assert_eq!(r.json()["ok"], false, "{path}");
+        let record = last(&w, "settings.test");
+        assert!(!format!("{record:?}").contains(WORDS), "{path}");
+    };
+    let mut log = syslog(port, "");
+    test(SYSLOG, &log).await;
+    assert_eq!(asked.load(SeqCst), 0);
+    log["ca_pem"] = json!(ca.cert.pem());
+    test(SYSLOG, &log).await;
+    assert_eq!(asked.load(SeqCst), 1);
+    // The settings themselves belong to nobody but the owner, so nobody else can point the vault somewhere.
+    for p in [&w.admin, &w.operator, &w.auditor, &w.bob] {
+        p.step_up(&w.s).await;
+        let r = p.post(&format!("{SYSLOG}/test"), &log).await;
+        r.fails(403, "forbidden");
+        let r = p.post(&format!("{LDAP}/test"), &ldap()).await;
+        r.fails(403, "forbidden");
+    }
+    assert_eq!(asked.load(SeqCst), 1);
 }
