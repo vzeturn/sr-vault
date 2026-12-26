@@ -169,3 +169,24 @@ async fn an_enrolment_from_a_session_needs_the_token_of_the_page() {
     };
     assert_eq!(records.iter().filter(csrf).count(), 2);
 }
+
+/// G4. A failing audit alone cannot be brought about for a machine from outside: a disk that fails stops the whole
+/// vault. So this looks at the code: whatever opens or raises a session closes it when its record is missing. How the
+/// closing works is tested in `opened.rs`.
+#[test]
+fn every_new_or_raised_session_ends_without_its_record() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/routes/auth.rs");
+    let code = std::fs::read_to_string(path).unwrap();
+    let body = |name: &str| {
+        let (_, from) = code.split_once(&format!("\nfn {name}(")).unwrap();
+        from.split("\nfn ").next().unwrap().to_owned()
+    };
+    assert!(body("opened").contains("or_closed(sessions, new.token.expose(), finish)"));
+    for name in ["step_up", "machine"] {
+        let of = body(name);
+        let (before, after) = of.split_once("or_closed(").expect(name);
+        assert!(!before.contains("vault.record("), "{name}");
+        assert!(after.contains("vault.record("), "{name}");
+    }
+    assert!(body("saml_finish").contains(".close_all(&session.principal.id)"));
+}
