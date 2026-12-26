@@ -8,7 +8,7 @@ Replace `X.Y.Z` with the version you downloaded. / Thay `X.Y.Z` bằng phiên b�
 
 You need about 30 minutes, one empty virtual machine, one free fixed IP address, and the people who will hold the key shares (five by default).
 
-> Until version 1.0 the vault is in development: do not store real secrets in it. The notes of each release say what was tested.
+> A version with an addition such as `-rc.1` is a pre-release for trying out: do not store real secrets in it. The notes of each release say what was tested, what was not, and which parts are switched off.
 
 ## 1. Download
 Use a computer with internet access. Open [Releases](https://github.com/vzeturn/sr-vault/releases) and download `sr-vault-X.Y.Z-amd64.iso` and `SHA256SUMS` into the same folder. The vault itself never needs the internet.
@@ -121,7 +121,7 @@ The makers cannot recover any of them. A snapshot of the virtual machine is not 
 
 Bạn cần khoảng 30 phút, một máy ảo trống, một địa chỉ IP cố định còn trống và những người sẽ giữ mảnh khóa (mặc định là năm người).
 
-> Trước phiên bản 1.0, sản phẩm còn đang phát triển: không lưu bí mật thật. Ghi chú của từng bản phát hành nói rõ đã kiểm thử những gì.
+> Phiên bản có phần đuôi như `-rc.1` là bản dùng thử: không lưu bí mật thật vào đó. Ghi chú của từng bản phát hành nói rõ đã kiểm thử những gì, chưa thử những gì và phần nào đang tắt.
 
 ## 1. Tải về
 Dùng một máy có internet. Mở [Releases](https://github.com/vzeturn/sr-vault/releases), tải `sr-vault-X.Y.Z-amd64.iso` và `SHA256SUMS` vào cùng một thư mục. Bản thân kho không bao giờ cần internet.

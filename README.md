@@ -1,7 +1,7 @@
 # SR Vault
 An on-prem secrets vault for IT and development teams and their applications: one ISO, one VM, no internet needed. Written in Rust.
 
-> **Status: in development.** There is no release yet. Do not store real secrets in it.
+> **Status:** see [Releases](https://github.com/vzeturn/sr-vault/releases). A pre-release (`-rc`) is for trying out only; do not store real secrets in it. The notes of each release name the parts that are switched off and what was not tried.
 
 Planned for version 1:
 - Credentials, service accounts, connection strings, API keys, certificates
