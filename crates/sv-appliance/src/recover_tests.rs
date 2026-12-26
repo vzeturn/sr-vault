@@ -119,6 +119,10 @@ fn the_menu_offers_it_as_the_vault_says() {
 }
 
 #[test]
+#[expect(
+    clippy::print_stdout,
+    reason = "the text of the screens, seen with --nocapture"
+)]
 fn the_step_shows_the_code_once_and_clears_the_screen() {
     for l in [Lang::En, Lang::Vi] {
         let mut b = vault(vec![asked(), done()]);
@@ -302,16 +306,18 @@ fn real(rt: &tokio::runtime::Runtime) -> Real {
     }
 }
 
+/// Go on, the three shares, the name, the password twice.
+fn typed(shares: [&String; 3]) -> [&str; 7] {
+    let [a, b, c] = shares.map(String::as_str);
+    ["1", a, b, c, "new.owner", PASSWORD, PASSWORD]
+}
+
 #[test]
 fn against_the_console_socket_of_the_real_server() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let (here, other) = (real(&rt), real(&rt));
     let mut b = vault(vec![]);
     b.socket = Some(sv_server::console::socket(&here.dir.path().join("data")));
-    let typed = |shares: [&String; 3]| {
-        let [a, b, c] = shares.map(String::as_str);
-        ["1", a, b, c, "new.owner", PASSWORD, PASSWORD]
-    };
     let s = &here.shares;
     let wrong = "no share at all".to_owned();
     for shares in [
