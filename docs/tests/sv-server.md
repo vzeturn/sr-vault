@@ -94,6 +94,8 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - W4 Names, stages, version ids, binary values, page tokens like AWS.
 - W5 Every operation without a grant: refused and recorded. With one: recorded as the table says. Storage fails: no value.
 - W6 Machine switched off, moved to another address, or with renewed credentials: nothing opens.
+- W7 A write that was accepted, also one signed a little ahead, is refused after a seal and unseal, and so is one whose body was on its
+  way meanwhile. Writes wait 30 s after the unseal, reads do not.
 
 ## Look, dashboard, settings (brand.rs, dashboard.rs, settings.rs)
 - N1 Without a session the page gets names, colours and which files exist, sealed or not; nothing else about the installation.
@@ -149,6 +151,36 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - X1 An address that signed in before a restart has its reserve after the unseal; the 30 days go on from the last sign-in.
 - X2 At most as many as before; an entry that is over, from the future or damaged is left out.
 - X3 A sealed vault knows none: the list is only in the encrypted part.
+
+- X4 An attacker in the same /64 network uses up every place, rate and penalty of strangers: a known address has its own of each, and
+  the other way round. Strangers of one /64 count as one.
+- X5 One network cannot fill the list with its addresses, nor take the whole reserve with them.
+- X6 X4 over the wire: after guesses of a neighbour until 429 the known address signs in, and the neighbour is not known.
+
+## Identity before the body (attacks.rs, aws/early.rs)
+- H1 16 unfinished bodies of two addresses, without a signature, with the id of a real key, and as sign-in of a machine: those
+  without a signature are refused at once, signed calls and sign-ins of machines work, no memory is lost.
+- H2 Strangers hold every place, all work and all memory of the machine pool: an address that was here before gets its answers,
+  another one 503.
+- H3 No, broken or incomplete signature, unknown key, wrong time, a write from the future: refused with the name that AWS uses before
+  the body came, also when the head names a hash of the body. A good head with another body is refused in the end.
+- H4 The answer of an identity provider that is not set up is not read.
+- H5 A body for the AWS endpoint: 256 KiB, not a byte more.
+- H6 The table: a route that takes a body from somebody unknown has a small one or looks at the head first, and a reserve; only signed
+  calls use the places of the applications.
+
+## Files on their way (attacks.rs, temp.rs, wipe.rs)
+- M1 An export that nobody reads keeps its place in the pool, its space and its person; they are free when the caller goes away.
+- M2 A second export of the same person: refused. Another person gets the whole file meanwhile.
+- M3 An export ends at its time, also when nobody reads, and does not look complete then.
+- M4 Not enough space: refused, nothing is left over, a smaller export works.
+- M5 One upload for a person; it holds no place in the pool while it comes.
+- M6 No start with a directory on the disk of the database, one that others can open, a link or a file.
+- M7 Files that a crash left are removed at the start, others stay.
+- M8 Four exports and four uploads at once, one for a person; every end gives the place back.
+- M9 The space is counted while a file grows. One export gets half. The time counts while it is written.
+- M10 Files of 0, 1, 65,536 and 200,001 bytes arrive unchanged and give everything back at the last byte.
+- M11 Read too slowly: an error and not an end.
 
 ## Services and checked credentials (services.rs)
 The systems are made-up drivers behind the interface that the rotation part will fill.

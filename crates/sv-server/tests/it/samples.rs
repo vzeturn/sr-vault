@@ -4,7 +4,9 @@ use crate::auth::to_idp;
 use crate::aws::{self, Key};
 use crate::idp::Idp;
 use crate::people::{DIRECTORY_PASSWORD, Directory, Person, cookie, ldap_id};
-use crate::support::{Client, OWNER, PASSWORD, Reply, Server, clock, config, hooks};
+use crate::support::{
+    Client, OPEN_LONG_ENOUGH_MS, OWNER, PASSWORD, Reply, Server, clock, config, hooks,
+};
 use hyper::Method;
 use hyper::body::Bytes;
 use redb::{BackendError, StorageBackend, backends::InMemoryBackend};
@@ -218,6 +220,7 @@ impl World {
                 planted.push(text.split('=').next_back().unwrap().to_owned());
             }
         }
+        s.clock.advance(OPEN_LONG_ENOUGH_MS);
         Self {
             s,
             disk,
@@ -257,6 +260,7 @@ impl World {
         let (c, last) = self.shares_but_one().await;
         let r = c.post("/api/v1/unseal", &last).await.is(200);
         assert_eq!(r.json()["sealed"], false);
+        self.s.clock.advance(OPEN_LONG_ENOUGH_MS);
     }
 
     /// The path with the ids of this world.

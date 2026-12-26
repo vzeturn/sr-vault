@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
 /// Only against a test that hangs. No test here measures how fast something is: other work may take the processor.
-const LONG: Duration = Duration::from_secs(60);
+pub const LONG: Duration = Duration::from_secs(60);
 
 async fn closed(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Vec<u8> {
     let mut got = Vec::new();
@@ -311,7 +311,7 @@ async fn a_known_person_signs_in_while_strangers_hold_every_resource() {
     }
 }
 
-async fn eventually(done: impl Fn() -> bool) {
+pub async fn eventually(done: impl Fn() -> bool) {
     timeout(LONG, async {
         while !done() {
             sleep(Duration::from_millis(5)).await;
@@ -360,7 +360,7 @@ async fn a_known_person_signs_in_during_a_flood_from_many_addresses() {
     let ahead = Instant::now() + Duration::from_secs(3600);
     for table in [&limiter.requests, &limiter.sign_ins] {
         for n in 0..110_000 {
-            let _ = table.take(Ipv4Addr::from(0x6440_0000 + n).into(), ahead);
+            let _ = limiter.take(table, Ipv4Addr::from(0x6440_0000 + n).into(), ahead);
         }
     }
     from("198.51.100.8")

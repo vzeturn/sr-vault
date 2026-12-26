@@ -27,7 +27,7 @@ pub use early::WRITE_AHEAD_MS;
 
 const JSON: &str = "application/x-amz-json-1.1";
 /// A value has at most 64 KiB; the rest is for its encoding and the names around it.
-const BODY: usize = 256 * 1024;
+pub const BODY: usize = 256 * 1024;
 
 /// The record is that of the reading of a value. Every other operation is in [`OPERATIONS`].
 pub static ROUTES: &[Route] = &[Route::post(

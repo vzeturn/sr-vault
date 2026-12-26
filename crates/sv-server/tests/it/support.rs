@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sv_auth::Clock as _;
 use sv_auth::clock::ManualClock;
 use sv_auth::local::HashCost;
+use sv_server::aws::WRITE_AHEAD_MS;
 use sv_server::limits::Rate;
 use sv_server::state::App;
 use sv_server::{Config, Hooks, Running, server};
@@ -97,6 +98,9 @@ pub fn hooks(clock: &Arc<ManualClock>) -> Hooks {
         ..Hooks::default()
     }
 }
+
+/// So long after the vault was opened the server takes no write over the AWS endpoint.
+pub const OPEN_LONG_ENOUGH_MS: i64 = WRITE_AHEAD_MS + 1_000;
 
 pub fn clock() -> Arc<ManualClock> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
