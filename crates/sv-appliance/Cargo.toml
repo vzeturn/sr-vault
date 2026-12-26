@@ -23,11 +23,6 @@ required-features = ["bins"]
 name = "sv-sysd"
 required-features = ["bins"]
 
-# Test stand-in for sr-vaultd, packaged only by "cargo xtask vm-test", never by "cargo xtask iso".
-[[example]]
-name = "stub-vaultd"
-required-features = ["bins"]
-
 [dependencies]
 sv-types = { workspace = true }
 serde = { workspace = true }

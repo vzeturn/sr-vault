@@ -8,12 +8,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use sv_appliance::bundle::{self, Entry, Manifest, ORDER, Part};
 
-/// What stands at /usr/bin/sr-vaultd. The two test forms never get into a file that `iso` or `update-bundle` makes.
+/// What stands at /usr/bin/sr-vaultd. The test form never gets into a file that `iso` or `update-bundle` makes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Server {
     Real,
-    /// Healthy test server.
-    Stub,
     /// Ends at once with an error.
     Broken,
 }
@@ -137,8 +135,6 @@ impl Builder {
                 "-p",
                 "sv-appliance",
                 "--bins",
-                "--example",
-                "stub-vaultd",
             ],
         )?;
         let tree = |of: &[&str]| {
@@ -505,7 +501,6 @@ impl Builder {
         let c = &self.box_;
         let from = match server {
             Server::Real => "/target/release/sr-vaultd",
-            Server::Stub => "/target/release/examples/stub-vaultd",
             Server::Broken => "/usr/bin/false",
         };
         c.run(&[

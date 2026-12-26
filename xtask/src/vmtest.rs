@@ -27,6 +27,7 @@ struct Test {
     recovery: SecretText,
     versions: [String; 3],
     done: RefCell<Vec<String>>,
+    red: RefCell<Vec<String>>,
     started: Instant,
 }
 
@@ -47,13 +48,7 @@ pub fn run(args: &[String]) -> Res<()> {
         let b = Builder::new()?;
         let image = b.image(&v, Server::Real)?;
         fs::rename(iso::make(&b, &image)?, out.join("test.iso"))?;
-        // The finished server comes together with the interface. The program that stands here before it answers nothing.
-        let server = if crate::ui::exists() {
-            Server::Real
-        } else {
-            Server::Stub
-        };
-        b.image(&good, server)?
+        b.image(&good, Server::Real)?
             .write_bundle(&out.join("good.svu"))?;
         b.image(&bad, Server::Broken)?
             .write_bundle(&out.join("bad.svu"))?;
@@ -70,6 +65,7 @@ pub fn run(args: &[String]) -> Res<()> {
         recovery: code(8)?,
         versions,
         done: RefCell::default(),
+        red: RefCell::default(),
         started: Instant::now(),
     };
     t.host.c.copy_in(&t.out.join("test.iso"), "/vm/test.iso")?;
@@ -89,14 +85,23 @@ pub fn run(args: &[String]) -> Res<()> {
     if wanted("bios") {
         t.bios()?;
     }
+    let red = t.red.borrow();
     say(&format!(
-        "vm-test passed, {} checks:",
-        t.done.borrow().len()
+        "vm-test {}, {} checks:",
+        if red.is_empty() { "passed" } else { "FAILED" },
+        t.done.borrow().len() + red.len()
     ));
     for d in t.done.borrow().iter() {
         println!("   ok  {d}");
     }
-    Ok(())
+    for r in red.iter() {
+        println!("   RED {r}");
+    }
+    if red.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("FAILED: {}", red.join("; ")).into())
+    }
 }
 
 /// Versions of the good and the bad update. After a release candidate comes the release itself.
@@ -117,6 +122,15 @@ impl Test {
         }
         self.ok(what);
         Ok(())
+    }
+    /// A check that the rest of the run does not depend on: red at the end, after the other checks have run.
+    fn check_later(&self, good: bool, what: &str) {
+        if good {
+            self.ok(what);
+        } else {
+            println!("   RED {what}");
+            self.red.borrow_mut().push(what.to_string());
+        }
     }
     fn log(&self, name: &str) -> PathBuf {
         self.out.join(format!("{name}.log"))
@@ -276,11 +290,7 @@ impl Test {
             measure::complete(&self.host.luks_header()?),
             "after the first start the TPM asks for the programs, Secure Boot and the files of the start",
         )?;
-        let vault = if crate::ui::exists() {
-            Some(self.set_up(&mut vm)?)
-        } else {
-            None
-        };
+        let vault = self.set_up(&mut vm)?;
 
         self.action(
             &mut vm,
@@ -306,15 +316,8 @@ impl Test {
             self.host.https(8050),
             "HTTPS answers on the address of the machine",
         )?;
-        if let Some(v) = &vault {
-            v.unseal(&self.host)?;
-            self.ok("after the update the same vault is there, closed; its shares open it; secret, owner account and settings are as before");
-        } else {
-            self.check(
-                s.contains("Setup code: "),
-                "the console shows the setup code of the server",
-            )?;
-        }
+        vault.unseal(&self.host)?;
+        self.ok("after the update the same vault is there, closed; its shares open it; secret, owner account and settings are as before");
         let closed = [8022, 8080, 8111, 8355].iter().all(|p| !self.host.open(*p));
         self.check(closed, "nothing answers on ports 22, 80, 111 and 5355")?;
 
@@ -450,11 +453,9 @@ impl Test {
             s.contains(&format!("SR Vault {}", self.versions[1])) && s.contains("slot: b"),
             "a bad update goes back to the old version by itself",
         )?;
-        if let Some(v) = &vault {
-            v.unseal(&self.host)?;
-            self.ok("after the way back the same vault is there, closed; its shares open it; secret, owner account and settings are as before");
-            self.opens_at_console(&mut vm, v)?;
-        }
+        vault.unseal(&self.host)?;
+        self.ok("after the way back the same vault is there, closed; its shares open it; secret, owner account and settings are as before");
+        self.opens_at_console(&mut vm, &vault)?;
         self.action(&mut vm, POWER_OFF, Some("Power off"), "OK")?;
         vm.wait_off(120)?;
         drop(vm);
@@ -481,10 +482,10 @@ impl Test {
             self.host.https(8050),
             "HTTPS answers on the address of the machine",
         )?;
-        self.check(
+        self.check_later(
             self.host.has_ui(8050),
             "the server gives the browser interface, not the placeholder",
-        )?;
+        );
         self.host
             .web_picture(8050, &self.out.join("web-first-setup.png"))?;
         let s = vm.wait_state("Setup code: ", 60)?;
