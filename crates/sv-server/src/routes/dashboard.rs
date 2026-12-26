@@ -46,7 +46,12 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let stats = app.vault.stats()?;
     (out.secrets, out.expiring) = (stats.secrets, stats.expiring_30d);
-    out.machines = Some(app.auth()?.machines.list()?.len() as u64);
+    // One damaged record must not take the whole page away. Without the list there is no number.
+    let machines = app.auth()?.machines.list().map_err(Fail::from);
+    let lost = matches!(&machines, Err(e) if e.code == Fail::record_damaged().code);
+    if !lost {
+        out.machines = Some(machines?.len() as u64);
+    }
     let counts = app.vault.audit_counts(ctx, app.now() - DAY)?;
     if counts.complete {
         out.reveals_24h = Some(count(&counts, |a, o| {
@@ -62,6 +67,13 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         out.recent = app.vault.audit_query(ctx, &all, None, 10)?.items;
     }
     out.warnings = warnings(app, &counts)?;
+    if lost {
+        out.warnings.push(warn(
+            Severity::Critical,
+            "record_damaged",
+            "A stored record of the machines is damaged or gone. An owner finds it on the list of the recovery and can remove it there.",
+        ));
+    }
     ok(&out)
 }
 

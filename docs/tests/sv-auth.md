@@ -197,3 +197,11 @@ break-glass account gets in with password and second factor, and an owner takes 
 | L11 | Lists of local accounts, machines, links and link requests with one lost record | damaged, never the rest as if it were whole | lost.rs |
 | L12 | Machine deleted while an index or a key of another machine is lost | its own credentials are gone, the token is refused | lost.rs |
 | L13 | Two persons with a lost link: may the one approve for the other | refused | lost.rs |
+
+The same with a wrong bit in the file of a running server (crates/sv-server/tests/it/lost_auth.rs):
+
+| No. | Case | Expected | Test |
+|---|---|---|---|
+| S1 | Second factor of a person lost: right password, wrong password, code of an administrator; then removed by an owner | damaged; refused as always; no code; then a new enrolment with a code | lost_auth.rs |
+| S2 | A local account, a machine and a link lost: their pages, the first page; then removed by an owner | damaged, never the rest of the list; opens without the number and says why; as before | lost_auth.rs |
+| S3 | Note about the last sign-in of a break-glass account lost | the core leaves a damaged row with an end out, so this is a first sign-in; if it ever gives the error, the sign-in goes on and nothing is written in its place | not reachable |
