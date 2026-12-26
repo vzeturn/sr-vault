@@ -7,9 +7,19 @@ use crate::{
     store::T,
     vault::Vault,
 };
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 use sv_types::*;
 use uuid::Uuid;
+
+/// The row of a grant. With a mark it gives nothing until an owner confirms it (see `recover.rs`).
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct StoredGrant {
+    #[serde(flatten)]
+    pub grant: Grant,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unproven: Option<ChainSays>,
+}
 
 impl Tx<'_> {
     pub fn rights(&self, actor: &Actor) -> Rights<'_> {
@@ -67,13 +77,14 @@ impl Vault {
         if has_role(&rights, &ctx.actor, roles) {
             return Ok(());
         }
-        if self.shared.refusal(ctx) {
-            self.record(ctx, AuditEvent::new(action, Outcome::Denied))?;
+        let refused = AuditEvent::new(action, Outcome::Denied);
+        if self.shared.refusal(ctx, &refused) {
+            self.record(ctx, refused)?;
         }
         Err(Error::Denied)
     }
 
-    /// Owner, admin, auditor or system.
+    /// Owner, admin, auditor or system. Grants that give nothing after a recovery are in `unproven`.
     pub fn list_grants(&self, ctx: &Context) -> Result<Vec<Grant>> {
         use SystemRole::*;
         self.authorize(ctx, &[Owner, Admin, Auditor], "grant.list")?;
@@ -115,11 +126,21 @@ impl Vault {
         })
     }
 
-    /// Same rules as `put_grant`. The last owner grant without end date stays.
+    /// Same rules as `put_grant`. The last owner grant without end date stays. Works also while changes are
+    /// switched off and on a full disk: what takes a right away must not wait for room.
     pub fn delete_grant(&self, ctx: &Context, id: &str) -> Result<()> {
         let id = parse_id(id)?;
+        let view = self.shared.view()?;
+        let rights = Rights::new(
+            view.grants.values().map(Arc::as_ref),
+            &ctx.actor,
+            self.shared.now(),
+        );
+        // Nobody else may cost the reserve of the disk.
+        let urgent = has_role(&rights, &ctx.actor, &[SystemRole::Owner, SystemRole::Admin])
+            && (view.grants.contains_key(&id) || view.off.contains_key(&id));
         let ctx = ctx.clone();
-        self.writer.submit(move |tx| {
+        self.writer.submit_if(urgent, move |tx| {
             tx.trusted()?;
             // Role first, so that a stranger cannot find out which ids exist.
             tx.need_role(
@@ -127,11 +148,13 @@ impl Vault {
                 &[SystemRole::Owner, SystemRole::Admin],
                 "grant.delete",
             )?;
-            let old = tx.cache.grants.get(&id).cloned().ok_or(Error::NotFound)?;
+            let on = tx.cache.grants.get(&id).map(|g| g.as_ref().clone());
+            let off = tx.cache.off.get(&id).map(|g| g.grant.clone());
+            let old = on.or(off).ok_or(Error::NotFound)?;
             may_change(tx, &ctx, &old, "grant.delete")?;
-            tx.writable()?;
             let had_owner = lasting_owner(tx);
             Arc::make_mut(&mut tx.cache.grants).remove(&id);
+            Arc::make_mut(&mut tx.cache.off).remove(&id);
             keep_owner(tx, had_owner)?;
             tx.remove(T::Grants, id.as_bytes());
             tx.log(&ctx, describe(&old, "grant.delete", Outcome::Success));
@@ -140,7 +163,7 @@ impl Vault {
     }
 }
 
-fn check(g: &Grant, now: TimeMs) -> Result<()> {
+pub(crate) fn check(g: &Grant, now: TimeMs) -> Result<()> {
     if g.subject.trim() != g.subject || g.subject.is_empty() || g.subject.len() > 1024 {
         return Err(Error::Invalid("subject"));
     }
@@ -176,11 +199,12 @@ fn may_change(tx: &mut Tx<'_>, ctx: &Context, g: &Grant, action: &str) -> Result
     Err(Error::Denied)
 }
 
+/// An owner without end date.
+pub(crate) fn lasting(g: &Grant) -> bool {
+    g.system_role == Some(SystemRole::Owner) && g.expires_at.is_none()
+}
 fn lasting_owner(tx: &Tx<'_>) -> bool {
-    tx.cache
-        .grants
-        .values()
-        .any(|g| g.system_role == Some(SystemRole::Owner) && g.expires_at.is_none())
+    tx.cache.grants.values().any(|g| lasting(g))
 }
 fn keep_owner(tx: &Tx<'_>, had_owner: bool) -> Result<()> {
     if had_owner && !lasting_owner(tx) {
@@ -189,7 +213,7 @@ fn keep_owner(tx: &Tx<'_>, had_owner: bool) -> Result<()> {
     Ok(())
 }
 
-fn describe(g: &Grant, action: &str, outcome: Outcome) -> AuditEvent {
+pub(crate) fn describe(g: &Grant, action: &str, outcome: Outcome) -> AuditEvent {
     let caps: BTreeSet<String> = g.capabilities.iter().map(|c| format!("{c:?}")).collect();
     let mut e = AuditEvent::new(action, outcome)
         .target(&g.id, Some(&g.subject_display))

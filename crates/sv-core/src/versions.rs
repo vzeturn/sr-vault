@@ -2,7 +2,7 @@
 use crate::{
     access::parse_id,
     crypto::SecretBytes,
-    engine::{Tx, lock, rd},
+    engine::{Tx, lock},
     error::{Error, Result},
     model::*,
     secrets::{SecretRec, by_id, check_live, check_revision, done},
@@ -178,12 +178,7 @@ impl Tx<'_> {
         new: &NewVersion,
         action: &str,
     ) -> Result<(VersionRecord, Vec<u32>)> {
-        if rd(&self.shared.config)
-            .as_ref()
-            .is_none_or(|c| !c.confirmed)
-        {
-            return Err(Error::SharesNotConfirmed);
-        }
+        self.shares_confirmed()?;
         let version = rec.next_version;
         rec.next_version = version
             .checked_add(1)

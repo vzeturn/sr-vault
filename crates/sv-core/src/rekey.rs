@@ -60,8 +60,9 @@ impl Vault {
         self.set_auto(ctx, Vec::new(), "disabled")
     }
     fn set_auto(&self, ctx: &Context, blobs: Vec<(u32, String)>, what: &'static str) -> Result<()> {
+        let off = blobs.is_empty();
         let ctx = ctx.clone();
-        self.writer.alone(move |e| {
+        let change = move |e: &mut Engine| {
             let mut config = e.config()?;
             if !blobs.is_empty() && blobs.len() != config.roots.len() {
                 return Err(Error::Conflict("the root key was just changed"));
@@ -76,7 +77,12 @@ impl Vault {
             let event =
                 AuditEvent::new("vault.auto_unseal", Outcome::Success).detail("state", what);
             e.save_config(ctx, config, event)
-        })
+        };
+        // Switching it off takes a way in away: also on a full disk.
+        match off {
+            true => self.writer.alone_urgent(change),
+            false => self.writer.alone(change),
+        }
     }
 
     /// Makes a new set of shares. Needs enough old shares. Owner only. The old set stays the valid one, also

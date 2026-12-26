@@ -1,7 +1,7 @@
 //! Secrets: metadata and soft delete. Values are only read in `reveal.rs`.
 use crate::{
     access::parse_id,
-    engine::Tx,
+    engine::{Tx, rd},
     error::{Error, Result},
     model::*,
     policy::{self, Rights},
@@ -42,6 +42,15 @@ pub(crate) struct SecretRec {
     pub versions: Vec<VersionRecord>,
     /// Versions that were AWSPENDING in the rotation that runs now.
     pub rotated: Vec<u32>,
+    /// Set by a recovery: the full protection is on and programs get nothing until an owner confirms it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unproven: Option<Doubt>,
+}
+/// Why a secret is not proven, and what its row said before the protection was put on.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Doubt {
+    pub chain: ChainSays,
+    pub stored: ProtectionChange,
 }
 
 impl SecretRec {
@@ -145,6 +154,22 @@ impl Tx<'_> {
     pub fn view_of(&self, ctx: &Context, rec: &SecretRec) -> Secret {
         rec.view(self.rights(&ctx.actor).on(&rec.name))
     }
+    /// After a recovery two secrets may have one name: only the one that holds it gives it up.
+    pub fn forget_name(&mut self, id: &Uuid, name: &str) {
+        if self.cache.names.get(name) == Some(id) {
+            Arc::make_mut(&mut self.cache.names).remove(name);
+        }
+    }
+    /// No secret before enough of the shares came back.
+    pub fn shares_confirmed(&self) -> Result<()> {
+        match rd(&self.shared.config)
+            .as_ref()
+            .is_some_and(|c| c.confirmed)
+        {
+            true => Ok(()),
+            false => Err(Error::SharesNotConfirmed),
+        }
+    }
     /// Stores changed metadata with the next revision.
     pub fn save(&mut self, id: Uuid, mut rec: SecretRec) -> Result<Arc<SecretRec>> {
         rec.revision += 1;
@@ -218,6 +243,8 @@ impl Vault {
                 tx.deny(&ctx, &rec, action, "name_taken");
                 return Err(Error::Conflict("the name is taken"));
             }
+            // Also without values: the setup may still start again from nothing.
+            tx.shares_confirmed()?;
             tx.writable()?;
             let id = Uuid::new_v4();
             let mut rec = SecretRec {
@@ -238,6 +265,7 @@ impl Vault {
                 next_version: 1,
                 versions: Vec::new(),
                 rotated: Vec::new(),
+                unproven: None,
             };
             if let Some(n) = &new {
                 tx.add_version(&ctx, &id, &mut rec, n, action)?;
@@ -332,7 +360,8 @@ impl Vault {
 
     /// `write` for description, tags, kind, end date and values; `manage` as well for name, sensitivity and
     /// the reason and approval switches. A move that gives the mover new rights is refused. Less protection
-    /// (a switch off, a lower sensitivity, or a protected secret into another folder) also needs an approved
+    /// (a switch off, a lower sensitivity, or a protected secret into another folder or to a name where somebody
+    /// gets rights by it) also needs an approved
     /// `request_protection_change` with the same change; it is used up by this call.
     pub fn update_secret(
         &self,
@@ -484,7 +513,7 @@ impl Vault {
                 }
                 tx.remove(T::Secrets, id.as_bytes());
                 Arc::make_mut(&mut tx.cache.secrets).remove(id);
-                Arc::make_mut(&mut tx.cache.names).remove(&rec.name);
+                tx.forget_name(id, &rec.name);
                 tx.log(&ctx, done("secret.purge", rec));
             }
             Ok(old.len() as u64)

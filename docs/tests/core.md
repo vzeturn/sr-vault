@@ -144,4 +144,41 @@ Written before the fixes. The number is the finding. The review showed the wrong
 | L9 | (A) A forged share spoils only the set of its own session; the number of open sets is limited | review_shares |
 | L10 | (A) The record of a restore is in the chain itself, not in the plain spool | review_audit |
 
+## Cases from the third review: recovery trusts only the chain
+Written before the fixes; where a proof of the review exists it is taken over with the expectation turned round.
+| # | Case | Where |
+|---|---|---|
+| N1a | (A) A share set of somebody else planted as "waiting", one proof removed: gone after the accept, it can not be confirmed, the real shares still open; the same without recovery | review_recovery |
+| N1b | (A) A disabled automatic unseal put back, one proof removed: it does not open; still off after the accept and a restart; switching it on again works | review_recovery |
+| N1c | (A) A waiting set with a root key of another vault, however it got there: refused, the real shares still open | confirm unit |
+| N2a | (A) A removed grant put back: off, marked "removed", named in the answer, in `unproven` and in the audit chain; no reveal; on only through an owner; it can be removed; same after a restart | review_recovery |
+| N2b | (A) An older version of a changed grant: off, marked "changed" | review_recovery |
+| N2c | The chain is whole: untouched grants and protection stay, the owner stays without being named, a rotation of the root key in between changes nothing | review_recovery |
+| N2d | (A) The head row is lost, so the end may be cut off: nothing is proven; without a named owner refused and nothing changed; with one he gets in and confirms the others; a later recovery does not trust the records before this one | review_recovery |
+| N2e | (A) An older secret row with less protection: reason, approval and highest sensitivity, nothing for programs; what the row said is listed; after the confirmation programs read, the protection stays | review_recovery |
+| N2f | (A) Requests and releases never survive a recovery | review_recovery |
+| N2g | (A) One damaged row, no recovery, accept because of a wrong clock: the same rule for this row, the others stay | review_recovery |
+| N2h | (A) A record written into the plain spool with a mark for a removed grant proves nothing | review_recovery |
+| N2i | An admin, a user or a stranger cannot confirm; an unknown id is NotFound; the call for the accept takes only an owner without end date | review_recovery |
+| N2j | Rows that the chain knows and that are gone, and unproven settings, are counted | review_recovery |
+| N2k | The records of a grant were exported and removed: nothing proves it, off | review_recovery |
+| F1a | (A) A record removed or changed, a checkpoint removed: export and prune refuse; not on the console or with too few shares nothing is accepted; accepted, both go on, archive and verification name the part, also after a restart and after the prune | review_gaps |
+| F1b | (A) Another change inside an accepted part, or beside it: a new fault | review_gaps |
+| F1c | An export or prune that ends inside a part: refused with a text that says what to do; nothing damaged: nothing accepted, no record of a part | review_gaps |
+| F1d | (A) An archive whose list of parts was edited, or with a hole that the list does not name: refused | review_gaps |
+| F2 | Taking away a grant and refusing a request work read-only, with little room and on a full disk from the reserve; giving does not; (A) who may not do it does not cost the reserve | review_followup |
+| F4 | (A) A new name inside the folder, with a grant on that very name: needs the second person, as a move does; without such a grant nobody is asked | review_followup |
+| F5 | No secret before the shares are confirmed, also without values: a second init stays possible | review_followup |
+| F6 | The record of merged refusals names what was asked for, up to 20 names, and says when there were more | review_followup |
+
+## Open
+Known, not repaired, kept here so that nobody takes them for new.
+- Settings (the key-value collection) have no mark in the audit chain. A copy of the whole file from the same number of records shows old settings and still fits the outside copy. The records of the server about a change of settings are the only trace.
+- After a recovery the settings are taken over and counted (`collection_unproven`). The server must end the sessions and let people look at settings and local accounts.
+- A grant or secret whose last record was exported and removed counts as unproven at a recovery and must be confirmed by hand.
+- 100 new versions of one secret in a day block more versions for up to 24 hours. This is meant (H3), but one program in a loop can cause it for its own secret.
+- A caller whose write waits behind a long job (rotation of the root key, accept, removal) waits until the job gives way or ends; there is no time limit of its own.
+- The limit for waiting bytes counts values, not names, descriptions and tags.
+- A forged row with a very high record number makes the check name a very long missing part. Accepting it is one part; nothing is repaired by hand.
+
 Cannot happen, no test: two processes on one file (redb takes an exclusive lock on the file; tested only as "second open fails" in seal).

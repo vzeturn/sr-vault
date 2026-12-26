@@ -5,6 +5,7 @@ use crate::{
     crypto::hex,
     engine::{rd, wr},
     error::{Error, Result},
+    gaps::Gap,
     model::*,
     store::{self, T},
     vault::Vault,
@@ -29,6 +30,13 @@ pub(crate) struct Snapshot {
     pub head: Option<Head>,
     pub base: Base,
     pub exported: u64,
+}
+
+impl Snapshot {
+    /// Accepted parts, as the stored head names them.
+    pub fn gaps(&self) -> &[Gap] {
+        self.head.as_ref().map_or(&[], |h| h.gaps.as_slice())
+    }
 }
 
 impl Vault {

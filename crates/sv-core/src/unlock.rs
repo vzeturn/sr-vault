@@ -1,6 +1,7 @@
 //! From root keys to a running vault: reads everything once, compares it with the authenticated head row
 //! and leaves out what is not proven.
 use crate::{
+    access::StoredGrant,
     audit::{Chain, Head, absorb_spool},
     collection,
     crypto::{Key, KeyRing, Subkeys, hex},
@@ -17,7 +18,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
 };
-use sv_types::{Grant, Outcome};
+use sv_types::Outcome;
 use uuid::Uuid;
 
 /// Damaged rows that get an audit record of their own; the rest is counted.
@@ -48,11 +49,10 @@ struct Found {
     faults: Vec<Fault>,
 }
 impl Found {
+    /// In the recovery state nothing proves the row, so it is not looked at any further.
     fn seal_row_good(&self) -> bool {
-        !self
-            .faults
-            .iter()
-            .any(|(t, k, _)| *t == T::Meta && k == row::SEAL)
+        let seal = |(t, k, _): &Fault| *t == T::Meta && k == row::SEAL;
+        self.chain.recovery.is_none() && !self.faults.iter().any(seal)
     }
 }
 
@@ -102,11 +102,20 @@ fn any_opens(txn: &ReadTransaction, ring: &KeyRing) -> Result<bool> {
 /// that is left out only takes rights away.
 fn load(txn: &ReadTransaction, ring: &KeyRing, faults: &mut Vec<Fault>) -> Result<(Cache, KvMap)> {
     let secrets = load_table(txn, ring, T::Secrets, |r: &SecretRec| &r.id, faults)?;
-    let names = secrets.iter().map(|(id, r)| (r.name.clone(), *id));
+    // A name belongs to the proven secret, when an old row claims it too.
+    let (doubted, good): (Vec<_>, Vec<_>) = secrets.iter().partition(|(_, r)| r.unproven.is_some());
+    let names = doubted.into_iter().chain(good);
+    let names = names.map(|(id, r)| (r.name.clone(), *id));
+    let stored = load_table(txn, ring, T::Grants, |g: &StoredGrant| &g.grant.id, faults)?;
+    let (off, on): (Vec<_>, Vec<_>) = stored.iter().partition(|(_, g)| g.unproven.is_some());
+    let on = on
+        .into_iter()
+        .map(|(id, g)| (*id, Arc::new(g.grant.clone())));
     let cache = Cache {
         names: Arc::new(names.collect()),
+        grants: Arc::new(on.collect()),
+        off: Arc::new(off.into_iter().map(|(id, g)| (*id, g.clone())).collect()),
         secrets,
-        grants: load_table(txn, ring, T::Grants, |g: &Grant| &g.id, faults)?,
         approvals: load_table(txn, ring, T::Approvals, |a: &ApprovalRecord| &a.id, faults)?,
     };
     let mut kv = KvMap::new();
@@ -178,10 +187,8 @@ impl Engine {
         }
         let confirms = by_shares && !config.confirmed;
         if confirms || !seal_good {
-            // The parts that shares cannot prove start again from nothing.
             if !seal_good {
-                config.roots.iter_mut().for_each(|r| r.by_auto = None);
-                config.pending = None;
+                config.only_proven();
             }
             config.confirmed = true;
         }
