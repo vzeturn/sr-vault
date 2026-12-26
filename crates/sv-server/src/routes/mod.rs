@@ -18,6 +18,7 @@ pub mod brand;
 pub mod dashboard;
 pub mod grants;
 pub mod machines;
+pub mod microsoft;
 pub mod persons;
 pub mod secrets;
 pub mod settings;
@@ -81,6 +82,8 @@ pub struct Route {
     pub while_sealed: bool,
     /// Reads the whole vault or chain: gets the time of an upload.
     pub slow: bool,
+    /// A page calls it by itself in the background: the call keeps no session alive.
+    pub background: bool,
     pub audit: Audit,
     pub body: Body,
     /// For calls that name nobody whom the server could check before their body, see [`Route::before`]. Every open route
@@ -99,6 +102,7 @@ impl Route {
             step_up: false,
             while_sealed: false,
             slow: false,
+            background: false,
             audit: Audit::Read("shows no value"),
             body: Body::None,
             before: None,
@@ -173,6 +177,10 @@ impl Route {
         self.slow = true;
         self
     }
+    pub const fn background(mut self) -> Self {
+        self.background = true;
+        self
+    }
     pub const fn record(mut self, action: &'static str) -> Self {
         self.audit = Audit::Record(action);
         self
@@ -191,7 +199,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 16] {
+fn tables() -> [&'static [Route]; 17] {
     [
         system::ROUTES,
         auth::ROUTES,
@@ -207,6 +215,7 @@ fn tables() -> [&'static [Route]; 16] {
         brand::ROUTES,
         dashboard::ROUTES,
         settings::ROUTES,
+        microsoft::ROUTES,
         tls::ROUTES,
         crate::aws::ROUTES,
     ]

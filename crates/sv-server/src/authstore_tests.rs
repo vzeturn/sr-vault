@@ -255,3 +255,24 @@ impl From<StoreErrorOr> for Fail {
         sv_auth::AuthError::Store(e.0).into()
     }
 }
+
+/// Requests of a Microsoft sign-in stay in memory, and the ones of a test and of a real sign-in are strangers.
+#[test]
+fn open_requests_of_microsoft_are_neither_on_the_disk_nor_shared_with_the_test() {
+    let f = fixture();
+    let real = SplitStore::new(f.vault.clone(), 0);
+    let test = real.beside();
+    let t = Table::OidcRequest;
+    assert!(real.insert_new(t, "a", b"real", Some(T0 + 10), T0).unwrap());
+    assert!(test.insert_new(t, "a", b"test", Some(T0 + 10), T0).unwrap());
+    assert_eq!(VaultStore::new(f.vault.clone()).count(t).unwrap(), 0);
+    assert_eq!(test.take(t, "a", T0).unwrap().unwrap().as_slice(), b"test");
+    assert_eq!(real.get(t, "a", T0).unwrap().unwrap().as_slice(), b"real");
+    assert_eq!(test.count(t).unwrap(), 0);
+    assert!(test.insert_new(t, "b", b"x", Some(T0 + 10), T0).unwrap());
+    assert!(test.purge_expired(T0 + 10).unwrap() >= 1);
+    // Everything else is the same storage: a test uses the accepted signing keys.
+    let kept = Table::OidcKeys;
+    assert!(real.insert_new(kept, "k", b"key", None, T0).unwrap());
+    assert_eq!(test.get(kept, "k", T0).unwrap().unwrap().as_slice(), b"key");
+}

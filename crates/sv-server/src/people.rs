@@ -175,6 +175,30 @@ pub fn guard(app: &App, ctx: &Context, ids: &[&str], action: &str) -> Result<(),
     Ok(())
 }
 
+/// To be called after a system role was taken from the subject of a grant. Ends what is open of everybody who could have
+/// held it: tickets, sessions, reports of signing keys and links that wait. The second factor stays.
+///
+/// The rights themselves are asked for with every request; this is for what somebody began while they had them. Machines
+/// hold no system roles.
+pub fn role_taken(app: &App, kind: SubjectKind, subject: &str) -> Result<(), Fail> {
+    let auth = app.auth()?;
+    match kind {
+        SubjectKind::User => auth.sign_in.withdraw(subject)?,
+        SubjectKind::SamlGroup | SubjectKind::LdapGroup => {
+            let member = |k: &Known| {
+                let groups = k.groups.as_ref();
+                // Groups that are not known count as this one.
+                groups.is_none_or(|g| g.iter().any(|g| g == subject))
+            };
+            for known in all(&app.vault)?.iter().filter(|k| member(k)) {
+                auth.sign_in.withdraw(&known.id)?;
+            }
+        }
+        SubjectKind::Machine => {}
+    }
+    Ok(())
+}
+
 pub fn all(vault: &Vault) -> Result<Vec<Known>, Fail> {
     const PAGE: usize = 1000;
     let mut out = Vec::new();

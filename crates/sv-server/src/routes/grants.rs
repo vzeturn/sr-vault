@@ -4,6 +4,7 @@ use super::{Access, Route, SMALL};
 use crate::dispatch::{Req, done, ok, page};
 use crate::error::Fail;
 use crate::state::App;
+use crate::withdrawals::{settle, taking};
 use crate::{identity, people};
 use axum::response::Response;
 use std::sync::Arc;
@@ -76,7 +77,22 @@ fn put(app: &App, req: &Req, old: Option<&Grant>) -> Result<Response, Fail> {
         system_role: input.system_role,
         expires_at: input.expires_at,
     };
-    ok(&app.vault.put_grant(&req.ctx, grant)?)
+    let had_role = old.filter(|g| g.system_role.is_some());
+    let Some(old) = had_role else {
+        return ok(&app.vault.put_grant(&req.ctx, grant)?);
+    };
+    let taken = (grant.system_role, grant.subject_kind, &grant.subject)
+        != (old.system_role, old.subject_kind, &old.subject)
+        || grant.expires_at.is_some_and(|at| at <= app.now());
+    if !taken {
+        return ok(&app.vault.put_grant(&req.ctx, grant)?);
+    }
+    let done = taking(app, old.subject_kind, &[&old.subject], || {
+        let done = app.vault.put_grant(&req.ctx, grant)?;
+        people::role_taken(app, old.subject_kind, &old.subject)?;
+        Ok(done)
+    })?;
+    ok(&done)
 }
 
 fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -84,12 +100,23 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    settle(app)?;
     let all = app.vault.list_grants(&req.ctx)?;
     let old = all.iter().find(|g| g.id == req.param("id"));
     put(app, req, Some(old.ok_or_else(Fail::not_found)?))
 }
 
 fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    app.vault.delete_grant(&req.ctx, req.param("id"))?;
+    settle(app)?;
+    let id = req.param("id");
+    let old = app.vault.list_grants(&req.ctx)?;
+    let old = old.into_iter().find(|g| g.id == id);
+    match old.filter(|g| g.system_role.is_some()) {
+        Some(old) => taking(app, old.subject_kind, &[&old.subject], || {
+            app.vault.delete_grant(&req.ctx, id)?;
+            people::role_taken(app, old.subject_kind, &old.subject)
+        })?,
+        None => app.vault.delete_grant(&req.ctx, id)?,
+    }
     done()
 }

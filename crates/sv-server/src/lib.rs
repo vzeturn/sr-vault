@@ -25,6 +25,7 @@ pub mod identity;
 pub mod limits;
 pub mod logging;
 pub mod machine_tries;
+pub mod microsoft;
 pub mod opened;
 pub mod people;
 pub mod restore;
@@ -39,6 +40,7 @@ pub mod syslog;
 pub mod temp;
 pub mod tls;
 pub mod wipe;
+mod withdrawals;
 
 pub use config::Config;
 pub use server::{Running, start};

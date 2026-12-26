@@ -104,6 +104,84 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - G4 The audit cannot be written: the new session of a person and of a machine is closed again; no session is left.
 - G5 Types with secrets are wiped when they are dropped, and none of them can be added without that.
 
+## Microsoft (microsoft.rs, unit tests in state.rs and authstore.rs)
+The server never contacts Microsoft. In the tests a stand-in signs the ID tokens with a key made in the test, and hands its
+key list to the same requests that the browser of an administrator uses. The address of Microsoft is a constant of sv-auth, so
+there is nothing to override, in tests or in production.
+
+Settings
+- MS1 The whole way: ids typed, redirect address copied, keys reported and accepted with a code, test sign-in, switched on, a
+  person signs in and links, comes in without a password the next time.
+- MS2 Tenant and client must be GUIDs: "common", "organizations", "consumers", a domain, an empty one, the nil GUID and a GUID with
+  something behind it are refused, also while switched off, and nothing is saved.
+- MS3 The redirect address comes from the configured name. A Host header, X-Forwarded-Host and an address in the body change nothing.
+- MS4 Switching on is refused without a passed test; with a test of another tenant or another client; with a test older than a day;
+  after a test that failed. A label may change later without a new test. New ids for a sign-in that is on need a new test.
+- MS5 Switching on is refused without a way back: no emergency account with a second factor that has signed in. Counted is none that
+  is switched off, has no role of an administrator, or has only typed its password.
+- MS6 Only one of SAML and Microsoft: neither can be switched on while the other is; two at the same time cannot get past this.
+- MS7 "The vault fetches the keys itself" does not exist yet and is refused, not silently ignored.
+- MS8 Reading and changing: owner and administrator change, the auditor reads (table.rs walks this). A change needs a fresh code.
+- MS9 Switching off, another tenant and another client end the Microsoft sessions at once; emergency and directory sessions go on.
+- MS10 A stored setting that is broken switches off this way in only: the emergency account comes in.
+
+Test sign-in
+- MS10a A directory that is wanted but cannot be used switches Microsoft off too: without a directory an account would come in
+  without the link.
+- MS11 A passed test makes no session, no cookie of a session, no link, no person in the list, and is recorded with who did it.
+- MS12 The state of a test is refused at the real sign-in, and the state of a real sign-in at the test.
+- MS13 The test of one administrator is refused in the session of another one, and with another browser cookie.
+- MS14 A failed test (wrong tenant, unknown key, refused by Microsoft) says why, is recorded and does not count.
+- MS15 A test that was started before the ids changed does not count for the new ones.
+
+Sign-in
+- MS16 Refused, one answer for all, the reason in the audit only: wrong tenant, audience, issuer, nonce, version, expired, not yet
+  valid, algorithm "none", HS256 with the public key, changed body.
+- MS17 Replay: the same token and state a second time. Another browser. No cookie. State of nobody.
+- MS18 A key that is not accepted: refused with its own text, an alert in the audit. A removed key ends the sessions it made.
+- MS19 While Microsoft is off: start, redeem, finish and link are refused, also for a sign-in that began before.
+- MS20 While Microsoft is broken (no key, wrong ids): the emergency account and the directory come in.
+- MS21 What Microsoft answered instead of a code comes back as a text a person can act on; an unknown one as a general text, and
+  nothing of what the address held is in the answer or in the audit.
+- MS22 The address given to the browser belongs to Microsoft and to the tenant; the page to return to is one of our own.
+- MS23 The code verifier is given only to the browser that started, and no more once the request is used up.
+- MS23a The tenant of personal accounts is refused like "common". SAML and Microsoft both stored as on (an old copy): Microsoft stays off, the rest works.
+- MS24 The cookie: __Host-, Secure, HttpOnly, SameSite=Lax, Path=/. State and nonce are not in the audit or the log.
+- MS25 Starting without signing in writes nothing to the disk.
+
+Link
+- MS26 Equal names: password and code of the directory account link at once. The next sign-in needs neither.
+- MS27 Different names: waits for another administrator, says until when, and opens the directory session only.
+- MS28 Confirmation: not by the person who asked, not by an emergency account, not without a code, not by an operator. By another
+  administrator it links. Refused: nothing is linked, the person can ask again.
+- MS29 The ticket of the link: refused in another browser, a second time, with a wrong password (recorded, never the name typed).
+- MS30 Wrong code after the right password: not linked.
+
+Keys
+- MS31 Reported by one administrator: opens nothing. Reported by a second one or accepted with a code: opens. An operator, a session
+  without the code of the vault and a wrong code change nothing.
+- MS32 The decision names the fingerprint that was on the screen and the id of the key: they must belong together.
+- MS31a The daily report of a page that is open (quiet=1) counts and keeps no session alive: after the idle time it is over.
+- MS33 A list that is too long, holds no usable key or two keys with one id is refused.
+
+Rights that end
+- MS34 A role is taken away (grant to the person, grant to a group, role of an emergency account, grant changed to another role): the
+  open sessions of the person end, reports of keys and waiting links of theirs do not count any more. A grant without a role: the
+  session goes on. A refused change ends nothing.
+
+Browser
+- MS35 login.microsoftonline.com is allowed on /signin/microsoft, for connections only, and on no other answer: every other page, the
+  API, files, refusals and addresses that only look alike.
+- MS36 /signin/microsoft is the page of the vault, also while the vault is sealed, and never for the listener of applications.
+
+Alerts
+- MS37 Every alert of the sign-in part leaves a record with who, what and by whom, and a line in the system log without names.
+
+Races and stops
+- MS38 The disk fails at any of these calls: no session, no link, nothing half done (table.rs walks this).
+- MS39 Two times "on" at the same time, and "on" at the same time as SAML "on": exactly one is on.
+- MS40 The vault is sealed between start and finish: refused, a new start works.
+
 ## Secrets, approvals, administration (secrets.rs, admin.rs)
 - S1 Create, list, edit, versions, delete, restore; answers never hold values; only reveal does.
 - S2 Reveal: reason, approval by a second person, never by the same person, step-up for critical ones.
@@ -263,6 +341,17 @@ The systems are made-up drivers behind the interface that the rotation part will
 - C11 An account held by another secret: said, with the name only for who may see it.
 - C12 Delete is refused while secrets use the service.
 - C13 Without the rotation part every step that needs it says "not available"; nothing counts as checked.
+
+## Withdrawals (withdrawals.rs)
+The change and the end of the sessions are two writes. The storage fails at each write of the change in turn; the server starts
+again and the administrator tries a second time. After that no session is open, whatever the second answer says.
+- WD1 A role is taken away.
+- WD2 The link between a Microsoft account and a directory account is removed.
+- WD3 An emergency account is deleted.
+- WD4 The second factor is replaced with a new one-time code.
+- WD5 Nobody tries again: the work of every minute ends the sessions.
+- WD6 A Microsoft sign-in that runs while Microsoft is switched off: its session ends before its answer is sent.
+- WD7 A change that is refused ends nothing, and a change that came to its end is not repeated.
 
 ## Browser (browser.rs, run by hand)
 The built interface in a Chromium against `sr-vaultd` as a process of its own:

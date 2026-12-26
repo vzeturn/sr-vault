@@ -3,8 +3,8 @@
 //! Every method is one compare-and-swap in one transaction of the vault. The row key is a hash; the real key stands
 //! in front of the value inside the encrypted part, because `list` has to give it back.
 //!
-//! Open SAML requests and tickets between two factors stay in memory. A stranger can create the first kind without
-//! signing in, so they must not reach the disk; and an answer to a request that a seal or a restart has forgotten is
+//! Open requests to SAML and to Microsoft and tickets between two factors stay in memory. A stranger can create the
+//! first two kinds without signing in, so they must not reach the disk; and an answer to a request that a seal or a restart has forgotten is
 //! refused, so nothing can be used twice.
 //!
 //! Used AWS signatures stay in memory as well, one for each write. Here a forgotten one would be accepted again, as
@@ -66,6 +66,21 @@ pub fn audited<T, E: Into<Fail>>(
     audited_in(&app.vault, &app.denials, ctx, to, event, change)
 }
 
+/// As `audited`, for a change that proves somebody on the way: `refused` records why nothing was changed, more exactly
+/// than the answer says it, and gives the answer.
+pub fn audited_or<T, E: Into<Fail>>(
+    app: &App,
+    ctx: &Context,
+    to: Change,
+    event: AuditEvent,
+    refused: impl FnOnce(E) -> Fail,
+    change: impl FnOnce() -> Result<T, E>,
+) -> Result<T, Fail> {
+    audited_with(&app.vault, &app.denials, ctx, to, event, change, |e, _| {
+        refused(e)
+    })
+}
+
 fn audited_in<T, E: Into<Fail>>(
     vault: &Vault,
     denials: &Denials,
@@ -74,13 +89,31 @@ fn audited_in<T, E: Into<Fail>>(
     event: AuditEvent,
     change: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, Fail> {
+    audited_with(vault, denials, ctx, to, event, change, |e, mut failed| {
+        let fail: Fail = e.into();
+        failed = failed.detail("why", fail.code);
+        failed.outcome = Outcome::Failure;
+        denials.refused(vault, ctx, failed);
+        fail
+    })
+}
+
+fn audited_with<T, E: Into<Fail>>(
+    vault: &Vault,
+    denials: &Denials,
+    ctx: &Context,
+    to: Change,
+    event: AuditEvent,
+    change: impl FnOnce() -> Result<T, E>,
+    unchanged: impl FnOnce(E, AuditEvent) -> Fail,
+) -> Result<T, Fail> {
     let _detach = Detach;
     ATTACHED.set(Some(Attached {
         to,
         ctx: ctx.clone(),
         event: event.clone(),
     }));
-    let result = change().map_err(Into::into);
+    let result = change();
     let left = ATTACHED.take();
     match result {
         Ok(done) => {
@@ -89,12 +122,11 @@ fn audited_in<T, E: Into<Fail>>(
             }
             Ok(done)
         }
-        Err(fail) => {
-            let mut failed = event.detail("why", fail.code);
-            if left.is_none() {
-                // The change is on the disk with its record, but something that belongs to it did not work.
-                failed = failed.detail("changed", "partly");
-            }
+        Err(e) if left.is_some() => Err(unchanged(e, event)),
+        Err(e) => {
+            // The change is on the disk with its record, but something that belongs to it did not work.
+            let fail: Fail = e.into();
+            let mut failed = event.detail("why", fail.code).detail("changed", "partly");
             failed.outcome = Outcome::Failure;
             denials.refused(vault, ctx, failed);
             Err(fail)
@@ -278,7 +310,9 @@ pub struct SplitStore {
     /// Milliseconds. The memory part knows nothing from before.
     pub opened_at: i64,
     disk: VaultStore,
-    memory: MemoryStore,
+    memory: Arc<MemoryStore>,
+    /// Open requests to Microsoft.
+    requests: MemoryStore,
 }
 
 impl SplitStore {
@@ -287,14 +321,26 @@ impl SplitStore {
         Self {
             opened_at,
             disk: VaultStore::new(vault),
-            memory: MemoryStore::default(),
+            memory: Arc::default(),
+            requests: MemoryStore::default(),
+        }
+    }
+    /// The same storage, but with open requests to Microsoft of its own: what begins at one cannot end at the other.
+    #[must_use]
+    pub fn beside(&self) -> Self {
+        Self {
+            opened_at: self.opened_at,
+            disk: VaultStore::new(Arc::clone(&self.disk.vault)),
+            memory: Arc::clone(&self.memory),
+            requests: MemoryStore::default(),
         }
     }
     fn part(&self, table: Table) -> &dyn Store {
         match table {
             Table::SamlRequest | Table::SamlAssertion | Table::Ticket | Table::AwsReplay => {
-                &self.memory
+                &*self.memory
             }
+            Table::OidcRequest => &self.requests,
             _ => &self.disk,
         }
     }
@@ -335,7 +381,8 @@ impl Store for SplitStore {
         self.part(table).count(table)
     }
     fn purge_expired(&self, now: i64) -> Result<usize, StoreError> {
-        Ok(self.memory.purge_expired(now)? + self.disk.purge_expired(now)?)
+        let memory = self.memory.purge_expired(now)? + self.requests.purge_expired(now)?;
+        Ok(memory + self.disk.purge_expired(now)?)
     }
 }
 

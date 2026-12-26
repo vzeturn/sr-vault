@@ -5,11 +5,12 @@ use crate::denials::Denials;
 use crate::error::Fail;
 use crate::limits::Limiter;
 use crate::machine_tries::MachineTries;
+use crate::microsoft::Trial;
 use crate::temp::Temp;
 use crate::tls::{TlsError, TlsState};
 use crate::{authstore::SplitStore, settings, setup};
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use sv_auth::cidr::Cidr;
 use sv_auth::ldap::{LdapDirectory, PasswordDirectory};
 use sv_auth::local::{HashCost, LocalAccounts};
@@ -110,8 +111,45 @@ impl AlertSink for AuditAlerts {
             Alert::PersonsUnlinked { identity, by } => event
                 .target(identity, None)
                 .detail("by", by.as_deref().unwrap_or("vault")),
+            Alert::MicrosoftCodesBlocked { factor } => event.target(factor, None),
+            Alert::LinkRequested {
+                identity,
+                person,
+                ends_at,
+            } => event
+                .target(identity, None)
+                .detail("person", person)
+                .detail("ends_at", *ends_at),
+            Alert::LinkRefused {
+                identity,
+                person,
+                by,
+            } => event
+                .target(identity, None)
+                .detail("person", person)
+                .detail("by", by),
+            Alert::SigningKeyReported {
+                kid,
+                fingerprint,
+                by,
+            } => event.target(fingerprint, Some(kid)).detail("by", by),
+            Alert::SigningKeyAccepted {
+                kid,
+                fingerprint,
+                by,
+            }
+            | Alert::SigningKeyRemoved {
+                kid,
+                fingerprint,
+                by,
+            } => event
+                .target(fingerprint, Some(kid))
+                .detail("by", by.join(", ")),
+            Alert::SigningKeyUnknown { kid } => event.detail("kid", kid),
+            Alert::SigningKeysUnknown => event,
+            // A new kind of alert is still recorded with its code, and the log says that details are missing.
             other => {
-                tracing::warn!(alert = other.code(), "this alert has no details here yet");
+                tracing::error!(alert = other.code(), "this alert has no details here yet");
                 event
             }
         };
@@ -135,7 +173,32 @@ pub struct Auth {
     /// The same one that checks the passwords, for questions about somebody who is not signing in.
     pub directory: Option<Arc<dyn PasswordDirectory>>,
     pub methods: AuthMethods,
+    /// The test sign-in at Microsoft. None: tenant id and client id are not saved.
+    pub trial: Option<Trial>,
     store: Arc<SplitStore>,
+    /// Where the services of this moment are.
+    slot: Weak<RwLock<Option<Arc<Auth>>>>,
+}
+
+type Slot = Arc<RwLock<Option<Arc<Auth>>>>;
+
+/// The last call on replaced services has ended, and only then is its answer sent. It can have opened a session by
+/// settings that are gone, for example of Microsoft after that was switched off.
+impl Drop for Auth {
+    fn drop(&mut self) {
+        let Some(slot) = self.slot.upgrade() else {
+            return;
+        };
+        let now = slot.read().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(now) = now
+            && let Err(e) = now.sign_in.close_unbacked_sessions()
+        {
+            tracing::error!(
+                reason = e.audit_reason(),
+                "sessions of the settings from before are still open"
+            );
+        }
+    }
 }
 
 impl Auth {
@@ -151,7 +214,8 @@ impl Auth {
     }
 
     pub fn purge(&self, now: i64) -> Result<usize, sv_auth::StoreError> {
-        self.store.purge_expired(now)
+        let trial = self.trial.as_ref().map_or(Ok(0), |t| t.purge(now))?;
+        Ok(trial + self.store.purge_expired(now)?)
     }
 }
 
@@ -178,12 +242,13 @@ pub struct App {
     pub requests: AtomicU64,
     /// The process cannot go on safely and must be started again.
     pub restart: Notify,
-    auth: RwLock<Option<Arc<Auth>>>,
+    auth: Slot,
     /// Held during setup, unseal, seal and changes of the sign-in settings.
     life: Mutex<()>,
     /// Held while a break-glass account changes, so that two calls cannot remove the last owner together.
     accounts: Mutex<()>,
     changes: Mutex<()>,
+    withdrawals: Mutex<()>,
 }
 
 pub struct LifeGuard<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
@@ -221,9 +286,10 @@ impl App {
             chain_damaged: AtomicBool::new(false),
             requests: AtomicU64::new(0),
             restart: Notify::new(),
-            auth: RwLock::new(None),
+            auth: Slot::default(),
             life: Mutex::new(()),
             accounts: Mutex::new(()),
+            withdrawals: Mutex::new(()),
             config,
         };
         crate::brand::load(&app);
@@ -256,6 +322,15 @@ impl App {
         LifeGuard(self.changes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// One change that takes something away at a time, see withdrawals.rs.
+    pub fn withdrawals(&self) -> LifeGuard<'_> {
+        LifeGuard(
+            self.withdrawals
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
     pub fn accounts(&self) -> LifeGuard<'_> {
         LifeGuard(self.accounts.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -270,7 +345,12 @@ impl App {
     }
 
     fn set_auth(&self, new: Option<Arc<Auth>>) {
-        *self.auth.write().unwrap_or_else(PoisonError::into_inner) = new;
+        let old = {
+            let mut slot = self.auth.write().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *slot, new)
+        };
+        // Not while the slot is locked: see the end of [`Auth`].
+        drop(old);
     }
 
     /// Makes the sign-in services follow the state of the vault. Call after everything that seals or unseals.
@@ -297,11 +377,16 @@ impl App {
         self.sync_auth(life);
     }
 
-    /// After a change of the SAML, LDAP or session settings. Open tickets and SAML requests go on.
+    /// After a change of the settings for signing in. Open tickets and requests to SAML and Microsoft go on; an open test of
+    /// the Microsoft sign-in ends.
     pub fn reload_auth(&self) -> Result<(), Fail> {
         let _life = self.life();
         let old = self.auth()?;
-        self.set_auth(Some(self.build_auth(Some(&old))?));
+        let new = self.build_auth(Some(&old))?;
+        self.set_auth(Some(Arc::clone(&new)));
+        // A sign-in through the old settings can have ended after the new services looked at the sessions. One that
+        // still runs is looked at when it ends, see the end of [`Auth`].
+        new.sign_in.close_unbacked_sessions()?;
         Ok(())
     }
 
@@ -326,6 +411,7 @@ impl App {
                 .map(Arc::new)
         });
         let ldap: Option<LdapSettings> = settings::get(&self.vault, settings::LDAP)?;
+        let directory_wanted = ldap.as_ref().is_some_and(|s| s.mode != LdapMode::Off);
         let directory = match (&self.hooks.directory, ldap) {
             (Some(d), _) => Some(Arc::clone(d)),
             (None, Some(s)) if s.mode != LdapMode::Off => {
@@ -355,21 +441,34 @@ impl App {
             Arc::clone(&kept),
             Arc::clone(&clock),
         )?;
+        let mut wanted = crate::microsoft::load(self)?;
+        if wanted.enabled && saml.is_some() {
+            // The routes do not let this happen. Both together would let nobody in at all.
+            tracing::error!("SAML and Microsoft are both on; Microsoft stays off");
+            wanted.enabled = false;
+        }
+        if wanted.enabled && directory_wanted && directory.is_none() {
+            // Without a directory every account of the tenant comes in without the link to a directory account.
+            tracing::error!("the directory cannot be used; Microsoft stays off");
+            wanted.enabled = false;
+        }
+        let alerts: Arc<dyn AlertSink> = Arc::new(AuditAlerts(Arc::clone(&self.vault)));
+        let (oidc, trial) = crate::microsoft::services(self, &wanted, &store, &alerts).unzip();
+        let microsoft = oidc.as_ref().is_some_and(|o| o.is_enabled());
         let methods = AuthMethods {
             saml: saml.is_some(),
             ldap: directory.is_some(),
             local: true,
-            sso_label: label,
-            microsoft: false,
-            auto_sign_in: saml.is_some() && sso.auto_sign_in,
+            sso_label: if microsoft { wanted.label } else { label },
+            microsoft,
+            auto_sign_in: (saml.is_some() || microsoft) && sso.auto_sign_in,
         };
-        let alerts: Arc<dyn AlertSink> = Arc::new(AuditAlerts(Arc::clone(&self.vault)));
         let sign_in = SignIn::new(SignInParts {
             throttle: Throttle::new(ThrottleConfig::default(), Arc::clone(&clock))?,
             directory: directory.clone(),
             local: Arc::clone(&local),
             saml: saml.clone(),
-            oidc: None,
+            oidc,
             people: People::new(Arc::clone(&kept), Arc::clone(&clock)),
             tickets: Tickets::new(Arc::clone(&kept), Arc::clone(&clock)),
             totp: TotpService::new(
@@ -390,7 +489,9 @@ impl App {
             saml,
             directory,
             methods,
+            trial,
             store,
+            slot: Arc::downgrade(&self.auth),
         }))
     }
 }
@@ -426,6 +527,104 @@ mod tests {
             let a = all.iter().find(|a| a.action == action).unwrap();
             assert!(a.target_id.as_deref() == Some("break.glass"));
             assert_eq!(a.details["count"], count);
+        }
+    }
+
+    /// Every alert of the sign-in reaches the audit, which goes on to the system log, with everything it says.
+    #[test]
+    fn every_alert_is_recorded_with_all_it_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(&dir.path().join("v.db"), Options::default()).unwrap();
+        let ctx = Context::system("test");
+        vault.init(&ctx, ShareOptions::default()).unwrap();
+        let vault = Arc::new(vault);
+        let sink = AuditAlerts(Arc::clone(&vault));
+        let t = str::to_owned;
+        let (kid, fingerprint, by) = (|| t("a-kid"), || t("a-fingerprint"), || t("an-admin"));
+        let (identity, person, factor) = (|| t("an-identity"), || t("a-person"), || t("a-factor"));
+        let all = [
+            Alert::FactorBlocked { factor: factor() },
+            Alert::FactorSlowed { factor: factor() },
+            Alert::MicrosoftCodesBlocked { factor: factor() },
+            Alert::WrongCodes {
+                factor: factor(),
+                count: 4711,
+            },
+            Alert::WrongPasswords {
+                account: t("an-account"),
+                count: 4711,
+            },
+            Alert::FactorEnrolled {
+                person: person(),
+                login: t("a-login"),
+            },
+            Alert::PersonsLinked {
+                identity: identity(),
+                person: person(),
+                by: Some(by()),
+            },
+            Alert::PersonsUnlinked {
+                identity: identity(),
+                by: Some(by()),
+            },
+            Alert::LinkRequested {
+                identity: identity(),
+                person: person(),
+                ends_at: 4711,
+            },
+            Alert::LinkRefused {
+                identity: identity(),
+                person: person(),
+                by: by(),
+            },
+            Alert::SigningKeyReported {
+                kid: kid(),
+                fingerprint: fingerprint(),
+                by: by(),
+            },
+            Alert::SigningKeyAccepted {
+                kid: kid(),
+                fingerprint: fingerprint(),
+                by: vec![by()],
+            },
+            Alert::SigningKeyRemoved {
+                kid: kid(),
+                fingerprint: fingerprint(),
+                by: vec![by()],
+            },
+            Alert::SigningKeyUnknown { kid: kid() },
+            Alert::SigningKeysUnknown,
+        ];
+        // A new alert in sv-auth makes this list too short.
+        let source = include_str!("../../sv-auth/src/alert.rs");
+        assert_eq!(source.matches(" => \"").count(), all.len());
+        for alert in all {
+            let said = format!("{alert:?}");
+            let action = format!("auth.{}", alert.code());
+            sink.raise(alert);
+            let filter = AuditFilter {
+                action: Some(action.clone()),
+                ..AuditFilter::default()
+            };
+            let found = vault.audit_query(&ctx, &filter, None, 10).unwrap().items;
+            assert_eq!(found.len(), 1, "{action}");
+            let record = format!("{:?}", found[0]);
+            for word in [
+                "a-kid",
+                "a-fingerprint",
+                "an-admin",
+                "an-identity",
+                "a-person",
+                "a-factor",
+                "an-account",
+                "a-login",
+                "4711",
+            ] {
+                assert!(
+                    !said.contains(word) || record.contains(word),
+                    "{action} does not say {word}"
+                );
+            }
         }
     }
 }
