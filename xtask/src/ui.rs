@@ -3,6 +3,7 @@ use crate::docker::Container;
 use crate::{Res, root, say};
 
 const TOOLS: &str = "/w/tools";
+const KEPT: &str = "/target/downloads";
 /// Folder with the built files. The build of the server stops when it has no index.html.
 pub const DIST: &str = "/src/crates/sv-ui/dist";
 const CONFIG: &str = "crates/sv-ui/Trunk.toml";
@@ -34,13 +35,21 @@ pub fn exists() -> bool {
 /// `env`: settings of every cargo call.
 pub fn build(c: &Container, env: &[(&str, &str)], toolchain: &str) -> Res<()> {
     say("building the browser interface");
-    c.run(&["mkdir", "-p", TOOLS])?;
+    c.run(&["mkdir", "-p", TOOLS, KEPT])?;
     for (url, sha256, program) in DOWNLOADS {
-        let archive = format!("{TOOLS}/archive");
-        c.quiet(&[], &["curl", "-fsSL", "--retry", "3", "-o", &archive, url])?;
-        let found = c.output(&["sha256sum", &archive])?;
-        if found.split(' ').next() != Some(sha256) {
-            return Err(format!("wrong checksum: {url}").into());
+        // Kept between the runs; the checksum is looked at every time.
+        let archive = format!("{KEPT}/{sha256}");
+        let right = || {
+            c.output(&["sha256sum", &archive])
+                .is_ok_and(|o| o.split(' ').next() == Some(sha256))
+        };
+        if !right() {
+            let mut a = vec!["curl", "-fsSL", "--retry", "5", "--retry-all-errors"];
+            a.extend(["-o", archive.as_str(), url]);
+            c.quiet(&[], &a)?;
+            if !right() {
+                return Err(format!("wrong checksum: {url}").into());
+            }
         }
         let strip = format!("--strip-components={}", program.matches('/').count());
         c.run(&["tar", "-xzf", &archive, "-C", TOOLS, &strip, program])?;
