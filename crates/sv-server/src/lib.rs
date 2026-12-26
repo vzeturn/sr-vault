@@ -23,6 +23,7 @@ pub mod identity;
 pub mod limits;
 pub mod logging;
 pub mod machine_tries;
+pub mod opened;
 pub mod people;
 pub mod routes;
 pub mod server;

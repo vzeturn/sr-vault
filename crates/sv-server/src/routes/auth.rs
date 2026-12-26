@@ -9,6 +9,7 @@ use crate::back::HOME;
 use crate::dispatch::{self, COOKIE, CSRF_HEADER, Req, bucket, done, ok, set_cookie};
 use crate::error::Fail;
 use crate::limits::{Pool, counted};
+use crate::opened::{close, or_closed};
 use crate::setup::{self, wait};
 use crate::state::{App, Auth};
 use crate::{identity, people};
@@ -17,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use std::time::Instant;
 use sv_auth::saml::{BROWSER_COOKIE, SamlStart};
-use sv_auth::session::{NewSession, Session, Sessions, StepUpPurpose as Purpose};
+use sv_auth::session::{NewSession, Session, StepUpPurpose as Purpose};
 use sv_auth::signin::{Realm, SamlOutcome};
 use sv_auth::store::Table;
 use sv_auth::totp::Codes;
@@ -235,25 +236,11 @@ fn opened(
         set_cookie(&mut res, &session_cookie(new.token.expose(), ""))?;
         Ok(res)
     };
-    let res = or_closed(sessions, new.token.expose(), finish())?;
+    let res = or_closed(sessions, new.token.expose(), finish)?;
     if let Some(before) = dispatch::cookie(&req.headers, COOKIE) {
         close(sessions, before.expose());
     }
     Ok(res)
-}
-
-fn close(sessions: &Sessions, token: &str) {
-    if let Err(e) = sessions.close(token) {
-        tracing::error!(reason = e.audit_reason(), "a session could not be closed");
-    }
-}
-
-/// What a sign-in or a confirmation gave ends when a later step, such as its audit record, failed.
-fn or_closed<T>(sessions: &Sessions, token: &str, done: Result<T, Fail>) -> Result<T, Fail> {
-    if done.is_err() {
-        close(sessions, token);
-    }
-    done
 }
 
 fn methods(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
@@ -436,7 +423,10 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     const ACTION: &str = "auth.enrol";
     let mut input: TotpEnrolRequest = req.json()?;
     let ticket = Secret::new(std::mem::take(&mut input.ticket));
-    let code = input.enrol_code.take().map(|c| Secret::new(c.trim().to_owned()));
+    let code = input
+        .enrol_code
+        .take()
+        .map(|c| Secret::new(c.trim().to_owned()));
     let auth = app.auth()?;
     let (ctx, begun) = match code.filter(|c| !c.is_empty()) {
         Some(code) => {
@@ -476,11 +466,10 @@ fn step_up(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .sign_in
         .step_up_totp(token.expose(), typed.codes(), req.ip)
         .map_err(|e| refuse(app, req, ACTION, None, e))?;
-    let recorded = app
-        .vault
-        .record(&req.ctx, AuditEvent::new(ACTION, Outcome::Success))
-        .map_err(Fail::from);
-    or_closed(auth.sign_in.sessions(), token.expose(), recorded)?;
+    or_closed(auth.sign_in.sessions(), token.expose(), || {
+        let event = AuditEvent::new(ACTION, Outcome::Success);
+        Ok(app.vault.record(&req.ctx, event)?)
+    })?;
     ok(&describe(app, &session, 0)?)
 }
 
@@ -557,11 +546,10 @@ fn machine(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let sessions = auth.sign_in.sessions();
     let new = sessions.open_machine(&who)?;
     let ctx = identity::signed_in(&req.ctx, &new.session);
-    let recorded = app
-        .vault
-        .record(&ctx, AuditEvent::new(ACTION, Outcome::Success))
-        .map_err(Fail::from);
-    or_closed(sessions, new.token.expose(), recorded)?;
+    or_closed(sessions, new.token.expose(), || {
+        let event = AuditEvent::new(ACTION, Outcome::Success);
+        Ok(app.vault.record(&ctx, event)?)
+    })?;
     app.limiter.known.add(counted(req.ip), Instant::now());
     let left = (new.session.expires_at - app.now()).max(0) / 1000;
     ok(&MachineToken {

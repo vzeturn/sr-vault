@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 use super::*;
 use std::sync::atomic::{AtomicI64, Ordering};
 use sv_core::{AuditFilter, Options, ShareOptions};
@@ -167,6 +167,81 @@ fn a_change_has_exactly_one_audit_record() {
     // The next write of this thread carries no old record.
     s.insert_new(Table::Machine, "c", b"1", None, T0).unwrap();
     assert_eq!(log("t.bad").len() + log("t.two").len(), 2);
+}
+
+/// R8, R9. A write that is not the change never carries its record: here the session of the administrator, whose "last
+/// seen" is written on the way.
+#[test]
+fn another_write_never_carries_the_record() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let ctx = Context::system("test");
+    let log = |a: &str| {
+        let filter = AuditFilter {
+            action: Some(a.into()),
+            ..AuditFilter::default()
+        };
+        f.vault.audit_query(&ctx, &filter, None, 10).unwrap().items
+    };
+    let denials = Denials::default();
+    let run = |name: &str, change: &dyn Fn() -> Result<(), StoreErrorOr>| {
+        let event = AuditEvent::new(name, Outcome::Success);
+        let to = Change::Put(Table::Machine);
+        audited_in(&f.vault, &denials, &ctx, to, event, change)
+    };
+    let stop = || StoreErrorOr(StoreError("test"));
+    s.insert_new(Table::Session, "me", b"1", None, T0).unwrap();
+    s.insert_new(Table::Machine, "old", b"1", None, T0).unwrap();
+
+    // Every other kind of write, and then the change does not happen.
+    let r = run("t.stopped", &|| {
+        assert!(s.replace(Table::Session, "me", b"1", b"1", T0)?);
+        s.insert_new(Table::MachineIndex, "a", b"1", None, T0)?;
+        s.take(Table::Machine, "old", T0)?;
+        s.purge_expired(T0)?;
+        Err(stop())
+    });
+    assert!(r.is_err());
+    let all = log("t.stopped");
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].outcome, Outcome::Failure);
+    assert!(!all[0].details.contains_key("changed"));
+
+    // A change that does not find its place wrote nothing.
+    let r = run("t.clash", &|| {
+        s.insert_new(Table::Machine, "new", b"1", None, T0)?;
+        Ok(())
+    });
+    assert!(r.is_ok());
+    let r = run("t.clash", &|| {
+        assert!(!s.insert_new(Table::Machine, "new", b"2", None, T0)?);
+        Err(stop())
+    });
+    assert!(r.is_err());
+    let all: Vec<_> = log("t.clash").iter().map(|r| r.outcome).collect();
+    assert_eq!(all.len(), 2);
+    assert!(all.contains(&Outcome::Failure) && all.contains(&Outcome::Success));
+
+    // The change happened, and what belongs to it did not: both are told.
+    let r = run("t.partly", &|| {
+        s.insert_new(Table::Machine, "half", b"1", None, T0)?;
+        Err(stop())
+    });
+    assert!(r.is_err());
+    let all = log("t.partly");
+    let partly =
+        |r: &&sv_types::AuditRecord| r.details.get("changed").is_some_and(|c| c == "partly");
+    assert_eq!(all.len(), 2);
+    assert_eq!(all.iter().filter(partly).count(), 1);
+
+    // Nothing stays behind for the next request on this thread, not even after a panic.
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run("t.panic", &|| panic!("made up"))
+    }));
+    assert!(r.is_err());
+    s.insert_new(Table::Machine, "later", b"1", None, T0)
+        .unwrap();
+    assert_eq!(log("t.panic").len(), 0);
 }
 
 struct StoreErrorOr(StoreError);

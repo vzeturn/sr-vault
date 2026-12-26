@@ -19,6 +19,13 @@ pub const DIRECTORY_PASSWORD: &str = "made up directory password";
 pub struct Directory;
 /// Identity and login of everybody who was asked for with [`PasswordDirectory::check`].
 static SEEN: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// What the directory answers from now on when it is asked for an account, by identity: other groups, or nothing.
+static NOW: Mutex<BTreeMap<String, Option<Vec<String>>>> = Mutex::new(BTreeMap::new());
+/// All tests of a run share the directory: use a name that no other test has.
+pub fn directory_says(login: &str, groups: Option<&[&str]>) {
+    let groups = groups.map(|all| all.iter().map(|g| (*g).to_owned()).collect());
+    NOW.lock().unwrap().insert(ldap_id(login), groups);
+}
 
 fn principal(login: &str) -> Principal {
     Principal::new(
@@ -64,10 +71,13 @@ impl PasswordDirectory for Directory {
     ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
         Box::pin(async move {
             let login = SEEN.lock().unwrap().get(identity).cloned();
-            login.map_or_else(
-                || Err(Refusal::UnknownAccount.into()),
-                |login| Ok(principal(&login)),
-            )
+            let mut found = principal(&login.ok_or(Refusal::UnknownAccount)?);
+            match NOW.lock().unwrap().get(identity) {
+                Some(Some(groups)) => found.groups.clone_from(groups),
+                Some(None) => return Err(AuthError::Unavailable("directory")),
+                None => {}
+            }
+            Ok(found)
         })
     }
 }

@@ -1,6 +1,6 @@
 //! Refusals cost little, none is lost, and an administrative change has its record exactly when it happened
 //! (docs/tests/sv-server.md, R1 to R10).
-use crate::aws::{Key, sign};
+use crate::aws::sign;
 use crate::people::Person;
 use crate::samples::{World, machine_input};
 use crate::support::{Client, Server};
@@ -15,7 +15,13 @@ use tokio::task::JoinSet;
 const MACHINE: &str = "/api/v1/auth/machine";
 
 /// The same request often, over a few connections that stay open. How often each status came.
-async fn many(c: &Client, method: Method, path: &str, body: String, n: usize) -> BTreeMap<u16, usize> {
+async fn many(
+    c: &Client,
+    method: Method,
+    path: &str,
+    body: String,
+    n: usize,
+) -> BTreeMap<u16, usize> {
     const CONNECTIONS: usize = 8;
     assert_eq!(n % CONNECTIONS, 0);
     let mut all = JoinSet::new();
@@ -74,7 +80,11 @@ async fn four_thousand_wrong_machine_sign_ins_are_few_records() {
     let (records, sum) = refused(&s, "auth.machine");
     assert!(records.len() <= 25, "{}", records.len());
     assert_eq!(sum, 4000);
-    assert!(records.iter().all(|r| r.source_ip.as_deref() == Some("127.0.0.1")));
+    assert!(
+        records
+            .iter()
+            .all(|r| r.source_ip.as_deref() == Some("127.0.0.1"))
+    );
 }
 
 /// R1. The address of an application that works: it is not made to wait, and the records are as few.
@@ -93,12 +103,23 @@ async fn a_known_application_signs_in_while_somebody_guesses_behind_its_address(
 /// R6. The rate holds for everybody, before a body is read.
 #[tokio::test(flavor = "multi_thread")]
 async fn machine_sign_ins_have_a_rate() {
-    let s = Server::with(|c| c.limits.machine_sign_ins = sv_server::config::Rate::new(1, 40)).await;
+    let s = Server::with(|c| c.limits.machine_sign_ins = sv_server::limits::Rate::new(1, 40)).await;
     s.set_up().await;
-    let seen = many(&json_client(&s.client()), Method::POST, MACHINE, wrong(), 400).await;
+    let seen = many(
+        &json_client(&s.client()),
+        Method::POST,
+        MACHINE,
+        wrong(),
+        400,
+    )
+    .await;
     let (records, _) = refused(&s, "http.refused");
-    let by_rate = records.iter().filter(|r| r.details["why"] == "sign_in_rate");
-    let by_rate: u64 = by_rate.map(|r| r.details["count"].parse::<u64>().unwrap()).sum();
+    let by_rate = records
+        .iter()
+        .filter(|r| r.details["why"] == "sign_in_rate");
+    let by_rate: u64 = by_rate
+        .map(|r| r.details["count"].parse::<u64>().unwrap())
+        .sum();
     assert!((300..=360).contains(&by_rate), "{by_rate} {seen:?}");
 }
 
@@ -112,7 +133,11 @@ async fn every_refusal_is_merged() {
         assert!(records.len() <= 25, "{action}: {}", records.len());
         assert_eq!(sum, N as u64, "{action}");
         for r in &records {
-            assert!(r.details["why"].starts_with(why), "{action}: {:?}", r.details);
+            assert!(
+                r.details["why"].starts_with(why),
+                "{action}: {:?}",
+                r.details
+            );
         }
     };
     let no_token = json_client(&w.bob.client).without("x-csrf-token");
@@ -183,7 +208,10 @@ async fn a_change_that_did_not_happen_has_no_success_record() {
     assert_eq!(now.iter().filter(|o| **o == Outcome::Failure).count(), 1);
 
     let second = post(&with("second", &[])).await.is(200).json();
-    let path = format!("/api/v1/machines/{}", second["machine"]["id"].as_str().unwrap());
+    let path = format!(
+        "/api/v1/machines/{}",
+        second["machine"]["id"].as_str().unwrap()
+    );
     let r = w.owner.put(&path, &with("second", &clash)).await;
     assert!(r.status.is_client_error(), "{}", r.text());
     assert_eq!(outcomes(&w, "machine.update"), [Outcome::Failure]);
@@ -200,7 +228,11 @@ async fn every_change_is_written_with_its_record() {
     o.step_up(&w.s).await;
     let account = json!({ "username": "spare.owner", "display": "Spare", "roles": [], "enabled": true,
         "password": "another made up password" });
-    let made = o.post("/api/v1/local-accounts", &account).await.is(200).json();
+    let made = o
+        .post("/api/v1/local-accounts", &account)
+        .await
+        .is(200)
+        .json();
     let path = format!("/api/v1/local-accounts/{}", made["id"].as_str().unwrap());
     let mut off = account.clone();
     off["enabled"] = json!(false);
@@ -210,7 +242,9 @@ async fn every_change_is_written_with_its_record() {
 
     let path = format!("/api/v1/machines/{}", w.machine_id);
     o.put(&path, &machine_input("erp-app-2")).await.is(200);
-    o.post(&format!("{path}/credentials"), &json!({})).await.is(200);
+    o.post(&format!("{path}/credentials"), &json!({}))
+        .await
+        .is(200);
     o.delete(&path).await.is(204);
 
     let link = json!({ "saml": saml.id, "ldap": w.bob.id });
