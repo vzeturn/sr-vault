@@ -175,3 +175,139 @@ impl From<StoreErrorOr> for Fail {
         sv_auth::AuthError::Store(e.0).into()
     }
 }
+
+fn records(f: &Fixture) -> u64 {
+    f.vault.audit_head().unwrap().seq
+}
+const TOTP: &str = r#"{"secret":"c2VlZA","last_step":7,"wrong":0,"wrong_microsoft":0,"unseen":0,"enrolled_by":null}"#;
+
+#[test]
+fn a_used_code_is_kept_beside_the_factor_and_not_in_the_chain() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let t = Table::Totp;
+    let first = TOTP.as_bytes();
+    assert!(s.insert_new(t, "person", first, None, T0).unwrap());
+    let before = records(&f);
+    let used = TOTP.replace(":7", ":8");
+    assert!(s.replace(t, "person", first, used.as_bytes(), T0).unwrap());
+    // The code was used: what was read before that is old now.
+    assert!(!s.replace(t, "person", first, used.as_bytes(), T0).unwrap());
+    assert_eq!(records(&f), before, "a used code is no record of the chain");
+    let again = VaultStore::new(f.vault.clone());
+    assert_eq!(
+        *again.get(t, "person", T0).unwrap().unwrap(),
+        used.as_bytes()
+    );
+    assert_eq!(*again.list(t, T0).unwrap()[0].1, used.as_bytes());
+
+    // A change of the lasting part is a record, and the count comes along.
+    let other = used.replace("c2VlZA", "b3RoZXI");
+    assert!(
+        s.replace(t, "person", used.as_bytes(), other.as_bytes(), T0)
+            .unwrap()
+    );
+    assert_eq!(records(&f), before + 1);
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), other.as_bytes());
+
+    // Both rows go, so a new factor begins with its own count.
+    assert_eq!(*s.take(t, "person", T0).unwrap().unwrap(), other.as_bytes());
+    assert!(
+        f.vault
+            .kv_list("auth/Totp.use", None, 9)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(s.insert_new(t, "person", first, None, T0).unwrap());
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), first);
+}
+
+#[test]
+fn a_lost_count_lets_no_old_code_in() {
+    let f = fixture();
+    let t = Table::Totp;
+    let s = VaultStore::new(f.vault.clone());
+    assert!(
+        s.insert_new(t, "person", TOTP.as_bytes(), None, T0)
+            .unwrap()
+    );
+    let gone = KvOp::Delete {
+        collection: "auth/Totp.use".into(),
+        key: row("person"),
+        expected: None,
+    };
+    f.vault
+        .kv_write(&Context::system("test"), vec![gone], vec![])
+        .unwrap();
+    let step = format!(":{}", T0 / 30_000 + 1);
+    let whole = TOTP.replace(":7", &step);
+    // The time goes on, the floor of an open store does not: else a code of now would never work.
+    f.now.store(T0 + 90_000, Ordering::SeqCst);
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), whole.as_bytes());
+    let used = TOTP.replace(":7", &format!(":{}", T0 / 30_000 + 3));
+    assert!(
+        s.replace(t, "person", whole.as_bytes(), used.as_bytes(), T0)
+            .unwrap()
+    );
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), used.as_bytes());
+}
+
+#[test]
+fn of_two_uses_of_a_code_one_wins() {
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let t = Table::Totp;
+    assert!(
+        s.insert_new(t, "person", TOTP.as_bytes(), None, T0)
+            .unwrap()
+    );
+    let used = TOTP.replace(":7", ":8");
+    let won: usize = std::thread::scope(|scope| {
+        let use_it = || {
+            s.replace(t, "person", TOTP.as_bytes(), used.as_bytes(), T0)
+                .unwrap()
+        };
+        let all: Vec<_> = (0..8).map(|_| scope.spawn(use_it)).collect();
+        all.into_iter()
+            .map(|h| usize::from(h.join().unwrap()))
+            .sum()
+    });
+    assert_eq!(won, 1);
+}
+
+#[test]
+fn a_record_of_an_older_version_moves_at_its_next_use() {
+    let f = fixture();
+    let t = Table::Totp;
+    let old = KvOp::Put {
+        collection: collection(t),
+        key: row("person"),
+        value: wrap("person", TOTP.as_bytes()),
+        expires_at: None,
+        expected: Some(0),
+    };
+    f.vault
+        .kv_write(&Context::system("test"), vec![old], vec![])
+        .unwrap();
+    let s = VaultStore::new(f.vault.clone());
+    assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), TOTP.as_bytes());
+    let mut now = TOTP.to_owned();
+    for step in [8, 9, 10] {
+        let next = TOTP.replace(":7", &format!(":{step}"));
+        assert!(
+            s.replace(t, "person", now.as_bytes(), next.as_bytes(), T0)
+                .unwrap()
+        );
+        assert_eq!(*s.get(t, "person", T0).unwrap().unwrap(), next.as_bytes());
+        now = next;
+    }
+    let main = f
+        .vault
+        .kv_get(&collection(t), &row("person"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        main.revision, 2,
+        "only the first use writes the lasting row"
+    );
+}

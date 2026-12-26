@@ -27,6 +27,7 @@ pub mod routes;
 pub mod server;
 pub mod settings;
 pub mod setup;
+mod split;
 pub mod state;
 pub mod syslog;
 pub mod tls;

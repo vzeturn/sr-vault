@@ -187,7 +187,7 @@ fn run_init(
     };
     let event =
         AuditEvent::new("account.create", Outcome::Success).target(&subject, Some(&owner.username));
-    vault.kv_write(&system, vec![op, known.save()?], vec![event])?;
+    vault.kv_write(&system, vec![op, known.save(app.now())?], vec![event])?;
     if input.auto_unseal
         && let Some(auto) = &app.hooks.auto_unseal
     {
