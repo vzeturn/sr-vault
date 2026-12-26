@@ -3,8 +3,9 @@
 //! There is no policy here: the server checks who may read or write.
 //!
 //! A row without an end (settings, accounts, machines) lasts: every change of it is marked in the audit chain,
-//! as it is for grants and secrets, so a recovery can tell which one was written last. A row with an end
-//! (sessions, codes) has no mark and does not survive a recovery.
+//! as it is for grants and secrets, so the owner sees after a recovery whether a row is an older one.
+//! Every such row is off then until he confirms it. A row with an end (sessions, codes) has no mark and does
+//! not survive a recovery.
 use crate::{
     access::parse_id,
     crypto::SecretBytes,
