@@ -14,6 +14,11 @@ use tokio::task::JoinSet;
 
 const MACHINE: &str = "/api/v1/auth/machine";
 
+/// The number of the last record. A flood may not grow the chain under another name either.
+fn head(s: &Server) -> u64 {
+    s.app().vault.audit_head().unwrap().seq
+}
+
 /// The same request often, over a few connections that stay open. How often each status came.
 async fn many(
     c: &Client,
@@ -77,12 +82,14 @@ async fn four_thousand_wrong_machine_sign_ins_are_few_records() {
     let s = Server::start().await;
     s.set_up().await;
     let c = json_client(&s.client());
+    let before = head(&s);
     let seen = many(&c, Method::POST, MACHINE, wrong(), 4000).await;
     let (looked_up, waited) = (seen[&401], seen[&429]);
     assert_eq!(looked_up + waited, 4000);
     assert!(looked_up <= 30, "{looked_up}");
     let (records, sum) = refused(&s, "auth.machine");
     assert!(records.len() <= 25, "{}", records.len());
+    assert!(head(&s) - before <= 25);
     assert_eq!(sum, 4000);
     assert!(
         records
