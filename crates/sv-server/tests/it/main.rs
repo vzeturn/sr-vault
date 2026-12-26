@@ -6,6 +6,7 @@
     clippy::print_stdout
 )]
 mod admin;
+mod attacks;
 mod auth;
 mod aws;
 mod aws_sdk;

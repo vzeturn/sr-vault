@@ -1,10 +1,10 @@
 //! What happens to every request: [`entry`] gives it an id and an address and writes the headers of the answer;
 //! `run` does the checks that the route table asks for and calls the handler on a blocking thread.
 use crate::error::Fail;
-use crate::limits::{Place, Pool, counted, plain};
+use crate::limits::{Place, Pool, plain};
 use crate::routes::{self, Access, Audit, Body as Wants, Route};
-use crate::space::{self, Careful};
 use crate::state::App;
+use crate::temp::{Kind, Temporary, broken};
 use crate::wipe::Wiped;
 use crate::{assets, aws, identity, wipe};
 use axum::Router;
@@ -76,7 +76,9 @@ pub struct Req {
     pub headers: HeaderMap,
     pub certificate: Option<Arc<[u8]>>,
     pub body: Zeroizing<Vec<u8>>,
-    pub upload: Option<tempfile::NamedTempFile>,
+    pub upload: Option<Temporary>,
+    /// The place in the pool. An answer that goes on after its handler keeps it, see [`crate::wipe::FileBody`].
+    pub place: Option<Arc<Place>>,
     params: Vec<(String, String)>,
     /// Memory for the body, given back at the end.
     _memory: Option<OwnedSemaphorePermit>,
@@ -87,7 +89,7 @@ impl Req {
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, Fail> {
         serde_json::from_slice(&self.body).map_err(|_| Fail::invalid())
     }
-    /// The uploaded file of a route with [`super::routes::Body::Upload`].
+    /// The uploaded file of a route with [`Wants::Upload`] or [`Wants::Restore`].
     pub fn file(&self) -> Result<&std::path::Path, Fail> {
         let f = self.upload.as_ref().ok_or_else(Fail::invalid)?;
         Ok(f.path())
@@ -105,6 +107,13 @@ impl Req {
     }
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+    /// The id of who calls, or "nobody".
+    pub fn id(&self) -> &str {
+        match &self.who {
+            Who::Nobody => "nobody",
+            Who::Person { session, .. } | Who::Machine(session) => &session.principal.id,
+        }
     }
     /// The session of the person. Only for routes with [`Access::Person`] or [`Access::Roles`].
     pub fn session(&self) -> Result<(&Session, &Secret), Fail> {
@@ -271,10 +280,7 @@ pub async fn entry(app: &Arc<App>, router: Router, peer: Peer, mut req: Request)
     let id: Arc<str> = uuid::Uuid::now_v7().to_string().into();
     let ip = client(app, peer.ip, req.headers());
     let method = req.method().clone();
-    let mut res = match app
-        .limiter
-        .take(&app.limiter.requests, counted(ip), started)
-    {
+    let mut res = match app.limiter.take(&app.limiter.requests, ip, started) {
         Ok(()) => {
             let call = Call {
                 peer,
@@ -288,7 +294,8 @@ pub async fn entry(app: &Arc<App>, router: Router, peer: Peer, mut req: Request)
             }
         }
         Err(wait) => {
-            app.denials.add(counted(ip), "http.refused", "rate_limited");
+            let who = app.limiter.caller(ip).address();
+            app.denials.add(who, "http.refused", "rate_limited");
             let fail = Fail::rate_limited(wait);
             if method == Method::POST && req.uri().path() == "/" {
                 aws::refuse(&fail, &id)
@@ -353,7 +360,7 @@ async fn run(
     };
     let limits = &app.config.limits;
     let ms = match route.body {
-        Wants::Upload(_) => limits.upload_ms,
+        Wants::Upload(_) | Wants::Restore(_) => limits.upload_ms,
         _ if route.slow => limits.upload_ms,
         _ => limits.request_ms,
     };
@@ -372,12 +379,18 @@ async fn run(
 /// goes away.
 async fn blocking<T: Send + 'static>(
     place: Place,
-    work: impl FnOnce() -> Result<T, Fail> + Send + 'static,
+    job: impl FnOnce() -> Result<T, Fail> + Send + 'static,
 ) -> Result<T, Fail> {
-    let task = tokio::task::spawn_blocking(move || {
-        let _place = place;
-        work()
-    });
+    work(place, move |_held| job()).await
+}
+
+/// The place is taken until the last holder drops it: the job, or an answer that still goes out.
+async fn work<T: Send + 'static>(
+    place: Place,
+    job: impl FnOnce(Arc<Place>) -> Result<T, Fail> + Send + 'static,
+) -> Result<T, Fail> {
+    let place = Arc::new(place);
+    let task = tokio::task::spawn_blocking(move || job(place));
     task.await.unwrap_or_else(|_| {
         tracing::error!("a handler stopped with a panic");
         Err(Fail::internal())
@@ -403,16 +416,17 @@ async fn serve(
             return Err(Fail::sealed());
         }
     }
-    let ip = counted(call.ip);
+    let ip = call.ip;
     let tries = match route.pool {
         Pool::SignIn => Some(&app.limiter.sign_ins),
-        Pool::Machine if route.signs_in => Some(&app.limiter.machine_sign_ins),
-        _ => None,
+        Pool::MachineSignIn => Some(&app.limiter.machine_sign_ins),
+        Pool::Open | Pool::Ui | Pool::Machine | Pool::Seal => None,
     };
     if let Some(tries) = tries
         && let Err(wait) = app.limiter.take(tries, ip, Instant::now())
     {
-        app.denials.add(ip, "http.refused", "sign_in_rate");
+        let who = app.limiter.caller(ip).address();
+        app.denials.add(who, "http.refused", "sign_in_rate");
         return Err(Fail::rate_limited(wait));
     }
     let enter = || {
@@ -432,13 +446,15 @@ async fn serve(
         certificate: call.peer.certificate.clone(),
         body: Zeroizing::default(),
         upload: None,
+        place: None,
         params,
         _memory: None,
     };
     let (a, place) = (Arc::clone(app), enter()?);
     if route.body == Wants::None {
-        return blocking(place, move || {
+        return work(place, move |place| {
             identify(&a, route, &mut out)?;
+            out.place = Some(place);
             (route.run)(&a, &out)
         })
         .await;
@@ -454,16 +470,27 @@ async fn serve(
         out = blocking(place, move || identify(&a, route, &mut out).map(|()| out)).await?;
     }
     match route.body {
-        Wants::Upload(max) => {
-            if length(&out.headers).is_some_and(|n| n > max) {
+        Wants::Upload(max) | Wants::Restore(max) => {
+            let announced = length(&out.headers).unwrap_or(0);
+            if announced > max {
                 return Err(Fail::too_large());
             }
-            out.upload = Some(spool(app, body, max, length(&out.headers)).await?);
+            let kind = match route.body {
+                Wants::Restore(_) => Kind::Restore,
+                _ => Kind::Upload,
+            };
+            let file = app.temp.begin(kind, out.id())?;
+            file.expect(announced).map_err(broken)?;
+            out.upload = Some(spool(file, body, max).await?);
         }
         _ => (out.body, out._memory) = receive(app, route, ip, &out.headers, body).await?,
     }
     let (a, place) = (Arc::clone(app), enter()?);
-    blocking(place, move || (route.run)(&a, &out)).await
+    work(place, move |place| {
+        out.place = Some(place);
+        (route.run)(&a, &out)
+    })
+    .await
 }
 
 fn length(headers: &HeaderMap) -> Option<u64> {
@@ -486,7 +513,7 @@ async fn receive(
         }
         Wants::Json(n) => (n, &["application/json"]),
         Wants::Form(n) => (n, &["application/x-www-form-urlencoded"]),
-        Wants::None | Wants::Upload(_) => (0, &[]),
+        Wants::None | Wants::Upload(_) | Wants::Restore(_) => (0, &[]),
     };
     let max = max.min(app.config.limits.body_bytes);
     // Together with the rules of browsers for foreign pages, this also keeps their forms out.
@@ -545,22 +572,8 @@ pub fn disk(e: std::io::Error) -> Fail {
     }
 }
 
-/// A large upload of a signed-in person goes to a file on the data partition. The file is removed at the end.
-/// It never takes the last room of the disk, whatever length was announced.
-async fn spool(
-    app: &App,
-    mut body: Body,
-    max: u64,
-    announced: Option<u64>,
-) -> Result<tempfile::NamedTempFile, Fail> {
-    let broken = disk;
-    let (dir, reserve) = (&app.config.data_dir, space::reserve(&app.config));
-    space::check(dir, announced.unwrap_or(0), reserve).map_err(broken)?;
-    let file = tempfile::Builder::new()
-        .prefix("upload-")
-        .tempfile_in(dir)
-        .map_err(broken)?;
-    let mut file = Careful::new(file, dir, reserve).map_err(broken)?;
+/// A large upload goes to a file, see [`crate::temp`]. The file is removed at the end.
+async fn spool(mut file: Temporary, mut body: Body, max: u64) -> Result<Temporary, Fail> {
     let mut size = 0_u64;
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| Fail::invalid_because("The upload broke off."))?;
@@ -575,12 +588,12 @@ async fn spool(
                 .map_err(broken)?;
         }
     }
-    Ok(file.into_inner())
+    Ok(file)
 }
 
 /// Finds out who calls and whether the route lets them in.
 fn identify(app: &Arc<App>, route: &Route, req: &mut Req) -> Result<(), Fail> {
-    let ip = counted(req.ip);
+    let ip = app.limiter.caller(req.ip).address();
     match route.access {
         Access::Open(_) | Access::Signed(_) => return Ok(()),
         Access::Machine(_) => {
@@ -641,8 +654,8 @@ fn identify(app: &Arc<App>, route: &Route, req: &mut Req) -> Result<(), Fail> {
 pub fn person(app: &App, req: &Req) -> Result<(Session, Secret), Fail> {
     let auth = app.auth()?;
     let refuse = || {
-        app.denials
-            .add(counted(req.ip), "http.refused", "no_session");
+        let who = app.limiter.caller(req.ip).address();
+        app.denials.add(who, "http.refused", "no_session");
         Fail::unauthenticated()
     };
     let token = cookie(&req.headers, COOKIE).ok_or_else(refuse)?;

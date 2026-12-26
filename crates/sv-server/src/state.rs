@@ -5,6 +5,7 @@ use crate::denials::Denials;
 use crate::error::Fail;
 use crate::limits::Limiter;
 use crate::machine_tries::MachineTries;
+use crate::temp::Temp;
 use crate::tls::{TlsError, TlsState};
 use crate::{authstore::SplitStore, settings, setup};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -138,6 +139,17 @@ pub struct Auth {
 }
 
 impl Auth {
+    /// When the vault was opened, in milliseconds: used signatures from before are not known any more.
+    #[must_use]
+    pub fn opened_at(&self) -> i64 {
+        self.store.opened_at
+    }
+
+    /// There is such a key for signed calls. Says nothing about who may use it.
+    pub fn knows_aws_key(&self, id: &str, now: i64) -> Result<bool, sv_auth::StoreError> {
+        Ok(self.store.get(sv_auth::Table::AwsKey, id, now)?.is_some())
+    }
+
     pub fn purge(&self, now: i64) -> Result<usize, sv_auth::StoreError> {
         self.store.purge_expired(now)
     }
@@ -148,6 +160,8 @@ pub struct App {
     pub proxies: Vec<Cidr>,
     pub vault: Arc<Vault>,
     pub limiter: Limiter,
+    /// Files on their way in and out.
+    pub temp: Arc<Temp>,
     pub tls: TlsState,
     pub denials: Denials,
     pub machine_tries: MachineTries,
@@ -193,6 +207,7 @@ impl App {
         let app = Self {
             proxies: config.proxies()?,
             limiter: Limiter::new(&config.limits),
+            temp: Temp::open(&config)?,
             tls: TlsState::open(&config.data_dir, &config.tls_names)?,
             vault: Arc::new(vault),
             denials: Denials::default(),
@@ -293,7 +308,7 @@ impl App {
     fn build_auth(&self, old: Option<&Auth>) -> Result<Arc<Auth>, Fail> {
         let clock = Arc::clone(&self.hooks.clock);
         let store = old.map_or_else(
-            || Arc::new(SplitStore::new(Arc::clone(&self.vault))),
+            || Arc::new(SplitStore::new(Arc::clone(&self.vault), self.now())),
             |o| Arc::clone(&o.store),
         );
         let kept: Arc<dyn Store> = store.clone();

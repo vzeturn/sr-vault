@@ -2,7 +2,7 @@
 //! this keeps the work and the refusals small. A role never waits because of what somebody else sends in its name, and
 //! an address from which somebody signed in not long ago does not wait at all, so a stranger behind the same address
 //! translation cannot keep a known application out. The rate of sign-ins holds for it as for the others.
-use crate::limits::{Known, counted};
+use crate::limits::Known;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -34,7 +34,7 @@ impl MachineTries {
         ip: IpAddr,
         check: impl FnOnce() -> Result<T, AuthError>,
     ) -> Result<T, AuthError> {
-        if known.holds(counted(ip), Instant::now()) {
+        if known.holds(ip, Instant::now()) {
             return check();
         }
         let attempt = self.0.begin("machine", ip)?;

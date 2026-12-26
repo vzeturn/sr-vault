@@ -3,8 +3,8 @@
 use crate::dispatch::{Req, bucket};
 use crate::error::Fail;
 use crate::identity;
-use crate::limits::{Pool, counted};
-use crate::routes::{Access, Audit, NORMAL, Route};
+use crate::limits::Pool;
+use crate::routes::{Access, Audit, Route};
 use crate::state::App;
 use crate::wipe;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
@@ -17,12 +17,17 @@ use sv_auth::sigv4::{ActionClass, AwsRequest, SigV4Error, SigV4Refusal};
 use sv_core::{AuditEvent, Context};
 use sv_types::Outcome;
 
+mod early;
 mod list;
 mod model;
 mod ops;
 mod password;
 
+pub use early::WRITE_AHEAD_MS;
+
 const JSON: &str = "application/x-amz-json-1.1";
+/// A value has at most 64 KiB; the rest is for its encoding and the names around it.
+pub const BODY: usize = 256 * 1024;
 
 /// The record is that of the reading of a value. Every other operation is in [`OPERATIONS`].
 pub static ROUTES: &[Route] = &[Route::post(
@@ -33,7 +38,8 @@ pub static ROUTES: &[Route] = &[Route::post(
     "secret.use",
     run,
 )
-.json(NORMAL)
+.json(BODY)
+.before(early::check)
 .pool(Pool::Machine)];
 
 type Run = fn(&Arc<App>, &Call) -> Done;
@@ -159,6 +165,8 @@ impl AwsFail {
 impl From<&Fail> for AwsFail {
     fn from(f: &Fail) -> Self {
         let kind = match f.code {
+            // Said in the words of AWS already, see [`early`]. Our own codes are written small.
+            c if c.starts_with(|c: char| c.is_ascii_uppercase()) => c,
             "forbidden" => "AccessDeniedException",
             "not_found" => return Self::not_found(),
             "rate_limited" => "ThrottlingException",
@@ -174,6 +182,16 @@ impl From<&Fail> for AwsFail {
             status,
             kind,
             message: f.message.clone(),
+            retry_after: f.retry_after,
+        }
+    }
+}
+impl From<AwsFail> for Fail {
+    fn from(f: AwsFail) -> Self {
+        Self {
+            status: f.status,
+            code: f.kind,
+            message: f.message,
             retry_after: f.retry_after,
         }
     }
@@ -233,34 +251,20 @@ fn run(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn signed(app: &Arc<App>, req: &Req) -> Done {
     let auth = app.auth()?;
     let target = req.header("x-amz-target").unwrap_or_default();
-    let mut headers: Vec<(&str, &[u8])> = req
-        .headers
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_bytes()))
-        .collect();
-    // HTTP/2 has the name of the server in the address.
-    if !req.headers.contains_key(header::HOST)
-        && let Some(host) = req.uri.authority()
-    {
-        headers.push(("host", host.as_str().as_bytes()));
-    }
+    early::write_in_time(app, &auth, req)?;
     let request = AwsRequest {
         method: req.method.as_str(),
         path: req.uri.path(),
         query: req.uri.query().unwrap_or_default(),
-        headers: &headers,
+        headers: &early::headers(req),
         body: &req.body,
     };
     let who = auth
         .sigv4
         .authenticate(&request, req.ip, ActionClass::of(target))
-        .map_err(|e| {
-            app.denials
-                .add(counted(req.ip), "aws.refused", e.audit_reason());
-            wrong_signature(e)
-        })?;
+        .map_err(|e| early::refused(app, req, e))?;
     bucket(app, &who.principal, true)?;
-    app.limiter.known.add(counted(req.ip), Instant::now());
+    app.limiter.known.add(req.ip, Instant::now());
     let ctx = Context {
         actor: identity::actor(&who.principal),
         ..req.ctx.clone()

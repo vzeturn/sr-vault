@@ -91,13 +91,14 @@ fn the_table_is_sound() {
             Access::Roles(roles) => assert!(!roles.is_empty(), "{}", name(r)),
         }
         // Nobody without an identity sends a file unasked.
-        let upload = matches!(r.body, routes::Body::Upload(_));
-        assert_eq!(
-            r.before.is_some(),
-            upload && !needs_session(r),
+        let file = matches!(r.body, routes::Body::Upload(_) | routes::Body::Restore(_));
+        assert!(
+            !file || needs_session(r) || r.before.is_some(),
             "{}",
             name(r)
         );
+        // Nobody would call it.
+        assert!(r.before.is_none() || !needs_session(r), "{}", name(r));
         // A second factor belongs to people.
         assert!(!r.step_up || by_person(r), "{}", name(r));
     }

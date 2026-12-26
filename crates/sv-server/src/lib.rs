@@ -36,6 +36,7 @@ pub mod setup;
 pub mod space;
 pub mod state;
 pub mod syslog;
+pub mod temp;
 pub mod tls;
 pub mod wipe;
 

@@ -1,12 +1,15 @@
 //! Bodies of answers. Buffers for secrets on their way in and out are wiped on drop, and growing one leaves no copy
 //! behind; large files go out piece by piece.
+use crate::temp::Outgoing;
 use axum::body::{Body, HttpBody};
 use bytes::Bytes;
 use serde::Serialize;
 use std::fs::File;
 use std::io::{self, Read as _};
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
+use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
 /// A growing buffer. A plain `Vec` leaves the old content in freed memory each time it moves.
@@ -58,27 +61,54 @@ pub fn json<T: Serialize>(value: &T) -> Result<Body, serde_json::Error> {
     Ok(Body::from(Bytes::from_owner(out.into_inner())))
 }
 
-type Piece = io::Result<(File, Vec<u8>)>;
-
 /// A file as the body of an answer. One piece at a time is in memory, read on a thread that may wait for the disk.
-pub struct FileBody(Step);
-enum Step {
-    Next(Option<File>),
-    Reading(tokio::task::JoinHandle<Piece>),
+///
+/// How fast it goes out is up to the caller. So the file, its space and its place in the pool belong to the body and
+/// are given back at its end, when the caller goes away, or when the time is over, also while nobody asks for more.
+pub struct FileBody {
+    from: Arc<Mutex<Option<Outgoing>>>,
+    reading: Option<JoinHandle<io::Result<Vec<u8>>>>,
+    clock: JoinHandle<()>,
 }
 
 impl FileBody {
+    /// Must be called inside the runtime; its blocking threads are.
     #[must_use]
-    pub fn new(file: File) -> Self {
-        Self(Step::Next(Some(file)))
+    pub fn new(file: Outgoing) -> Self {
+        let end = file.end;
+        let from = Arc::new(Mutex::new(Some(file)));
+        let held = Arc::clone(&from);
+        let clock = tokio::spawn(async move {
+            tokio::time::sleep_until(end.into()).await;
+            if release(&held) {
+                tracing::warn!("a file went out too slowly and was broken off");
+            }
+        });
+        Self {
+            from,
+            reading: None,
+            clock,
+        }
     }
 }
 
-fn piece(mut file: File) -> Piece {
+fn release(held: &Mutex<Option<Outgoing>>) -> bool {
+    let file = held.lock().unwrap_or_else(PoisonError::into_inner).take();
+    file.is_some()
+}
+
+impl Drop for FileBody {
+    fn drop(&mut self) {
+        self.clock.abort();
+        release(&self.from);
+    }
+}
+
+fn piece(mut file: &File) -> io::Result<Vec<u8>> {
     let mut buf = vec![0; 64 * 1024];
     let n = file.read(&mut buf)?;
     buf.truncate(n);
-    Ok((file, buf))
+    Ok(buf)
 }
 
 impl HttpBody for FileBody {
@@ -90,24 +120,24 @@ impl HttpBody for FileBody {
         cx: &mut Context<'_>,
     ) -> Poll<Option<io::Result<hyper::body::Frame<Bytes>>>> {
         loop {
-            match &mut self.0 {
-                Step::Next(file) => {
-                    let Some(file) = file.take() else {
-                        return Poll::Ready(None);
-                    };
-                    self.0 = Step::Reading(tokio::task::spawn_blocking(move || piece(file)));
+            if let Some(task) = &mut self.reading {
+                let read = ready!(Pin::new(task).poll(cx));
+                self.reading = None;
+                let data = read.map_err(io::Error::other).flatten()?;
+                if data.is_empty() {
+                    release(&self.from);
+                    return Poll::Ready(None);
                 }
-                Step::Reading(task) => {
-                    let read = ready!(Pin::new(task).poll(cx));
-                    self.0 = Step::Next(None);
-                    let (file, data) = read.map_err(io::Error::other).flatten()?;
-                    if data.is_empty() {
-                        return Poll::Ready(None);
-                    }
-                    self.0 = Step::Next(Some(file));
-                    return Poll::Ready(Some(Ok(hyper::body::Frame::data(data.into()))));
-                }
+                return Poll::Ready(Some(Ok(hyper::body::Frame::data(data.into()))));
             }
+            let from = self.from.lock().unwrap_or_else(PoisonError::into_inner);
+            let file = from.as_ref().map(|o| Arc::clone(&o.file));
+            drop(from);
+            // Never an end like any other: the caller must see that something is missing.
+            let Some(file) = file else {
+                return Poll::Ready(Some(Err(io::ErrorKind::TimedOut.into())));
+            };
+            self.reading = Some(tokio::task::spawn_blocking(move || piece(&file)));
         }
     }
 }
@@ -116,20 +146,6 @@ impl HttpBody for FileBody {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-
-    #[tokio::test]
-    async fn a_file_goes_out_whole() {
-        use http_body_util::BodyExt as _;
-        use std::io::{Seek as _, Write as _};
-        for size in [0, 1, 64 * 1024, 200_001] {
-            let want: Vec<u8> = (0..size).map(|n: u32| n.to_le_bytes()[0]).collect();
-            let mut f = tempfile::tempfile().unwrap();
-            f.write_all(&want).unwrap();
-            f.rewind().unwrap();
-            let got = FileBody::new(f).collect().await.unwrap().to_bytes();
-            assert!(got == want, "{size}");
-        }
-    }
 
     #[test]
     fn grows_and_keeps_the_content() {

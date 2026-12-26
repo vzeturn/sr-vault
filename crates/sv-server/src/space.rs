@@ -27,22 +27,42 @@ pub fn check(dir: &Path, bytes: u64, reserve: u64) -> io::Result<()> {
 }
 
 /// Looks at the disk again after every few megabytes, because others write too.
-pub struct Careful<W> {
-    inner: W,
+pub struct Room {
     dir: PathBuf,
     reserve: u64,
     since: u64,
 }
 
-impl<W> Careful<W> {
-    pub fn new(inner: W, dir: &Path, reserve: u64) -> io::Result<Self> {
+impl Room {
+    pub fn new(dir: &Path, reserve: u64) -> io::Result<Self> {
         check(dir, STEP, reserve)?;
         Ok(Self {
-            inner,
             dir: dir.to_path_buf(),
             reserve,
             since: 0,
         })
+    }
+    /// Before so many bytes are written.
+    pub fn take(&mut self, bytes: u64) -> io::Result<()> {
+        if self.since >= STEP {
+            check(&self.dir, STEP, self.reserve)?;
+            self.since = 0;
+        }
+        self.since = self.since.saturating_add(bytes);
+        Ok(())
+    }
+}
+
+/// A writer that leaves the reserve free.
+pub struct Careful<W> {
+    inner: W,
+    room: Room,
+}
+
+impl<W> Careful<W> {
+    pub fn new(inner: W, dir: &Path, reserve: u64) -> io::Result<Self> {
+        let room = Room::new(dir, reserve)?;
+        Ok(Self { inner, room })
     }
     pub fn into_inner(self) -> W {
         self.inner
@@ -51,13 +71,8 @@ impl<W> Careful<W> {
 
 impl<W: Write> Write for Careful<W> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if self.since >= STEP {
-            check(&self.dir, STEP, self.reserve)?;
-            self.since = 0;
-        }
-        let n = self.inner.write(data)?;
-        self.since += n as u64;
-        Ok(n)
+        self.room.take(data.len() as u64)?;
+        self.inner.write(data)
     }
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
@@ -82,7 +97,7 @@ mod tests {
         let mut w = Careful::new(Vec::new(), &dir, 0).unwrap();
         let part = vec![0; usize::try_from(STEP).unwrap()];
         w.write_all(&part).unwrap();
-        w.reserve = u64::MAX;
+        w.room.reserve = u64::MAX;
         let e = w.write_all(b"x").unwrap_err();
         assert_eq!(e.kind(), ErrorKind::StorageFull);
         assert_eq!(w.into_inner().len(), part.len());
