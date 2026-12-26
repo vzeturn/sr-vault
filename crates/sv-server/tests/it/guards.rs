@@ -178,12 +178,21 @@ async fn an_enrolment_from_a_session_needs_the_token_of_the_page() {
 /// closing works is tested in `opened.rs`.
 #[test]
 fn every_new_or_raised_session_ends_without_its_record() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/routes/auth.rs");
-    let code = std::fs::read_to_string(path).unwrap();
-    let body = |name: &str| {
-        let (_, from) = code.split_once(&format!("\nfn {name}(")).unwrap();
-        from.split("\nfn ").next().unwrap().to_owned()
+    let routes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/routes");
+    let read = |file: &str| std::fs::read_to_string(routes.join(file)).unwrap();
+    let (code, microsoft) = (read("auth.rs"), read("microsoft.rs"));
+    let function = |code: &str, name: &str| {
+        let head = format!("fn {name}(");
+        let start = |line: &str| {
+            line.strip_prefix("pub(super) ")
+                .unwrap_or(line)
+                .starts_with(&head)
+        };
+        let lines: Vec<&str> = code.lines().skip_while(|line| !start(line)).collect();
+        let end = lines.iter().position(|line| *line == "}").expect(name);
+        lines[..end].join("\n")
     };
+    let body = |name: &str| function(&code, name);
     assert!(body("opened").contains("or_closed(sessions, new.token.expose(), finish)"));
     for name in ["step_up", "machine"] {
         let of = body(name);
@@ -192,4 +201,11 @@ fn every_new_or_raised_session_ends_without_its_record() {
         assert!(after.contains("vault.record("), "{name}");
     }
     assert!(body("saml_finish").contains(".close_all(&session.principal.id)"));
+    // Microsoft opens a session at one place, and that place leaves the record and the closing to `opened`.
+    let finish = function(&microsoft, "finish");
+    let (_, arm) = finish.split_once("OidcOutcome::SignedIn {").unwrap();
+    let (arm, _) = arm.split_once("OidcOutcome::LinkNeeded {").unwrap();
+    assert!(arm.contains("opened(app, &auth, req, &session, event,"));
+    assert!(!microsoft.contains("session_cookie("));
+    assert_eq!(microsoft.matches("OidcOutcome::SignedIn").count(), 1);
 }
