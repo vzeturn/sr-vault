@@ -201,10 +201,10 @@ fn setup_form(out: RwSignal<Option<Vec<String>>>) -> impl IntoView {
                 };
                 async move { api::post::<_, InitResult>("/init", &body).await }
             },
-            move |r| {
+            move |mut r| {
                 pass.update(|p| p.zeroize());
                 again.update(|p| p.zeroize());
-                out.set(Some(r.shares));
+                out.set(Some(std::mem::take(&mut r.shares)));
             },
         );
     };

@@ -181,7 +181,7 @@ fn editor(
 /// The credentials, shown one time.
 fn once(m: MachineCreated, close: Callback<()>) -> impl IntoView {
     let kept = RwSignal::new(false);
-    let c = m.credentials;
+    let c = &m.credentials;
     let part = |label, value: String| {
         view! { <dt>{t(label)}</dt><dd>{code_block(Signal::derive(move || value.clone()), true)}</dd> }
     };
@@ -198,10 +198,10 @@ fn once(m: MachineCreated, close: Callback<()>) -> impl IntoView {
         view! {
             {notice("warn", t!(once_text))}
             <dl class="once">
-                {part(k!(cred_role), c.role_id)}
-                {part(k!(cred_secret), c.secret_id)}
-                {part(k!(access_key), c.access_key_id)}
-                {part(k!(cred_aws_secret), c.secret_access_key)}
+                {part(k!(cred_role), c.role_id.clone())}
+                {part(k!(cred_secret), c.secret_id.clone())}
+                {part(k!(access_key), c.access_key_id.clone())}
+                {part(k!(cred_aws_secret), c.secret_access_key.clone())}
             </dl>
             {check("kept", k!(once_kept), kept, None)}
             <footer>

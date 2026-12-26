@@ -68,7 +68,7 @@ fn rekey_dialog(close: Callback<()>) -> impl IntoView {
             move || async move {
                 api::post::<_, InitResult>("/rekey", &RekeyRequest { shares, threshold }).await
             },
-            move |r| step.set(RekeyStep::Shown(r.shares)),
+            move |mut r| step.set(RekeyStep::Shown(std::mem::take(&mut r.shares))),
         );
     };
     let next = Callback::new(move |()| wipe(RekeyStep::Back));
