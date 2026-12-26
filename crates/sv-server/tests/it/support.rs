@@ -19,7 +19,7 @@ use sv_server::aws::WRITE_AHEAD_MS;
 use sv_server::limits::Rate;
 use sv_server::state::App;
 use sv_server::{Config, Hooks, Running, server};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
@@ -249,11 +249,21 @@ impl Client {
     }
 
     pub async fn tls(&self, http2: bool) -> std::io::Result<TlsStream<TcpStream>> {
+        self.tls_over(TcpStream::connect(self.address).await?, http2)
+            .await
+    }
+    /// Takes little that nobody reads, so a small file is enough to fill the way.
+    pub async fn narrow(&self) -> std::io::Result<TlsStream<TcpStream>> {
+        let socket = TcpSocket::new_v4()?;
+        socket.set_recv_buffer_size(8 * 1024)?;
+        self.tls_over(socket.connect(self.address).await?, false)
+            .await
+    }
+    async fn tls_over(&self, tcp: TcpStream, http2: bool) -> std::io::Result<TlsStream<TcpStream>> {
         let mut config = (*self.tls).clone();
         if http2 {
             config.alpn_protocols = vec![b"h2".to_vec()];
         }
-        let tcp = TcpStream::connect(self.address).await?;
         tcp.set_nodelay(true)?;
         let name = ServerName::try_from("localhost").unwrap();
         TlsConnector::from(Arc::new(config))

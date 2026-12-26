@@ -9,7 +9,7 @@ use hyper::Method;
 use serde_json::{Value, json};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use sv_core::{AuditEvent, Context};
 use sv_server::aws::BODY;
 use sv_server::config::{Config, Limits};
@@ -41,7 +41,7 @@ async fn world(change: impl FnOnce(&mut Config)) -> World {
 
 /// Announces a body of so many bytes, sends this part of it and leaves the connection open.
 async fn begin(c: &Client, method: &str, path: &str, length: usize, part: &str) -> Line {
-    let mut t = c.tls(false).await.unwrap();
+    let mut t = c.narrow().await.unwrap();
     let mut head = format!("{method} {path} HTTP/1.1\r\ncontent-length: {length}\r\n");
     if !c.headers.contains_key("host") {
         head += "host: localhost\r\n";
@@ -282,11 +282,15 @@ fn no_route_takes_much_from_somebody_unknown() {
     }
 }
 
-/// Records that make an export of several MiB, more than a connection takes without a reader.
+/// Records that make an export of some MiB, more than a connection takes without a reader.
 fn fill(w: &World, records: usize) {
     let ctx = Context::system("test");
     for _ in 0..records {
-        let e = AuditEvent::new("test.fill", Outcome::Success).detail("x", "y".repeat(4000));
+        let mut e = AuditEvent::new("test.fill", Outcome::Success);
+        // A value is cut at a few hundred characters.
+        for n in 0..8 {
+            e = e.detail(&format!("x{n}"), "y".repeat(4000));
+        }
         w.s.app().vault.record(&ctx, e).unwrap();
     }
 }
@@ -304,7 +308,7 @@ async fn unread(c: &Client) -> (Line, usize) {
     assert!(start.starts_with("http/1.1 200"), "{start}");
     let length = start.split("content-length: ").nth(1).unwrap();
     let length: usize = length.split("\r\n").next().unwrap().parse().unwrap();
-    assert!(length > 10_000_000, "{length}");
+    assert!(length > 4_000_000, "{length}");
     (t, length)
 }
 /// Places in the pool, files on their way and bytes.
@@ -318,7 +322,7 @@ fn in_use(w: &World) -> (usize, u64, usize) {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_export_that_nobody_reads_keeps_its_place_and_is_the_only_one_of_its_person() {
     let w = World::new().await;
-    fill(&w, 3000);
+    fill(&w, 500);
     let (t, length) = unread(&w.auditor.client).await;
     let (places, bytes, files) = in_use(&w);
     assert_eq!((places, files), (1, 1));
@@ -343,14 +347,14 @@ async fn an_export_that_nobody_reads_keeps_its_place_and_is_the_only_one_of_its_
 async fn an_export_ends_at_its_time_also_when_nobody_reads() {
     let w = World::on(
         Server::with_hooks(
-            |c| c.limits.download_ms = 8_000,
+            |c| c.limits.download_ms = 15_000,
             |h| h.directory = Some(Arc::new(Directory)),
         )
         .await,
         Disk::default(),
     )
     .await;
-    fill(&w, 3000);
+    fill(&w, 500);
     let (mut t, length) = unread(&w.auditor.client).await;
     assert_eq!(in_use(&w).0, 1);
     eventually(|| in_use(&w) == (0, 0, 0)).await;
@@ -419,13 +423,20 @@ async fn a_known_person_is_not_kept_out_by_a_neighbour() {
         n += 1;
         assert!(n < 1000);
     }
+    // Nothing comes back into the bucket during the rest of the test.
+    let limiter = &s.app().limiter;
+    let ahead = Instant::now() + Duration::from_secs(3600);
+    while limiter
+        .take(&limiter.sign_ins, bad.parse().unwrap(), ahead)
+        .is_ok()
+    {}
     // A stranger in the same network waits with the attacker, the known address does not.
     from("fd00:1::2")
         .post(path, &right)
         .await
         .fails(429, "rate_limited");
     from(good).post(path, &right).await.is(200);
-    let known = &s.app().limiter.known;
+    let known = &limiter.known;
     let holds = |ip: &str| known.holds(ip.parse().unwrap(), Instant::now());
     assert!(holds(good) && !holds(bad) && !holds("fd00:1::"));
 }
