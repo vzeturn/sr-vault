@@ -402,6 +402,9 @@ async fn serve(
         if s.sealed {
             return Err(Fail::sealed());
         }
+        if s.recovery.is_some() {
+            return Err(Fail::recovery());
+        }
     }
     let ip = counted(call.ip);
     if route.pool == Pool::SignIn

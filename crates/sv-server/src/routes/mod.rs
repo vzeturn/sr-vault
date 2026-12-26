@@ -19,6 +19,7 @@ pub mod dashboard;
 pub mod grants;
 pub mod machines;
 pub mod persons;
+pub mod recovery;
 pub mod secrets;
 pub mod settings;
 pub mod system;
@@ -182,9 +183,10 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 16] {
+fn tables() -> [&'static [Route]; 17] {
     [
         system::ROUTES,
+        recovery::ROUTES,
         auth::ROUTES,
         secrets::ROUTES,
         app::ROUTES,

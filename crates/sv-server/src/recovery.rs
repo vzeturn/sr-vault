@@ -1,0 +1,443 @@
+//! After a recovery of the vault nothing of the old file gives a right: every grant, account, machine and setting is off
+//! and every secret has the full protection. Here is the step of the people with the shares, who name an owner, and the
+//! list from which that owner takes back what is right.
+use crate::authstore::{self, audited, collection};
+use crate::error::{Fail, admin_fail};
+use crate::people::Known;
+use crate::setup::wait;
+use crate::state::App;
+use crate::{brand, identity, settings};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+use sv_auth::local::LocalAccounts;
+use sv_auth::store::Bytes;
+use sv_auth::{MemoryStore, Secret, Store, Table};
+use sv_core::{AuditEvent, ChainSays, Context, UnprovenItem, UnprovenRow, Vault};
+use sv_types::recovery::{OffChain, OffItem, OffKind, OffResult, RecoverRequest, Recovered};
+use sv_types::{
+    Grant, LdapSettings, Outcome, SamlSettings, SubjectKind, SyslogSettings, SystemRole,
+};
+use zeroize::Zeroizing;
+
+/// Rows that one call confirms or removes. Each has a transaction and an audit record of its own.
+pub const MOST_IDS: usize = 500;
+
+/// The step on the console. It names a new owner, who can sign in after it with the password and the code of the answer.
+///
+/// Every step may be the last one before a stop. As long as no owner can sign in, the step can be done again.
+pub fn accept(app: &App, input: RecoverRequest) -> Result<Recovered, Fail> {
+    let RecoverRequest {
+        shares,
+        owner_username,
+        owner_password,
+    } = input;
+    let shares: Vec<_> = shares.into_iter().map(Zeroizing::new).collect();
+    let password = Secret::new(owner_password);
+    let life = app.life();
+    if app.backups.replaced() {
+        return Err(Fail::restarting());
+    }
+    let status = app.vault.status();
+    if !status.initialised {
+        return Err(Fail::not_initialised());
+    }
+    if status.sealed {
+        return Err(Fail::sealed());
+    }
+    let system = Context::system("console");
+    if status.recovery.is_none() && owner_can_sign_in(app, &system)? {
+        return Err(Fail::conflict_because(
+            "The vault needs no recovery: an owner can sign in.",
+        ));
+    }
+
+    // The account is made in an empty list first: that checks the name and the password and gives the id for the grant,
+    // before anything changes.
+    let trial = Arc::new(MemoryStore::default());
+    let accounts = LocalAccounts::new(
+        Arc::clone(&trial) as Arc<dyn Store>,
+        Arc::clone(&app.hooks.clock),
+        app.hooks.hash_cost,
+    )?;
+    let owner = wait(accounts.create(&owner_username, password)).map_err(admin_fail)?;
+    let known = Known::local(&owner, "");
+    let grant = Grant {
+        id: String::new(),
+        subject_kind: SubjectKind::User,
+        subject: known.id.clone(),
+        subject_display: owner.username.clone(),
+        folder: String::new(),
+        capabilities: Vec::new(),
+        system_role: Some(SystemRole::Owner),
+        expires_at: None,
+    };
+    let given: Vec<&str> = shares.iter().map(|s| s.as_str()).collect();
+    app.vault.accept_state(&system, &given, Some(&grant))?;
+
+    // Of the time before nothing may stay in memory either.
+    app.renew_auth(&life);
+    let auth = app.auth()?;
+    let now = app.now();
+    let made = trial.list(Table::LocalAccount, now).map_err(failed)?;
+    let event = AuditEvent::new("account.create", Outcome::Success)
+        .target(&known.id, Some(&owner.username));
+    audited(&app.vault, &system, event, || {
+        for (key, record) in &made {
+            if !auth
+                .store()
+                .insert_new(Table::LocalAccount, key, record, None, now)
+                .map_err(failed)?
+            {
+                return Err(Fail::conflict());
+            }
+        }
+        Ok(())
+    })?;
+    app.vault
+        .kv_write(&system, vec![known.save(now)?], Vec::new())?;
+    let code = auth.sign_in.issue_enrol_code(&known.id)?;
+    let off = app.vault.unproven(&system)?.len() + app.vault.unproven_collection(&system)?.len();
+    tracing::warn!(
+        off,
+        "a recovery was accepted with shares; its owner has to confirm the rest"
+    );
+    Ok(Recovered {
+        owner_username: owner.username,
+        enrol_code: code.expose().to_owned(),
+        off: off as u64,
+    })
+}
+
+fn failed(e: sv_auth::StoreError) -> Fail {
+    sv_auth::AuthError::from(e).into()
+}
+
+/// Accepting switches everything off, so it is not for a vault in use. An owner who comes from elsewhere counts too.
+fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
+    let auth = app.auth()?;
+    let accounts = auth.local.list()?;
+    for g in app.vault.list_grants(system)? {
+        if g.system_role != Some(SystemRole::Owner) || g.expires_at.is_some_and(|t| t <= app.now())
+        {
+            continue;
+        }
+        if !g.subject.starts_with(&identity::local_id("")) {
+            return Ok(true);
+        }
+        let there = accounts
+            .iter()
+            .any(|a| a.enabled && identity::local_id(&a.id) == g.subject);
+        if there && auth.sign_in.totp().is_enrolled(&g.subject)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Sign-in ways whose settings are off, until an owner confirms or removes them or saves new ones.
+pub fn ways_off(vault: &Vault) -> Result<Vec<String>, Fail> {
+    let mut off = BTreeSet::new();
+    for r in vault.unproven_collection(&Context::system("settings"))? {
+        if r.collection == settings::COLLECTION
+            && [settings::SAML, settings::LDAP].contains(&r.item.key.as_str())
+            && vault.kv_get(settings::COLLECTION, &r.item.key)?.is_none()
+        {
+            off.insert(r.item.key);
+        }
+    }
+    Ok(off.into_iter().collect())
+}
+
+/// Everything that is off, for the owner.
+pub fn list(app: &App, ctx: &Context) -> Result<Vec<OffItem>, Fail> {
+    let mut out: Vec<OffItem> = app
+        .vault
+        .unproven(ctx)?
+        .into_iter()
+        .map(|u| {
+            let (kind, name, grant, details) = match u.item {
+                UnprovenItem::Grant(g) => (
+                    OffKind::Grant,
+                    g.subject_display.clone(),
+                    Some(g),
+                    BTreeMap::new(),
+                ),
+                UnprovenItem::Secret { name, .. } => (OffKind::Secret, name, None, BTreeMap::new()),
+            };
+            OffItem {
+                id: u.id,
+                kind,
+                name,
+                chain: says(u.chain),
+                grant,
+                details,
+            }
+        })
+        .collect();
+    let rows = app.vault.unproven_collection(ctx)?;
+    let names = Names::new(app, &rows)?;
+    out.extend(rows.iter().map(|r| names.show(r)));
+    Ok(out)
+}
+
+fn says(chain: ChainSays) -> OffChain {
+    match chain {
+        ChainSays::Nothing => OffChain::Nothing,
+        ChainSays::Changed => OffChain::Changed,
+        ChainSays::Removed => OffChain::Removed,
+    }
+}
+
+// Only the fields that are shown: nothing else of a record is copied.
+#[derive(Deserialize)]
+struct Account {
+    id: String,
+    enabled: bool,
+}
+#[derive(Deserialize)]
+struct Machine {
+    name: String,
+    allowed_cidrs: Vec<String>,
+}
+#[derive(Deserialize)]
+struct Key {
+    machine_id: String,
+}
+#[derive(Deserialize)]
+struct Link {
+    to: String,
+}
+
+fn parse<T: DeserializeOwned>(value: &[u8]) -> Option<T> {
+    serde_json::from_slice(value).ok()
+}
+
+/// The names behind ids: a factor and a key know only the id of their account or machine.
+struct Names {
+    people: HashMap<String, String>,
+    machines: HashMap<String, String>,
+}
+
+impl Names {
+    fn new(app: &App, rows: &[UnprovenRow]) -> Result<Self, Fail> {
+        let auth = app.auth()?;
+        let mut people: HashMap<_, _> = auth
+            .local
+            .list()?
+            .into_iter()
+            .map(|a| (identity::local_id(&a.id), a.username))
+            .collect();
+        let mut machines: HashMap<_, _> = auth
+            .machines
+            .list()?
+            .into_iter()
+            .map(|m| (m.id, m.name))
+            .collect();
+        for r in rows {
+            let Some((key, value)) = authstore::unwrap(&r.item.value).ok() else {
+                continue;
+            };
+            if r.collection == collection(Table::LocalAccount) {
+                if let Some(a) = parse::<Account>(&value) {
+                    people.entry(identity::local_id(&a.id)).or_insert(key);
+                }
+            } else if r.collection == collection(Table::Machine)
+                && let Some(m) = parse::<Machine>(&value)
+            {
+                machines.entry(key).or_insert(m.name);
+            }
+        }
+        Ok(Self { people, machines })
+    }
+
+    fn person(&self, id: &str) -> String {
+        self.people.get(id).map_or(id, String::as_str).to_owned()
+    }
+
+    fn show(&self, r: &UnprovenRow) -> OffItem {
+        let (kind, name, details) = if r.collection == settings::COLLECTION {
+            let value = r.item.value.expose();
+            (
+                OffKind::Setting,
+                r.item.key.clone(),
+                setting(&r.item.key, value),
+            )
+        } else if r.collection == brand::COLLECTION {
+            (OffKind::Brand, r.item.key.clone(), Vec::new())
+        } else {
+            let kind = kind_of(&r.collection);
+            match authstore::unwrap(&r.item.value) {
+                Ok((key, value)) => {
+                    let (name, details) = self.account(kind, key, &value);
+                    (kind, name, details)
+                }
+                Err(_) => (kind, String::new(), Vec::new()),
+            }
+        };
+        OffItem {
+            id: r.id.clone(),
+            kind,
+            name,
+            chain: says(r.chain),
+            grant: None,
+            details: details
+                .into_iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect(),
+        }
+    }
+
+    fn account(&self, kind: OffKind, key: String, value: &Bytes) -> (String, Details) {
+        let machine = |id: String| {
+            let name = self.machines.get(&id).cloned().unwrap_or_default();
+            (name, vec![("machine", id)])
+        };
+        match kind {
+            OffKind::Account => {
+                let account: Option<Account> = parse(value);
+                let enabled = account.map(|a| ("enabled", a.enabled.to_string()));
+                (key, enabled.into_iter().collect())
+            }
+            OffKind::SecondFactor => (self.person(&key), vec![("identity", key)]),
+            OffKind::PersonLink => {
+                let to = parse(value).map(|l: Link| self.person(&l.to));
+                (
+                    self.person(&key),
+                    vec![("same_person_as", to.unwrap_or_default())],
+                )
+            }
+            OffKind::Machine => {
+                let m: Option<Machine> = parse(value);
+                let (name, from) = m.map_or_else(Default::default, |m| (m.name, m.allowed_cidrs));
+                (
+                    name,
+                    vec![("machine", key), ("allowed_from", from.join(", "))],
+                )
+            }
+            OffKind::MachineIndex => machine(String::from_utf8_lossy(value).into_owned()),
+            OffKind::MachineKey => {
+                let (name, mut details) =
+                    machine(parse(value).map_or_else(String::new, |k: Key| k.machine_id));
+                details.push(("access_key_id", key));
+                (name, details)
+            }
+            _ => (String::new(), Vec::new()),
+        }
+    }
+}
+
+type Details = Vec<(&'static str, String)>;
+
+fn kind_of(name: &str) -> OffKind {
+    [
+        (Table::LocalAccount, OffKind::Account),
+        (Table::Totp, OffKind::SecondFactor),
+        (Table::PersonLink, OffKind::PersonLink),
+        (Table::Machine, OffKind::Machine),
+        (Table::MachineIndex, OffKind::MachineIndex),
+        (Table::AwsKey, OffKind::MachineKey),
+    ]
+    .into_iter()
+    .find(|(t, _)| collection(*t) == name)
+    .map_or(OffKind::Other, |(_, kind)| kind)
+}
+
+/// Where a setting leads to, so that an owner sees a wrong address before he confirms it. Never a password.
+fn setting(key: &str, value: &[u8]) -> Details {
+    let made = match key {
+        settings::SAML => parse(value).map(|s: SamlSettings| {
+            vec![
+                ("enabled", s.enabled.to_string()),
+                ("label", s.label),
+                ("entity_id", s.entity_id),
+                ("acs_url", s.acs_url),
+            ]
+        }),
+        settings::LDAP => parse(value).map(|s: LdapSettings| {
+            vec![
+                ("urls", s.urls.join(", ")),
+                ("bind_dn", s.bind_dn),
+                ("base_dn", s.base_dn),
+            ]
+        }),
+        settings::SYSLOG => parse(value).map(|s: SyslogSettings| {
+            vec![
+                ("enabled", s.enabled.to_string()),
+                ("host", format!("{}:{}", s.host, s.port)),
+            ]
+        }),
+        _ => None,
+    };
+    made.unwrap_or_default()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// The row counts again as it is.
+    Confirm,
+    /// The row goes. A secret can be restored like every removed secret.
+    Remove,
+}
+
+enum What {
+    Grant,
+    Secret,
+    Row,
+}
+
+/// Does the same with many rows, one after the other. Each has its own result; a row that fails stops no other. Ids that
+/// are not on the list are refused, so nothing in use can be removed here.
+pub fn decide(
+    app: &App,
+    ctx: &Context,
+    ids: &[String],
+    decision: Decision,
+) -> Result<Vec<OffResult>, Fail> {
+    if ids.is_empty() || ids.len() > MOST_IDS {
+        return Err(Fail::invalid_because("Between 1 and 500 ids."));
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    {
+        // One decision at a time: a grant that somebody else confirms now is not removed as one that is off.
+        let _changes = app.changes();
+        let mut off = HashMap::new();
+        for u in app.vault.unproven(ctx)? {
+            let what = match u.item {
+                UnprovenItem::Grant(_) => What::Grant,
+                UnprovenItem::Secret { .. } => What::Secret,
+            };
+            off.insert(u.id, what);
+        }
+        for r in app.vault.unproven_collection(ctx)? {
+            off.insert(r.id, What::Row);
+        }
+        for id in ids.iter().filter(|id| seen.insert(id.as_str())) {
+            let done = match (off.get(id), decision) {
+                (None, _) => Err(Fail::not_found()),
+                (_, Decision::Confirm) => app.vault.confirm_unproven(ctx, id).map_err(Fail::from),
+                (Some(What::Row), _) => app.vault.remove_unproven_row(ctx, id).map_err(Fail::from),
+                (Some(What::Grant), _) => app.vault.delete_grant(ctx, id).map_err(Fail::from),
+                (Some(What::Secret), _) => app
+                    .vault
+                    .delete_secret(ctx, id, None)
+                    .map(drop)
+                    .map_err(Fail::from),
+            };
+            let why = done.err();
+            out.push(OffResult {
+                id: id.clone(),
+                done: why.is_none(),
+                code: why.as_ref().map_or("", |f| f.code).to_owned(),
+                message: why.map_or_else(String::new, |f| f.message.to_string()),
+            });
+        }
+    }
+    // Settings count at once.
+    app.reload_auth()?;
+    brand::sync(app);
+    Ok(out)
+}

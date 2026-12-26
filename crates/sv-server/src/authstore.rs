@@ -83,7 +83,7 @@ fn wrap(key: &str, value: &[u8]) -> SecretBytes {
     out.extend(value);
     SecretBytes::new(out)
 }
-fn unwrap(stored: &SecretBytes) -> Result<(String, Bytes), StoreError> {
+pub(crate) fn unwrap(stored: &SecretBytes) -> Result<(String, Bytes), StoreError> {
     let parts = || {
         let (n, rest) = stored.expose().split_first_chunk::<4>()?;
         let (key, value) = rest.split_at_checked(u32::from_be_bytes(*n) as usize)?;

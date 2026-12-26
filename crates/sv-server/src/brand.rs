@@ -19,7 +19,7 @@ use sv_types::{Brand, BrandAsset, BrandColours, BrandFonts, BrandInput, Outcome}
 
 const NAME: &str = "brand";
 /// Files of the brand, one record per slot.
-const COLLECTION: &str = "brand";
+pub(crate) const COLLECTION: &str = "brand";
 pub const MAX_FILE: u64 = 1_000_000;
 const ALL: [(BrandAsset, &str); 6] = [
     (BrandAsset::LogoLight, "logo-light.svg"),
