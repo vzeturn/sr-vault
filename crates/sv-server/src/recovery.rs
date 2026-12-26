@@ -78,6 +78,7 @@ pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
     let auth = app.auth()?;
     let now = app.now();
     let made = trial.list(Table::LocalAccount, now).map_err(failed)?;
+    make_room(app, &system, &made)?;
     let event = AuditEvent::new("account.create", Outcome::Success)
         .target(&known.id, Some(&owner.username));
     let to = Change::Put(Table::LocalAccount);
@@ -106,6 +107,20 @@ pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
         enrol_code: code.expose().to_owned(),
         off: off as u64,
     })
+}
+
+/// A lost row under the name of the new owner, or one without a name, would refuse the account and its second factor, and
+/// then nobody gets in. Nothing of the file counts any more, so the step removes such rows. The core records each one.
+fn make_room(app: &App, system: &Context, made: &[(String, Bytes)]) -> Result<(), Fail> {
+    for r in app.vault.unproven_collection(system)? {
+        if made
+            .iter()
+            .any(|(key, _)| authstore::may_be_lost(&r, Table::LocalAccount, key))
+        {
+            app.vault.remove_unproven_row(system, &r.id)?;
+        }
+    }
+    Ok(())
 }
 
 fn failed(e: sv_auth::StoreError) -> Fail {

@@ -1,6 +1,7 @@
 //! One record of the sign-in part is damaged in the file of the vault (docs/tests/sv-auth.md, Lost records): what the
 //! pages say, and the way back through the owner.
 use crate::people::{DIRECTORY_PASSWORD, Person, ldap_id};
+use crate::recovery::{lose_the_head, off, recover};
 use crate::samples::{Disk, World, on_disk};
 use crate::support::{OWNER, PASSWORD, Reply, Server};
 use hyper::Method;
@@ -10,7 +11,7 @@ use redb::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use sv_auth::store::Table;
-use sv_core::{Context, KvOp};
+use sv_core::{Context, KvItem, KvOp};
 use sv_server::authstore::collection;
 
 const KV: redb::TableDefinition<&[u8], &[u8]> = redb::TableDefinition::new("kv");
@@ -19,6 +20,7 @@ const REMOVE: &str = "/api/v1/recovery/remove";
 const CODES: &str = "/api/v1/auth/enrol-codes";
 const DASHBOARD: &str = "/api/v1/dashboard";
 const DAMAGED: &str = "record_damaged";
+const DAY_MS: i64 = 86_400_000;
 
 /// The rows in the file, read from a copy of it, because the server still uses it.
 fn rows(disk: &Disk) -> BTreeMap<Vec<u8>, Vec<u8>> {
@@ -34,17 +36,16 @@ fn rows(disk: &Disk) -> BTreeMap<Vec<u8>, Vec<u8>> {
         .collect()
 }
 
-/// Where the record that names `about` is in the file: the one row that changes when the same content is written again.
-fn place(s: &Server, disk: &Disk, table: Table, about: &str) -> Vec<u8> {
-    let (vault, name) = (&s.app().vault, collection(table));
-    let has = |v: &[u8]| v.windows(about.len()).any(|w| w == about.as_bytes());
-    let mut of = vault.kv_list(&name, None, 1000).unwrap();
-    of.retain(|i| has(i.value.expose()));
-    assert_eq!(of.len(), 1, "{name}: {about}");
+/// Where a row is in the file: the one that changes when the same content is written again.
+fn place_of(s: &Server, disk: &Disk, name: &str, is: impl Fn(&KvItem) -> bool) -> Vec<u8> {
+    let vault = &s.app().vault;
+    let mut of = vault.kv_list(name, None, 1000).unwrap();
+    of.retain(is);
+    assert_eq!(of.len(), 1, "{name}");
     let item = of.remove(0);
     let before = rows(disk);
     let again = KvOp::Put {
-        collection: name,
+        collection: name.into(),
         key: item.key,
         value: item.value,
         expires_at: item.expires_at,
@@ -57,6 +58,22 @@ fn place(s: &Server, disk: &Disk, table: Table, about: &str) -> Vec<u8> {
     changed.retain(|k, v| before.get(k) != Some(v));
     assert_eq!(changed.len(), 1);
     changed.into_keys().next().unwrap()
+}
+/// The record of the sign-in part that names `about`.
+fn place(s: &Server, disk: &Disk, table: Table, about: &str) -> Vec<u8> {
+    let has = |v: &[u8]| v.windows(about.len()).any(|w| w == about.as_bytes());
+    place_of(s, disk, &collection(table), |i| has(i.value.expose()))
+}
+
+/// The records of before are exported and removed. A row that is damaged after this has no name any more.
+fn forget(s: &Server) {
+    let (vault, ctx) = (&s.app().vault, Context::system("test"));
+    let through = vault.audit_head().unwrap().seq;
+    vault
+        .audit_export(&ctx, through, &mut std::io::sink())
+        .unwrap();
+    s.clock.set(s.now() + 8 * DAY_MS);
+    vault.audit_prune(&ctx, through, 7 * DAY_MS).unwrap();
 }
 
 /// The server stops, one bit of each record turns over, and it starts again. The vault is open.
@@ -199,4 +216,138 @@ async fn a_page_with_a_lost_record_says_so() {
     }
     let d = o.get(DASHBOARD).await.is(200).json();
     assert!(d["machines"].is_number() && !warns(&d), "{d}");
+}
+
+/// Where a setting is in the file.
+fn setting(s: &Server, disk: &Disk, key: &str) -> Vec<u8> {
+    place_of(s, disk, "settings", |i| i.key == key)
+}
+
+const NEXT: &str = "next.owner";
+const NEXT_PASSWORD: &str = "a made up password of the next owner";
+
+/// Reader: one wrong bit in the settings of one way to sign in. The break-glass owner still gets in.
+#[tokio::test(flavor = "multi_thread")]
+async fn reader_a_lost_setting_leaves_the_break_glass_way() {
+    let w = World::new().await;
+    let place = setting(&w.s, &w.disk, "saml");
+    let s = damage(w.s, &w.disk, &w.shares, &[place]).await;
+    let r = s.password("local", OWNER, PASSWORD).await;
+    println!("password of the owner: {} {}", r.status, r.json()["code"]);
+    let c = recover(&s, &w.shares[..3], NEXT, NEXT_PASSWORD).await;
+    println!("console with the shares: {}", c["code"]);
+    assert_eq!(r.status.as_u16(), 200);
+}
+
+/// Reader: the same, and the vault needs a recovery.
+#[tokio::test(flavor = "multi_thread")]
+async fn reader_a_recovery_with_a_lost_setting_gives_an_owner() {
+    let w = World::new().await;
+    let place = setting(&w.s, &w.disk, "saml");
+    let s = damage(w.s, &w.disk, &w.shares, &[place]).await;
+    let s = lose_the_head(s, &w.disk, &w.shares).await;
+    for n in 0..2 {
+        let c = recover(&s, &w.shares[..3], NEXT, NEXT_PASSWORD).await;
+        println!("try {n}: {} {}", c["code"], c["recovered"].is_object());
+        if c["recovered"].is_object() {
+            return;
+        }
+    }
+    let r = s.password("local", NEXT, NEXT_PASSWORD).await;
+    panic!("no owner; password: {} {}", r.status, r.json()["code"]);
+}
+
+/// Reader: the only owner, and his account or his second factor is the lost record.
+async fn sole_owner(table: Table) {
+    let disk = Disk::default();
+    let s = on_disk(&disk).await;
+    let code = s.setup_code();
+    let shares = s.set_up().await;
+    let p = s.enrol("local", OWNER, PASSWORD, &code).await;
+    let about = if table == Table::Totp { &p.id } else { OWNER };
+    let place = place(&s, &disk, table, about);
+    let s = damage(s, &disk, &shares, &[place]).await;
+    let r = s.password("local", OWNER, PASSWORD).await;
+    println!("password of the owner: {} {}", r.status, r.json()["code"]);
+    assert_ne!(r.status.as_u16(), 200);
+    let none = recover(&s, &shares[..1], NEXT, NEXT_PASSWORD).await;
+    println!("console with one share: {}", none["code"]);
+    assert!(!none["recovered"].is_object());
+    let c = recover(&s, &shares[..3], NEXT, NEXT_PASSWORD).await;
+    println!("console with the shares: {}", c["code"]);
+    assert!(c["recovered"].is_object(), "the shares do not help");
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn reader_the_shares_help_an_only_owner_without_his_account() {
+    sole_owner(Table::LocalAccount).await;
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn reader_the_shares_help_an_only_owner_without_his_factor() {
+    sole_owner(Table::Totp).await;
+}
+
+/// LR15
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_row_without_a_name_leaves_the_break_glass_way() {
+    let w = World::new().await;
+    let bob = ldap_id("bob");
+    let of_bob = |i: &KvItem| {
+        i.value
+            .expose()
+            .windows(bob.len())
+            .any(|v| v == bob.as_bytes())
+    };
+    let place = place_of(&w.s, &w.disk, "people", of_bob);
+    assert_eq!(off(&w.s).await, json!([]));
+    forget(&w.s);
+    let s = damage(w.s, &w.disk, &w.shares, &[place]).await;
+
+    // Nobody can say which setting is lost, so no way that was never set up counts as "not set up".
+    let ways = off(&s).await;
+    assert!(
+        ways.as_array().unwrap().contains(&json!("microsoft")),
+        "{ways}"
+    );
+    let c = recover(&s, &w.shares[..3], NEXT, NEXT_PASSWORD).await;
+    assert!(!c["recovered"].is_object(), "an owner can sign in");
+    let o = owner(&s, &w.owner).await;
+    let d = o.get(DASHBOARD).await.is(200).json();
+    let warnings = d["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|w| w["code"] == DAMAGED), "{d}");
+    let all = o.get(LIST).await.is(200).json();
+    assert_eq!(all["items"][0]["lost"], true, "{all}");
+    remove_all(&s, &o, 1).await;
+    assert_eq!(off(&s).await, json!([]));
+    s.password("ldap", "bob", DIRECTORY_PASSWORD).await.is(200);
+}
+
+/// LR16: what the shares give is an owner who really gets in, also under the name of before.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_of_the_shares_gets_in_whatever_row_is_lost() {
+    for (table, unnamed, name) in [
+        (Table::LocalAccount, false, OWNER),
+        (Table::LocalAccount, true, OWNER),
+        (Table::Totp, true, NEXT),
+    ] {
+        let disk = Disk::default();
+        let s = on_disk(&disk).await;
+        let code = s.setup_code();
+        let shares = s.set_up().await;
+        let p = s.enrol("local", OWNER, PASSWORD, &code).await;
+        let about = if table == Table::Totp { &p.id } else { OWNER };
+        let place = place(&s, &disk, table, about);
+        if unnamed {
+            forget(&s);
+        }
+        let s = damage(s, &disk, &shares, &[place]).await;
+        let c = recover(&s, &shares[..2], name, NEXT_PASSWORD).await;
+        assert!(!c["recovered"].is_object());
+        let c = recover(&s, &shares[..3], name, NEXT_PASSWORD).await;
+        let code = c["recovered"]["enrol_code"].as_str();
+        let code = code.unwrap_or_else(|| panic!("{table:?} {unnamed} {name}: {}", c["code"]));
+        let o = s.enrol("local", name, NEXT_PASSWORD, code).await;
+        o.get(DASHBOARD).await.is(200);
+        // The password of before opens nothing.
+        s.password("local", OWNER, PASSWORD).await.is(401);
+    }
 }

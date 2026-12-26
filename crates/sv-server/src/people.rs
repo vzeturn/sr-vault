@@ -96,7 +96,7 @@ pub fn seen(app: &App, who: &Principal) -> Result<Option<KvOp>, Fail> {
         match get(&app.vault, &who.id) {
             Ok(Some(old)) => known.display = old.display,
             Ok(None) => {}
-            Err(e) if e.code == Fail::record_damaged().code => return Ok(None),
+            Err(e) if e.damaged() => return Ok(None),
             Err(e) => return Err(e),
         }
     }

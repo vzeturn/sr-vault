@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use sv_auth::store::Bytes;
 use sv_auth::{MemoryStore, Store, StoreError, Table};
-use sv_core::{AuditEvent, Context, Error, KvOp, SecretBytes, Vault};
+use sv_core::{AuditEvent, Context, Error, KvOp, SecretBytes, UnprovenRow, Vault};
 use sv_types::Outcome;
 use zeroize::Zeroizing;
 
@@ -158,6 +158,11 @@ fn using(table: Table) -> String {
 }
 fn row(key: &str) -> String {
     sv_auth::crypto::sha256_hex(key.as_bytes())
+}
+/// A lost row stands where the record of this key has to be, or nobody can say that it does not.
+pub(crate) fn may_be_lost(r: &UnprovenRow, table: Table, key: &str) -> bool {
+    let nameless = r.collection.is_empty() && r.item.key.is_empty();
+    r.lost && (nameless || r.collection == collection(table) && r.item.key == row(key))
 }
 fn wrap(key: &str, value: &[u8]) -> SecretBytes {
     let mut out = Vec::with_capacity(4 + key.len() + value.len());

@@ -27,7 +27,7 @@ pub const SAML_START: &str = "/api/v1/auth/saml/start";
 const META: redb::TableDefinition<&[u8], &[u8]> = redb::TableDefinition::new("meta");
 
 /// The end of the audit chain is lost while the server is off. The vault is open again after it, with `shares`.
-async fn lose_the_head(s: Server, disk: &Disk, shares: &[String]) -> Server {
+pub async fn lose_the_head(s: Server, disk: &Disk, shares: &[String]) -> Server {
     let now = s.now();
     s.running.stop().await;
     {
