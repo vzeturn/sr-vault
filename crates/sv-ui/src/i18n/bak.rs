@@ -1,0 +1,51 @@
+//! Texts of the daily backup, and of a backup that is put back.
+catalogue! {
+    []
+    wait_title: "Nhập mảnh khóa của bản sao lưu" | "Enter the key shares of the backup";
+    wait_text: "Kho đã nhận {given} mảnh từ trình duyệt này. Cần đủ số mảnh đã đặt khi tạo bản sao lưu." | "The vault has {given} shares from this browser. It needs as many as were set when the backup was made.";
+    wait_one: "Mọi người giữ mảnh khóa nhập trên chính trình duyệt này, và giữa hai mảnh không quá 15 phút." | "All holders enter their shares in this same browser, with no more than 15 minutes between two shares.";
+    send: "Gửi mảnh khóa" | "Give this share";
+    again: "Có mảnh không thuộc bản sao lưu này. Hãy nhập lại tất cả các mảnh." | "One of the shares does not belong to this backup. Enter all of them again.";
+    damaged: "Bản sao lưu bị hỏng nên kho đã bỏ nó. Kho hiện tại không thay đổi." | "The backup is damaged, so the vault dropped it. Nothing was changed.";
+    gone: "Không còn bản sao lưu nào chờ mảnh khóa. Kho chỉ giữ tệp trong một giờ." | "No backup is waiting for shares any more. The vault keeps the file for one hour only.";
+    owner_gone: "Chủ sở hữu bắt đầu việc này không còn quyền khôi phục." | "The owner who began this may not restore any more.";
+    sealed: "Kho đã bị niêm phong trong lúc chờ. Hãy mở kho rồi bắt đầu lại." | "The vault was sealed in the meantime. Open it and begin again.";
+    none_title: "Không có bản sao lưu nào đang chờ" | "No backup is waiting";
+    none_text: "Với kho đang dùng, chủ sở hữu bắt đầu ở trang Hệ thống. Với máy mới, hãy gửi tệp sao lưu trước." | "For a vault in use, an owner begins on the System page. On a new machine, send the backup file first.";
+    to_start: "Về trang đầu" | "Go to the first page";
+    side_title: "Khôi phục kho" | "Bringing a vault back";
+    side_text: "Mọi thứ sẽ trở lại như lúc tạo bản sao lưu. Chưa có gì thay đổi cho đến khi đủ mảnh khóa." | "Everything becomes as it was when the backup was made. Nothing changes until there are enough shares.";
+    to_cancel: "Chủ sở hữu có thể hủy ở trang Hệ thống." | "An owner can cancel this on the System page.";
+    cancel: "Hủy khôi phục" | "Cancel the restore";
+    stopped: "Đã hủy khôi phục. Kho không thay đổi." | "The restore is cancelled. Nothing was changed.";
+    waiting: "Một bản sao lưu đang chờ mảnh khóa." | "A backup is waiting for its key shares.";
+    enter: "Nhập mảnh khóa" | "Enter key shares";
+    restart_title: "Máy chủ đang khởi động lại" | "The server is starting again";
+    restart_text: "Bản sao lưu đã được khôi phục. Trang này tự chuyển tiếp khi máy chủ trả lời; khi đó hãy mở kho bằng chính các mảnh vừa nhập." | "The backup is restored. This page goes on by itself when the server answers; then open the vault with the same shares.";
+    restart_slow: "Máy chủ vẫn chưa trả lời. Hãy xem màn hình của máy chủ, rồi tải lại trang này." | "The server still does not answer. Look at its console, then reload this page.";
+    returned: "Máy chủ đã chạy lại với kho được khôi phục." | "The server runs again with the restored vault.";
+    new_title: "Khôi phục bản sao lưu" | "Restore a backup";
+    new_text: "Dành cho máy mới chưa có kho. Cần có mã thiết lập, tệp sao lưu và những người giữ mảnh khóa." | "For a new machine without a vault. You need the setup code, the backup file and the holders of the key shares.";
+    new_send: "Gửi tệp sao lưu" | "Send the backup file";
+    new_instead: "Thiết lập kho mới" | "Set up a new vault instead";
+    new_or: "Bạn đã có bản sao lưu của một kho cũ?" | "Do you have a backup of an earlier vault?";
+    set_up: "Máy này đã có kho. Chủ sở hữu khôi phục ở trang Hệ thống." | "This machine already has a vault. Its owner can restore on the System page.";
+    not_one: "Tệp này không phải là bản sao lưu, hoặc do phiên bản mới hơn tạo ra." | "This file is not a backup, or a newer version made it.";
+    owner_only: "Chỉ chủ sở hữu mới khôi phục được." | "Only an owner can restore a backup.";
+    restarting: "Kho vừa được khôi phục và đang khởi động lại. Hãy đợi một chút." | "A backup was restored and the server is starting again. Wait a moment.";
+    tab: "Sao lưu hằng ngày" | "Daily backup";
+    lead: "Mỗi ngày kho tự tạo một bản sao lưu trên chính ổ đĩa của nó." | "Every day the vault makes a backup on its own disk.";
+    same_disk: "Bản sao lưu trên cùng ổ đĩa không phải là bản sao lưu: mất ổ đĩa là mất cả hai. Hãy thường xuyên tải một bản về và cất ở hệ thống khác." | "A backup on the same disk is no backup: when the disk is lost, both are lost. Download one regularly and keep it on another system.";
+    to_system: "Mở danh sách bản sao lưu" | "Open the list of backups";
+    daily: "Sao lưu mỗi ngày" | "Make a backup every day";
+    time: "Giờ sao lưu (UTC)" | "Time of the backup (UTC)";
+    time_here: "Theo giờ của máy tính này là {time}." | "On the clock of this PC that is {time}.";
+    time_bad: "Nhập giờ dạng 02:00, từ 00:00 đến 23:59." | "Enter a time such as 02:00, from 00:00 to 23:59.";
+    keep: "Số bản hằng ngày được giữ" | "Daily backups to keep";
+    keep_hint: "Bản cũ hơn sẽ bị xóa. Bản do người dùng tạo không bị xóa theo số này." | "Older ones are removed. Backups that a person made do not count here.";
+    keep_bad: "Nhập số từ 1 đến 60." | "Enter a number from 1 to 60.";
+    warn_failed: "Bản sao lưu hằng ngày không thành công. Xem nhật ký để biết lý do." | "The daily backup failed. The audit log says why.";
+    warn_off: "Kho không tự sao lưu hằng ngày." | "No daily backup is made.";
+    warn_restored: "Một bản sao lưu vừa được khôi phục trong 24 giờ qua. Quyền và tài khoản đã thu hồi sau bản đó có hiệu lực trở lại." | "A backup was put back in the last 24 hours. Rights and accounts that were taken away since that backup are there again.";
+    ca: "Tải chứng chỉ gốc của kho" | "Download the CA certificate of the vault";
+}
