@@ -251,9 +251,10 @@ async fn an_aws_call_has_at_most_256_kib() {
     assert_eq!(signed(&w, &c, target, &body(BODY)).await.0, 200);
     let large = sign(&c, &w.key, w.s.now(), target, &body(BODY + 1));
     let (status, body) = answer(&mut begin(&large, "POST", "/", BODY + 1, "{").await).await;
+    // Not the answer for a body that never comes to its end.
     assert_eq!(
-        (status, &body["__type"]),
-        (400, &json!("InvalidParameterException"))
+        (status, &body["Message"]),
+        (400, &json!("The request is too large."))
     );
 }
 
@@ -347,7 +348,11 @@ async fn an_export_that_nobody_reads_keeps_its_place_and_is_the_only_one_of_its_
 async fn an_export_ends_at_its_time_also_when_nobody_reads() {
     let w = World::on(
         Server::with_hooks(
-            |c| c.limits.download_ms = 15_000,
+            |c| {
+                c.limits.download_ms = 15_000;
+                // The connection has a limit for a reader that stands still. Here the file ends, not the connection.
+                c.limits.body_ms = 600_000;
+            },
             |h| h.directory = Some(Arc::new(Directory)),
         )
         .await,
