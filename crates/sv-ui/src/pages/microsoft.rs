@@ -296,6 +296,8 @@ fn key(i: MicrosoftKeyInfo, asked: RwSignal<Asked>) -> impl IntoView {
     };
     let gone = i.state == MicrosoftKeyState::Removed;
     let waits = gone || i.state == MicrosoftKeyState::Reported;
+    // Whoever accepts a key decides who can sign in as an owner: the server takes that from an owner only.
+    let owner = app().has_role(&[SystemRole::Owner]);
     let (yes, no) = (i.clone(), i.clone());
     view! {
         <li>
@@ -306,7 +308,8 @@ fn key(i: MicrosoftKeyInfo, asked: RwSignal<Asked>) -> impl IntoView {
                 <dt>{t!(ms.k_seen)}</dt><dd>{when(i.last_seen)}</dd>
             </dl>
             <div class="actions">
-                {waits.then(|| view! {
+                {(waits && !owner && !gone).then(|| view! { <p class="quiet">{t!(ms.k_owner)}</p> })}
+                {(waits && owner).then(|| view! {
                     <button type="button" class="btn" on:click=move |_| decide(asked, &yes, true)>
                         {icon(Icon::Check)}{t!(ms.k_accept)}
                     </button>

@@ -121,6 +121,7 @@ fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
         "rotation_failed" => (Some(k!(warn_rotation)), "#/rotation"),
         "syslog_down" => (Some(k!(warn_syslog)), "#/settings/syslog"),
         "clock_drift" => (Some(k!(warn_clock)), "#/settings/ntp"),
+        "appliance_events" => (Some(k!(live.warn_console)), "#/audit"),
         "chain_broken" => (Some(k!(warn_chain)), "#/audit"),
         _ => (None, "#/audit"),
     };

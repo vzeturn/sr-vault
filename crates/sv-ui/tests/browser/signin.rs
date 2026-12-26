@@ -211,7 +211,7 @@ fn codes(p: &mut Page) -> Out {
     p.ok("does not tell which one was wrong", both);
     p.fill("totp", "123456")?;
     p.code("totp-next", "654321")?;
-    let said = p.sees("3 lần nhập sai mã");
+    let said = p.sees("đăng nhập trước: 3.");
     p.ok("wrong codes since the last sign-in are shown", said);
     p.go("#/secrets")?;
     let still = p.count(".wrong-codes")? == 1;

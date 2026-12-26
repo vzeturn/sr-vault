@@ -10,7 +10,7 @@ catalogue! {
     two_codes: "Nhập thêm mã kế tiếp, sau khoảng 30 giây" | "Enter the next code as well, after about 30 seconds";
     two_codes_why: "Đã có nhiều mã sai với tài khoản này. Vì vậy kho cần hai mã liên tiếp từ ứng dụng của bạn." | "There were many wrong codes for this account, so the vault needs two codes in a row from your app.";
     next_code: "Mã kế tiếp" | "Next code";
-    wrong_codes: "Từ lần đăng nhập trước đã có {n} lần nhập sai mã với tài khoản của bạn." | "Since your last sign-in, a wrong code was entered {n} times for your account.";
+    wrong_codes: "Số lần nhập sai mã với tài khoản của bạn từ lần đăng nhập trước: {n}." | "Wrong codes entered for your account since your last sign-in: {n}.";
     wrong_codes_what: "Nếu không phải bạn nhập, có người đang biết mật khẩu của bạn. Hãy báo quản trị viên và đổi mật khẩu ngay." | "If it was not you, somebody knows your password. Tell an administrator and change it at once.";
     seen: "Đã hiểu" | "Got it";
 
@@ -44,7 +44,7 @@ catalogue! {
     link_other: "Dùng tài khoản Microsoft khác" | "Use another Microsoft account";
     factor_title: "Đây có đúng là bạn không?" | "Are these both you?";
     factor_code: "Đúng thì nhập mã xác thực" | "If so, enter your code";
-    factor_admin: "Hai tên khác nhau, nên sau mã này một quản trị viên phải xác nhận. Trong lúc chờ, bạn vẫn vào kho bằng tài khoản miền." | "The two names differ, so an administrator has to confirm after this code. Until then you sign in with your domain account.";
+    factor_admin: "Hai tên khác nhau, nên sau mã này một quản trị viên phải xác nhận; nếu một trong hai là chủ sở hữu thì một chủ sở hữu khác phải xác nhận. Trong lúc chờ, bạn vẫn vào kho bằng tài khoản miền." | "The two names differ, so an administrator has to confirm after this code; if one of them is an owner, another owner has to. Until then you sign in with your domain account.";
     l_microsoft: "Tài khoản Microsoft" | "Microsoft account";
     l_directory: "Tài khoản miền" | "Domain account";
     waits_title: "Bạn đã vào kho. Phần Microsoft còn chờ" | "You are signed in. Microsoft still waits";
@@ -60,7 +60,7 @@ catalogue! {
     to_settings: "Về trang cài đặt" | "Back to the settings";
 
     l_title: "Chờ quản trị viên xác nhận" | "Waiting for an administrator";
-    l_text: "Những người này đăng nhập Microsoft lần đầu, và tên hai tài khoản khác nhau. Hãy hỏi trực tiếp người đó trước khi chấp nhận." | "These people signed in with Microsoft for the first time, and the names of the two accounts differ. Ask the person directly before you accept.";
+    l_text: "Những người này đăng nhập Microsoft lần đầu, và tên hai tài khoản khác nhau. Hãy hỏi trực tiếp người đó trước khi chấp nhận. Khi một trong hai tài khoản là của chủ sở hữu, chỉ một chủ sở hữu khác chấp nhận được." | "These people signed in with Microsoft for the first time, and the names of the two accounts differ. Ask the person directly before you accept. When one of the two belongs to an owner, only another owner can accept.";
     l_since: "Yêu cầu lúc" | "Asked for at";
     l_ends: "Hết hạn" | "Ends";
     l_accept: "Chấp nhận nối" | "Accept the link";
@@ -142,13 +142,14 @@ catalogue! {
     auto_hint: "Ai đã đăng nhập Microsoft trên máy thì vào thẳng kho. Khi Microsoft hỏng, trang đăng nhập hiện đủ các cách, hoặc mở /signin?manual=1." | "Whoever is signed in to Microsoft on the PC goes straight into the vault. When Microsoft is down, the sign-in page shows all ways, or open /signin?manual=1.";
 
     keys: "Khóa ký của Microsoft" | "Signing keys of Microsoft";
-    keys_text: "Kho chỉ tin những khóa đã được chấp nhận: khi hai quản trị viên cùng gửi một khóa, hoặc khi một quản trị viên xác nhận tại đây." | "The vault trusts accepted keys only: when two administrators report the same key, or when one administrator confirms it here.";
+    keys_text: "Kho chỉ tin những khóa đã được chấp nhận: khi hai người cùng gửi một khóa và một trong hai là chủ sở hữu, hoặc khi một chủ sở hữu xác nhận tại đây." | "The vault trusts accepted keys only: when two people report the same key and one of them is an owner, or when an owner confirms it here.";
     keys_none: "Chưa có khóa nào" | "No keys yet";
     keys_none_text: "Hãy bấm Kiểm tra kết nối để trình duyệt này đọc khóa từ Microsoft." | "Choose Check the connection, so this browser reads the keys from Microsoft.";
     k_print: "Dấu vân tay" | "Fingerprint";
     k_by: "Người gửi" | "Reported by";
     k_seen: "Thấy lần cuối" | "Last seen";
     k_reported: "Chờ xác nhận" | "Waiting for confirmation";
+    k_owner: "Một chủ sở hữu phải xác nhận khóa này." | "An owner has to confirm this key.";
     k_accepted: "Đã chấp nhận" | "Accepted";
     k_leaving: "Microsoft không còn dùng" | "No longer listed by Microsoft";
     k_removed: "Đã gỡ, không được tin" | "Removed, not trusted";

@@ -4,7 +4,7 @@ use crate::k;
 use crate::parts::Part;
 
 /// What the filter offers. The server compares whole parts of the name: "secret" finds "secret.reveal".
-pub const GROUPS: [(&str, L, Option<Part>); 15] = [
+pub const GROUPS: [(&str, L, Option<Part>); 16] = [
     ("secret", k!(nav_secrets), None),
     ("auth", k!(signin_title), None),
     ("approval", k!(nav_approvals), None),
@@ -20,6 +20,7 @@ pub const GROUPS: [(&str, L, Option<Part>); 15] = [
     ("backup", k!(backup), Some(Part::Backup)),
     ("store", k!(live.grp_store), None),
     ("tls", k!(set_tls), Some(Part::Certificate)),
+    ("appliance", k!(live.grp_console), None),
 ];
 
 /// None: no words for it, the name itself is shown.
@@ -48,6 +49,7 @@ pub fn words(action: &str) -> Option<L> {
         "auth.microsoft_link_decision" => k!(live.act_ms_link_decide),
         "auth.microsoft_key_report" => k!(live.act_ms_key),
         "auth.microsoft_key_decision" => k!(live.act_ms_key_decide),
+        "auth.factor_enrolled" => k!(live.act_enrolled),
         "auth.factor_reset" => k!(live.act_factor_reset),
         "auth.sign_out" => k!(act_sign_out),
         "auth.password" => k!(live.act_password),
@@ -91,6 +93,18 @@ pub fn words(action: &str) -> Option<L> {
         "backup.restore_cancel" => k!(live.act_restore_stop),
         "backup.restore_share" => k!(live.act_restore_share),
         "backup.restored" => k!(live.act_restored),
+        "collection.write" => k!(live.act_written),
+        "appliance.console.login" => k!(live.act_c_login),
+        "appliance.console.password" => k!(live.act_c_password),
+        "appliance.data.unlock" => k!(live.act_c_unlock),
+        "appliance.network.change" | "appliance.network.confirm" | "appliance.network.return" => {
+            k!(live.act_c_network)
+        }
+        "appliance.firewall.unban" => k!(live.act_c_unban),
+        "appliance.tpm.bind" => k!(live.act_c_tpm),
+        "appliance.settings.load" => k!(live.act_c_settings),
+        "appliance.system.restart" | "appliance.system.power_off" => k!(live.act_c_power),
+        a if a.starts_with("appliance.update.") => k!(live.act_c_update),
         "store.changed" => k!(live.act_store),
         "store.damaged_row" => k!(live.act_damaged),
         "store.space" => k!(live.act_space),

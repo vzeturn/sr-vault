@@ -19,6 +19,7 @@ fn two_codes(code: &str, next: Option<&str>, status: u16) -> Result<(), (u16, &'
 pub fn keys(now: i64) -> Vec<MicrosoftKeyInfo> {
     let key = |kid: &str, state, by: &[&str], days: i64, seen: i64, n| MicrosoftKeyInfo {
         kid: kid.into(),
+        needs_owner: state == MicrosoftKeyState::Reported && by.len() >= 2,
         fingerprint: hash(n),
         state,
         reported_by: list(by),
