@@ -382,6 +382,35 @@ mod tests {
         }
     }
 
+    /// K16.
+    #[test]
+    fn an_older_vault_with_the_same_name_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        fs::write(vault_file(d), "old").unwrap();
+        fs::write(next_file(d), "new").unwrap();
+        let made = fs::metadata(next_file(d)).unwrap().modified().unwrap();
+        let made = made.duration_since(std::time::UNIX_EPOCH).unwrap();
+        let name = format!("vault.redb.before-restore-{}", made.as_secs());
+        fs::write(d.join(&name), "older").unwrap();
+        put_in_place(d).unwrap();
+        let read = |p: PathBuf| fs::read_to_string(p).unwrap();
+        assert_eq!(read(vault_file(d)), "new");
+        assert_eq!(read(d.join(&name)), "older");
+        assert_eq!(read(d.join(format!("{name}-1"))), "old");
+    }
+
+    /// K16. A restored vault that cannot be looked at is not the same as none.
+    #[test]
+    fn a_restored_vault_that_cannot_be_read_stops_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        fs::write(vault_file(d), "old").unwrap();
+        std::os::unix::fs::symlink(next_file(d), next_file(d)).unwrap();
+        assert!(put_in_place(d).is_err());
+        assert_eq!(fs::read_to_string(vault_file(d)).unwrap(), "old");
+    }
+
     #[test]
     fn the_setup_is_open_until_the_shares_are_confirmed() {
         let dir = tempfile::tempdir().unwrap();

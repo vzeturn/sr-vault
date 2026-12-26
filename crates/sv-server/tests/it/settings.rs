@@ -173,6 +173,7 @@ fn settings_open_only_for_the_roles_that_are_written_here() {
     const TWO: &[SystemRole] = &[Owner, Admin];
     const READ: &[SystemRole] = &[Owner, Admin, Auditor];
     const STATE: &[SystemRole] = &[Owner, Admin, Operator, Auditor];
+    const MAKE: &[SystemRole] = &[Owner, Admin, Operator];
     // Method, path, roles, fresh second factor.
     let want = [
         ("GET", "settings/saml", READ, false),
@@ -191,13 +192,14 @@ fn settings_open_only_for_the_roles_that_are_written_here() {
         ("GET", "settings/backup", STATE, false),
         ("PUT", "settings/backup", TWO, true),
         ("PUT", "settings/brand", TWO, false),
+        ("DELETE", "settings/brand", TWO, false),
         ("PUT", "settings/brand/assets/{slot}", TWO, false),
         ("DELETE", "settings/brand/assets/{slot}", TWO, false),
         ("GET", "tls", READ, false),
         ("POST", "tls/csr", TWO, true),
         ("POST", "tls/import", TWO, true),
         ("GET", "backups", STATE, false),
-        ("POST", "backup", STATE, true),
+        ("POST", "backup", MAKE, true),
         ("GET", "backups/{id}/file", TWO, false),
         ("POST", "restore", ONE, true),
         ("DELETE", "restore", ONE, true),

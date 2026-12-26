@@ -1,5 +1,5 @@
 //! The certificate of this server. The private key goes in and never comes out: not in an answer, not in the audit.
-use super::{Access, NORMAL, Route};
+use super::{Access, NORMAL, Route, SMALL};
 use crate::certificate::{self, Import};
 use crate::dispatch::{Req, disk, ok};
 use crate::error::Fail;
@@ -21,7 +21,9 @@ pub static ROUTES: &[Route] = &[
         Access::Person("everybody installs the certificate of the internal CA; it is public"),
         ca,
     ),
-    Route::post("/api/v1/tls/csr", SETTERS, "tls.csr", csr).step_up(),
+    Route::post("/api/v1/tls/csr", SETTERS, "tls.csr", csr)
+        .json(SMALL)
+        .step_up(),
     Route::post("/api/v1/tls/import", SETTERS, IMPORT, import)
         .json(NORMAL)
         .step_up(),

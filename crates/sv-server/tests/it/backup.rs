@@ -385,10 +385,10 @@ async fn a_full_disk_stops_backups_and_uploads_before_the_vault() {
     let owner = full.owner().await;
     owner.step_up(&full).await;
     let r = owner.post("/api/v1/backup", &json!({})).await;
-    r.fails(507, "disk_full");
+    r.fails(503, "disk_full");
     assert!(schedule::look(full.app()).unwrap().is_err());
     let r = send(&owner.client, RESTORE, &file).await;
-    r.fails(507, "disk_full");
+    r.fails(503, "disk_full");
     assert!(!state(&full).await.waiting);
     let left = |dir: &std::path::Path| std::fs::read_dir(dir).map_or(0, Iterator::count);
     assert_eq!(left(&full.app().config.backups()), 0);

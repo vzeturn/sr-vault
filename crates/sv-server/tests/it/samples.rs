@@ -518,11 +518,12 @@ impl World {
                 json!({ "common_name": "", "names": ["vault.corp.example"] }),
             ),
             ("POST", "tls/import") => {
-                let c = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-                let key = c.signing_key.serialize_pem();
+                // Its own one, which the clients of the test know. It holds the key too.
+                let file = s.app().config.data_dir.join("tls/server.pem");
+                let pem = std::fs::read_to_string(file).unwrap();
                 (
                     200,
-                    json!({ "certificate_pem": c.cert.pem(), "private_key_pem": key,
+                    json!({ "certificate_pem": pem, "private_key_pem": null,
                         "pfx_base64": null, "pfx_password": null }),
                 )
             }
