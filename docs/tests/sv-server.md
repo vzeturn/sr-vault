@@ -114,6 +114,9 @@ refusal in the audit chain. The tests talk to a server in the same process over 
   account stay the same: else a new address would receive the old password. The same holds for the test.
 - E4 A test changes nothing, says what is wrong in plain words and nothing about the password.
 - E5 Session times take effect at once, inside their limits.
+- E6 A test opens one connection to the address in the request of an owner and says nothing of what the other side answered: no banner,
+  no text, no name from its certificate. An incomplete setting opens none.
+- E7 The roles of every route for settings, backup, restore and certificate are written down in the test. A new one without a line fails.
 
 ## Forwarding of the audit (syslog.rs)
 - Y1 RFC 5424 over TLS, framed as in RFC 5425; every record once and in order, with its number and hash.
@@ -124,6 +127,8 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - Y6 GET /audit/verify compares with the last confirmed record, also after a restart; an older copy of the database file is found.
 - Y7 Text of a person in a record cannot end the frame or start a second message.
 - Y8 The forwarding writes no audit records of its own per batch: no loop.
+- Y9 An exchanged database stays found: the forwarding goes on with the chain that is there, and "different" is shown until a restore or
+  somebody at the console ends it.
 
 ## Rows of the collection (authstore.rs, split.rs, people.rs, settings.rs, brand.rs, setup.rs, syslog.rs)
 A row without an end is a lasting row: the core writes a record with its collection, its key and a mark of its content into
@@ -196,6 +201,32 @@ removed by a recovery. So everything short-lived or often changed gets an end, a
 - K6 Stopped between each two steps of the exchange of the files: the next start opens the old or the new vault, never none.
 - K7 Old backups beyond the number to keep are removed, and that is recorded. A backup that breaks off leaves no file.
 - K8 A name of a backup from outside never leaves its folder.
+- K9 The daily backup (schedule.rs) comes by itself, once a day, from the first day on, and is recorded with "schedule" as its author. A
+  sealed or replaced vault makes none.
+- K10 It keeps the number of the settings. A backup that a person made does not count for that and is not removed by it, and the other way
+  round.
+- K11 A failure is recorded, is on the dashboard until the next good one, and is tried again after an hour, not every minute. "Off" is on
+  the dashboard.
+- K12 Room on the disk (space.rs): backup, upload and restore stop before the reserve is touched and leave no file; the vault goes on.
+- K13 The right to restore is asked for again with every share: a role that was taken away, or a setup that somebody finished meanwhile,
+  ends the restore.
+- K14 After the exchange nobody can set up or open the vault of this process. After the restart the dashboard says for a day that old
+  rights and accounts are back.
+- K15 Shares of strangers: one address loses only its own sets, and many addresses never push out a set that is there.
+- K16 The old vault gets a second name before the exchange, also when a file with that name exists. A file that cannot be looked at stops
+  the start; it does not count as "no restore".
+
+## Certificate of the server (certificate.rs, routes/tls.rs)
+- Q1 The internal certificate, its names and end, and the CA to install are shown. No private key is in any answer, record or log.
+- Q2 A request has a new key that stays on the machine (0600). The answer of the CA fits only the last request, takes effect for the next
+  connection, and the key of the request is then gone from its place. It is there after a restart, and the daily look leaves it.
+- Q3 Refused, and nothing changes: ended, not valid yet, of a CA, without a name, not for servers, with SHA-1, with a key that does not
+  belong to it, with a locked key, rubbish, too many, two forms at once.
+- Q4 A refused import leaves no success in the audit.
+- Q5 PFX with its password, wrong password, rubbish. The chain is sent with the server first, whatever the order in the file was;
+  certificates that do not belong to it are left out.
+- Q6 The daily look and an import at the same moment: the import stays.
+- Q7 Request and import: owner or administrator with a fresh second factor.
 
 ## Who reads a secret (consumers.rs)
 - V1 An application with the right to use is listed with the folder of the grant, before and after its first read.

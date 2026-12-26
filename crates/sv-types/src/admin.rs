@@ -271,12 +271,33 @@ dto!(
     }
 );
 dto!(
+    /// GET /restore and the answers of the steps of a restore. The numbers are those of this browser.
+    pub struct RestoreState {
+        /// A backup is there and waits for its shares, or is being written.
+        waiting: bool,
+        given: u8,
+        /// The server starts again with the restored vault.
+        done: bool,
+    }
+);
+dto!(
     pub struct BackupInfo {
         id: Id,
         created_at: TimeMs,
         bytes: u64,
         sha256: String,
         created_by: String,
+    }
+);
+dto!(
+    /// GET and PUT /settings/backup: the daily backup on the data partition.
+    pub struct BackupSettings {
+        enabled: bool,
+        /// Time of the day in UTC.
+        hour: u8,
+        minute: u8,
+        /// Older daily backups are removed.
+        keep: u32,
     }
 );
 dto!(

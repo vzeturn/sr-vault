@@ -66,7 +66,7 @@ pub struct VaultStore {
 fn broken(e: Error) -> StoreError {
     StoreError(e.code())
 }
-fn collection(table: Table) -> String {
+pub fn collection(table: Table) -> String {
     format!("auth/{table:?}")
 }
 /// The rows with an end beside the lasting ones of a table.

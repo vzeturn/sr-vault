@@ -11,6 +11,7 @@ pub const SSO: &str = "sso";
 pub const LDAP: &str = "ldap";
 pub const SESSION: &str = "session";
 pub const SYSLOG: &str = "syslog";
+pub const BACKUP: &str = "backup";
 
 pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
     match vault.kv_get(COLLECTION, name)? {

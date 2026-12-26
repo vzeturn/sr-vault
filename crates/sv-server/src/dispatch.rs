@@ -3,6 +3,7 @@
 use crate::error::Fail;
 use crate::limits::{Place, Pool, counted, plain};
 use crate::routes::{self, Access, Audit, Body as Wants, Route};
+use crate::space::{self, Careful};
 use crate::state::App;
 use crate::wipe::Wiped;
 use crate::{assets, aws, identity, wipe};
@@ -438,13 +439,22 @@ async fn serve(
         .await;
     }
     if matches!(route.access, Access::Open(_) | Access::Signed(_)) {
-        drop(place);
+        match route.before {
+            Some(check) => out = blocking(place, move || check(&a, &out).map(|()| out)).await?,
+            // Nobody holds a place while sending slowly.
+            None => drop(place),
+        }
     } else {
-        // Nobody sends a body without a session, and nobody holds a place while sending slowly.
+        // Nobody sends a body without a session.
         out = blocking(place, move || identify(&a, route, &mut out).map(|()| out)).await?;
     }
     match route.body {
-        Wants::Upload(max) => out.upload = Some(spool(app, body, max).await?),
+        Wants::Upload(max) => {
+            if length(&out.headers).is_some_and(|n| n > max) {
+                return Err(Fail::too_large());
+            }
+            out.upload = Some(spool(app, body, max, length(&out.headers)).await?);
+        }
         _ => (out.body, out._memory) = receive(app, route, ip, &out.headers, body).await?,
     }
     let (a, place) = (Arc::clone(app), enter()?);
@@ -531,12 +541,21 @@ pub fn disk(e: std::io::Error) -> Fail {
 }
 
 /// A large upload of a signed-in person goes to a file on the data partition. The file is removed at the end.
-async fn spool(app: &App, mut body: Body, max: u64) -> Result<tempfile::NamedTempFile, Fail> {
+/// It never takes the last room of the disk, whatever length was announced.
+async fn spool(
+    app: &App,
+    mut body: Body,
+    max: u64,
+    announced: Option<u64>,
+) -> Result<tempfile::NamedTempFile, Fail> {
     let broken = disk;
-    let mut file = tempfile::Builder::new()
+    let (dir, reserve) = (&app.config.data_dir, space::reserve(&app.config));
+    space::check(dir, announced.unwrap_or(0), reserve).map_err(broken)?;
+    let file = tempfile::Builder::new()
         .prefix("upload-")
-        .tempfile_in(&app.config.data_dir)
+        .tempfile_in(dir)
         .map_err(broken)?;
+    let mut file = Careful::new(file, dir, reserve).map_err(broken)?;
     let mut size = 0_u64;
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| Fail::invalid_because("The upload broke off."))?;
@@ -551,7 +570,7 @@ async fn spool(app: &App, mut body: Body, max: u64) -> Result<tempfile::NamedTem
                 .map_err(broken)?;
         }
     }
-    Ok(file)
+    Ok(file.into_inner())
 }
 
 /// Finds out who calls and whether the route lets them in.
