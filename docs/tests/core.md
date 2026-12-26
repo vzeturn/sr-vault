@@ -1,0 +1,184 @@
+# Test cases for sv-core
+Written before the code. Attack cases are marked (A). "Where" names the test file in crates/sv-core/tests or the module with unit tests.
+
+## Envelope and store
+| # | Case | Where |
+|---|---|---|
+| E1 | Seal then open gives the same bytes, any length, any AAD (property) | props |
+| E2 | (A) Any single changed byte in a sealed box is refused (property) | props |
+| E3 | (A) Another table, record id, version or key is refused (property) | props |
+| E4 | (A) Two rows of the same table swapped on disk: refused, no value | tamper |
+| E5 | (A) Ciphertext of a version edited, or copied over another version: refused | tamper |
+| E6 | Names, reasons, field names and values do not occur in the file | tamper |
+| E7 | Newer schema on disk is refused; older schema is migrated in one transaction; a failing migration changes nothing | store unit |
+| E8 | The database file is readable by the owner only | seal |
+
+## Seal
+| # | Case | Where |
+|---|---|---|
+| S1 | init gives 5 shares, any 3 of them open, init twice is refused | seal |
+| S2 | Too few shares: stays sealed, status shows given/needed | seal |
+| S3 | (A) Typo in a share is found by the checksum, does not count (property: any one character) | seal, seal unit |
+| S4 | Repeated share does not count | seal |
+| S5 | (A) Shares of another vault, and forged shares with a good checksum: refused, collected shares dropped | seal, seal unit |
+| S6 | Shares left half way are forgotten after 15 minutes | seal |
+| S7 | seal() removes access; a sealed vault answers Sealed to every call | seal |
+| S8 | Auto-unseal works, failure leaves the shares path, disable removes the blob | seal |
+| S9 | New shares after rekey: old ones refused, new ones open, also after reopen | seal |
+| S10 | Bad threshold/count (0, 1 of n, threshold above count) refused | seal |
+
+## Policy
+| # | Case | Where |
+|---|---|---|
+| P1 | No grant: denied. Unknown or malformed folder never matches | policy unit |
+| P2 | (A) "erp" does not match "erp2", "erpx/a", "ERP/a" | policy unit |
+| P3 | Expired grant gives nothing, expiry instant included | policy unit |
+| P4 | Owner, admin, operator and auditor roles alone cannot reveal | policy unit, access |
+| P5 | (A) A machine whose id equals a user or group name gets nothing from it; a user gets nothing from machine grants | policy unit |
+| P6 | Property: allowed exactly when an active matching grant holds the capability on a whole-segment prefix (model check) | props |
+| P7 | (A) Admin cannot grant to themself, cannot give system roles, cannot give capabilities on a folder they do not manage | access |
+| P8 | The last owner cannot be removed or given an end date | access |
+| P9 | (A) Moving a secret to a folder where the mover has more rights is refused | access |
+
+## Secrets
+| # | Case | Where |
+|---|---|---|
+| V1 | Create, read, new version, stages: CURRENT moves, PREVIOUS follows, PENDING does not touch CURRENT | secrets |
+| V2 | Same name twice refused, also in the same commit batch and against a deleted secret | secrets |
+| V3 | Edit with an old revision refused; two writers at once: one wins, the other gets StaleRevision | secrets |
+| V4 | Same client token and same values: same version; other values: conflict | secrets |
+| V5 | Delete hides, restore returns, purge only after the waiting time | secrets |
+| V6 | A label is on one version only; CURRENT cannot be removed; AWS-prefixed custom labels refused | secrets |
+| V7 | Labelled versions are never pruned | secrets |
+| V8 | Empty, too long, malformed names, fields and values refused | secrets |
+| V9 | Someone without rights gets NotFound, never Denied (no proof that it exists), and the denial is recorded | access |
+
+## Reveal and approvals
+| # | Case | Where |
+|---|---|---|
+| R1 | Every successful reveal has exactly one audit record, durable before the answer | crash |
+| R2 | (A) The disk fails while the audit record is written: no value, and every later reveal fails too | crash |
+| R3 | Reason required and missing or blank: refused and recorded | access |
+| R4 | Approval: needed, waiting, approved, over time, refused, revoked | access |
+| R5 | (A) The requester cannot decide their own request; an approval for one person or secret does not serve another | access |
+| R6 | Unknown field, unknown version, deleted secret: refused | access |
+| R7 | A user cannot use the machine read; a machine cannot use reveal | access |
+
+## Audit
+| # | Case | Where |
+|---|---|---|
+| A1 | (A) Record edited, removed, two exchanged, tail cut: found, with the first bad number | audit |
+| A2 | (A) Tail and its head record cut back to an older state: found through the checkpoint or the forwarded copy | audit |
+| A3 | (A) Checkpoint removed or edited: found | audit |
+| A4 | Checkpoint after n records and after the time limit without new traffic | audit |
+| A5 | Events while sealed enter the chain at unseal, once, in order; overflow is counted, not silent | audit |
+| A6 | Query filters, cursor pages without gap or repeat | audit |
+| A7 | Export verifies; one changed byte is refused; prune only what was exported, and the rest still verifies | audit |
+| A8 | Error texts and records never contain values, shares or tokens | tamper |
+
+## Durability
+| # | Case | Where |
+|---|---|---|
+| D1 | Power loss at every sync point: every acknowledged write is there after reopen, the chain verifies | crash |
+| D2 | A copy of the open file opens and holds every acknowledged write | crash |
+| D3 | Many threads write and reveal at once: numbers without gap, chain verifies | crash |
+| D4 | Queue full: Busy at once, nothing half done | crash |
+
+## Root key rotation
+| # | Case | Where |
+|---|---|---|
+| K1 | Rotation, every value still reads, old chain verifies, no row is left under the old key | rotation |
+| K2 | Stopped after each step, reopened, unsealed with the same shares, resumed | rotation |
+| K3 | Writes and reveals during rotation | rotation |
+| K4 | Starting twice refused; wrong shares refused and nothing changed | rotation |
+
+## Backup
+| # | Case | Where |
+|---|---|---|
+| B1 | Restore into an empty directory, unseal, same data, chain verifies, restore recorded | backup |
+| B2 | (A) Wrong, too few or repeated shares: refused, no file left | backup |
+| B3 | (A) Cut at any chunk, one changed byte, header changed: refused, no file left | backup |
+| B4 | An existing vault is never overwritten | backup |
+| B5 | Backup during root key rotation restores and resumes | backup |
+| B6 | Auto-unseal data is not in the backup | backup |
+
+## Settings collection
+| # | Case | Where |
+|---|---|---|
+| C1 | Put, get, list, delete, revision check, create-only (one winner of many), expiry and purge | collection |
+| C2 | Several operations at once are all or nothing, together with their audit records | collection |
+
+## Cases from the independent security review
+Written before the fixes. The number is the finding. The review showed the wrong behaviour on the reviewed version; the tests here need the new API and expect the opposite. Where = review_*.rs.
+| # | Case | Where |
+|---|---|---|
+| H1 | (A) An old row put back (removed grant, protection switched off, old value, old setting, old automatic unseal), a row removed or added: not used, recorded with table and id; the other rows keep working. All proofs or the head changed: closed until accepted with shares | review_state |
+| H1 | (A) Same after a root key rotation, a restore and a power loss at every sync (state root always fits the rows) | review_state, rotation, backup |
+| H2 | (A) A token of another actor: same conflict for the right and for a wrong value, recorded; after 10 conflicts refused without looking | review_versions |
+| H3 | (A) 100 writes in a day never remove a version; labelled, younger than 24 h or belonging to a running rotation: kept, the write is refused and recorded; what is pruned is named in the record | review_versions |
+| H4 | The answer of init or rekey_shares is lost, before and after a restart: init again, old shares still open, new set can be made again; no secret before the confirmation | review_shares |
+| H5 | (A) A damaged page anywhere: no panic leaves the core, seal() always leaves no key, also with a dead or blocked writer and poisoned locks | review_failure |
+| H6 | (A) Export and prune refuse a broken chain; an outside copy older than the oldest record is named as not compared | review_audit |
+| M1 | (A) Many stages or fields: all are in the record, AWS stages first; repeated stages and more than 20 changes refused; a cut record says so | review_audit |
+| M2 | (A) Tail, head and checkpoints put back together: the answer says "not compared", and differs with the outside copy | review_audit |
+| M3 | (A) Old shares with an old seal row or an old backup header do not open today's file | review_shares |
+| M4 | Disk fills up: changes stop first, then nothing but unseal, seal, export and prune works, with the room of the reserve; opening writes nothing; misses of one caller are merged. Also on a real small file system | review_disk (the last by hand: ignored test, SV_SMALL_DISK), review_audit (misses) |
+| M4a | "No space" at write number n and all after it, for every n, with and without a cache: the first answer is DiskFull, the later ones Storage or Sealed; no key is left; no reveal without its durable record; the file opens again and its chain is whole | review_full |
+| M4b | (A) Something else goes on filling the disk: regular work and refusals do not give the reserve up, seal() still gets its record | review_full, review_disk (by hand) |
+| M4c | The reserve cannot be removed: refused before anything is counted or written, tried again at the next write | review_full |
+| M4d | No reserve and no room: nothing is written and nothing fails; seal() wipes the keys and answers DiskFull; opened again on the full disk it is sealed and whole | review_full |
+| M4e | An encryption that fails leaves no plain text in the buffer | crypto unit |
+| M5 | (A) Damaged head or audit key row: opens in the marked recovery state, chain rebuilt, recorded, nothing trusted before the shares accept it | review_state |
+| M6 | (A) Manage plus reveal cannot switch protection off alone, by no way (switches, sensitivity, move); approval works once and only for the same change; one person only: refused with explanation; shares on the console work | review_protection |
+| M7 | (A) Only one request or approval per person and secret at a time; taking one back leaves none | review_protection |
+| M8 | Backup, export and verification stop after seal() and after the time limit | review_failure |
+| M9 | Same token with other stages is a conflict | review_versions |
+| L1 | (A) Clock set back, also over a restart: ended rights stay ended | review_protection |
+| L2 | (A) Junk while sealed is merged, real events stay | review_audit |
+| L3 | seal() of the async facade works while all places are taken | review_failure |
+| L4 | The signing key does not follow from the audit key or root key; archives carry the public keys | audit unit, review_audit |
+| L5 | More waiting bytes than allowed: Busy at once | review_disk |
+| L6 | audit_counts looks at a limited number of records and says when it was not all | examples/reveal_rate (needs more than 200,000 records) |
+| L7 | Two prunes at once: the base never goes back | review_audit |
+| L8 | New automatic unseal data that does not open again: refused before anything changes | review_shares |
+| L9 | (A) A forged share spoils only the set of its own session; the number of open sets is limited | review_shares |
+| L10 | (A) The record of a restore is in the chain itself, not in the plain spool | review_audit |
+
+## Cases from the third review: recovery trusts only the chain
+Written before the fixes; where a proof of the review exists it is taken over with the expectation turned round.
+| # | Case | Where |
+|---|---|---|
+| N1a | (A) A share set of somebody else planted as "waiting", one proof removed: gone after the accept, it can not be confirmed, the real shares still open; the same without recovery | review_recovery |
+| N1b | (A) A disabled automatic unseal put back, one proof removed: it does not open; still off after the accept and a restart; switching it on again works | review_recovery |
+| N1c | (A) A waiting set with a root key of another vault, however it got there: refused, the real shares still open | confirm unit |
+| N2a | (A) A removed grant put back: off, marked "removed", named in the answer, in `unproven` and in the audit chain; no reveal; on only through an owner; it can be removed; same after a restart | review_recovery |
+| N2b | (A) An older version of a changed grant: off, marked "changed" | review_recovery |
+| N2c | The chain is whole: untouched grants and protection stay, the owner stays without being named, a rotation of the root key in between changes nothing | review_recovery |
+| N2d | (A) The head row is lost, so the end may be cut off: nothing is proven; without a named owner refused and nothing changed; with one he gets in and confirms the others; a later recovery does not trust the records before this one | review_recovery |
+| N2e | (A) An older secret row with less protection: reason, approval and highest sensitivity, nothing for programs; what the row said is listed; after the confirmation programs read, the protection stays | review_recovery |
+| N2f | (A) Requests and releases never survive a recovery | review_recovery |
+| N2g | (A) One damaged row, no recovery, accept because of a wrong clock: the same rule for this row, the others stay | review_recovery |
+| N2h | (A) A record written into the plain spool with a mark for a removed grant proves nothing | review_recovery |
+| N2i | An admin, a user or a stranger cannot confirm; an unknown id is NotFound; the call for the accept takes only an owner without end date | review_recovery |
+| N2j | Rows that the chain knows and that are gone, and unproven settings, are counted | review_recovery |
+| N2k | The records of a grant were exported and removed: nothing proves it, off | review_recovery |
+| F1a | (A) A record removed or changed, a checkpoint removed: export and prune refuse; not on the console or with too few shares nothing is accepted; accepted, both go on, archive and verification name the part, also after a restart and after the prune | review_gaps |
+| F1b | (A) Another change inside an accepted part, or beside it: a new fault | review_gaps |
+| F1c | An export or prune that ends inside a part: refused with a text that says what to do; nothing damaged: nothing accepted, no record of a part | review_gaps |
+| F1d | (A) An archive whose list of parts was edited, or with a hole that the list does not name: refused | review_gaps |
+| F2 | Taking away a grant and refusing a request work read-only, with little room and on a full disk from the reserve; giving does not; (A) who may not do it does not cost the reserve | review_followup |
+| F4 | (A) A new name inside the folder, with a grant on that very name: needs the second person, as a move does; without such a grant nobody is asked | review_followup |
+| F5 | No secret before the shares are confirmed, also without values: a second init stays possible | review_followup |
+| F6 | The record of merged refusals names what was asked for, up to 20 names, and says when there were more | review_followup |
+
+## Open
+Known, not repaired, kept here so that nobody takes them for new.
+- Settings (the key-value collection) have no mark in the audit chain. A copy of the whole file from the same number of records shows old settings and still fits the outside copy. The records of the server about a change of settings are the only trace.
+- After a recovery the settings are taken over and counted (`collection_unproven`). The server must end the sessions and let people look at settings and local accounts.
+- A grant or secret whose last record was exported and removed counts as unproven at a recovery and must be confirmed by hand.
+- 100 new versions of one secret in a day block more versions for up to 24 hours. This is meant (H3), but one program in a loop can cause it for its own secret.
+- A caller whose write waits behind a long job (rotation of the root key, accept, removal) waits until the job gives way or ends; there is no time limit of its own.
+- The limit for waiting bytes counts values, not names, descriptions and tags.
+- A forged row with a very high record number makes the check name a very long missing part. Accepting it is one part; nothing is repaired by hand.
+
+Cannot happen, no test: two processes on one file (redb takes an exclusive lock on the file; tested only as "second open fails" in seal).

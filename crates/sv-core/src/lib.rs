@@ -1,1 +1,47 @@
+//! Encrypted store, seal, policy engine and audit chain of SR Vault.
+//!
+//! One [`Vault`] owns the database file. All calls are synchronous; [`AsyncVault`] runs them on a
+//! bounded blocking pool. Every change and every reveal goes through one writer that puts its audit
+//! records in the same transaction and answers only after the disk has it (group commit): no audit
+//! record, no answer. After a disk failure every call answers [`Error::Storage`] until reopened
+//! (the first one [`Error::DiskFull`] when the disk had no room).
+//!
+//! What the server must do: build [`Actor`] only from a verified sign-in; use `Context::system`
+//! only for its own work; check roles for its own settings with [`Vault::authorize`], because the
+//! key-value collection has no policy of its own.
 #![forbid(unsafe_code)]
+
+mod access;
+mod archive;
+mod audit;
+mod audit_check;
+mod audit_read;
+mod backup;
+mod ceremony;
+mod collection;
+mod confirm;
+pub mod crypto;
+mod engine;
+mod error;
+mod gaps;
+mod limits;
+mod model;
+pub mod policy;
+mod protect;
+mod recover;
+mod rekey;
+mod reveal;
+mod seal;
+mod secrets;
+mod state;
+mod store;
+mod unlock;
+mod vault;
+mod versions;
+
+pub use archive::verify_archive;
+pub use backup::restore_backup;
+pub use crypto::SecretBytes;
+pub use error::{Error, Result};
+pub use model::*;
+pub use vault::{AsyncVault, Vault};
