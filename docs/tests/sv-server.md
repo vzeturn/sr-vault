@@ -125,6 +125,65 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - Y7 Text of a person in a record cannot end the frame or start a second message.
 - Y8 The forwarding writes no audit records of its own per batch: no loop.
 
+## Rows of the collection (authstore.rs, split.rs, people.rs, settings.rs, brand.rs, setup.rs, syslog.rs)
+A row without an end is a lasting row: the core writes a record with its collection, its key and a mark of its content into
+the audit chain, and a recovery (ADR 0005) keeps it only when that mark fits. A row with an end is in no record and is
+removed by a recovery. So everything short-lived or often changed gets an end, and lasting rows are few.
+
+| Collection | Key | End | Written |
+|---|---|---|---|
+| auth/Session | hash of the token's hash | yes | every use (last seen) |
+| auth/Totp | hash of the person | no | enrolment, reset |
+| auth/Totp.use | the same | 400 days, renewed | every code: last step, wrong and unseen codes |
+| auth/TotpPending, auth/EnrolCode, auth/LinkRequest | hash | yes | enrolment, link |
+| auth/LocalAccount | hash of the user name | no | an administrator changes it |
+| auth/Machine | hash of the id | no | an administrator changes it |
+| auth/Machine.use | the same | 400 days, renewed | at most once a minute per machine in use: last used |
+| auth/MachineIndex | hash of role id or fingerprint | no | with the machine |
+| auth/AwsKey | hash of the key id | no; a session key: yes | a permanent key: rare; a session key: every AssumeRole |
+| auth/PersonLink | hash of the account | no | an administrator links accounts |
+| auth/OidcKeys (with the Microsoft routes) | hash of the app registration | no | new signing keys |
+| people | hash of the account | 400 days, renewed | every sign-in |
+| settings | saml, sso, ldap, session, syslog | no | an administrator changes it |
+| brand | look and names of the files | no | an administrator changes it |
+| setup/owner_code | owner_code | yes | once |
+| forwarding | syslog | ten years, renewed | every batch of the forwarding |
+| SamlRequest, SamlAssertion, Ticket, AwsReplay | - | in memory only | every sign-in, every signed write |
+
+- R1 Every collection and key is a fixed name or a SHA-256 value; no user name, key id, token or code is in a record.
+- R2 Ordinary use (sign-ins with wrong and right codes, machine and AWS requests, forwarding) writes no record
+  `collection.write`: the chain does not grow with it. Checked over all tables, so a new table that forgets its end is seen.
+- R3 A code works once, also with the count in a row of its own: two at once, a restart in between, a changed count while the
+  person gets a new factor. A failed write of the count accepts nothing.
+- R4 The count is gone (a recovery removed it): no code of a time step before the store was opened is accepted, the numbers of
+  wrong codes begin again. Rows of an older version, which hold the count inside, go on with it. Bytes that are no JSON object
+  are kept as they are.
+- R5 Taking a record away takes both rows; a second factor that is enrolled again begins without the old count.
+- R6 A signed AWS write from before a recovery is refused after it: the acceptance gives new sign-in services with a new store,
+  and nothing signed before a store was opened is a write.
+
+## Recovery (recovery.rs, console.rs, routes/recovery.rs)
+- V1 In the recovery state GET /status says `recovery`, and every sign-in answers 503 `recovery_required`, not "sealed".
+- V2 The console step: shares, a user name and a password. After it the vault is open, the account exists with the role owner and
+  its one-time enrolment code is in the answer. With password and code the first sign-in sets up TOTP and works.
+- V3 Wrong, foreign or too few shares, a bad name or a bad password: nothing is accepted and no account is made. Sealed: the
+  answer says that the vault has to be opened first.
+- V4 The step again after a stop at any point: it finishes. Without a recovery state, and with an owner who can sign in, it is
+  refused, so it is no way round the sign-in. Two at once: one after the other, the second is refused or replaces the first.
+- V5 An account of the same name that is proven is replaced, with its rights and its factor. One that is not proven stays in the
+  list and can only be removed.
+- V6 The socket of the console belongs to the user of the service, mode 0600; another user is refused also with an open file. A
+  request that is too long, no JSON, or slow ends with an error and stops nothing. Nothing of it is in the log.
+- V7 GET /recovery/unproven: grants, secrets, settings, accounts, second factors, links, machines, keys, colours, each with name,
+  kind and what the audit chain says. Password hashes, seeds, keys and passwords are never in it. Unknown rows are listed too.
+- V8 Confirm and remove, each for one entry: only an owner, with a fresh second factor, recorded with kind and name. Twice: the
+  second is "not found". The name is in use by a row that counts: conflict, and nothing changes.
+- V9 A confirmed setting works at once. A removed one is as if it was never set.
+- V10 SAML, LDAP (and Microsoft) settings that are off after a recovery: the sign-in with them says `off_after_recovery`, the page
+  gets the names, and the emergency account works. After confirming or removing it the state is gone. A setting that was saved
+  again counts, the old one does not come back.
+- V11 A row that somebody put into the file, or changed there, signs nobody in after a recovery: account, factor, machine, key.
+
 ## Backup and restore (backup.rs)
 - K1 A backup is made, listed with time, size, checksum and person, and downloaded unchanged. No value is readable in it.
 - K2 Restore on a new machine with the setup code: the shares of the backup open it; secrets, grants, accounts and the audit chain
