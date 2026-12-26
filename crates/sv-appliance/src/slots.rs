@@ -204,15 +204,9 @@ pub fn other_cmdline(line: &str, from: Slot, to: Slot) -> Option<String> {
 /// /EFI/debian/grub.cfg and /grub/grub.cfg on the EFI partition. `fs_uuid` looks like ABCD-1234.
 ///
 /// The TPM holds the hash of this file, so it is written once by the installation and is the same for both slots. Everything that changes
-/// is in grubenv, which is read unmeasured (`-s`): only three names are taken from it, and they can only choose between the two slots.
+/// is in grubenv, which is read unmeasured (`-s`): only two names are taken from it, and they can only choose between the two slots.
 pub fn grub_cfg(id: &DiskId, fs_uuid: &str, machine_id: &str, serial: bool) -> String {
     let args = arguments(id, machine_id, serial, "$boot");
-    let entry = |title: &str, extra: &str| {
-        format!(
-            "menuentry \"{title}\" --unrestricted {{\n{extra}\tlinux /sv/$boot/vmlinuz {args}\n\tinitrd /sv/$boot/initrd.img\n}}\n"
-        )
-    };
-    let swap = "\tif [ \"$boot\" = \"a\" ]; then\n\t\tset boot=b\n\telse\n\t\tset boot=a\n\tfi\n";
     let mut o = String::from("# Written by sv-installer. Slots are chosen through /sv/grubenv.\n");
     if serial {
         o.push_str("serial --unit=0 --speed=115200\nterminal_input console serial\nterminal_output console serial\n");
@@ -221,16 +215,15 @@ pub fn grub_cfg(id: &DiskId, fs_uuid: &str, machine_id: &str, serial: bool) -> S
     o.push_str("set superusers=\"locked\"\nexport superusers\n");
     let _ = write!(
         o,
-        "search --no-floppy --fs-uuid --set=root {fs_uuid}\nset slot=a\nset try=\nset other=0\nload_env -s -f /sv/grubenv slot try other\n\
+        "search --no-floppy --fs-uuid --set=root {fs_uuid}\nset slot=a\nset try=\nload_env -s -f /sv/grubenv slot try\n\
          if [ \"$slot\" != \"b\" ]; then set slot=a; fi\nset boot=$slot\n\
          if [ \"$try\" = \"a\" -o \"$try\" = \"b\" ]; then\n\tset want=$try\n\tset try=\n\tif save_env -f /sv/grubenv try; then set boot=$want; fi\nfi\n\
          set default=0\nset timeout=3\n"
     );
-    o.push_str(&entry("SR Vault", ""));
-    let _ = writeln!(
+    // One entry only: the way back to the previous version needs the console password.
+    let _ = write!(
         o,
-        "if [ \"$other\" = \"1\" ]; then\n{}fi",
-        entry("SR Vault (previous version, for this start only)", swap)
+        "menuentry \"SR Vault\" --unrestricted {{\n\tlinux /sv/$boot/vmlinuz {args}\n\tinitrd /sv/$boot/initrd.img\n}}\n"
     );
     o
 }
@@ -324,6 +317,8 @@ mod tests {
             t.matches("menuentry").count()
         );
         assert!(t.find("save_env").unwrap() < t.find("menuentry").unwrap());
+        // No entry starts another version without the console password.
+        assert_eq!(t.matches("menuentry").count(), 1);
         assert_eq!(t.matches('{').count(), t.matches('}').count());
     }
 }

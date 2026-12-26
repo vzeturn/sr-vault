@@ -76,6 +76,15 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
             .into(),
         ),
     }
+    if s.data == DataState::Open && s.data_key == "key_file" {
+        o.push(
+            l.t(
+                "! Khóa của phân vùng dữ liệu nằm trên chính ổ đĩa này (không dùng TPM).",
+                "! The disk key lies on this disk (no TPM is used).",
+            )
+            .into(),
+        );
+    }
     for i in &s.interfaces {
         let a = if i.addresses.is_empty() {
             l.t("chưa có địa chỉ", "no address").into()
@@ -583,6 +592,24 @@ mod tests {
             self.got.push("share".into());
             Ok(true)
         }
+    }
+
+    #[test]
+    fn a_disk_key_on_the_disk_stays_on_the_screen() {
+        let mut b = fake(DataState::Open);
+        let shown = |b: &mut Fake| {
+            view(b, Lang::En)
+                .iter()
+                .any(|l| l.contains("disk key lies on this disk"))
+        };
+        assert!(!shown(&mut b));
+        b.status.data_key = "key_file".into();
+        assert!(shown(&mut b) && shown(&mut b));
+        assert!(
+            view(&mut b, Lang::Vi)
+                .iter()
+                .any(|l| l.contains("không dùng TPM"))
+        );
     }
 
     #[test]

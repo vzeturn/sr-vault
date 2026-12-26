@@ -263,12 +263,19 @@ pub fn work<R: Runner + Clone>(core: &Mutex<Core<R>>, job: &Job) {
 
 /// Confirms a trial start when sr-vaultd stays healthy, or starts the old slot again.
 pub fn watch_trial<R: Runner + Clone>(core: &Mutex<Core<R>>) {
-    if !lock(core).in_trial() {
+    // Not `in_trial`: what the update wanted is known only after the data partition is open.
+    if !lock(core).not_current() {
         return;
     }
     let mut good = 0;
     for _ in 0..TRIAL_SECONDS / TRIAL_STEP {
         std::thread::sleep(Duration::from_secs(TRIAL_STEP.into()));
+        {
+            let c = lock(core);
+            if !c.data_locked() && !c.in_trial() {
+                return;
+            }
+        }
         let healthy = crate::https::healthy() && lock(core).data_open();
         good = if healthy { good + 1 } else { 0 };
         if good >= GOOD_IN_A_ROW {

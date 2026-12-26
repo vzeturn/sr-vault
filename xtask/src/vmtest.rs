@@ -133,7 +133,7 @@ impl Test {
         let key = if recovery {
             format!("recovery_key = \"{}\"\n", self.recovery.expose())
         } else {
-            String::new()
+            "tpm = \"off\"\n".into()
         };
         let text = format!(
             "version = 1\nlanguage = \"en\"\ndisk = \"{}\"\nconsole_password = \"{}\"\nserial_console = true\n{key}timezone = \"Asia/Ho_Chi_Minh\"\nfinish = \"power_off\"\n\

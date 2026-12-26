@@ -56,7 +56,7 @@ impl Kind {
         }
     }
     /// Device of the TPM.
-    fn tpm(self) -> Option<&'static str> {
+    pub(crate) fn tpm(self) -> Option<&'static str> {
         match self {
             Self::Uefi => Some("tpm-crb"),
             Self::Vmware => Some("tpm-tis"),

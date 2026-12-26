@@ -193,9 +193,18 @@ impl SetupFile {
     }
 
     /// The recovery key to use, or None when the key file on the disk is used.
-    pub fn recovery(&self, has_tpm: bool) -> Result<Option<SecretText>, Invalid> {
-        if !has_tpm || self.tpm == TpmChoice::Off {
+    /// `no_tpm`: why this machine has no usable TPM.
+    pub fn recovery(&self, no_tpm: Option<&str>) -> Result<Option<SecretText>, Invalid> {
+        if self.tpm == TpmChoice::Off {
             return Ok(None);
+        }
+        if let Some(cause) = no_tpm {
+            return Err(invalid(
+                "tpm",
+                format!(
+                    "\"auto\" needs a usable TPM, but {cause}. Give the machine UEFI and a TPM 2.0, or write tpm = \"off\": then the disk key lies on the disk"
+                ),
+            ));
         }
         let key = self.recovery_key.as_ref().ok_or_else(|| {
             invalid("recovery_key", "is needed because this machine has a TPM: without it a changed boot setting would lock the data for good (or set tpm = \"off\")")
@@ -211,6 +220,20 @@ impl SetupFile {
             return Err(invalid(
                 "recovery_key",
                 "must have at least 24 letters and digits",
+            ));
+        }
+        let mut seen: Vec<char> = key
+            .expose()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        seen.sort_unstable();
+        seen.dedup();
+        // A key made by the installer has 24 to 40 characters out of 32; fewer than 8 different ones is a typed pattern.
+        if seen.len() < 8 {
+            return Err(invalid(
+                "recovery_key",
+                "has too few different characters to be safe: use a key made by a random generator",
             ));
         }
         Ok(Some(key))
@@ -239,7 +262,41 @@ pub mod tests {
             ("eth0", 1)
         );
         assert!(password::acceptable(&f.password_hash().unwrap()));
-        assert_eq!(f.recovery(false).unwrap(), None);
+        // The sample asks for "auto".
+        assert!(f.recovery(Some("this machine has no TPM 2.0")).is_err());
+    }
+
+    #[test]
+    fn auto_without_a_usable_tpm_is_refused_with_the_cause() {
+        let key = code(6).unwrap();
+        let with = |extra: String| parse(&format!("{extra}{}", sample())).unwrap();
+        for extra in [
+            String::new(),
+            format!("recovery_key = \"{}\"\n", key.expose()),
+            "tpm = \"auto\"\n".to_string(),
+        ] {
+            for cause in [
+                "this machine has no TPM 2.0",
+                "this machine did not start with UEFI",
+            ] {
+                let e = with(extra.clone()).recovery(Some(cause)).unwrap_err();
+                assert!(e.to_string().contains(cause), "{e}");
+            }
+        }
+        assert_eq!(
+            with("tpm = \"off\"\n".into())
+                .recovery(Some("this machine has no TPM 2.0"))
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_recovery_key_that_anybody_guesses_is_refused() {
+        for text in ["A".repeat(24), "AB".repeat(12), "ABCDEFG".repeat(4)] {
+            let f = parse(&format!("recovery_key = \"{text}\"\n{}", sample())).unwrap();
+            assert!(f.recovery(None).is_err(), "{text}");
+        }
     }
 
     #[test]
@@ -278,12 +335,12 @@ pub mod tests {
             f("console_password_hash = \"x\"").password_hash().is_err(),
             "both given"
         );
-        assert!(f("").recovery(true).is_err(), "TPM without recovery key");
-        assert!(f("tpm = \"off\"").recovery(true).unwrap().is_none());
-        assert!(f("recovery_key = \"ABCD\"").recovery(true).is_err());
+        assert!(f("").recovery(None).is_err(), "TPM without recovery key");
+        assert!(f("tpm = \"off\"").recovery(None).unwrap().is_none());
+        assert!(f("recovery_key = \"ABCD\"").recovery(None).is_err());
         assert!(
             f(&format!("recovery_key = \"{}\"", code(8).unwrap().expose()))
-                .recovery(true)
+                .recovery(None)
                 .unwrap()
                 .is_some()
         );

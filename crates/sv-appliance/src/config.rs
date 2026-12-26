@@ -215,7 +215,7 @@ pub struct Outbound {
 pub struct FirewallConfig {
     /// Subnets that may reach the vault (443 and 8443). Both lists empty: any address.
     pub clients: Vec<IpNet>,
-    /// Subnets of administrators. The kernel opens 443 for them too; sr-vaultd limits admin calls to them.
+    /// Subnets of administrators. This version has one list: empty, or the same networks as `clients`.
     pub admins: Vec<IpNet>,
     pub outbound: Vec<Outbound>,
     pub max_connections_per_ip: u32,
@@ -238,6 +238,17 @@ impl FirewallConfig {
     pub fn check(&self) -> Result<(), Invalid> {
         if self.clients.len() > 256 || self.admins.len() > 256 || self.outbound.len() > 1024 {
             return Err(invalid("firewall", "too many entries"));
+        }
+        // The server cannot tell administrators from other clients yet: a second list would promise what nothing enforces.
+        let within =
+            |a: &[IpNet], b: &[IpNet]| a.iter().all(|n| b.iter().any(|m| m.trunc() == n.trunc()));
+        if !self.admins.is_empty()
+            && !(within(&self.admins, &self.clients) && within(&self.clients, &self.admins))
+        {
+            return Err(invalid(
+                "admins",
+                "version 0.1.0 has one list of networks for the vault and its administration: leave admins empty",
+            ));
         }
         for o in &self.outbound {
             if o.port == 0 {
@@ -277,6 +288,28 @@ impl SystemConfig {
 
 #[cfg(test)]
 pub mod tests {
+    #[test]
+    fn a_second_list_of_administration_networks_is_refused() {
+        let with = |clients: &[&str], admins: &[&str]| {
+            let list = |l: &[&str]| l.iter().map(|n| n.parse().unwrap()).collect();
+            let mut c = sample("10.0.0.20/24");
+            c.firewall.clients = list(clients);
+            c.firewall.admins = list(admins);
+            c.check()
+        };
+        for (clients, admins) in [
+            (&["10.8.0.0/16"][..], &["10.9.5.0/24"][..]),
+            (&["10.0.0.0/16"], &["10.0.5.0/24"]),
+            (&["10.8.0.0/16", "10.9.0.0/16"], &["10.8.0.0/16"]),
+            (&[], &["10.9.5.0/24"]),
+        ] {
+            let e = with(clients, admins).unwrap_err();
+            assert!(e.to_string().contains("one list"), "{e}");
+        }
+        assert!(with(&["10.8.0.0/16"], &[]).is_ok());
+        assert!(with(&["10.8.1.2/16"], &["10.8.0.0/16"]).is_ok());
+    }
+
     use super::*;
 
     pub fn sample(addr: &str) -> SystemConfig {

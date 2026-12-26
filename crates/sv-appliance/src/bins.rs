@@ -60,10 +60,13 @@ fn cards() -> io::Result<Vec<String>> {
 }
 
 /// Only with UEFI: under BIOS neither GRUB nor the kernel measures what it starts, so the TPM would give the key to every changed system.
-fn has_tpm2() -> bool {
-    Path::new("/sys/firmware/efi").exists()
-        && fs::read_to_string("/sys/class/tpm/tpm0/tpm_version_major")
-            .is_ok_and(|v| v.trim() == "2")
+fn no_tpm() -> Option<&'static str> {
+    if !Path::new("/sys/firmware/efi").exists() {
+        return Some("this machine did not start with UEFI");
+    }
+    let two =
+        fs::read_to_string("/sys/class/tpm/tpm0/tpm_version_major").is_ok_and(|v| v.trim() == "2");
+    (!two).then_some("this machine has no TPM 2.0")
 }
 
 /// Kernel name of the disk that the installer runs from.
@@ -139,7 +142,7 @@ fn unattended(text: &str) -> Result<Plan, InstallError> {
         password_hash: f.password_hash().map_err(refuse)?,
         serial_console: f.serial_console,
         config,
-        recovery_key: f.recovery(has_tpm2()).map_err(refuse)?,
+        recovery_key: f.recovery(no_tpm()).map_err(refuse)?,
         finish: f.finish,
         source: Some(source),
     })
@@ -222,7 +225,7 @@ fn installer_run(ui: &mut dyn Ui, set_lang: &mut dyn FnMut(Lang)) -> io::Result<
             medium: medium_disk(&list),
             disks: list,
             cards: cards()?,
-            has_tpm: has_tpm2(),
+            has_tpm: no_tpm().is_none(),
             empty: &|d| install::is_empty(&System, d),
             zone_exists: &|z| Path::new("/usr/share/zoneinfo").join(z.as_str()).is_file(),
         };

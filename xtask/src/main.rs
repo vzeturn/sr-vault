@@ -60,12 +60,26 @@ pub fn say(text: &str) {
     println!("== {text}");
 }
 
+/// A release is what a commit says: changed files, and files that git does not know, would be packed too.
+fn clean_tree(dir: &Path) -> Res<()> {
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(["status", "--porcelain", "--untracked-files=normal"])
+        .output()?;
+    if !out.status.success() || !out.stdout.is_empty() {
+        return Err(
+            "the tree is not clean: a release is built only from a commit (see git status)".into(),
+        );
+    }
+    Ok(())
+}
+
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("keygen") => sign::keygen(),
-        Some("iso") => iso::build(),
-        Some("update-bundle") => iso::update_bundle(),
+        Some("iso") => clean_tree(&root()).and_then(|()| iso::build()),
+        Some("update-bundle") => clean_tree(&root()).and_then(|()| iso::update_bundle()),
         Some("check-image") => image::Builder::new()
             .and_then(|b| b.image(&version()?, image::Server::Real))
             .map(drop),
@@ -84,5 +98,42 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_is_built_only_from_a_clean_tree() {
+        let d = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .current_dir(d.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        assert!(
+            clean_tree(d.path()).is_err(),
+            "no repository: unknown is not clean"
+        );
+        git(&["init", "-q"]);
+        std::fs::write(d.path().join("a"), "1").unwrap();
+        git(&["add", "a"]);
+        git(&["commit", "-q", "-m", "a"]);
+        assert!(clean_tree(d.path()).is_ok());
+        std::fs::write(d.path().join("new"), "1").unwrap();
+        assert!(clean_tree(d.path()).is_err(), "a file git does not know");
+        std::fs::remove_file(d.path().join("new")).unwrap();
+        std::fs::write(d.path().join("a"), "2").unwrap();
+        assert!(clean_tree(d.path()).is_err(), "a changed file");
     }
 }

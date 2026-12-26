@@ -201,9 +201,9 @@ impl<R: Runner> Core<R> {
         let saved = store::read_json::<UpdateState>(&self.state_file("update.json"))
             .unwrap_or(None)
             .unwrap_or(UpdateState::None);
-        let trial = self.in_trial();
+        let elsewhere = self.not_current();
         let new = match saved {
-            UpdateState::Ready { version } | UpdateState::Trial { version } if trial => {
+            UpdateState::Ready { version } | UpdateState::Trial { version } if elsewhere => {
                 UpdateState::Trial { version }
             }
             UpdateState::Ready { version } | UpdateState::Trial { version }
@@ -226,11 +226,13 @@ impl<R: Runner> Core<R> {
             UpdateState::Writing { version } => UpdateState::Failed {
                 message: format!("writing version {version} was interrupted"),
             },
-            _ if trial => UpdateState::Trial {
-                version: self.version.to_string(),
-            },
             other => other,
         };
+        if elsewhere && !matches!(new, UpdateState::Trial { .. }) {
+            // No update asked for this start, so nothing confirms it: the next start uses the current version again.
+            let detail = format!("version {} runs for this start only", self.version);
+            self.event("update.previous_once", "system", true, detail);
+        }
         self.set_update(new);
     }
 
@@ -240,8 +242,20 @@ impl<R: Runner> Core<R> {
         }
         self.update = s;
     }
-    pub fn in_trial(&self) -> bool {
+    /// Another slot runs than the current one: the other one must not be overwritten and its TPM entry stays.
+    pub fn not_current(&self) -> bool {
         self.boot.slot != self.slot
+    }
+    /// A start that an update asked for. Only such a start is ever confirmed.
+    pub fn in_trial(&self) -> bool {
+        self.not_current()
+            && matches!(
+                self.update,
+                UpdateState::Ready { .. } | UpdateState::Trial { .. }
+            )
+    }
+    pub fn data_locked(&self) -> bool {
+        self.data == DataState::Locked
     }
     pub fn uses_tpm(&self) -> bool {
         self.data_key == "tpm"
@@ -251,6 +265,9 @@ impl<R: Runner> Core<R> {
     }
 
     pub fn keep_trial(&mut self) -> io::Result<()> {
+        if !self.in_trial() {
+            return Err(io::Error::other("this start is not a trial of an update"));
+        }
         let slot = self.boot.slot;
         with_esp(
             &self.runner,
@@ -394,6 +411,9 @@ impl<R: Runner> Core<R> {
         let logged_in = boot_ms() < *login_until;
         match r.allowed(role, logged_in) {
             Verdict::Yes => {}
+            // The console password lies on the locked partition. Whoever sees this screen can reset the machine anyway.
+            Verdict::Login
+                if self.data_locked() && matches!(r, Request::Restart | Request::PowerOff) => {}
             Verdict::Login => {
                 return (
                     error(ErrorCode::LoginNeeded, "the console password is needed"),
@@ -519,7 +539,7 @@ impl<R: Runner> Core<R> {
                 source,
                 allow_downgrade,
             } => {
-                if self.busy || self.in_trial() {
+                if self.busy || self.not_current() {
                     return Err(error(ErrorCode::Busy, "another update is not finished"));
                 }
                 if matches!(&source, UpdateSource::Uploaded(n) if !valid_upload_name(n)) {
@@ -542,7 +562,7 @@ impl<R: Runner> Core<R> {
                 ))
             }
             Request::PreviousSlot => {
-                if self.busy || self.in_trial() || !self.other_usable {
+                if self.busy || self.not_current() || !self.other_usable {
                     return Err(error(
                         ErrorCode::Failed,
                         "there is no previous version to go back to",
@@ -588,9 +608,9 @@ impl<R: Runner> Core<R> {
                     ));
                 }
                 self.slow_down()?;
-                let trial = self.in_trial();
+                let keep_other = self.not_current();
                 if let Err(e) =
-                    unlock::with_recovery(&self.runner, &self.boot.id, &recovery_key, trial)
+                    unlock::with_recovery(&self.runner, &self.boot.id, &recovery_key, keep_other)
                 {
                     note(&format!("recovery key: {e}"));
                     return Err(self.wrong_answer());
@@ -730,7 +750,7 @@ impl<R: Runner> Core<R> {
                 .flatten()
                 .unwrap_or_default(),
             slot: self.boot.slot,
-            other_slot_usable: self.other_usable && !self.in_trial(),
+            other_slot_usable: self.other_usable && !self.not_current(),
             data: self.data,
             data_key: self.data_key.into(),
             interfaces: interfaces(&self.runner),
