@@ -175,6 +175,7 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
     }
     syslog::warnings(app, &mut out)?;
     crate::backup::warnings(app, &mut out)?;
+    crate::appliance::warnings(app, &mut out);
     // Until an owner confirms, however long that takes: what is back again works from the first moment on.
     if crate::restore::review_is_open(app) {
         out.push(warn(

@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod activity;
+pub mod appliance;
 mod assets;
 pub mod authstore;
 pub mod aws;

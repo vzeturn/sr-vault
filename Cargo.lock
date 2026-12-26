@@ -3299,6 +3299,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sv-appliance",
  "sv-auth",
  "sv-core",
  "sv-types",

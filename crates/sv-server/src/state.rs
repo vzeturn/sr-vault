@@ -244,6 +244,7 @@ pub struct App {
     /// What the page looks like, also while the vault is sealed.
     pub look: crate::brand::Shown,
     pub forwarder: crate::syslog::Forwarder,
+    pub appliance: crate::appliance::Watch,
     pub backups: crate::backup::Backups,
     /// The last check of the audit chain found damage.
     pub chain_damaged: AtomicBool,
@@ -292,6 +293,7 @@ impl App {
             look: crate::brand::Shown::default(),
             changes: Mutex::new(()),
             forwarder: crate::syslog::Forwarder::default(),
+            appliance: Default::default(),
             backups: crate::backup::Backups::default(),
             chain_damaged: AtomicBool::new(false),
             requests: AtomicU64::new(0),

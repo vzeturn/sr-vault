@@ -22,10 +22,10 @@ const SILENT: u8 = 1;
 /// Closes in the middle.
 const BREAKS: u8 = 2;
 
-struct LogServer {
+pub(crate) struct LogServer {
     port: u16,
     ca: String,
-    lines: Arc<Mutex<Vec<String>>>,
+    pub(crate) lines: Arc<Mutex<Vec<String>>>,
     mode: Arc<AtomicU8>,
 }
 
@@ -57,7 +57,7 @@ fn split(mut data: &[u8]) -> Vec<String> {
 }
 
 impl LogServer {
-    async fn start(name: &str) -> Self {
+    pub(crate) async fn start(name: &str) -> Self {
         let (ca, pem) = made_up(name);
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = ServerConfig::builder_with_provider(provider)
@@ -107,13 +107,13 @@ impl LogServer {
         syslog(self.port, &self.ca)
     }
     /// The numbers of the records that arrived, in the order of their arrival.
-    fn seqs(&self) -> Vec<u64> {
+    pub(crate) fn seqs(&self) -> Vec<u64> {
         let all = self.lines.lock().unwrap();
         all.iter()
             .filter_map(|l| content(l)["seq"].as_u64())
             .collect()
     }
-    async fn until(&self, seq: u64) {
+    pub(crate) async fn until(&self, seq: u64) {
         let start = Instant::now();
         while self.seqs().last().is_none_or(|s| *s < seq) {
             assert!(
@@ -125,17 +125,17 @@ impl LogServer {
         }
     }
 }
-fn content(line: &str) -> Value {
+pub(crate) fn content(line: &str) -> Value {
     serde_json::from_str(line.split_once("] ").unwrap_or(("", "null")).1).unwrap()
 }
-fn head(s: &Server) -> u64 {
+pub(crate) fn head(s: &Server) -> u64 {
     s.app().vault.audit_head().unwrap().seq
 }
-async fn switch_on(w: &World, log: &LogServer) {
+pub(crate) async fn switch_on(w: &World, log: &LogServer) {
     let o = w.owner.step_up(&w.s).await;
     o.put(SET, &log.settings()).await.is(200);
 }
-async fn codes(w: &World) -> Vec<String> {
+pub(crate) async fn codes(w: &World) -> Vec<String> {
     let d: Dashboard = w.owner.get("/api/v1/dashboard").await.is(200).to();
     d.warnings.into_iter().map(|w| w.code).collect()
 }

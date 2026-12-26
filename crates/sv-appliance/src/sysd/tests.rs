@@ -594,10 +594,19 @@ fn what_happens_at_the_console_has_a_name() {
             .iter()
             .any(|e| e.action == action && e.ok == ok && e.detail.contains(detail))
     };
-    assert!(has("data.unlock", false, "wrong recovery key"), "{events:?}");
+    assert!(
+        has("data.unlock", false, "wrong recovery key"),
+        "{events:?}"
+    );
     assert!(has("console.login", false, ""), "{events:?}");
-    assert!(has("network.change", true, "1 client networks"), "{events:?}");
-    assert!(has("update.start", true, "downgrade allowed: true"), "{events:?}");
+    assert!(
+        has("network.change", true, "1 client networks"),
+        "{events:?}"
+    );
+    assert!(
+        has("update.start", true, "downgrade allowed: true"),
+        "{events:?}"
+    );
 }
 
 #[test]
