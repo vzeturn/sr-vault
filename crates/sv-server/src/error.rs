@@ -2,8 +2,8 @@
 //! or the log, never a value, name, share or token.
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use sv_auth::{AuthError, Refusal};
 use std::borrow::Cow;
+use sv_auth::{AuthError, Refusal};
 use sv_types::ApiError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

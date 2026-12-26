@@ -16,11 +16,10 @@ fn last(w: &World, action: &str) -> AuditRecord {
         action: Some(action.into()),
         ..AuditFilter::default()
     };
-    let all = w
-        .s
-        .app()
-        .vault
-        .audit_query(&Context::system("test"), &filter, None, 1);
+    let all =
+        w.s.app()
+            .vault
+            .audit_query(&Context::system("test"), &filter, None, 1);
     all.unwrap().items.remove(0)
 }
 
@@ -52,17 +51,30 @@ async fn a_wrong_saml_setting_is_refused_and_the_old_one_works_on() {
     draft["enabled"] = json!(false);
     draft["idp_metadata_xml"] = json!("");
     o.put(SAML, &draft).await.is(200);
-    let methods = w.s.client().get("/api/v1/auth/methods").await.is(200).json();
+    let methods =
+        w.s.client()
+            .get("/api/v1/auth/methods")
+            .await
+            .is(200)
+            .json();
     assert_eq!(methods["saml"], false);
     let record = last(&w, "settings.change");
     assert_eq!(record.target_id.as_deref(), Some("saml"));
-    assert_eq!(record.details["changed"], "enabled, idp_cert_expiry, idp_metadata_xml");
+    assert_eq!(
+        record.details["changed"],
+        "enabled, idp_cert_expiry, idp_metadata_xml"
+    );
     // The ends of the certificates are read from the metadata, whatever the page sends.
     let mut lie = json!(now);
     lie["idp_cert_expiry"] = json!([1]);
     let saved: SamlSettings = owner(&w).await.put(SAML, &lie).await.is(200).to();
     assert!(saved.idp_cert_expiry.len() == 1 && saved.idp_cert_expiry[0] > w.s.now());
-    let methods = w.s.client().get("/api/v1/auth/methods").await.is(200).json();
+    let methods =
+        w.s.client()
+            .get("/api/v1/auth/methods")
+            .await
+            .is(200)
+            .json();
     assert_eq!(methods["saml"], true);
 }
 
@@ -94,7 +106,9 @@ async fn the_password_of_the_directory_account_stays_with_its_servers() {
     account["bind_dn"] = json!("CN=other,DC=corp,DC=example");
     for bad in [&other, &ca, &account] {
         o.put(LDAP, bad).await.fails(400, "invalid");
-        o.post(&format!("{LDAP}/test"), bad).await.fails(400, "invalid");
+        o.post(&format!("{LDAP}/test"), bad)
+            .await
+            .fails(400, "invalid");
     }
     assert_eq!(calls.load(SeqCst), 0);
     // With the password it goes, and says that nobody answers.
@@ -105,7 +119,9 @@ async fn the_password_of_the_directory_account_stays_with_its_servers() {
     // Everything else can change without it.
     now["group_base_dn"] = json!("OU=Groups,DC=corp,DC=example");
     o.put(LDAP, &now).await.is(200);
-    let kept: sv_types::LdapSettings = sv_server::settings::get(&w.s.app().vault, "ldap").unwrap().unwrap();
+    let kept: sv_types::LdapSettings = sv_server::settings::get(&w.s.app().vault, "ldap")
+        .unwrap()
+        .unwrap();
     assert_eq!(kept.bind_password.as_deref(), Some(BIND_PASSWORD));
     let record = last(&w, "settings.change");
     assert_eq!(record.details["changed"], "group_base_dn");
@@ -119,14 +135,27 @@ async fn session_times_hold_at_once_and_have_limits() {
     let w = World::new().await;
     let o = owner(&w).await;
     let first: Value = o.get(SESSION).await.is(200).json();
-    assert_eq!(first, json!({ "idle_minutes": 15, "absolute_hours": 8, "step_up_minutes": 5 }));
-    for bad in [(0, 8, 5), (1441, 8, 5), (15, 25, 5), (15, 8, 0), (15, 8, 61)] {
-        let bad = json!({ "idle_minutes": bad.0, "absolute_hours": bad.1, "step_up_minutes": bad.2 });
+    assert_eq!(
+        first,
+        json!({ "idle_minutes": 15, "absolute_hours": 8, "step_up_minutes": 5 })
+    );
+    for bad in [
+        (0, 8, 5),
+        (1441, 8, 5),
+        (15, 25, 5),
+        (15, 8, 0),
+        (15, 8, 61),
+    ] {
+        let bad =
+            json!({ "idle_minutes": bad.0, "absolute_hours": bad.1, "step_up_minutes": bad.2 });
         o.put(SESSION, &bad).await.fails(400, "invalid");
     }
     w.bob.get("/api/v1/auth/me").await.is(200);
     let short = json!({ "idle_minutes": 2, "absolute_hours": 8, "step_up_minutes": 5 });
     o.put(SESSION, &short).await.is(200);
     w.s.clock.advance(3 * 60_000);
-    w.bob.get("/api/v1/auth/me").await.fails(401, "unauthenticated");
+    w.bob
+        .get("/api/v1/auth/me")
+        .await
+        .fails(401, "unauthenticated");
 }

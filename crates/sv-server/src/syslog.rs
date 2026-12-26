@@ -171,14 +171,24 @@ async fn deliver(s: &SyslogSettings, data: &[u8]) -> Result<(), Trouble> {
 
 /// Printable ASCII without spaces, as the fields of the header must be.
 fn field(text: &str, max: usize) -> String {
-    let good = text.chars().map(|c| if c.is_ascii_graphic() { c } else { '?' });
+    let good = text
+        .chars()
+        .map(|c| if c.is_ascii_graphic() { c } else { '?' });
     let text: String = good.take(max).collect();
     if text.is_empty() { "-".into() } else { text }
 }
 
 /// Adds one message with its length in front. The content is JSON, where line ends and other control characters are
 /// escaped, and the length says where it ends: no text of a person can begin a message of its own.
-fn frame(out: &mut Vec<u8>, host: &str, time_ms: i64, severity: u8, id: &str, seq: u64, json: &str) {
+fn frame(
+    out: &mut Vec<u8>,
+    host: &str,
+    time_ms: i64,
+    severity: u8,
+    id: &str,
+    seq: u64,
+    json: &str,
+) {
     /// "Log audit" of RFC 5424, table 1.
     const FACILITY: u8 = 13;
     let time = OffsetDateTime::from_unix_timestamp_nanos(i128::from(time_ms) * 1_000_000)
@@ -193,7 +203,11 @@ fn frame(out: &mut Vec<u8>, host: &str, time_ms: i64, severity: u8, id: &str, se
     );
     // RFC 5424, 7.3.1: 1 to 2147483647, then again from 1. The full number is in the content.
     if seq > 0 {
-        let _ = write!(head, " [meta sequenceId=\"{}\"] ", (seq - 1) % 2_147_483_647 + 1);
+        let _ = write!(
+            head,
+            " [meta sequenceId=\"{}\"] ",
+            (seq - 1) % 2_147_483_647 + 1
+        );
     } else {
         head.push_str(" - ");
     }
@@ -441,7 +455,15 @@ mod tests {
     fn a_message_has_the_form_of_the_standard() {
         let mut out = Vec::new();
         let evil = serde_json::to_string("x\n<14>1 - - - - - - forged \u{0}").unwrap();
-        frame(&mut out, "vault host", 1_766_000_000_123, 4, "secret.reveal", 7, &evil);
+        frame(
+            &mut out,
+            "vault host",
+            1_766_000_000_123,
+            4,
+            "secret.reveal",
+            7,
+            &evil,
+        );
         let text = String::from_utf8(out).unwrap();
         let (len, rest) = text.split_once(' ').unwrap();
         assert_eq!(len.parse::<usize>().unwrap(), rest.len());
@@ -472,7 +494,13 @@ mod tests {
             .pem();
         check(&s("log.corp.example", 6514, &ca)).unwrap();
         check(&s("10.0.0.7", 6514, &ca)).unwrap();
-        for bad in [s("", 6514, &ca), s("a b", 6514, &ca), s("x", 0, &ca), s("x", 1, ""), s("x", 1, "no")] {
+        for bad in [
+            s("", 6514, &ca),
+            s("a b", 6514, &ca),
+            s("x", 0, &ca),
+            s("x", 1, ""),
+            s("x", 1, "no"),
+        ] {
             assert!(check(&bad).is_err());
         }
     }

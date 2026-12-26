@@ -135,7 +135,7 @@ impl AwsFail {
 
     fn answer(&self, request_id: &str) -> Response {
         #[derive(Serialize)]
-        struct Text {
+        struct Text<'a> {
             #[serde(rename = "__type")]
             kind: &'static str,
             #[serde(rename = "Message")]
@@ -173,7 +173,7 @@ impl From<&Fail> for AwsFail {
         Self {
             status,
             kind,
-            message: f.message,
+            message: f.message.clone(),
             retry_after: f.retry_after,
         }
     }

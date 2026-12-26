@@ -3,8 +3,9 @@
 use crate::support::{Client, OWNER, PASSWORD, Reply, Server};
 use hyper::Method;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::totp::code_for_tests;
 use sv_auth::{AuthError, Principal, Refusal, Secret};
@@ -16,6 +17,18 @@ pub const DIRECTORY_PASSWORD: &str = "made up directory password";
 
 /// Every name has an account, its id made from the name. Names that begin with "no-" are unknown.
 pub struct Directory;
+/// Identity and login of everybody who was asked for with [`PasswordDirectory::check`].
+static SEEN: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+fn principal(login: &str) -> Principal {
+    Principal::new(
+        ldap_id(login),
+        AuthMethod::Ldap,
+        login.to_lowercase(),
+        format!("Person {login}"),
+        vec![format!("cn={login}-group,dc=corp,dc=example")],
+    )
+}
 pub fn guid(login: &str) -> String {
     let h = sv_auth::crypto::sha256_hex(login.as_bytes());
     uuid::Uuid::parse_str(&h[..32]).unwrap().to_string()
@@ -40,13 +53,21 @@ impl PasswordDirectory for Directory {
             if password.expose() != DIRECTORY_PASSWORD {
                 return Err(Refusal::BadCredentials.into());
             }
-            Ok(Principal::new(
-                ldap_id(username),
-                AuthMethod::Ldap,
-                username.to_lowercase(),
-                format!("Person {username}"),
-                vec![format!("cn={username}-group,dc=corp,dc=example")],
-            ))
+            let mut seen = SEEN.lock().unwrap();
+            seen.insert(ldap_id(username), username.to_owned());
+            Ok(principal(username))
+        })
+    }
+    fn look_up<'a>(
+        &'a self,
+        identity: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
+        Box::pin(async move {
+            let login = SEEN.lock().unwrap().get(identity).cloned();
+            login.map_or_else(
+                || Err(Refusal::UnknownAccount.into()),
+                |login| Ok(principal(&login)),
+            )
         })
     }
 }

@@ -109,12 +109,18 @@ impl LogServer {
     /// The numbers of the records that arrived, in the order of their arrival.
     fn seqs(&self) -> Vec<u64> {
         let all = self.lines.lock().unwrap();
-        all.iter().filter_map(|l| content(l)["seq"].as_u64()).collect()
+        all.iter()
+            .filter_map(|l| content(l)["seq"].as_u64())
+            .collect()
     }
     async fn until(&self, seq: u64) {
         let start = Instant::now();
         while self.seqs().last().is_none_or(|s| *s < seq) {
-            assert!(start.elapsed().as_secs() < 30, "{seq} did not arrive: {:?}", self.seqs().last());
+            assert!(
+                start.elapsed().as_secs() < 30,
+                "{seq} did not arrive: {:?}",
+                self.seqs().last()
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -144,12 +150,20 @@ async fn every_record_arrives_once_and_in_order() {
     let log = LogServer::start("localhost").await;
     assert!(codes(&w).await.contains(&"syslog_off".to_owned()));
     assert_eq!(chain(&w.owner).await.state, ChainState::NotCompared);
-    let r = w.owner.step_up(&w.s).await.post(&format!("{SET}/test"), &log.settings()).await;
+    let r = w
+        .owner
+        .step_up(&w.s)
+        .await
+        .post(&format!("{SET}/test"), &log.settings())
+        .await;
     assert_eq!(r.is(200).json()["ok"], true);
     assert!(log.lines.lock().unwrap()[0].contains(" test - {\"test\""));
     switch_on(&w, &log).await;
     log.until(head(&w.s)).await;
-    w.owner.post("/api/v1/secrets", &input("erp/new")).await.is(200);
+    w.owner
+        .post("/api/v1/secrets", &input("erp/new"))
+        .await
+        .is(200);
     let end = head(&w.s);
     log.until(end).await;
     assert_eq!(log.seqs(), (1..=end).collect::<Vec<_>>());
@@ -164,13 +178,19 @@ async fn every_record_arrives_once_and_in_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_is_not_ours_gets_nothing() {
     let w = World::new().await;
-    let (wrong_name, right) = (LogServer::start("other.example").await, LogServer::start("localhost").await);
+    let (wrong_name, right) = (
+        LogServer::start("other.example").await,
+        LogServer::start("localhost").await,
+    );
     let mut wrong_ca = right.settings();
     wrong_ca["ca_pem"] = json!(wrong_name.ca);
     let o = w.owner.step_up(&w.s).await;
     for bad in [wrong_name.settings(), wrong_ca] {
         let r = o.post(&format!("{SET}/test"), &bad).await.is(200).json();
-        assert!(r["ok"] == false && r["message"].as_str().unwrap().contains("certificate"), "{r}");
+        assert!(
+            r["ok"] == false && r["message"].as_str().unwrap().contains("certificate"),
+            "{r}"
+        );
         o.put(SET, &bad).await.is(200);
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
@@ -225,7 +245,9 @@ async fn it_goes_on_after_a_restart_and_finds_an_old_copy_of_the_database() {
     let s = Server::start().await;
     let code = s.setup_code();
     let shares = s.set_up().await;
-    let owner = s.enrol("local", OWNER, crate::support::PASSWORD, &code).await;
+    let owner = s
+        .enrol("local", OWNER, crate::support::PASSWORD, &code)
+        .await;
     let put = owner.step_up(&s).await.put(SET, &log.settings()).await;
     put.is(200);
     log.until(head(&s)).await;
@@ -236,9 +258,13 @@ async fn it_goes_on_after_a_restart_and_finds_an_old_copy_of_the_database() {
     log.until(end).await;
     assert_eq!(log.seqs(), (1..=end).collect::<Vec<_>>());
     let client = crate::people::Person {
-        client: crate::support::Client::new(s.running.address, &s.app().tls.ca_pem().unwrap(), None)
-            .with("cookie", owner.client.header("cookie"))
-            .with("x-csrf-token", owner.client.header("x-csrf-token")),
+        client: crate::support::Client::new(
+            s.running.address,
+            &s.app().tls.ca_pem().unwrap(),
+            None,
+        )
+        .with("cookie", owner.client.header("cookie"))
+        .with("x-csrf-token", owner.client.header("x-csrf-token")),
         ..owner.clone()
     };
     assert_eq!(chain(&client).await.state, ChainState::Complete);
@@ -246,20 +272,38 @@ async fn it_goes_on_after_a_restart_and_finds_an_old_copy_of_the_database() {
     // The old copy: everything after it is gone.
     let config = s.running.app.config.clone();
     let hooks = s.running.app.hooks.clone();
-    let Server { running, clock, dir } = s;
+    let Server {
+        running,
+        clock,
+        dir,
+    } = s;
     running.stop().await;
     let old = std::fs::read(&db).unwrap();
-    let s = Server { running: sv_server::start(config.clone(), hooks.clone()).await.unwrap(), clock, dir };
+    let s = Server {
+        running: sv_server::start(config.clone(), hooks.clone())
+            .await
+            .unwrap(),
+        clock,
+        dir,
+    };
     s.shares("/api/v1/unseal", &shares[..3]).await;
     let e = AuditEvent::new("test.hidden", Outcome::Success);
     s.app().vault.record(&Context::system("test"), e).unwrap();
     log.until(head(&s)).await;
     // The mark is written after the server has the records.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let Server { running, clock, dir } = s;
+    let Server {
+        running,
+        clock,
+        dir,
+    } = s;
     running.stop().await;
     std::fs::write(&db, old).unwrap();
-    let s = Server { running: sv_server::start(config, hooks).await.unwrap(), clock, dir };
+    let s = Server {
+        running: sv_server::start(config, hooks).await.unwrap(),
+        clock,
+        dir,
+    };
     s.shares("/api/v1/unseal", &shares[..3]).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let client = s.client();

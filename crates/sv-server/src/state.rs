@@ -105,11 +105,9 @@ impl AlertSink for AuditAlerts {
                 .target(identity, None)
                 .detail("person", person)
                 .detail("by", by.as_deref().unwrap_or("claim")),
-            Alert::PersonsUnlinked { identity, by } => {
-                event
-                    .target(identity, None)
-                    .detail("by", by.as_deref().unwrap_or("vault"))
-            }
+            Alert::PersonsUnlinked { identity, by } => event
+                .target(identity, None)
+                .detail("by", by.as_deref().unwrap_or("vault")),
             other => {
                 tracing::warn!(alert = other.code(), "this alert has no details here yet");
                 event

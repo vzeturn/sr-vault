@@ -24,17 +24,14 @@ use sv_types::{
 };
 use zeroize::Zeroize as _;
 
-const READERS: Access =
-    Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
+const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
 const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
 const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
 pub const CHANGE: &str = "settings.change";
 const TEST: &str = "settings.test";
 
 pub static ROUTES: &[Route] = &[
-    Route::get("/api/v1/settings/saml", READERS, |app, _| {
-        ok(&saml(app)?)
-    }),
+    Route::get("/api/v1/settings/saml", READERS, |app, _| ok(&saml(app)?)),
     Route::put("/api/v1/settings/saml", OWNER, CHANGE, put_saml).step_up(),
     Route::post("/api/v1/settings/saml/test", OWNER, TEST, test_saml)
         .json(NORMAL)
@@ -98,11 +95,7 @@ fn save<T: Serialize>(app: &App, req: &Req, name: &str, old: &T, new: &T) -> Res
 }
 
 fn tested(app: &App, req: &Req, name: &str, result: TestResult) -> Result<Response, Fail> {
-    let outcome = if result.ok {
-        "works"
-    } else {
-        "does not work"
-    };
+    let outcome = if result.ok { "works" } else { "does not work" };
     // The test itself was done, so this is a success; what it found is in the details.
     let event = AuditEvent::new(TEST, Outcome::Success)
         .target(name, None)
@@ -335,7 +328,7 @@ fn test_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         },
         Err(text) => TestResult {
             ok: false,
-            message: text.into(),
+            message: text,
         },
     };
     tested(app, req, SYSLOG, result)
