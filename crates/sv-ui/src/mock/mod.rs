@@ -1,5 +1,5 @@
 //! In-memory API with made-up data, for work on the screens and for screenshots. Never part of a release build.
-//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared | auto | autosaml | onlysso | mslink | mskey in the address chooses the situation.
+//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared | auto | autosaml | onlysso | mslink | mskey | msoff | mstested | msfail | msnoway in the address chooses the situation.
 mod answer;
 mod auth;
 mod data;
@@ -143,7 +143,8 @@ mod tests {
         get::<FirewallSettings>(s, "/settings/firewall")?;
         get::<SyslogSettings>(s, "/settings/syslog")?;
         get::<NetworkState>(s, "/settings/network")?;
-        get::<MicrosoftSettings>(s, "/settings/microsoft")?;
+        get::<MicrosoftStatus>(s, "/settings/microsoft")?;
+        get::<Page<MicrosoftLinkInfo>>(s, "/auth/microsoft/links")?;
         get::<SsoSettings>(s, "/settings/sso")?;
         get::<Page<MicrosoftKeyInfo>>(s, "/auth/microsoft/keys")?;
         get::<Readiness>(s, "/readiness")?;
@@ -224,8 +225,8 @@ mod tests {
         let same: ReadinessRun = get(s, &format!("/readiness/runs/{}", run.id))?;
         assert_eq!(same.state, ReadinessRunState::Running);
 
-        let decide =
-            |fingerprint: &str| serde_json::json!({ "fingerprint": fingerprint, "accept": true });
+        let with = |fingerprint: &str, code: &str| serde_json::json!({ "fingerprint": fingerprint, "accept": true, "code": code });
+        let decide = |fingerprint: &str| with(fingerprint, "654321");
         let path = "/auth/microsoft/keys/made-up-key-3";
         let no: Result<(), _> = call(s, Verb::Post, path, decide("x"));
         assert_eq!(no, Err("step_up_required".into()));
@@ -237,6 +238,32 @@ mod tests {
         )?;
         let no: Result<(), _> = call(s, Verb::Post, path, decide("x"));
         assert_eq!(no, Err("conflict".into()));
+        let keys: Page<MicrosoftKeyInfo> = get(s, "/auth/microsoft/keys")?;
+        let print = keys.items[0].fingerprint.clone();
+        let no: Result<(), _> = call(s, Verb::Post, path, with(&print, "000000"));
+        assert_eq!(no, Err("bad_code".into()));
+        call::<()>(s, Verb::Post, path, decide(&print))
+    }
+
+    #[test]
+    fn microsoft_is_switched_on_only_after_a_test_and_with_a_way_back() -> Result<(), String> {
+        let after = |scene: &str, enabled: bool| -> Result<bool, String> {
+            let s = &mut Store::new(scene, NOW);
+            let code = serde_json::json!({ "code": "123456" });
+            call::<Me>(s, Verb::Post, "/auth/step-up", code)?;
+            let now: MicrosoftStatus = get(s, "/settings/microsoft")?;
+            let new = MicrosoftSettings {
+                enabled,
+                ..now.settings
+            };
+            let done: Result<MicrosoftStatus, String> =
+                call(s, Verb::Put, "/settings/microsoft", serde_json::json!(new));
+            done.map(|x| x.settings.enabled)
+        };
+        assert_eq!(after("mstested", true), Ok(true));
+        assert_eq!(after("msoff", true), Err("conflict".into()));
+        assert_eq!(after("msnoway", true), Err("conflict".into()));
+        assert_eq!(after("", false), Ok(false));
         Ok(())
     }
 

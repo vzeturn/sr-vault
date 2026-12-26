@@ -230,6 +230,9 @@ main > section { margin-bottom: var(--s6); }
 .keys li { display: grid; gap: var(--s3); padding-top: var(--s4); border-top: 1px solid var(--line); }
 .keys .tags { align-items: center; }
 .numbered { display: grid; gap: var(--s1); padding-left: 22px; list-style: decimal; }
+.needs { display: grid; gap: var(--s2); }
+.needs li { display: flex; align-items: center; gap: var(--s3); }
+.needs .tag { flex: none; min-width: 84px; text-align: center; }
 .copy-name { font-weight: 600; font-size: var(--fs-s); }
 .wrong-codes { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); margin-bottom: var(--s5); background: var(--danger-soft); color: var(--danger-text); }
 .wrong-codes > .btn { margin-right: var(--s3); }

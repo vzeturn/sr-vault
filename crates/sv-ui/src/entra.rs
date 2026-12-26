@@ -39,7 +39,8 @@ pub enum Arrival {
         code: String,
         state: String,
     },
-    Trouble(Trouble),
+    /// Microsoft said no. The second part is for the audit of the vault.
+    Trouble(Trouble, Reported),
     /// Not a sign-in: this browser looks what it can reach, then goes back to the page.
     /// Quiet: only reads the keys for the vault and goes back at once.
     Check {
@@ -48,12 +49,41 @@ pub enum Arrival {
     },
 }
 
+/// What Microsoft wrote, as the vault wants it. The state is empty when there was none: then there is nobody to tell.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Reported {
+    pub state: String,
+    pub error: String,
+    pub description: String,
+}
+impl Reported {
+    /// Longer texts are cut: the vault looks for a number only.
+    fn new(state: String, error: &str, description: &str) -> Self {
+        let cut = |t: &str, n| t.chars().take(n).collect();
+        Reported {
+            state,
+            error: cut(error, 80),
+            description: cut(description, 500),
+        }
+    }
+}
+
+/// The beginning of the state is enough to know a test of this tab again. The whole state is not kept.
+pub fn mark(state: &str) -> Option<String> {
+    state.get(..8).map(str::to_owned)
+}
+/// The same from the address that the vault gave for a test.
+pub fn mark_of(url: &str) -> Option<String> {
+    let (_, query) = url.split_once('?')?;
+    mark(&param(query, "state")?)
+}
+
 /// The code of a sign-in is worth a session, so it is not shown.
 impl std::fmt::Debug for Arrival {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Arrival::Code { .. } => "Code",
-            Arrival::Trouble(_) => "Trouble",
+            Arrival::Trouble(..) => "Trouble",
             Arrival::Check { .. } => "Check",
         })
     }
@@ -119,11 +149,15 @@ fn arrival(query: &str) -> Arrival {
     }
     if let Some(error) = param(query, "error") {
         let text = param(query, "error_description").unwrap_or_default();
-        return Arrival::Trouble(trouble(&error, &numbers(&text)));
+        let state = param(query, "state").unwrap_or_default();
+        return Arrival::Trouble(
+            trouble(&error, &numbers(&text)),
+            Reported::new(state, &error, &text),
+        );
     }
     match (param(query, "code"), param(query, "state")) {
         (Some(code), Some(state)) => Arrival::Code { code, state },
-        _ => Arrival::Trouble(Trouble::Empty),
+        _ => Arrival::Trouble(Trouble::Empty, Reported::default()),
     }
 }
 
@@ -255,6 +289,24 @@ pub fn id_token(status: u16, body: &[u8]) -> Result<Zeroizing<String>, Trouble> 
     Err(trouble(&r.error, &r.error_codes))
 }
 
+/// What the token address said when it gave no token, for the audit of the vault.
+pub fn said_no(state: &str, body: &[u8]) -> Reported {
+    #[derive(Deserialize, Default)]
+    struct Refused {
+        #[serde(default)]
+        error: String,
+        #[serde(default)]
+        error_description: String,
+    }
+    let r: Refused = serde_json::from_slice(body).unwrap_or_default();
+    let error = if r.error.is_empty() {
+        "no_token"
+    } else {
+        &r.error
+    };
+    Reported::new(state.to_owned(), error, &r.error_description)
+}
+
 /// The signing keys in the list of Microsoft. None when the list is not what it should be.
 pub fn read_keys(body: &[u8]) -> Option<Vec<MicrosoftKey>> {
     #[derive(Deserialize)]
@@ -329,7 +381,7 @@ mod tests {
         assert_eq!(entry("/", "?refused=<b>"), refused("sign_in_refused"));
         let came = |q: &str| match entry(PAGE, q) {
             Entry::Microsoft(a) => a,
-            _ => Arrival::Trouble(Trouble::Other(None)),
+            _ => Arrival::Trouble(Trouble::Other(None), Reported::default()),
         };
         assert!(
             came("?code=a%2Bb&state=s")
@@ -365,7 +417,8 @@ mod tests {
                 Trouble::Other(None),
             ),
         ] {
-            assert!(came(query) == Arrival::Trouble(why), "{query}");
+            let said = matches!(came(query), Arrival::Trouble(w, _) if w == why);
+            assert!(said, "{query}");
         }
         for (query, page) in [
             ("?check=/readiness", "/readiness"),
@@ -383,8 +436,41 @@ mod tests {
                 "{query}"
             );
         }
+        let long = "x".repeat(900);
+        let told = match came(&format!("?error=e&error_description={long}&state=s")) {
+            Arrival::Trouble(_, told) => told,
+            _ => Reported::default(),
+        };
+        assert_eq!((told.state.as_str(), told.error.as_str()), ("s", "e"));
+        assert_eq!(told.description.len(), 500);
+        let told = said_no(
+            "s",
+            br#"{"error":"invalid_grant","error_description":"AADSTS70008"}"#,
+        );
+        assert_eq!(
+            (told.error.as_str(), told.description.as_str()),
+            ("invalid_grant", "AADSTS70008")
+        );
+        assert_eq!(said_no("s", b"<html>").error, "no_token");
         let shown = format!("{:?}", came("?code=hide-me&state=hide-me"));
         assert!(!shown.contains("hide-me"), "{shown}");
+    }
+
+    #[test]
+    fn a_test_is_known_again_by_the_beginning_of_its_state() {
+        let url = "https://login.microsoftonline.com/t/oauth2/v2.0/authorize?client_id=c&state=abcdefghijkl&nonce=n";
+        assert_eq!(mark_of(url).as_deref(), Some("abcdefgh"));
+        assert_eq!(mark("abcdefghijkl"), mark_of(url));
+        assert_ne!(mark("abcdefgXijkl"), mark_of(url));
+        for none in [
+            "https://x.example/",
+            "https://x.example/?state=short",
+            "",
+            "?state=",
+        ] {
+            assert_eq!(mark_of(none), None, "{none}");
+        }
+        assert_eq!(mark("1234567é"), None);
     }
 
     #[test]

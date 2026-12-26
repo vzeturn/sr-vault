@@ -34,6 +34,7 @@ pub fn list() -> impl IntoView {
         );
     });
     view! {
+        {super::links::waiting()}
         <div class="section-head">
             <p class="hint">{t!(people_text)}</p>
             {move || app().is_admin().then(|| icon_text("btn primary", Icon::Plus, k!(link), move || linking.set(true)))}

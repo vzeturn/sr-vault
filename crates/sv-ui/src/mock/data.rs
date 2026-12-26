@@ -28,6 +28,9 @@ pub struct Store {
     pub brand: Brand,
     pub second: Second,
     pub keys: Vec<MicrosoftKeyInfo>,
+    pub links: Vec<MicrosoftLinkInfo>,
+    /// A first Microsoft sign-in is under way: may it count without an administrator?
+    pub linking: Option<bool>,
     pub run: Option<ReadinessRun>,
     pub settings: BTreeMap<String, Value>,
     pub network: NetworkState,
@@ -276,7 +279,10 @@ impl Store {
             backups: if empty { vec![] } else { backups(now) },
             brand: Brand::default(),
             second: Second::default(),
-            settings: settings(now),
+            settings: settings(
+                now,
+                !matches!(scene, "msoff" | "mstested" | "msfail" | "msnoway"),
+            ),
             network: NetworkState {
                 current: network(),
                 pending: None,
@@ -301,6 +307,12 @@ impl Store {
             } else {
                 super::auth::keys(now)
             },
+            links: if empty {
+                vec![]
+            } else {
+                super::auth::links(now)
+            },
+            linking: None,
             run: None,
         };
         for (name, target, driver) in ROTATED {

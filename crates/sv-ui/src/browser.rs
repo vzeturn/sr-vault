@@ -167,6 +167,21 @@ pub fn note(key: &str, on: bool) {
     }
 }
 
+/// A short text for this tab, used once: reading it takes it away.
+pub fn keep_once(key: &str, value: &str) {
+    if let Some(s) = window().and_then(|w| w.session_storage().ok().flatten())
+        && s.set_item(key, value).is_err()
+    {
+        leptos::logging::warn!("a note of this tab could not be kept");
+    }
+}
+pub fn take_kept(key: &str) -> Option<String> {
+    let s = window()?.session_storage().ok()??;
+    let kept = s.get_item(key).ok()?;
+    note(key, false);
+    kept
+}
+
 pub fn prefers_dark() -> bool {
     window()
         .and_then(|w| w.match_media("(prefers-color-scheme: dark)").ok().flatten())

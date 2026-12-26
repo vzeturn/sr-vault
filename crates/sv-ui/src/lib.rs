@@ -44,7 +44,7 @@ fn arrive(a: App) {
     mock::open();
     let entry = entra::entry(&path, &query);
     match &entry {
-        entra::Entry::Microsoft(entra::Arrival::Code { .. } | entra::Arrival::Trouble(_)) => {
+        entra::Entry::Microsoft(entra::Arrival::Code { .. } | entra::Arrival::Trouble(..)) => {
             browser::rename(entra::PAGE);
         }
         entra::Entry::Refused(_) => browser::rename(&format!("/{}", browser::hash())),

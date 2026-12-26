@@ -18,7 +18,7 @@ pub fn network() -> NetworkSettings {
     }
 }
 
-pub fn settings(now: i64) -> BTreeMap<String, Value> {
+pub fn settings(now: i64, microsoft: bool) -> BTreeMap<String, Value> {
     [
         (
             "saml",
@@ -39,7 +39,7 @@ pub fn settings(now: i64) -> BTreeMap<String, Value> {
         (
             "microsoft",
             json!(MicrosoftSettings {
-                enabled: true,
+                enabled: microsoft,
                 label: "Microsoft".into(),
                 tenant_id: super::auth::TENANT.into(),
                 client_id: super::auth::CLIENT.into(),

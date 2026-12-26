@@ -141,7 +141,27 @@ pub const CASES: &[Case] = &[
             refused(p, "một khóa mà kho chưa chấp nhận")
         })
     }),
-    ("ms-link", |run| run.page("ms-link", link)),
+    ("ms-link", |run| {
+        run.page("ms-link", link)?;
+        run.page("ms-link-other", other_name)
+    }),
+    ("emergency", |run| {
+        for address in [
+            "/?mock=signin",
+            "/?mock=onlysso",
+            "/signin?manual=1&mock=auto",
+            "/signin?manual=1&mock=autosaml",
+        ] {
+            run.page("emergency", |p| {
+                p.open(address)?;
+                p.press(ALL_WAYS)?;
+                p.appears("#pass")?;
+                p.ok(&format!("the emergency way is there: {address}"), true);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }),
     ("ms-keys", |run| run.page("ms-keys", daily_report)),
 ];
 
@@ -280,14 +300,69 @@ fn link(p: &mut Page) -> Out {
     p.ok("the code does not go to the vault", !code);
     p.fill("user", "minh.anh")?;
     p.fill("pass", "x")?;
-    p.press("Xác nhận và vào kho")?;
+    p.press("Tiếp tục")?;
     let wrong = p.sees("mật khẩu không đúng") && p.count("#pass")? == 1;
     p.ok("a wrong password keeps the page", wrong);
     p.fill("pass", "mat khau dai")?;
-    p.eval("probe('press', 'Xác nhận và vào kho', '')")?;
+    p.press("Tiếp tục")?;
+    p.appears("#totp")?;
+    let both = p.has("Tài khoản Microsoft")? && p.has("Tài khoản miền")? && p.has("minh.anh")?;
+    p.ok("both names are shown before the code is typed", both);
+    let quiet = !p.has("một quản trị viên phải xác nhận")?;
+    p.ok("the same name needs no administrator", quiet);
+    p.fill("totp", "123456")?;
+    p.eval("document.getElementById('totp').focus()")?;
+    p.key("Enter", 0)?;
     p.arrives("/#/secrets")?;
     p.ok("then the vault opens", true);
     Ok(())
+}
+
+/// The two accounts have different names, so an administrator has to look at them.
+fn other_name(p: &mut Page) -> Out {
+    link_waits(p)?;
+    let waits = p.has("Yêu cầu được giữ đến")? && p.has("chưa dùng được")?;
+    p.ok(
+        "says that Microsoft does not count yet, and until when",
+        waits,
+    );
+    p.press("Vào kho")?;
+    p.arrives("/#/secrets")?;
+    p.ok("the domain account lets the person in", true);
+    p.open("/signin/microsoft?code=made-up&state=made-up&mock=mslink")?;
+    p.appears("#pass")?;
+    p.server.take_asked();
+    p.press("Dùng tài khoản Microsoft khác")?;
+    p.wait(LONG_ENOUGH)?;
+    let to = p.server.take_asked().concat();
+    let asks = to.starts_with("/api/v1/auth/microsoft/start") && to.contains("account=ask");
+    p.ok("another account is asked for at Microsoft", asks);
+    Ok(())
+}
+
+/// Goes as far as the page that says that an administrator has to confirm.
+pub fn link_waits(p: &mut Page) -> Out {
+    link_names(p, "an.nguyen")?;
+    let said = p.has("một quản trị viên phải xác nhận")?;
+    p.ok(
+        "a different name says that an administrator is needed",
+        said,
+    );
+    p.code("totp", "123456")?;
+    if p.sees("Phần Microsoft còn chờ") {
+        p.rest()
+    } else {
+        Err("the page about waiting did not come".into())
+    }
+}
+/// The page with both names.
+pub fn link_names(p: &mut Page, user: &str) -> Out {
+    microsoft_answers(p);
+    p.open("/signin/microsoft?code=made-up&state=made-up&mock=mslink")?;
+    p.fill("user", user)?;
+    p.fill("pass", "mat khau dai")?;
+    p.press("Tiếp tục")?;
+    p.appears("#totp, #enrol-code")
 }
 
 /// An administrator who signed in another way passes once a day through the page that may read the keys.

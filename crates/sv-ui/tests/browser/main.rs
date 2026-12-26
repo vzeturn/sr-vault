@@ -8,6 +8,7 @@
 mod cdp;
 mod keys;
 mod layout;
+mod microsoft;
 mod page;
 mod parts;
 mod ready;
@@ -125,6 +126,7 @@ fn flows() -> Out {
         vault::CASES,
         work::CASES,
         signin::CASES,
+        microsoft::CASES,
         ready::CASES,
         parts::CASES,
     ]

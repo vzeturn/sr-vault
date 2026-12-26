@@ -1,7 +1,9 @@
 //! Every screen in four widths and two looks: src/mock/probe.rs measures the places, axe-core the accessibility rules.
 use crate::cdp::Out;
-use crate::keys::{microsoft_answers, sign_in};
+use crate::keys::{microsoft_answers, sign_in, step_up};
+use crate::microsoft::leaves;
 use crate::page::Page;
+use crate::signin::{link_names, link_waits};
 use crate::{Case, Run};
 use sv_ui::parts::{Part, released};
 use sv_ui::route::Route;
@@ -149,6 +151,27 @@ screens! {
     };
     "msfailed", "/signin/microsoft?error=access_denied&error_description=AADSTS99999";
     "mslink", "/signin/microsoft?code=made-up&state=made-up&mock=mslink", |p| p.appears("#pass");
+    "msnames", "/signin/microsoft?mock=signin", |p| link_names(p, "an.nguyen");
+    "msenrol", "/signin/microsoft?mock=signin", |p| link_names(p, "moi");
+    "mswaits", "/signin/microsoft?mock=signin", link_waits;
+    "mstested", "/?mock=msoff", |p| {
+        leaves(p, "msoff")?;
+        p.open("/signin/microsoft?code=made-up&state=made-up-state&mock=msoff")?;
+        p.appears(".notice.good")
+    };
+    "mstestfailed", "/?mock=msfail", |p| {
+        leaves(p, "msfail")?;
+        p.open("/signin/microsoft?code=made-up&state=made-up-state&mock=msfail")?;
+        p.appears(".notice.bad")
+    };
+    "msoff", "/?mock=msoff#/settings/microsoft";
+    "msready", "/?mock=mstested#/settings/microsoft";
+    "mslinkask", "/#/access", |p| {
+        p.press("Người dùng")?;
+        p.press("Chấp nhận nối")?;
+        step_up(p)?;
+        p.appears("#own-code")
+    };
     "mscheck", "/signin/microsoft?check=/readiness", |p| {
         let done = p.sees("Đã gửi kết quả về kho");
         p.ok("the check ends", done);
@@ -172,7 +195,11 @@ screens! {
         p.press("Nối tài khoản")
     };
     "microsoft", "/#/settings/microsoft";
-    "mskey", "/#/settings/microsoft", |p| p.press_in("Chấp nhận", "made-up-key-3");
+    "mskey", "/#/settings/microsoft", |p| {
+        p.press_in("Chấp nhận", "made-up-key-3")?;
+        step_up(p)?;
+        p.appears("#own-code")
+    };
     "saml", "/#/settings/saml";
     "ldap", "/#/settings/ldap";
     "session", "/#/settings/session";

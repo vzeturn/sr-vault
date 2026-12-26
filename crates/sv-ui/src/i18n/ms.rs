@@ -40,7 +40,37 @@ catalogue! {
 
     link_title: "Xác nhận tài khoản miền" | "Confirm your domain account";
     link_text: "Microsoft đã xác nhận bạn. Chỉ lần đầu, hãy nhập mật khẩu tài khoản miền để kho biết quyền của bạn. Từ lần sau chỉ cần Microsoft." | "Microsoft has confirmed you. This one time, enter the password of your domain account, so the vault knows what you may do. From then on Microsoft is enough.";
-    link_send: "Xác nhận và vào kho" | "Confirm and open the vault";
+    link_as: "Tài khoản Microsoft: {name}" | "Microsoft account: {name}";
+    link_other: "Dùng tài khoản Microsoft khác" | "Use another Microsoft account";
+    factor_title: "Đây có đúng là bạn không?" | "Are these both you?";
+    factor_code: "Đúng thì nhập mã xác thực" | "If so, enter your code";
+    factor_admin: "Hai tên khác nhau, nên sau mã này một quản trị viên phải xác nhận. Trong lúc chờ, bạn vẫn vào kho bằng tài khoản miền." | "The two names differ, so an administrator has to confirm after this code. Until then you sign in with your domain account.";
+    l_microsoft: "Tài khoản Microsoft" | "Microsoft account";
+    l_directory: "Tài khoản miền" | "Domain account";
+    waits_title: "Bạn đã vào kho. Phần Microsoft còn chờ" | "You are signed in. Microsoft still waits";
+    waits_text: "Một quản trị viên phải xác nhận rằng cả hai tài khoản là của bạn. Trước đó đăng nhập Microsoft chưa dùng được: hãy vào bằng tài khoản miền." | "An administrator has to confirm that both accounts are yours. Before that, the Microsoft sign-in does not work: use your domain account.";
+    waits_until: "Yêu cầu được giữ đến" | "The request is kept until";
+    waits_open: "Vào kho" | "Open the vault";
+    own_code: "Mỗi mã chỉ dùng được một lần. Nếu bạn vừa nhập một mã, hãy đợi mã kế tiếp." | "Each code counts once. If you have just used one, wait for the next.";
+    testing: "Đang hoàn tất lần thử" | "Finishing the test";
+    testing_text: "Kho đang kiểm tra xác nhận từ Microsoft. Không ai được đăng nhập." | "The vault is checking the confirmation from Microsoft. Nobody is signed in by it.";
+    tested_title: "Đăng nhập thử đã đạt" | "The test sign-in passed";
+    tested_text: "Kho đọc được xác nhận của Microsoft. Không ai được đăng nhập và không tài khoản nào được nối. Bây giờ bạn có thể bật." | "The vault can read the confirmation from Microsoft. Nobody was signed in and no account was linked. You can switch it on now.";
+    test_failed: "Đăng nhập thử chưa đạt" | "The test sign-in did not pass";
+    to_settings: "Về trang cài đặt" | "Back to the settings";
+
+    l_title: "Chờ quản trị viên xác nhận" | "Waiting for an administrator";
+    l_text: "Những người này đăng nhập Microsoft lần đầu, và tên hai tài khoản khác nhau. Hãy hỏi trực tiếp người đó trước khi chấp nhận." | "These people signed in with Microsoft for the first time, and the names of the two accounts differ. Ask the person directly before you accept.";
+    l_since: "Yêu cầu lúc" | "Asked for at";
+    l_ends: "Hết hạn" | "Ends";
+    l_accept: "Chấp nhận nối" | "Accept the link";
+    l_refuse: "Từ chối" | "Refuse";
+    l_accept_title: "Nối hai tài khoản này?" | "Link these two accounts?";
+    l_accept_text: "Người giữ tài khoản Microsoft này sẽ có mọi quyền của tài khoản miền. Nhập một mã từ ứng dụng của bạn." | "Whoever holds this Microsoft account gets every right of the domain account. Enter a code from your app.";
+    l_refuse_title: "Từ chối yêu cầu này?" | "Refuse this request?";
+    l_refuse_text: "Hai tài khoản không được nối. Người đó có thể yêu cầu lại từ trang đăng nhập." | "The accounts are not linked. The person can ask again from the sign-in page.";
+    l_accepted: "Đã nối hai tài khoản." | "The accounts were linked.";
+    l_refused: "Đã từ chối yêu cầu." | "The request was refused.";
 
     check_title: "Kiểm tra kết nối tới Microsoft" | "Check the connection to Microsoft";
     check_lead: "Trình duyệt này thử, không phải kho: kho không kết nối ra Internet. Kết quả chỉ đúng cho mạng của máy này." | "This browser is testing, not the vault: the vault does not connect to the internet. The result holds for the network of this PC only.";
@@ -68,8 +98,8 @@ catalogue! {
 
     tab: "Đăng nhập Microsoft" | "Microsoft sign-in";
     lead: "Dùng một đăng ký ứng dụng (app registration) đã có trong Microsoft Entra. Kho không cần và không hỏi client secret." | "Uses an app registration that exists already in Microsoft Entra. The vault needs no client secret and never asks for one.";
-    on: "Bật đăng nhập bằng Microsoft" | "Turn on sign-in with Microsoft";
     on_hint: "Chỉ dùng được một trong hai cách: Microsoft hoặc SAML." | "Only one of the two can be on: Microsoft or SAML.";
+    on: "Bật đăng nhập bằng Microsoft" | "Turn on sign-in with Microsoft";
     tenant: "Tenant ID" | "Tenant ID";
     client: "Client ID" | "Client ID";
     tenant_hint: "Trong Entra: App registrations, chọn ứng dụng, trang Overview, dòng Directory (tenant) ID." | "In Entra: App registrations, your app, page Overview, line Directory (tenant) ID.";
@@ -80,11 +110,32 @@ catalogue! {
     redirect_2: "Dán địa chỉ trên rồi lưu. Loại Web không dùng được." | "Paste the address above and save. The type Web does not work.";
     redirect_3: "Không sửa gì khác: các secret, địa chỉ và quyền đang có của ứng dụng giữ nguyên." | "Change nothing else: existing secrets, addresses and permissions of the app stay as they are.";
     shared: "Ứng dụng này dùng chung với hệ thống khác? Ai kiểm soát một địa chỉ của nó có thể giả đăng nhập vào kho. Vì vậy bí mật quan trọng và cài đặt luôn cần thêm mã xác thực. Nếu được, hãy tạo ứng dụng riêng cho kho." | "Is this app shared with other systems? Whoever controls one of its addresses could sign in to the vault. That is why critical secrets and settings always need a code as well. If you can, make an app of its own for the vault.";
-    fetch: "Kho tự tải khóa của Microsoft" | "The vault fetches the keys of Microsoft itself";
-    fetch_hint: "Cần mở tường lửa hoặc proxy tới login.microsoftonline.com. Khi tắt, trình duyệt của quản trị viên gửi khóa về kho." | "Needs a firewall or proxy opening to login.microsoftonline.com. When off, the browsers of administrators report the keys.";
     try_page: "Kiểm tra kết nối" | "Check the connection";
     try_signin: "Thử đăng nhập" | "Test sign-in";
-    try_text: "Lưu trước rồi mới thử. Thử đăng nhập sẽ mở Microsoft và đưa bạn trở lại trang này." | "Save first, then test. The test sign-in opens Microsoft and brings you back to this page.";
+    try_text: "Mở Microsoft, bạn đăng nhập một lần, rồi quay lại đây. Không ai được đăng nhập vào kho và không tài khoản nào được nối." | "Opens Microsoft, you sign in once and come back. Nobody is signed in to the vault by this, and no account is linked.";
+    save_first: "Hãy lưu hai ID trước, rồi mới thử." | "Save both ids first, then test.";
+    test_none: "Chưa có lần thử nào đạt với hai ID này." | "No test has passed with these two ids yet.";
+    test_good: "Lần thử đã đạt. Có giá trị để bật đến" | "The test passed. It counts for switching on until";
+    label_long: "Tên trên nút dài tối đa 60 ký tự." | "The name on the button has 60 characters at most.";
+    off_first: "Hãy tắt đăng nhập Microsoft trước khi đổi ID. Mọi người vẫn vào được bằng tài khoản miền." | "Turn the Microsoft sign-in off before you change the ids. Everybody can still use the domain account.";
+    needs: "Nút bật mở khi đủ bốn điều này. Như vậy không ai bị khóa ở ngoài." | "The button opens when these four are true, so that nobody is locked out.";
+    need_ids: "Hai ID đã được lưu" | "Both ids are saved";
+    need_test: "Đăng nhập thử đã đạt trong vòng một ngày qua" | "A test sign-in has passed within the last day";
+    need_way: "Có tài khoản khẩn cấp đã đăng nhập được bằng mã xác thực" | "An emergency account has signed in with a code";
+    need_saml: "Đăng nhập SAML đang tắt" | "The SAML sign-in is off";
+    need_met: "Đủ" | "Done";
+    need_open: "Còn thiếu" | "Missing";
+    turn_on: "Bật" | "Turn on";
+    is_on: "Đang bật. Trang đăng nhập có nút Microsoft." | "It is on. The sign-in page shows the Microsoft button.";
+    no_way: "Không còn tài khoản khẩn cấp nào dùng được. Hãy tạo và đăng nhập thử một tài khoản ngay, nếu không bạn có thể bị khóa ở ngoài." | "No emergency account works any more. Make one and sign in with it now, or you may be locked out.";
+    back_title: "Khi Microsoft không hoạt động" | "When Microsoft does not work";
+    back_1: "Mở địa chỉ của kho, thêm /signin?manual=1 ở cuối." | "Open the address of the vault with /signin?manual=1 at the end.";
+    back_2: "Chọn Truy cập khẩn cấp, nhập tài khoản khẩn cấp và mã xác thực." | "Choose Emergency access, enter the emergency account and its code.";
+    back_3: "Vào trang này và tắt đăng nhập Microsoft." | "Come to this page and turn the Microsoft sign-in off.";
+    off: "Tắt" | "Turn off";
+    off_title: "Tắt đăng nhập Microsoft?" | "Turn off the Microsoft sign-in?";
+    off_text: "Từ bây giờ mọi người vào bằng tài khoản miền. Các tài khoản đã nối được giữ lại." | "From now on everybody signs in with the domain account. Accounts that are linked stay linked.";
+    switch_refused: "Kho không cho bật: một trong bốn điều trên không còn đúng. Hãy đọc lại." | "The vault did not allow it: one of the four points is no longer true. Load it again.";
 
     auto_title: "Vào kho không cần bấm" | "Open the vault without a click";
     auto: "Tự chuyển tới trang đăng nhập của công ty" | "Go to the company sign-in automatically";
@@ -100,12 +151,13 @@ catalogue! {
     k_reported: "Chờ xác nhận" | "Waiting for confirmation";
     k_accepted: "Đã chấp nhận" | "Accepted";
     k_leaving: "Microsoft không còn dùng" | "No longer listed by Microsoft";
+    k_removed: "Đã gỡ, không được tin" | "Removed, not trusted";
     k_accept: "Chấp nhận" | "Accept";
     k_remove: "Gỡ" | "Remove";
     k_accept_title: "Chấp nhận khóa này?" | "Accept this key?";
-    k_accept_text: "Ai giữ khóa này có thể đăng nhập thay bất kỳ ai. Chỉ chấp nhận khi dấu vân tay trùng với dấu trên một máy khác." | "Whoever holds this key can sign in as anybody. Accept it only if the fingerprint is the same on another PC.";
+    k_accept_text: "Ai giữ khóa này có thể đăng nhập thay bất kỳ ai. Chỉ chấp nhận khi dấu vân tay trùng với dấu trên một máy khác. Nhập một mã từ ứng dụng của bạn." | "Whoever holds this key can sign in as anybody. Accept it only if the fingerprint is the same on another PC. Enter a code from your app.";
     k_remove_title: "Gỡ khóa này?" | "Remove this key?";
-    k_remove_text: "Từ bây giờ kho từ chối mọi đăng nhập Microsoft ký bằng khóa này." | "From now on the vault refuses every Microsoft sign-in that was signed with this key.";
+    k_remove_text: "Từ bây giờ kho từ chối mọi đăng nhập Microsoft ký bằng khóa này. Nhập một mã từ ứng dụng của bạn." | "From now on the vault refuses every Microsoft sign-in that was signed with this key. Enter a code from your app.";
     k_done: "Đã cập nhật khóa." | "The keys were updated.";
 
     saml_lead: "Cách khác nếu công ty muốn dùng ứng dụng doanh nghiệp (enterprise application) riêng. Không cần secret nào." | "Another way, if the company prefers an enterprise application of its own. No secret is needed.";

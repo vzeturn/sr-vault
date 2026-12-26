@@ -2,7 +2,7 @@
 //! that may connect to Microsoft, so everything that does so happens here (docs/adr/0001-oidc-existing-app-registration.md).
 //! The ID token goes to the vault and nowhere else; no other token is read, kept or logged.
 use crate::api::{self, Fail};
-use crate::entra::{self, Arrival, Trouble};
+use crate::entra::{self, Arrival, Reported, Trouble};
 use crate::forms::field;
 use crate::gate::frame;
 use crate::i18n::{L, fill, t, tx};
@@ -15,6 +15,7 @@ use crate::util::pc_now;
 use crate::{browser, k, signin, t};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use serde::de::DeserializeOwned;
 use sv_types::*;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -28,8 +29,18 @@ const CLOCK_BAD_MS: i64 = 30_000;
 #[derive(Clone)]
 enum Stage {
     Working,
-    /// Ticket and the page to go to afterwards.
-    Link(String, String),
+    /// The first time: which directory account is it?
+    Link {
+        ticket: String,
+        back: String,
+        name: Option<String>,
+    },
+    /// The password was right. Both names, then the code; and the page to go to.
+    Factor(MicrosoftLinkFactor, String),
+    /// Signed in, but Microsoft counts only after an administrator has confirmed the link. Until when it waits.
+    Waits(Option<i64>, String),
+    /// The test sign-in passed, with this account.
+    Tested(Option<String>),
     Failed(Why),
 }
 #[derive(Clone)]
@@ -37,6 +48,34 @@ enum Why {
     Microsoft(Trouble),
     Vault(Fail),
 }
+
+/// The two calls that end what was started at Microsoft.
+#[derive(Clone, Copy)]
+struct Calls {
+    redeem: &'static str,
+    finish: &'static str,
+}
+const SIGN_IN: Calls = Calls {
+    redeem: "/auth/microsoft/redeem",
+    finish: "/auth/microsoft/finish",
+};
+const TRIAL: Calls = Calls {
+    redeem: "/settings/microsoft/test/redeem",
+    finish: "/settings/microsoft/test/finish",
+};
+const SETTINGS: &str = "/settings/microsoft";
+/// Note of this tab: the beginning of the state of a test sign-in. The way back is the same as that of a real sign-in.
+const TEST: &str = "ms-test";
+
+/// Goes to Microsoft for a test sign-in. False when the address is not one to go to.
+pub fn go_to_test(url: &str) -> bool {
+    let Some(mark) = entra::mark_of(url) else {
+        return false;
+    };
+    browser::keep_once(TEST, &mark);
+    browser::leave_for(url)
+}
+
 impl From<Fail> for Why {
     fn from(f: Fail) -> Self {
         Why::Vault(f)
@@ -55,34 +94,87 @@ impl From<Gone> for Trouble {
 
 pub fn page(arrival: Arrival) -> impl IntoView {
     let stage = RwSignal::new(Stage::Working);
+    let state = match &arrival {
+        Arrival::Code { state, .. } => state.as_str(),
+        Arrival::Trouble(_, said) => said.state.as_str(),
+        Arrival::Check { .. } => "",
+    };
+    let trial = entra::mark(state).is_some_and(|m| browser::take_kept(TEST) == Some(m));
     match arrival {
         Arrival::Check { back, quiet } => return check_page(back, quiet).into_any(),
-        Arrival::Trouble(why) => stage.set(Stage::Failed(why.into())),
+        Arrival::Trouble(why, said) => {
+            stage.set(Stage::Failed(why.into()));
+            spawn_local(async move {
+                if !trial {
+                    tell(SIGN_IN, said).await;
+                } else if who_is_here().await.is_ok() {
+                    tell(TRIAL, said).await;
+                }
+            });
+        }
         Arrival::Code { code, state } => spawn_local(async move {
-            let answer = finish(Zeroizing::new(code), Zeroizing::new(state)).await;
-            proceed(answer, stage).await;
+            let (code, state) = (Zeroizing::new(code), Zeroizing::new(state));
+            let next = if trial {
+                tried(code, state).await
+            } else {
+                signed_in(code, state).await
+            };
+            stage.set(next.unwrap_or_else(Stage::Failed));
         }),
     }
     frame(
         view! { <h2>{t!(ms.side_title)}</h2><p>{t!(ms.side_text)}</p> },
         move || match stage.get() {
-            Stage::Working => view! {
-                <div class="stack" role="status"><h1>{t!(ms.finishing)}</h1><p class="lead">{t!(ms.finishing_text)}</p></div>
+            Stage::Working => {
+                let (title, text) = if trial {
+                    (k!(ms.testing), k!(ms.testing_text))
+                } else {
+                    (k!(ms.finishing), k!(ms.finishing_text))
+                };
+                view! { <div class="stack" role="status"><h1>{t(title)}</h1><p class="lead">{t(text)}</p></div> }.into_any()
             }
-            .into_any(),
-            Stage::Link(ticket, back) => link(ticket, back, stage).into_any(),
-            Stage::Failed(why) => failed(why).into_any(),
+            Stage::Link { ticket, back, name } => link(ticket, back, name, stage).into_any(),
+            Stage::Factor(f, back) => factor(f, back, stage).into_any(),
+            Stage::Waits(until, back) => waits(until, back).into_any(),
+            Stage::Tested(account) => tested(account).into_any(),
+            Stage::Failed(why) => failed(why, trial).into_any(),
         },
     )
     .into_any()
 }
 
-/// Code to ID token at Microsoft, ID token to session at the vault.
-async fn finish(code: Zeroizing<String>, state: Zeroizing<String>) -> Result<MicrosoftSignIn, Why> {
+/// Reads the session of this browser: the page was loaded anew, and the calls of a test need it.
+async fn who_is_here() -> Result<(), Fail> {
+    let me: Me = api::get("/auth/me").await?;
+    app().set_me(me);
+    Ok(())
+}
+
+/// The audit of the vault gets to know why Microsoft said no, so that an administrator can help. The answer is a no as
+/// well and changes nothing on this page.
+async fn tell(calls: Calls, said: Reported) {
+    if said.state.is_empty() {
+        return;
+    }
+    let body = MicrosoftFinish {
+        state: said.state,
+        id_token: String::new(),
+        error: Some(said.error),
+        error_description: Some(said.description),
+    };
+    let _: Result<serde_json::Value, Fail> = api::post(calls.finish, &body).await;
+}
+
+/// Code to ID token at Microsoft, ID token to the vault.
+async fn finish<T: DeserializeOwned>(
+    calls: Calls,
+    code: Zeroizing<String>,
+    state: Zeroizing<String>,
+) -> Result<T, Why> {
     let body = MicrosoftRedeemRequest {
         state: state.to_string(),
     };
-    let how: MicrosoftRedeem = api::post("/auth/microsoft/redeem", &body).await?;
+    let how: MicrosoftRedeem = api::post(calls.redeem, &body).await?;
     if !entra::token_url_ok(&how.token_url) {
         return Err(Trouble::Other(None).into());
     }
@@ -90,41 +182,74 @@ async fn finish(code: Zeroizing<String>, state: Zeroizing<String>) -> Result<Mic
     let (status, answer) = outside::call(&how.token_url, Some(&form))
         .await
         .map_err(Trouble::from)?;
-    let token = entra::id_token(status, &answer)?;
+    let token = match entra::id_token(status, &answer) {
+        Ok(token) => token,
+        Err(why) => {
+            tell(calls, entra::said_no(&state, &answer)).await;
+            return Err(why.into());
+        }
+    };
     let body = MicrosoftFinish {
         state: state.to_string(),
         id_token: token.to_string(),
+        error: None,
+        error_description: None,
     };
-    Ok(api::post("/auth/microsoft/finish", &body).await?)
+    Ok(api::post(calls.finish, &body).await?)
 }
 
-async fn proceed(answer: Result<MicrosoftSignIn, Why>, stage: RwSignal<Stage>) {
-    match answer {
-        Ok(a) => {
-            if let Some(ticket) = a.link_ticket.clone() {
-                stage.set(Stage::Link(ticket, a.return_to.clone()));
-            } else if let Some(me) = a.me.clone() {
-                app().set_me(me);
-                // This page may talk to Microsoft anyway, so the daily report costs an administrator nothing.
-                if keys_are_due() {
-                    let _ = report_keys().await;
-                }
-                browser::load(&a.return_to);
-            } else {
-                stage.set(Stage::Failed(Fail::new("bad_answer").into()));
-            }
-        }
-        Err(why) => stage.set(Stage::Failed(why)),
+async fn signed_in(code: Zeroizing<String>, state: Zeroizing<String>) -> Result<Stage, Why> {
+    let a: MicrosoftSignIn = finish(SIGN_IN, code, state).await?;
+    if let Some(ticket) = a.link_ticket.clone() {
+        Ok(Stage::Link {
+            ticket,
+            back: a.return_to.clone(),
+            name: a.microsoft_name.clone(),
+        })
+    } else if let Some(me) = a.me.clone() {
+        enter(me, &a.return_to).await;
+        Ok(Stage::Working)
+    } else {
+        Err(Fail::new("bad_answer").into())
     }
 }
 
+/// Nobody is signed in by a test, and the settings page reads its result from the vault.
+async fn tried(code: Zeroizing<String>, state: Zeroizing<String>) -> Result<Stage, Why> {
+    who_is_here().await?;
+    let r: MicrosoftTestResult = finish(TRIAL, code, state).await?;
+    if r.ok {
+        Ok(Stage::Tested(r.account))
+    } else {
+        Err(Fail::new(r.code.as_deref().unwrap_or("oidc_other")).into())
+    }
+}
+
+async fn enter(me: Me, back: &str) {
+    app().set_me(me);
+    // This page may talk to Microsoft anyway, so the daily report costs an administrator nothing.
+    if keys_are_due() {
+        let _ = report_keys().await;
+    }
+    browser::load(back);
+}
+
 /// The first time only: the password of the directory account shows whose rights these are.
-fn link(ticket: String, back: String, stage: RwSignal<Stage>) -> impl IntoView {
+fn link(
+    ticket: String,
+    back: String,
+    name: Option<String>,
+    stage: RwSignal<Stage>,
+) -> impl IntoView {
     let (user, pass) = (RwSignal::new(String::new()), RwSignal::new(String::new()));
     let job = Job::new();
     on_cleanup(move || {
         pass.try_update(|p| p.zeroize());
     });
+    let again = format!(
+        "{}&account=ask",
+        signin::provider_start(true, if entra::own_page(&back) { &back } else { "/" })
+    );
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         let (ticket, back) = (ticket.clone(), back.clone());
@@ -135,14 +260,11 @@ fn link(ticket: String, back: String, stage: RwSignal<Stage>) -> impl IntoView {
                     username: user.get_untracked().trim().to_owned(),
                     password: pass.get_untracked(),
                 };
-                async move { api::post::<_, MicrosoftSignIn>("/auth/microsoft/link", &body).await }
+                async move { api::post::<_, MicrosoftLinkFactor>("/auth/microsoft/link", &body).await }
             },
-            move |mut a: MicrosoftSignIn| {
+            move |f| {
                 pass.update(|p| p.zeroize());
-                if !entra::own_page(&a.return_to) {
-                    a.return_to = back.clone();
-                }
-                spawn_local(proceed(Ok(a), stage));
+                stage.set(Stage::Factor(f, back.clone()));
             },
         );
     };
@@ -150,12 +272,70 @@ fn link(ticket: String, back: String, stage: RwSignal<Stage>) -> impl IntoView {
         <form on:submit=send>
             <h1>{t!(ms.link_title)}</h1>
             <p class="lead">{t!(ms.link_text)}</p>
+            {name.map(|n| view! { <p class="breaks">{move || fill(tx().ms.link_as, &[("name", &n)])}</p> })}
             {field("user", k!(domain_user), user).auto("username").required().focus().view()}
             {field("pass", k!(password), pass).password().auto("current-password").required().view()}
             {job.error_line()}
-            <footer>{submit("btn primary wide", k!(ms.link_send), job)}</footer>
+            <footer>{submit("btn primary wide", k!(go_on), job)}</footer>
+            <p class="quiet"><button type="button" class="link" on:click=move |_| browser::leave_for_start(&again)>{t!(ms.link_other)}</button></p>
             <p class="quiet"><button type="button" class="link" on:click=|_| browser::load("/signin?manual=1")>{t!(ms.other_way)}</button></p>
         </form>
+    }
+}
+
+/// Shows which two accounts become one before the code is typed, so that a wrong name is seen in time.
+fn factor(f: MicrosoftLinkFactor, back: String, stage: RwSignal<Stage>) -> impl IntoView {
+    let done = Callback::new(move |s: SignedIn| {
+        let (me, back) = (s.me.clone(), back.clone());
+        match &s.link {
+            Some(l) if !l.made => {
+                app().set_me(me);
+                stage.set(Stage::Waits(l.waits_until, back));
+            }
+            _ => spawn_local(async move { enter(me, &back).await }),
+        }
+    });
+    let flow = signin::Flow {
+        done,
+        back: Callback::new(|()| browser::load("/signin?manual=1")),
+    };
+    let ticket = f.ticket.clone();
+    view! {
+        <div class="stack">
+            {f.enrolled.then(|| view! { <h1>{t!(ms.factor_title)}</h1> })}
+            <dl class="facts">
+                <dt>{t!(ms.l_microsoft)}</dt><dd>{f.microsoft.clone()}</dd>
+                <dt>{t!(ms.l_directory)}</dt><dd>{f.directory.clone()}</dd>
+            </dl>
+            {f.needs_administrator.then(|| notice("warn", t!(ms.factor_admin)))}
+            {if f.enrolled {
+                signin::code_form(ticket, Some(k!(ms.factor_code)), flow).into_any()
+            } else {
+                signin::enrol(ticket, flow).into_any()
+            }}
+        </div>
+    }
+}
+
+fn waits(until: Option<i64>, back: String) -> impl IntoView {
+    view! {
+        <div class="stack">
+            <h1>{t!(ms.waits_title)}</h1>
+            {notice("info", t!(ms.waits_text))}
+            {until.map(|u| view! { <p>{t!(ms.waits_until)}" "<b>{crate::ui::when(u)}</b></p> })}
+            {button("btn primary wide", k!(ms.waits_open), move || browser::load(&back))}
+        </div>
+    }
+}
+
+fn tested(account: Option<String>) -> impl IntoView {
+    view! {
+        <div class="stack">
+            <h1>{t!(ms.tested_title)}</h1>
+            {notice("good", t!(ms.tested_text))}
+            {account.map(|a| view! { <dl class="facts"><dt>{t!(ms.l_microsoft)}</dt><dd>{a}</dd></dl> })}
+            {button("btn primary wide", k!(ms.to_settings), || browser::load(SETTINGS))}
+        </div>
     }
 }
 
@@ -174,7 +354,7 @@ fn trouble_text(why: Trouble) -> L {
     }
 }
 
-fn failed(why: Why) -> impl IntoView {
+fn failed(why: Why, trial: bool) -> impl IntoView {
     let empty = matches!(why, Why::Microsoft(Trouble::Empty));
     let number = match why {
         Why::Microsoft(Trouble::Other(n)) => n,
@@ -186,13 +366,20 @@ fn failed(why: Why) -> impl IntoView {
     };
     view! {
         <div class="stack">
-            <h1>{t!(ms.failed_title)}</h1>
+            <h1>{t(if trial { k!(ms.test_failed) } else { k!(ms.failed_title) })}</h1>
             {notice("bad", text)}
             {number.map(|n| view! { <p class="hint">{move || fill(tx().ms.number, &[("n", &n.to_string())])}</p> })}
-            {(!empty).then(|| button("btn primary wide", k!(ms.retry), || {
-                browser::leave_for_start(&signin::provider_start(true, "/"));
-            }))}
-            {button("btn wide", k!(ms.other_way), || browser::load("/signin?manual=1"))}
+            {if trial {
+                button("btn primary wide", k!(ms.to_settings), || browser::load(SETTINGS)).into_any()
+            } else {
+                view! {
+                    {(!empty).then(|| button("btn primary wide", k!(ms.retry), || {
+                        browser::leave_for_start(&signin::provider_start(true, "/"));
+                    }))}
+                    {button("btn wide", k!(ms.other_way), || browser::load("/signin?manual=1"))}
+                }
+                .into_any()
+            }}
         </div>
     }
 }

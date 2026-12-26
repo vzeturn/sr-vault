@@ -100,6 +100,22 @@ pub fn form<T: Serialize + 'static>(
     read: impl Fn() -> T + Copy + Send + Sync + 'static,
     fields: impl IntoView,
 ) -> impl IntoView {
+    let nothing = Callback::new(|()| ());
+    form_then(title, lead, path, can_test, valid, read, fields, nothing)
+}
+
+/// The same, with something to do after saving.
+#[allow(clippy::too_many_arguments)] // The form above with one more; a struct would only name them twice.
+pub fn form_then<T: Serialize + 'static>(
+    title: L,
+    lead: L,
+    path: &'static str,
+    can_test: bool,
+    valid: impl Fn() -> bool + Copy + Send + Sync + 'static,
+    read: impl Fn() -> T + Copy + Send + Sync + 'static,
+    fields: impl IntoView,
+    after: Callback<()>,
+) -> impl IntoView {
     let (job, probe) = (Job::new(), Job::new());
     let answer = RwSignal::new(None::<TestResult>);
     let from_draft = app()
@@ -120,6 +136,7 @@ pub fn form<T: Serialize + 'static>(
                 move |_| {
                     draft.set(false);
                     app().say(true, k!(saved));
+                    after.run(());
                 },
             );
         }

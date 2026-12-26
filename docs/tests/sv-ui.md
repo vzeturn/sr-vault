@@ -69,3 +69,11 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = the driver 
 | 63 | Every action in the audit log and every refusal that the server can send has words in both languages | host (tests/calls.rs) |
 | 64 | A request that lowers the protection of a secret is marked in the list and in the dialog of approvals | browser |
 | 65 | A link that a person confirmed with the directory password is named so, and an administrator can remove it; a link of the sign-in service cannot be removed | browser |
+| 66 | Microsoft settings show the redirect address as the server answers it, with a copy button; the test sign-in cannot start before both ids are saved; the switch "on" stays locked, with the reason next to it, until the ids are saved, a test has passed and still counts, an emergency account works and SAML is off | mock test, browser |
+| 67 | A test sign-in comes back to the page of the test only when this tab started it (first characters of the state, used once); it says which account answered and that nobody was signed in; a failed test says why in both languages; without a session it says so and sends nothing | host, browser |
+| 68 | What Microsoft refuses is handed to the vault for the audit, with the state and never with a code or token; the page shows its own sentence for it, not the text from the address | host, browser |
+| 69 | First link: after the password both names are shown before the code is typed; names that differ say that an administrator has to confirm; "another account" asks Microsoft for the account again | browser |
+| 70 | A link that waits says until when, lets the person into the vault with the directory account, and does not say that Microsoft works already | browser |
+| 71 | Administrators see waiting links with both accounts, accept with a fresh confirmation and a code of their own app in the call, or refuse; nothing is shown when nothing waits | mock test, browser |
+| 72 | A signing key is accepted or removed only with a code in the same call; a removed key stays in the list with its name and can be accepted again | mock test, browser |
+| 73 | The emergency way is on the sign-in page in every situation, also when the server names no other way in | browser |

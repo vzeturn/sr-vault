@@ -7,7 +7,7 @@ use crate::i18n::{fill, t, tx};
 use crate::icons::{Icon, icon};
 use crate::route::Route;
 use crate::state::app;
-use crate::ui::{Job, code_block, fetch, notice, show, submit};
+use crate::ui::{Job, button, code_block, dialog, fetch, notice, show, submit};
 use crate::util::{pc_now, query};
 use crate::{browser, k, t};
 use leptos::prelude::*;
@@ -72,18 +72,38 @@ fn goes_by_itself(m: &AuthMethods) -> bool {
     auto.goes() && browser::store_for_sure(LAST, &auto.now.to_string())
 }
 
+/// Where the last step of a sign-in leads: into the vault, or back to its beginning.
+#[derive(Clone, Copy)]
+pub struct Flow {
+    pub done: Callback<SignedIn>,
+    pub back: Callback<()>,
+}
+
+fn opened(s: SignedIn) {
+    if app().route.with_untracked(|r| *r == Route::SignInFailed) {
+        browser::go("#/");
+    }
+    app().entry.set(Entry::Usual);
+    app().set_me(s.me.clone());
+    crate::microsoft::keys_now_and_then();
+}
+
 pub fn page() -> impl IntoView {
     let methods = fetch::<AuthMethods>(|| "/auth/methods".into());
     let way = RwSignal::new(Way::Usual);
     let next = RwSignal::new(None::<NextFactor>);
     let failed = app().route.with_untracked(|r| *r == Route::SignInFailed) || browser::noted(TRIED);
+    let flow = Flow {
+        done: Callback::new(opened),
+        back: Callback::new(move |()| next.set(None)),
+    };
     frame(
         view! { <h2>{t!(signin_side_title)}</h2><p>{t!(signin_side_text)}</p> },
         view! {
             {move || app().ended.get().map(|l| notice("info", t(l)))}
             {move || match next.get() {
-                Some(n) if n.enrolled => code_form(n.ticket, next, None).into_any(),
-                Some(n) => enrol(n.ticket, next).into_any(),
+                Some(n) if n.enrolled => code_form(n.ticket, None, flow).into_any(),
+                Some(n) => enrol(n.ticket, flow).into_any(),
                 None => show(methods, move |m| first(m, failed, way, next)).into_any(),
             }}
         },
@@ -203,9 +223,8 @@ fn choose(
                 {(sso && m.ldap).then(|| view! { <div class="or"><span>{t!(or_domain)}</span></div> })}
                 {m.ldap.then(|| password_form("/auth/ldap", k!(domain_user), next))}
                 {(!sso && !m.ldap).then(|| notice("info", t!(no_methods)))}
-                {m.local.then(|| view! {
-                    <p class="quiet"><button type="button" class="link" on:click=move |_| way.set(Way::Emergency)>{t!(emergency_link)}</button></p>
-                })}
+                // Always there: it is the way back when the identity provider or the directory does not work.
+                <p class="quiet"><button type="button" class="link" on:click=move |_| way.set(Way::Emergency)>{t!(emergency_link)}</button></p>
             </div>
         }
         .into_any()
@@ -266,6 +285,53 @@ impl Codes {
     }
 }
 
+/// Runs it with a confirmation that is still fresh. Before a question that takes a code of its own: a code counts once,
+/// so asking for both at the same time would lose one.
+pub fn after_step_up(then: Callback<()>) {
+    let until = app()
+        .me
+        .with_untracked(|m| m.as_ref().and_then(|m| m.step_up_until));
+    if until.is_some_and(|t| t > app().now() + 60_000) {
+        then.run(());
+    } else {
+        app().step_up.set(Some(then));
+    }
+}
+
+/// A question that is answered with a code of the person's own app. The code travels in the same call, so a session that
+/// somebody took over is not enough.
+pub fn confirm_code(
+    title: crate::i18n::L,
+    text: crate::i18n::L,
+    yes: crate::i18n::L,
+    job: Job,
+    codes: Codes,
+    close: Callback<()>,
+    act: Callback<()>,
+) -> impl IntoView {
+    codes.follow(job);
+    let send = move |e: leptos::ev::SubmitEvent| {
+        e.prevent_default();
+        act.run(());
+    };
+    dialog(
+        title,
+        "narrow",
+        close,
+        view! {
+            <form on:submit=send>
+                <p>{t(text)}</p>
+                {codes.view("own-code", "own-next", job)}
+                <p class="hint">{t!(ms.own_code)}</p>
+                <footer>
+                    {button("btn", k!(cancel), move || close.run(()))}
+                    {submit("btn primary", yes, job)}
+                </footer>
+            </form>
+        },
+    )
+}
+
 fn password_form(
     path: &'static str,
     user_label: crate::i18n::L,
@@ -302,11 +368,7 @@ fn password_form(
     }
 }
 
-fn code_form(
-    ticket: String,
-    next: RwSignal<Option<NextFactor>>,
-    heading: Option<crate::i18n::L>,
-) -> impl IntoView {
+pub fn code_form(ticket: String, heading: Option<crate::i18n::L>, flow: Flow) -> impl IntoView {
     let codes = Codes::new();
     let job = Job::new();
     codes.follow(job);
@@ -320,16 +382,9 @@ fn code_form(
                     code: codes.first(),
                     next_code: codes.later(),
                 };
-                async move { api::post::<_, Me>("/auth/totp", &body).await }
+                async move { api::post::<_, SignedIn>("/auth/totp", &body).await }
             },
-            |me| {
-                if app().route.with_untracked(|r| *r == Route::SignInFailed) {
-                    browser::go("#/");
-                }
-                app().entry.set(Entry::Usual);
-                app().set_me(me);
-                crate::microsoft::keys_now_and_then();
-            },
+            move |s| flow.done.run(s),
         );
     };
     view! {
@@ -338,13 +393,13 @@ fn code_form(
             {heading.map(|h| view! { <h2>{t(h)}</h2> })}
             {codes.view("totp", "totp-next", job)}
             <footer>{submit("btn primary wide", k!(signin_send), job)}</footer>
-            <p class="quiet"><button type="button" class="link" on:click=move |_| next.set(None)>{t!(back_to_signin)}</button></p>
+            <p class="quiet"><button type="button" class="link" on:click=move |_| flow.back.run(())>{t!(back_to_signin)}</button></p>
         </form>
     }
 }
 
 /// First use of the second factor. A code from an admin is needed, so a stolen domain password alone cannot enrol.
-fn enrol(ticket: String, next: RwSignal<Option<NextFactor>>) -> impl IntoView {
+pub fn enrol(ticket: String, flow: Flow) -> impl IntoView {
     let code = RwSignal::new(String::new());
     let made = RwSignal::new(None::<TotpEnrolment>);
     let job = Job::new();
@@ -383,7 +438,7 @@ fn enrol(ticket: String, next: RwSignal<Option<NextFactor>>) -> impl IntoView {
                     <p class="lead">{t!(enrol_scan_text)}</p>
                     {qr(&e.otpauth_uri)}
                     <details><summary>{t!(enrol_by_hand)}</summary>{code_block(Signal::derive(move || key.clone()), true)}</details>
-                    {code_form(e.ticket, next, Some(k!(enrol_check)))}
+                    {code_form(e.ticket, Some(k!(enrol_check)), flow)}
                 </div>
             }
             .into_any()

@@ -5,6 +5,7 @@ pub mod audit;
 pub mod branding;
 pub mod changes;
 pub mod dashboard;
+pub mod links;
 pub mod machines;
 pub mod microsoft;
 pub mod network;

@@ -669,6 +669,7 @@ impl Store {
                 }
                 NONE
             }
+            (_, ["microsoft", rest @ ..]) => self.microsoft_settings(verb, rest, json, now),
             (Put, ["brand"]) => {
                 let r: BrandInput = body(json)?;
                 (

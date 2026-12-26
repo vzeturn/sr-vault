@@ -1,7 +1,7 @@
-//! Readiness, and the settings of the Microsoft and SAML sign-in (cases 48 to 50 and 53 to 56).
+//! Readiness, and the settings of the SAML sign-in (cases 48 to 50 and 53 to 56).
 use crate::Case;
 use crate::cdp::{Out, text};
-use crate::keys::{microsoft_answers, step_up};
+use crate::keys::microsoft_answers;
 use crate::page::Page;
 
 pub const CASES: &[Case] = &[
@@ -62,7 +62,6 @@ pub const CASES: &[Case] = &[
             p.audit("check-blocked")
         })
     }),
-    ("ms-settings", |run| run.page("ms-settings", settings)),
     ("saml", |run| run.page("saml", saml)),
 ];
 
@@ -131,46 +130,6 @@ fn advice(p: &mut Page) -> Out {
     p.go("#/settings/syslog")?;
     let gone = !p.has("Chưa lưu gì")?;
     p.ok("good for one look only", gone);
-    Ok(())
-}
-
-fn settings(p: &mut Page) -> Out {
-    const FORM: &str = "Tenant ID|Client ID";
-    p.open("/#/settings/microsoft")?;
-    let none = p.count("input[type=password]")? == 0;
-    let says = p.has("không hỏi client secret")?;
-    p.ok("no field for a secret", none && says);
-    let tenant = p.eval_text(
-        "[...document.querySelectorAll('input')].find(i => i.value.startsWith('11111111-')).id",
-    )?;
-    let good = p.probe("able", "Lưu", FORM)? == "yes";
-    p.ok("whole ids can be saved", good);
-    p.fill(&tenant, "11111111-2222")?;
-    let said = p.sees("Mỗi ID có dạng");
-    let _ = p.probe("press", "Lưu", FORM)?;
-    p.wait(400)?;
-    let sent = p.probe("sent", "/settings/microsoft", "")?;
-    p.ok(
-        "half an id is not saved",
-        said && !sent.contains("11111111-2222"),
-    );
-
-    let waits = |p: &mut Page| p.has("Chờ xác nhận");
-    let before = waits(p)?;
-    p.press_in("Chấp nhận", "made-up-key-3")?;
-    p.press("Chấp nhận")?;
-    step_up(p)?;
-    let done = p.sees("Đã cập nhật khóa");
-    let after = waits(p)?;
-    p.ok(
-        "a key is accepted after a fresh code",
-        before && done && !after,
-    );
-    let keys = p.count(".keys > li")?;
-    p.press_in("Gỡ", "made-up-key-1")?;
-    p.press("Gỡ")?;
-    let fewer = p.until(|p| Ok(p.count(".keys > li")? + 1 == keys));
-    p.ok("a key is removed", fewer);
     Ok(())
 }
 

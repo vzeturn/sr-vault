@@ -18,9 +18,14 @@ After the build, `sv-ui-dist` moves the start script out of `index.html` and sto
 
 The mock takes its situation from the address: `?mock=setup`, `sealed`, `signin`, `empty`, `error`, `noperm`, `offline`,
 `confirm`, `damaged`, `compared`; for the sign-in `auto` (Microsoft at once), `autosaml`, `onlysso`, `mslink` (first sign-in,
-asks for the directory password), `mskey` (the vault does not know the key yet). Code `000000` is wrong; `111111` makes it ask
+asks for the directory password), `mskey` (the vault does not know the key yet); for the settings page of Microsoft `msoff` (not switched on), `mstested` (the test has
+passed), `msfail` (the test fails), `msnoway` (no emergency account works). Code `000000` is wrong; `111111` makes it ask
 for the next code too.
 The `mock` feature does not compile in a release build.
+
+Parts of the vault that a release does not have yet are listed in `src/parts.rs`. The mock shows all of them;
+`?parts=release` shows the pages as the release has them, and `SV_PARTS=release` does the same for `every_screen_measured`.
+`src/calls.rs` lists every call of the pages, and `tests/calls.rs` compares it with the routes of the server.
 
 ## CSP
 
