@@ -7,7 +7,7 @@ use crate::backup;
 use crate::dispatch::{Req, disk, ok};
 use crate::error::Fail;
 use crate::limits::Pool;
-use crate::restore::{self, Origin, RESTORE};
+use crate::restore::{self, Origin, RESTORE, REVIEWED};
 use crate::settings::BACKUP;
 use crate::state::App;
 use crate::temp::Kind;
@@ -40,7 +40,8 @@ pub static ROUTES: &[Route] = &[
         .step_up(),
     Route::get("/api/v1/backups/{id}/file", KEEPERS, file)
         .record("backup.download")
-        .slow(),
+        .slow()
+        .step_up(),
     Route::get("/api/v1/settings/backup", READERS, |app, _| {
         ok(&schedule::settings(app)?)
     }),
@@ -56,6 +57,7 @@ pub static ROUTES: &[Route] = &[
         .restore(MAX)
         .step_up(),
     Route::delete("/api/v1/restore", OWNER, "backup.restore_cancel", cancel).step_up(),
+    Route::post("/api/v1/restore/reviewed", OWNER, REVIEWED, reviewed).step_up(),
     Route::post(
         "/api/v1/restore/new",
         Access::Open("asks for the setup code before it takes the file"),
@@ -139,6 +141,12 @@ fn over(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn cancel(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     restore::cancel(app, &req.ctx)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// An owner looked through what a restore brought back.
+fn reviewed(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    restore::reviewed(app, &req.ctx)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

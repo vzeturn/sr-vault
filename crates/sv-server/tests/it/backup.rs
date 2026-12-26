@@ -458,6 +458,48 @@ async fn after_a_restore_the_dashboard_says_that_old_rights_are_back() {
     assert!(codes(&owner).await.contains(&"restored".to_owned()));
 }
 
+/// Reader, D-1: the vault was restored before the weekend and opened after it. Nobody has seen the warning yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn reader_a_restore_is_told_also_when_the_vault_is_opened_a_day_later() {
+    let (s, shares, owner, _) = with_secret().await;
+    let (_, file) = make(&s, &owner).await;
+    owner.step_up(&s).await;
+    send(&owner.client, RESTORE, &file).await.is(200);
+    let s = finish(s, &shares[..3]).await;
+    s.clock.advance(25 * HOUR);
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    let owner = later(&s, &owner, 120_000).await;
+    let codes = codes(&owner).await;
+    assert!(codes.contains(&"restored".to_owned()), "{codes:?}");
+}
+
+/// Reader, D-2: a credential that was revoked because it leaked opens the vault again, and the warning has to name it.
+#[tokio::test(flavor = "multi_thread")]
+async fn reader_the_warning_names_credentials_that_are_valid_again() {
+    let (s, shares, owner, _) = with_secret().await;
+    owner.step_up(&s).await;
+    let m = json!({ "name": "erp", "allowed_cidrs": ["127.0.0.0/8"], "cert_fingerprints": [],
+        "token_ttl_secs": 3600, "enabled": true });
+    let made = owner.post("/api/v1/machines", &m).await.is(200).json();
+    let (id, c) = (&made["machine"]["id"], &made["credentials"]);
+    let sign_in = json!({ "role_id": c["role_id"], "secret_id": c["secret_id"] });
+    let (_, file) = make(&s, &owner).await;
+    let path = format!("/api/v1/machines/{}", id.as_str().unwrap());
+    owner.delete(&path).await;
+    let try_it = async |s: &Server| s.client().post("/api/v1/auth/machine", &sign_in).await;
+    assert_eq!(try_it(&s).await.status, 401);
+    owner.step_up(&s).await;
+    send(&owner.client, RESTORE, &file).await.is(200);
+    let s = finish(s, &shares[..3]).await;
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    // Inherent to an old backup.
+    assert_eq!(try_it(&s).await.status, 200);
+    let owner = later(&s, &owner, 120_000).await;
+    let d: Dashboard = owner.get("/api/v1/dashboard").await.is(200).to();
+    let said = d.warnings.iter().find(|w| w.code == "restored").unwrap();
+    assert!(said.message.contains("credential"), "{}", said.message);
+}
+
 /// Reader, D-3: one owner brings the backup of a vault of his own and its shares. The holders of this vault are not asked.
 #[tokio::test(flavor = "multi_thread")]
 async fn reader_one_owner_alone_does_not_replace_the_vault_with_a_foreign_one() {

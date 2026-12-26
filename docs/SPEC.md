@@ -118,7 +118,7 @@ Backup: consistent snapshot, encrypted (streaming AES-256-GCM) with a key wrappe
 | GET /dashboard | Counters and warnings |
 | GET/PUT /settings/{saml,ldap,syslog,session,network,ntp,firewall}; POST /settings/network/confirm; POST /settings/{saml,ldap,syslog}/test | Settings |
 | GET /tls; POST /tls/csr; POST /tls/import | Certificate |
-| POST /backup; GET /backups; POST /restore | Backup |
+| POST /backup; GET /backups; POST /restore; POST /restore/reviewed | Backup |
 | POST /update; GET /update | Update |
 AWS endpoint: POST / with X-Amz-Target secretsmanager.{GetSecretValue, BatchGetSecretValue, DescribeSecret, ListSecrets, CreateSecret, PutSecretValue, UpdateSecret, DeleteSecret, RestoreSecret, RotateSecret, ListSecretVersionIds, GetRandomPassword}.
 

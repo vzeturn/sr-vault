@@ -1,9 +1,17 @@
-//! What a restore needs (docs/tests/sv-server.md, K17 to K19).
-use crate::backup::{RESTORE, SHARES, finish, make, send, state, with_secret};
-use crate::support::Server;
+//! What a restore needs, and what it leaves behind (docs/tests/sv-server.md, K17 to K23).
+use crate::backup::{
+    HOUR, NEW, RESTORE, SHARES, codes, finish, later, make, send, state, with_secret,
+};
+use crate::people::{DIRECTORY_PASSWORD, Person};
+use crate::samples::{Disk, on_disk, open_notice};
+use crate::support::{OWNER, PASSWORD, Reply, Server};
 use hyper::body::Bytes;
 use serde_json::json;
 use sv_core::{Context, ShareOptions};
+use sv_types::{Dashboard, Outcome, SystemRole};
+
+const REVIEWED: &str = "/api/v1/restore/reviewed";
+const DONE: &str = "backup.restore_reviewed";
 
 /// New shares in place of the old ones, all of them confirmed.
 fn change_shares(s: &Server, shares: &[String]) -> Vec<String> {
@@ -101,4 +109,137 @@ async fn shares_that_were_replaced_after_the_upload_do_not_restore() {
     assert!(!state(&s).await.waiting);
     assert_eq!(refusals(&s), 1);
     owner.get("/api/v1/dashboard").await.is(200);
+}
+
+async fn confirm(p: &Person) -> Reply {
+    p.post(REVIEWED, &json!({})).await
+}
+async fn told(p: &Person) -> bool {
+    codes(p).await.contains(&"restored".to_owned())
+}
+
+/// K20, K21, K22.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_notice_of_a_restore_ends_only_with_an_owner() {
+    let (s, shares, owner, _) = with_secret().await;
+    let bob = s.person("bob").await;
+    s.give_role(&bob, SystemRole::Admin);
+    owner.step_up(&s).await;
+    assert!(!told(&owner).await);
+    confirm(&owner).await.fails(409, "conflict");
+    let (_, file) = make(&s, &owner).await;
+    owner.step_up(&s).await;
+    send(&owner.client, RESTORE, &file).await.is(200);
+    let s = finish(s, &shares[..3]).await;
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    let first = later(&s, &owner, 25 * HOUR).await;
+    assert!(told(&first).await);
+    // Another start changes nothing.
+    let s = s.again().await;
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    let owner = later(&s, &owner, HOUR).await;
+    let d: Dashboard = owner.get("/api/v1/dashboard").await.is(200).to();
+    let said = d.warnings.iter().find(|w| w.code == "restored").unwrap();
+    for part in [
+        "people",
+        "rights",
+        "machine credentials",
+        "approvals",
+        "releases",
+        "setup code",
+    ] {
+        assert!(said.message.contains(part), "{part}: {}", said.message);
+    }
+
+    // An administrator does not end it, nor an owner whose second factor was some time ago.
+    let r = s.sign_in("ldap", "bob", DIRECTORY_PASSWORD, &bob).await;
+    let bob = Person::from(&s.client(), &r.is(200), bob.totp.clone());
+    bob.step_up(&s).await;
+    assert_eq!(confirm(&bob).await.status, 403);
+    s.clock.advance(10 * 60_000);
+    confirm(&owner).await.fails(403, "step_up_required");
+    assert!(told(&owner).await && s.audit(DONE).iter().all(|r| r.outcome != Outcome::Success));
+    owner.step_up(&s).await;
+    confirm(&owner).await.is(204);
+    assert!(!told(&owner).await);
+    confirm(&owner).await.fails(409, "conflict");
+    let done = |s: &Server| {
+        let all = s.audit(DONE);
+        let mut all = all.into_iter().filter(|r| r.outcome == Outcome::Success);
+        (all.next().map(|r| r.actor_display), all.count())
+    };
+    assert_eq!(done(&s), (Some(OWNER.to_owned()), 0));
+
+    // The backup is one whose own notice is confirmed. The next restore opens a new one.
+    let (_, file) = make(&s, &owner).await;
+    owner.step_up(&s).await;
+    send(&owner.client, RESTORE, &file).await.is(200);
+    let s = finish(s, &shares[..3]).await;
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    let owner = later(&s, &owner, 120_000).await;
+    assert!(told(&owner).await);
+}
+
+/// K20: a new machine has no other way to know.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_notice_is_there_after_a_restore_on_a_new_machine() {
+    let (old, shares, owner, _) = with_secret().await;
+    let (_, file) = make(&old, &owner).await;
+    let n = Server::start().await;
+    let c = n.client().with("x-setup-code", n.setup_code().trim());
+    send(&c, NEW, &file).await.is(200);
+    let n = finish(n, &shares[..3]).await;
+    n.clock.advance(25 * HOUR);
+    n.shares("/api/v1/unseal", &shares[..3]).await;
+    let owner = later(&n, &owner, 120_000).await;
+    assert!(told(&owner).await);
+}
+
+/// K21.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_confirmation_that_is_not_recorded_does_not_end_the_notice() {
+    let disk = Disk::default();
+    let mut s = on_disk(&disk).await;
+    let code = s.setup_code();
+    let shares = s.set_up().await;
+    let first = s.enrol("local", OWNER, PASSWORD, &code).await;
+    let recorded = |s: &Server| {
+        let all = s.audit(DONE);
+        all.iter().filter(|r| r.outcome == Outcome::Success).count()
+    };
+    for n in 1..60 {
+        open_notice(&s);
+        let before = recorded(&s);
+        let owner = later(&s, &first, 120_000).await;
+        owner.step_up(&s).await;
+        assert!(told(&owner).await);
+        disk.fail_at(n);
+        let ended = confirm(&owner).await.status == 204;
+        let now = s.now();
+        s.running.stop().await;
+        disk.repair();
+        s = on_disk(&disk).await;
+        s.clock.set(now);
+        s.shares("/api/v1/unseal", &shares[..3]).await;
+        let recorded = recorded(&s) > before;
+        let open = sv_server::restore::review_is_open(s.app());
+        assert_eq!(open, !recorded, "write {n}");
+        if ended {
+            assert!(recorded && n > 1, "write {n}");
+            return;
+        }
+    }
+    panic!("no write ended it");
+}
+
+/// K23.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_needs_a_fresh_second_factor() {
+    let (s, _, owner, _) = with_secret().await;
+    let (info, _) = make(&s, &owner).await;
+    let path = format!("/api/v1/backups/{}/file", info.id);
+    s.clock.advance(10 * 60_000);
+    owner.get(&path).await.fails(403, "step_up_required");
+    owner.step_up(&s).await;
+    owner.get(&path).await.is(200);
 }

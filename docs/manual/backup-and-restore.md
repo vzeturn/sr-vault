@@ -46,19 +46,29 @@ read -rs SHARE; printf '{"share":"%s"}' "$SHARE" | curl --cacert vault.pem -b ja
 ## Restore over a vault in use
 Only an owner with a fresh second factor can begin this. Nothing changes until enough holders have entered their shares; the file waits for one hour at most.
 
+The shares have to open both: the backup and the vault in use. As long as the shares were not replaced since the backup, they are the same ones. A backup from before that, or one of another vault, is refused here: restore it on a new machine, where the shares of the backup are enough.
+
+Anybody who reaches the vault can begin to enter shares, and there are 64 places for that. When all are taken, your holders have to wait until places are given back, one hour at most. An owner ends this at once by cancelling the restore; then begin again.
+
 If the vault cannot be opened any more, this way is closed, because nobody can prove to be an owner. Restore on a new machine instead.
 
 ## After a restore: check these
 Everything is as it was **when the backup was made**:
-- Rights, roles and accounts that were taken away since then **are back**. Go through people, rights and applications first, and take away again what has to go. The dashboard reminds you for a day.
+- Rights, roles and accounts that were taken away since then **are back**. Go through people, rights and applications first, and take away again what has to go.
+- Machine credentials that were withdrawn since then, for example because they leaked, **open the vault again**. Withdraw them again at once.
+- A setup code that was still open when the backup was made is open again. Look at the list of people for an owner who has never signed in.
 - Secrets that were changed since then have their old value. Compare with the systems they belong to.
 - Approvals that were already used may be open again. Refuse the ones you do not need.
 - Everybody has to sign in again. Codes for setting up a second factor are no longer valid.
+
+The dashboard says so until an owner confirms, with a fresh second factor, that all of this was looked through. However long that takes, the notice does not go away by itself. The confirmation is in the audit log, and the next restore begins a new notice.
 
 The vault that was there before stays on the data partition as `vault.redb.before-restore-…`. It needs room and holds the old secrets, encrypted. The vault never removes it by itself, and there is no page for it yet: plan the room for one more copy per restore.
 
 ## When the audit log says "different"
 If the forwarding of the audit is on, the vault compares its chain with the last record that the log server confirmed. A dashboard that says the chain is different means: the database was exchanged for another one, outside of the restore described here. Going back to a snapshot of the virtual machine does this too. Compare with the records on the log server first. The warning stays on purpose, also after a restart. It ends with a restore: when the reason is known, download a new backup and restore it.
+
+The vault only counts records as received when the log server ends the TLS connection properly (`close_notify`). A log server that just cuts the connection gets the same first 500 records again every 10 minutes, and nothing after them. Set it up to end connections properly.
 
 ## Try it
 A backup that nobody has ever restored is a hope. Restore one on a second machine before real secrets go in, and once or twice a year after that. Delete that machine afterwards.
@@ -110,19 +120,29 @@ Khi câu trả lời cuối có `"done":true`, máy chủ đang khởi động l
 ## Khôi phục đè lên kho đang dùng
 Chỉ chủ sở hữu vừa xác nhận yếu tố thứ hai mới bắt đầu được. Không có gì thay đổi cho đến khi đủ người nhập mảnh khóa; tệp chờ tối đa một giờ.
 
+Các mảnh khóa phải mở được cả hai: bản sao lưu và kho đang dùng. Nếu chưa thay mảnh khóa kể từ khi tạo bản sao lưu thì đó là cùng một bộ. Bản sao lưu có trước lần thay mảnh khóa, hoặc của một kho khác, sẽ bị từ chối ở đây: hãy khôi phục trên một máy mới, nơi chỉ cần mảnh khóa của bản sao lưu.
+
+Bất kỳ ai kết nối được tới kho đều có thể bắt đầu nhập mảnh khóa, và chỉ có 64 chỗ. Khi hết chỗ, người giữ mảnh khóa của bạn phải chờ có chỗ trống, tối đa một giờ. Chủ sở hữu có thể chấm dứt ngay bằng cách hủy lần khôi phục rồi bắt đầu lại.
+
 Nếu không mở được kho nữa thì không dùng được cách này, vì không ai chứng minh được mình là chủ sở hữu. Khi đó hãy khôi phục trên một máy mới.
 
 ## Sau khi khôi phục, hãy kiểm tra
 Mọi thứ trở về đúng **lúc tạo bản sao lưu**:
-- Quyền, vai trò và tài khoản đã thu hồi sau thời điểm đó **có hiệu lực trở lại**. Việc đầu tiên là rà lại người dùng, quyền và ứng dụng, rồi thu hồi lại những gì cần thu hồi. Trang tổng quan nhắc bạn trong một ngày.
+- Quyền, vai trò và tài khoản đã thu hồi sau thời điểm đó **có hiệu lực trở lại**. Việc đầu tiên là rà lại người dùng, quyền và ứng dụng, rồi thu hồi lại những gì cần thu hồi.
+- Thông tin đăng nhập của máy đã thu hồi sau thời điểm đó, ví dụ vì bị lộ, **lại mở được kho**. Hãy thu hồi lại ngay.
+- Mã thiết lập còn dùng được khi tạo bản sao lưu thì nay lại dùng được. Hãy xem trong danh sách người dùng có chủ sở hữu nào chưa từng đăng nhập không.
 - Bí mật đã đổi sau thời điểm đó mang giá trị cũ. Hãy đối chiếu với hệ thống tương ứng.
 - Phê duyệt đã dùng rồi có thể mở lại. Hãy từ chối những phê duyệt không cần.
 - Mọi người phải đăng nhập lại. Mã đăng ký yếu tố thứ hai không còn hiệu lực.
+
+Trang tổng quan giữ thông báo này cho đến khi một chủ sở hữu vừa xác nhận yếu tố thứ hai xác nhận rằng đã rà soát hết. Dù mất bao lâu, thông báo cũng không tự biến mất. Việc xác nhận được ghi vào nhật ký, và lần khôi phục sau sẽ mở một thông báo mới.
 
 Kho cũ vẫn nằm trên phân vùng dữ liệu với tên `vault.redb.before-restore-…`. Tệp này chiếm chỗ và chứa các bí mật cũ ở dạng mã hóa. Kho không bao giờ tự xóa tệp và hiện chưa có trang để xóa: hãy dự trù thêm chỗ cho một bản sao sau mỗi lần khôi phục.
 
 ## Khi nhật ký báo "khác nhau"
 Nếu bật chuyển tiếp nhật ký, kho so chuỗi nhật ký của mình với bản ghi cuối cùng mà máy chủ log đã xác nhận. Cảnh báo chuỗi khác nhau nghĩa là cơ sở dữ liệu đã bị thay bằng một bản khác, không qua cách khôi phục ở trên. Quay lại snapshot của máy ảo cũng gây ra cảnh báo này. Trước hết hãy đối chiếu với máy chủ log. Cảnh báo được giữ lại có chủ ý, kể cả sau khi khởi động lại, và chỉ hết sau một lần khôi phục: khi đã rõ nguyên nhân, hãy tải một bản sao lưu mới rồi khôi phục bản đó.
+
+Kho chỉ tính bản ghi là đã nhận khi máy chủ log kết thúc kết nối TLS đúng cách (`close_notify`). Máy chủ log cắt ngang kết nối sẽ nhận lại đúng 500 bản ghi đầu mỗi 10 phút và không nhận được gì sau đó. Hãy cấu hình để máy chủ kết thúc kết nối đúng cách.
 
 ## Hãy thử
 Bản sao lưu chưa từng được khôi phục chỉ là hy vọng. Hãy khôi phục thử trên một máy thứ hai trước khi đưa bí mật thật vào, và sau đó mỗi năm một hoặc hai lần. Thử xong thì xóa máy đó.

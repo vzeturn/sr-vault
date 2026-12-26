@@ -170,12 +170,14 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
     }
     syslog::warnings(app, &mut out)?;
     crate::backup::warnings(app, &mut out)?;
-    if count(counts, |a, _| a == "backup.restored") > 0 {
+    // Until an owner confirms, however long that takes: what is back again works from the first moment on.
+    if crate::restore::review_is_open(app) {
         out.push(warn(
             Critical,
             "restored",
-            "A backup was put back in the last 24 hours. Rights and accounts that were taken away since that backup are \
-             there again.",
+            "A backup was put back. What was taken away since that backup is there again. Look through people, rights, \
+             machine credentials, approvals and releases, and whether the setup code still opens a way in. This stays \
+             until an owner confirms that it is done.",
         ));
     }
     let alerts = [

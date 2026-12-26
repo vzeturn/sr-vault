@@ -261,19 +261,25 @@ Races and stops
 - K12 Room on the disk (space.rs): backup, upload and restore stop before the reserve is touched and leave no file; the vault goes on.
 - K13 The right to restore is asked for again with every share: a role that was taken away, or a setup that somebody finished meanwhile,
   ends the restore.
-- K14 After the exchange nobody can set up or open the vault of this process. After the restart the dashboard says for a day that old
-  rights and accounts are back.
+- K14 After the exchange nobody can set up or open the vault of this process. After the restart the dashboard says that old rights and
+  accounts are back (K20).
 - K15 Shares of strangers: one address loses only its own sets, and many addresses never push out a set that is there.
 - K16 The old vault gets a second name before the exchange, also when a file with that name exists. A file that cannot be looked at stops
   the start; it does not count as "no restore".
 
-### What a restore needs (restored.rs, backup.rs)
+### What a restore needs, and what it leaves (restored.rs, backup.rs)
 - K17 Over a vault in use the shares have to open that vault too. A backup of another vault, and one from before a change of shares, is
   refused with a text that names the new machine; nothing waits then, and the audit says why. After the change a new backup and the new
   shares are enough. A restore on a new machine asks for the shares of the backup alone, as before.
 - K18 The head of a file is anybody's text. Our vault id alone, and our vault id with our share set, prove nothing: the shares are tried
   on the seal record in use (S11 in core.md).
 - K19 The shares are changed between the upload and the last share: refused, the file is dropped, the vault goes on.
+- K20 After every restore, also on a new machine, a notice names people, rights, machine credentials, approvals and releases, and the setup
+  code. It is there after 25 hours and after a restart, and only an owner with a fresh second factor ends it. An administrator does not.
+- K21 The confirmation is in the audit chain. The storage fails at each write of it in turn: after the start the notice is gone exactly
+  when the record is there. A second confirmation finds nothing to confirm and records nothing as done.
+- K22 The next restore opens the notice again, also from a backup whose own notice was confirmed.
+- K23 A download of a backup needs a fresh second factor.
 
 ## Certificate of the server (certificate.rs, routes/tls.rs)
 - Q1 The internal certificate, its names and end, and the CA to install are shown. No private key is in any answer, record or log.

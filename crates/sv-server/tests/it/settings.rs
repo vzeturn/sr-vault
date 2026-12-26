@@ -205,8 +205,9 @@ fn settings_open_only_for_the_roles_that_are_written_here() {
         ("POST", "tls/import", TWO, true),
         ("GET", "backups", STATE, false),
         ("POST", "backup", MAKE, true),
-        ("GET", "backups/{id}/file", TWO, false),
+        ("GET", "backups/{id}/file", TWO, true),
         ("POST", "restore", ONE, true),
+        ("POST", "restore/reviewed", ONE, true),
         ("DELETE", "restore", ONE, true),
     ];
     let groups = ["settings", "tls", "backup", "backups", "restore"];

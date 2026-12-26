@@ -6,6 +6,8 @@
 //!
 //! Over a vault in use the shares have to open that vault too. Otherwise one owner alone could replace it with a vault of
 //! his own, whose shares only he holds.
+//!
+//! What was taken away since the backup is there again afterwards. A notice says so until an owner has looked it through.
 use crate::backup::Backups;
 use crate::dispatch::disk;
 use crate::error::Fail;
@@ -17,7 +19,7 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 use sv_auth::local::LocalAccount;
-use sv_core::{AuditEvent, Context, Error, KvOp, Vault, restore_backup};
+use sv_core::{AuditEvent, Context, Error, KvOp, SecretBytes, Vault, restore_backup};
 use sv_types::{Outcome, RestoreState, SystemRole};
 use zeroize::Zeroizing;
 
@@ -27,6 +29,9 @@ const WAIT_MS: i64 = 3_600_000;
 const SETS: usize = 64;
 const PER_SOURCE: usize = 4;
 pub const RESTORE: &str = "backup.restore";
+pub const REVIEWED: &str = "backup.restore_reviewed";
+/// Collection and key of the open notice. It is a row of the vault, so it lasts as long as what it warns of.
+const REVIEW: (&str, &str) = ("restore", "review");
 
 #[derive(Default)]
 pub enum Step {
@@ -411,7 +416,42 @@ pub fn forget_sessions(app: &App) -> Result<(), Fail> {
     for table in [Table::Session, Table::EnrolCode, Table::TotpPending] {
         empty(&app.vault, &crate::authstore::collection(table))?;
     }
+    open_review(app)?;
+    // Last: whatever stops this before, the next unseal does all of it again.
     setup::remove(&mark).map_err(disk)
+}
+
+/// Opens the notice, whatever the backup itself says about an earlier one.
+fn open_review(app: &App) -> Result<(), Fail> {
+    let op = KvOp::Put {
+        collection: REVIEW.0.to_owned(),
+        key: REVIEW.1.to_owned(),
+        value: SecretBytes::new(b"{}".to_vec()),
+        expires_at: None,
+        expected: None,
+    };
+    app.vault
+        .kv_write(&Context::system("restore"), vec![op], Vec::new())?;
+    Ok(())
+}
+
+/// Has nobody looked through the rights since the last restore? What cannot be read counts as open.
+pub fn review_is_open(app: &App) -> bool {
+    !matches!(app.vault.kv_get(REVIEW.0, REVIEW.1), Ok(None))
+}
+
+/// An owner looked everything through. The record and the end of the notice are one step.
+pub fn reviewed(app: &App, ctx: &Context) -> Result<(), Fail> {
+    let open = app.vault.kv_get(REVIEW.0, REVIEW.1)?;
+    let open = open.ok_or(Fail::conflict_because("No restore waits for a review."))?;
+    let op = KvOp::Delete {
+        collection: REVIEW.0.to_owned(),
+        key: REVIEW.1.to_owned(),
+        expected: Some(open.revision),
+    };
+    let event = AuditEvent::new(REVIEWED, Outcome::Success);
+    app.vault.kv_write(ctx, vec![op], vec![event])?;
+    Ok(())
 }
 
 fn empty(vault: &Vault, collection: &str) -> Result<(), Fail> {
