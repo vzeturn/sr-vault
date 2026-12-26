@@ -26,6 +26,7 @@ Written before the code. Attack cases are marked (A). "Where" names the test fil
 | S8 | Auto-unseal works, failure leaves the shares path, disable removes the blob | seal |
 | S9 | New shares after rekey: old ones refused, new ones open, also after reopen | seal |
 | S10 | Bad threshold/count (0, 1 of n, threshold above count) refused | seal |
+| S11 | (A) Shares of a seal record that carries our vault id and our share set, but another root key: they do not prove the shares of the vault in use; too few of our own do not either | seal unit |
 
 ## Policy
 | # | Case | Where |

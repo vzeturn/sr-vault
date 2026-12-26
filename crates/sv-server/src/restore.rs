@@ -3,6 +3,11 @@
 //! It changes nothing until enough shares of the backup were given. Then the new vault stands complete beside the old
 //! one under the name [`setup::next_file`]; that name is the decision. The exchange itself happens at the next start,
 //! before anything is opened ([`setup::open_vault`]).
+//!
+//! Over a vault in use the shares have to open that vault too. Otherwise one owner alone could replace it with a vault of
+//! his own, whose shares only he holds.
+//!
+//! What was taken away since the backup is there again afterwards. A notice says so until an owner has looked it through.
 use crate::backup::Backups;
 use crate::dispatch::disk;
 use crate::error::Fail;
@@ -14,7 +19,7 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 use sv_auth::local::LocalAccount;
-use sv_core::{AuditEvent, Context, Error, KvOp, Vault, restore_backup};
+use sv_core::{AuditEvent, Context, Error, KvOp, SecretBytes, Vault, restore_backup};
 use sv_types::{Outcome, RestoreState, SystemRole};
 use zeroize::Zeroizing;
 
@@ -24,6 +29,9 @@ const WAIT_MS: i64 = 3_600_000;
 const SETS: usize = 64;
 const PER_SOURCE: usize = 4;
 pub const RESTORE: &str = "backup.restore";
+pub const REVIEWED: &str = "backup.restore_reviewed";
+/// Collection and key of the open notice. It is a row of the vault, so it lasts as long as what it warns of.
+const REVIEW: (&str, &str) = ("restore", "review");
 
 #[derive(Default)]
 pub enum Step {
@@ -73,6 +81,9 @@ pub const SET_UP: Fail =
     Fail::conflict_because("The vault is set up. Its owner can restore a backup.");
 const DAMAGED: Fail = Fail::invalid_because("The backup is damaged. Nothing was changed.");
 const NOTHING: Fail = Fail::conflict_because("No backup waits for its shares.");
+const FOREIGN: Fail = Fail::conflict_because(
+    "This backup has other recovery shares than the vault in use, so it cannot replace it. Restore it on a new machine.",
+);
 
 /// May the one who brought the file still replace the vault?
 fn allowed(app: &App, origin: &Origin) -> Result<(), Fail> {
@@ -139,6 +150,40 @@ fn note(app: &App, ctx: &Context, event: AuditEvent) -> Result<(), Fail> {
     Ok(())
 }
 
+fn foreign(app: &App, ctx: &Context) -> Result<(), Fail> {
+    let event = AuditEvent::new(RESTORE, Outcome::Failure);
+    note(app, ctx, event.detail("because", "other recovery shares"))?;
+    Err(FOREIGN)
+}
+
+/// Do the shares of the backup open the vault in use too? `enough`: they are all that the backup needs.
+fn also_ours(
+    app: &App,
+    ctx: &Context,
+    origin: &Origin,
+    shares: &[Zeroizing<String>],
+    enough: bool,
+) -> Result<(), Fail> {
+    if matches!(origin, Origin::Setup) {
+        return Ok(());
+    }
+    let texts: Vec<&str> = shares.iter().map(|s| s.as_str()).collect();
+    match app.vault.proves_shares(&texts) {
+        Ok(()) => Ok(()),
+        Err(Error::TooFewShares) if !enough => Ok(()),
+        Err(
+            Error::BadShare
+            | Error::WrongShareSet
+            | Error::RepeatedShare
+            | Error::TooFewShares
+            | Error::WrongShares
+            | Error::Integrity
+            | Error::Crypto,
+        ) => foreign(app, ctx),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Keeps an uploaded file until its shares come. The vault goes on.
 pub fn take(
     app: &App,
@@ -162,6 +207,12 @@ pub fn take(
         }
         Err(Error::Storage | Error::DiskFull) => return Err(Fail::disk_full()),
         _ => return Err(Fail::invalid_because("This file is not a backup.")),
+    }
+    if matches!(origin, Origin::Owner(_)) {
+        let mut input = BufReader::new(File::open(upload).map_err(disk)?);
+        if !app.vault.backup_names_our_shares(&mut input)? {
+            foreign(app, ctx)?;
+        }
     }
     let event = AuditEvent::new(RESTORE, Outcome::Success);
     note(app, ctx, event.detail("step", "file"))?;
@@ -262,6 +313,12 @@ pub fn give(
             return Err(Fail::bad_share());
         }
     }
+    if let Err(f) = also_ours(app, ctx, &origin, &mine, proof.is_ok()) {
+        if !f.status.is_server_error() {
+            drop_waiting(app, &mut step);
+        }
+        return Err(f);
+    }
     let event = AuditEvent::new("backup.restore_share", Outcome::Success);
     note(app, ctx, event.detail("given", mine.len()))?;
     if proof.is_err() {
@@ -280,7 +337,7 @@ pub fn give(
     // This may take minutes, so nobody waits at the lock.
     let waiting = std::mem::replace(&mut *step, Step::Writing);
     drop(step);
-    if let Err(f) = write_fresh(app, &mine).and_then(|()| commit(app, ctx, &origin)) {
+    if let Err(f) = write_fresh(app, &mine).and_then(|()| commit(app, ctx, &origin, &mine)) {
         if let Err(e) = setup::remove(&setup::fresh_file(dir)) {
             tracing::warn!(kind = %e.kind(), "a restored vault that is not used stays");
         }
@@ -310,10 +367,17 @@ fn write_fresh(app: &App, shares: &[Zeroizing<String>]) -> Result<(), Fail> {
 }
 
 /// The decision. Setup, unseal and seal wait meanwhile, and find the vault replaced afterwards.
-fn commit(app: &App, ctx: &Context, origin: &Origin) -> Result<(), Fail> {
+fn commit(
+    app: &App,
+    ctx: &Context,
+    origin: &Origin,
+    shares: &[Zeroizing<String>],
+) -> Result<(), Fail> {
     let dir = &app.config.data_dir;
     let life = app.life();
     allowed(app, origin)?;
+    // They may have been replaced while the new vault was written.
+    also_ours(app, ctx, origin, shares, true)?;
     // The old chain says how it ended. Without that record it goes on.
     let done = |outcome| AuditEvent::new(RESTORE, outcome).detail("step", "done");
     note(app, ctx, done(Outcome::Success))?;
@@ -352,7 +416,42 @@ pub fn forget_sessions(app: &App) -> Result<(), Fail> {
     for table in [Table::Session, Table::EnrolCode, Table::TotpPending] {
         empty(&app.vault, &crate::authstore::collection(table))?;
     }
+    open_review(app)?;
+    // Last: whatever stops this before, the next unseal does all of it again.
     setup::remove(&mark).map_err(disk)
+}
+
+/// Opens the notice, whatever the backup itself says about an earlier one.
+fn open_review(app: &App) -> Result<(), Fail> {
+    let op = KvOp::Put {
+        collection: REVIEW.0.to_owned(),
+        key: REVIEW.1.to_owned(),
+        value: SecretBytes::new(b"{}".to_vec()),
+        expires_at: None,
+        expected: None,
+    };
+    app.vault
+        .kv_write(&Context::system("restore"), vec![op], Vec::new())?;
+    Ok(())
+}
+
+/// Has nobody looked through the rights since the last restore? What cannot be read counts as open.
+pub fn review_is_open(app: &App) -> bool {
+    !matches!(app.vault.kv_get(REVIEW.0, REVIEW.1), Ok(None))
+}
+
+/// An owner looked everything through. The record and the end of the notice are one step.
+pub fn reviewed(app: &App, ctx: &Context) -> Result<(), Fail> {
+    let open = app.vault.kv_get(REVIEW.0, REVIEW.1)?;
+    let open = open.ok_or(Fail::conflict_because("No restore waits for a review."))?;
+    let op = KvOp::Delete {
+        collection: REVIEW.0.to_owned(),
+        key: REVIEW.1.to_owned(),
+        expected: Some(open.revision),
+    };
+    let event = AuditEvent::new(REVIEWED, Outcome::Success);
+    app.vault.kv_write(ctx, vec![op], vec![event])?;
+    Ok(())
 }
 
 fn empty(vault: &Vault, collection: &str) -> Result<(), Fail> {

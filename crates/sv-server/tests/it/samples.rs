@@ -131,6 +131,19 @@ fn account(name: &str) -> Value {
         "enabled": true })
 }
 
+/// What the first unseal after a restore leaves.
+pub fn open_notice(s: &Server) {
+    let op = sv_core::KvOp::Put {
+        collection: "restore".into(),
+        key: "review".into(),
+        value: sv_core::SecretBytes::new(b"{}".to_vec()),
+        expires_at: None,
+        expected: None,
+    };
+    let ctx = sv_core::Context::system("test");
+    s.app().vault.kv_write(&ctx, vec![op], vec![]).unwrap();
+}
+
 pub async fn on_disk(disk: &Disk) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let (config, clock) = (config(&dir), clock());
@@ -321,7 +334,7 @@ impl World {
             ) => (nobody(), 200, Value::Null),
             ("GET", "api/v1/backups/{id}/file") => {
                 let path = self.backup().await.0;
-                let c = self.owner.client.clone();
+                let c = self.owner.step_up(s).await.client.clone();
                 return Some(Call::new(c, method, path, Bytes::new(), 200));
             }
             ("POST", "api/v1/restore") => {
@@ -331,6 +344,11 @@ impl World {
             }
             ("DELETE", "api/v1/restore") => {
                 self.waiting_backup().await;
+                let c = self.owner.step_up(s).await.client.clone();
+                return Some(Call::new(c, method, route.into(), Bytes::new(), 204));
+            }
+            ("POST", "api/v1/restore/reviewed") => {
+                open_notice(s);
                 let c = self.owner.step_up(s).await.client.clone();
                 return Some(Call::new(c, method, route.into(), Bytes::new(), 204));
             }
