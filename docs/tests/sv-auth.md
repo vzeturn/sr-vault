@@ -108,3 +108,71 @@ V1 all 38 cases of the published AWS suite (string to sign, signature, header fo
 | R38 | Clock of the identity provider ahead or behind, sign-in accepted and step-up refused | the caller gets the measured difference | saml/browser.rs |
 | R39 | A stranger who knows only the name of a break-glass account tries wrong passwords for 12 h from 3, 20 and 200 addresses; the owner comes every half hour from a new address | the owner gets in at the first try with one code; the address of the stranger waits, also for the owner; few hashes per address | signin/codes_and_links.rs, throttle.rs |
 | R40 | 10 and more wrong passwords of a break-glass account over all addresses; a name that does not exist; a directory account; a day without one | alert at 10 and each time the number has doubled; none; none; the number starts again. The caller always gets the same answer | signin/codes_and_links.rs, throttle.rs |
+
+## Microsoft sign-in with an existing app registration (ADR 0001)
+Made-up issuer keys, fake clock. "Test" names the file in tests/oidc/, if nothing else is written.
+
+| # | Case | Expected | Test |
+|---|---|---|---|
+| O1 | Tenant is `common`, `organizations`, a domain, nil; client id no GUID; redirect address without https, with another path, with a query | settings refused | flow.rs |
+| O2 | Address of the start | tenant's own endpoint, code, S256, `openid profile`, nothing else; the verifier goes to no address | flow.rs |
+| O3 | The page asks for the verifier: right cookie, no cookie, other browser, unknown state | given; refused | flow.rs |
+| O4 | Good token | signed in, no step-up, the key is noted | token.rs |
+| O5 | alg none, HS256 with the public key, RS384, PS256, `crit`; key inside the header | refused | token.rs |
+| O6 | Claims or signature changed, signature of another key with a known key id, four parts, padding, 40 KB, no JSON, a claim twice | refused | token.rs |
+| O7 | Other application, `aud` as a list, other tenant in `tid`, in `iss`, in both, issuer `common`, version 1.0, a claim missing | refused | token.rs |
+| O8 | Expired, not yet valid, issued in the future, issued long before the request; Microsoft dates tokens back by 5 minutes | refused; accepted | token.rs |
+| O9 | Nonce missing, of another request, token used a second time, second post with the same state, two posts at once | refused; one winner | token.rs |
+| O10 | State of another browser, two states swapped, no cookie, request older than 10 minutes | refused; a wrong browser leaves the request to its owner | flow.rs |
+| O11 | Same name and mail address with another `oid` | another person | flow.rs |
+| O12 | Return path: `//host`, `/\\host`, `https:`, `/.//host`, control characters, too long, none | `/` instead | flow.rs |
+| O13 | Error from Microsoft: consent missing, not assigned, declined, address not of the type single-page application, unknown code, text of a stranger | plain words of our own, the text of the address is never shown; request used up; needs the cookie | flow.rs |
+| O14 | Starts and open requests are limited like those of SAML | refused with a waiting time | flow.rs |
+| K1 | Key list: no JSON, empty, too long, no usable key, one key id with two keys; elliptic key, short key, other exponent, for encryption, of another tenant or another Microsoft cloud | refused; left out | keys.rs |
+| K2 | Unknown, reported and removed key at a sign-in | refused, own public code, alert; many tries raise one alert | keys.rs |
+| K3 | Setup: administrator without a code, with a code, ordinary user, a fingerprint that is in no list | refused; accepted with alert | keys.rs |
+| K4 | New key reported by one administrator twice, by an ordinary user, by a machine, by two accounts of one person, by two break-glass accounts | not accepted | keys.rs |
+| K5 | New key reported by two administrators; by two of whom one rests on that key; reports a week apart; the first took it back | accepted; not accepted | keys.rs |
+| K6 | Key no longer listed: one administrator, two, a list without usable keys | stays; removed; refused | keys.rs |
+| K7 | One administrator removes a key: without a code, with | refused; gone at once, its sessions and tickets are closed, reports do not bring it back, a confirmation with TOTP does | keys.rs |
+| K8 | Two reports, and a report and a removal, at the same moment | nothing is lost | keys.rs |
+| K9 | Other client or tenant in the settings | no key of the old one counts | keys.rs |
+| K10 | Report of an administrator who came through Microsoft, or with a step-up through SAML, without the TOTP of the vault; with a TOTP code of a while ago; confirmation with a step-up through SAML and no code | refused and not noted, not for a key and not against one; counts; refused | keys.rs, saml/flow.rs, session.rs |
+| K11 | A reports a new key, then: loses the role, factor reset, account disabled, link removed, break-glass account disabled or deleted or with a new password, all of it; six days later B reports. The same with a key that is not listed any more | the word of A is gone; B alone brings nothing in and removes nothing; a third administrator does | keys_now.rs |
+| K12 | Directory silent while B reports; silent for the reporter; B reported before; the directory answers again | not counted and not lost; counts at the next report. A key that is accepted already stays when A is withdrawn later | keys_now.rs |
+| K13 | A is withdrawn in the middle of the report of A, or of the report of B | no report of A stays, nothing accepted through it | keys_now.rs |
+| K14 | Accept or remove a key: right after the sign-in without a code, wrong code, the code of the sign-in again, many wrong codes one after the other, right code; ordinary user with a right code | refused, and slowed down like every guess, the key unchanged, the code of an ordinary user not used up; accepted; refused | keys_now.rs |
+| K15 | Key removed through two reports | sessions, tickets, waiting links and reports that rest on it are over | keys_now.rs |
+| K16 | Made-up key ids every few minutes beside a real new one; more ids than the table holds; one id many times | each id is told once in ten minutes; one alert for "too many ids"; the table stays small | keys_now.rs |
+| K17 | List of keys and reading of a list by an ordinary user, a machine, without a session | refused | keys_now.rs |
+| K18 | A change stands still after its first write, with the sessions and reports of the person still there: factor reset, signing key removed, break-glass account switched off or deleted; session ended before the report is written, or just after it | the report does not count and stays only while its author is an administrator with an open session; no key is accepted | half_way.rs |
+| K19 | Every call about keys and waiting links by an ordinary directory account, a machine that the policy calls an administrator, and a SAML identity with the claim of a directory account, with a right code | refused: not an administrator | half_way.rs |
+| P1 | First sign-in with a directory; link with password and code | no session, a ticket for the link; a session of the directory account, and later Microsoft sign-ins without a step-up | person.rs |
+| P2 | Link with a wrong password, unknown name, disabled account, directory down, five wrong passwords | refused; a try that was not checked costs nothing | person.rs |
+| P3 | Link to an account that another Microsoft account has; two at once; an identity that is linked already | refused; at most one | person.rs |
+| P4 | Later sign-ins | groups as they are now in the directory, not those of before, not those of the token | person.rs |
+| P5 | Linked, then: account disabled, gone, directory down, directory switched off, other directory | refused, no cached rights | person.rs |
+| P6 | Link removed by an administrator | sessions closed, factor enrolled through it gone, one of the directory account itself stays, next sign-in asks for the link again | person.rs |
+| P7 | No directory: own identity, app roles of the token | signed in without groups | person.rs |
+| P8 | Critical action after a Microsoft sign-in; TOTP; a second Microsoft sign-in | refused; accepted; does not count | person.rs |
+| P9 | Enrolment from a Microsoft session: without a code of an administrator, with it, account disabled meanwhile | refused; accepted; refused | person.rs |
+| P10 | Approval: Microsoft account and its directory account; two linked people | same person; different people | person.rs |
+| P11 | SAML and OIDC both switched on | neither signs in; keys can be prepared while OIDC is off | flow.rs |
+| P12 | Link, sign-in, groups, disabled account against a real directory | as P1 to P5 | ldap_ad.rs |
+| P13 | Link with the right password and: no factor, wrong code of an administrator, enrolment begun and not confirmed, wrong TOTP code | no link, no session, no alert; then with the right code both | person.rs |
+| P14 | Between password and code: Microsoft sign-in switched off, its key removed, factor reset, another Microsoft account was faster | no link, no session | person.rs |
+| P15 | An administrator links a Microsoft and a directory account by hand | refused in both orders; a break-glass account may be linked to the Microsoft account | person.rs |
+| P16 | The same while the link is being made: factor reset, key removed, another Microsoft account linked | no session, and the new link is gone again | person.rs |
+| P17 | Key removed while the directory answers; the directory answers about somebody else; key gone between password and code | no session, no link, no alert about a link | person.rs |
+| P18 | Microsoft name and directory name: equal, other case, equal to the mail; other person; missing; not ASCII, look-alike letters, two "@", empty part, dot at the end; other suffix with and without a pair, a pair the other way round, two pairs in a chain, a pair for "x.example" and a name in "a.x.example"; a pair that is no pair of domains | links at once; everything else waits for an administrator; pairs do not chain; bad settings refused | names.rs, waiting.rs |
+| P19 | Names differ: password and code are right; only the password | no link, session of the directory account, request with an end, alert, both names shown before the code; no request | waiting.rs |
+| P20 | Confirm: ordinary user, the person, a break-glass account, without or with a wrong code, other pair, twice, two at once, after the end, after a newer request, right | refused; linked once, by the administrator, the person can come through Microsoft | waiting.rs |
+| P21 | Before or during the confirmation: factor reset, account disabled, directory silent, key removed, Microsoft switched off, other Microsoft account linked meanwhile, administrator withdrawn | no link; a silent directory loses nothing | waiting.rs |
+| P22 | Request refused by an administrator | gone, audit, the person can ask again | waiting.rs |
+| P23 | Attacker with the token of another person and the own directory account; wrong account on a shared computer | no link, the other person does not work as somebody else | waiting.rs |
+| P24 | Start with "use another account"; ordinary start | `prompt=select_account`; no prompt | flow.rs |
+| P25 | Ticket for the link with no cookie, with the cookie of another browser; 9 minutes after the start | refused without a lost try; the cookie is renewed with the ticket | waiting.rs |
+| P26 | Microsoft sign-in switched off, other client or tenant, also with the same key accepted there, back again | sessions through Microsoft are closed, others stay; a ticket from before opens nothing | person_ends.rs |
+| P27 | Wrong codes in Microsoft sessions: five; right one in between; until the next one has to wait, and at that moment the directory sign-in; fifty over many sessions; then directory sign-in, unblock, reset | session ends at the fifth in a row; step-up through Microsoft closed; the directory sign-in never waits or closes; works again | person_ends.rs |
+| P28 | Sign-in or link refused after the token was good; before that; link undone | identity for the audit; none; "unlinked" follows "linked" | person_ends.rs |
+| P29 | The same for links: factor of the person gone, session refused just after the request was written, Microsoft account linked to the administrator while it waits | no link and no alert about one; no request stays; refused as the requester | half_way.rs |

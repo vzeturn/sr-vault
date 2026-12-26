@@ -6,7 +6,7 @@
 mod entry;
 
 use crate::clock::Clock;
-use crate::crypto::{Secret, random_token};
+use crate::crypto::{Secret, hex, random_token};
 use crate::error::{AuthError, Refusal};
 use crate::principal::Principal;
 use entry::{Account, Entry};
@@ -49,6 +49,25 @@ pub trait PasswordDirectory: Send + Sync {
         password: &'a Secret,
         gate: &'a dyn AccountGate,
     ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>>;
+
+    /// The account behind an identity of this directory as it is now, for people who signed in somewhere
+    /// else. Only the service account asks; nothing counts against the person. Refused like a sign-in if
+    /// the account is gone, disabled, expired or locked, or if the user filter does not let it in.
+    fn look_up<'a>(
+        &'a self,
+        identity: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>>;
+}
+
+/// One question to the directory. Every server can answer it.
+enum Question<'a> {
+    Password {
+        username: &'a str,
+        password: &'a Secret,
+        gate: &'a dyn AccountGate,
+    },
+    /// Search filter for one account.
+    Account(String),
 }
 
 struct Server {
@@ -234,15 +253,14 @@ impl LdapDirectory {
         }
     }
 
-    async fn find(&self, ldap: &mut Ldap, username: &str) -> Result<Option<Account>, Trouble> {
-        let filter = self.user_filter.replace("{user}", &ldap_escape(username));
+    async fn find(&self, ldap: &mut Ldap, filter: &str) -> Result<Option<Account>, Trouble> {
         let answer = ldap
             .with_timeout(STEP)
             .with_search_options(SearchOptions::new().sizelimit(2).timelimit(5))
             .search(
                 &self.base_dn,
                 Scope::Subtree,
-                &filter,
+                filter,
                 entry::ACCOUNT_ATTRIBUTES,
             )
             .await
@@ -305,7 +323,8 @@ impl LdapDirectory {
         gate: &dyn AccountGate,
     ) -> Result<Principal, Trouble> {
         let mut service = self.connect_service(server).await?;
-        let account = match self.find(&mut service, username).await {
+        let filter = self.user_filter.replace("{user}", &ldap_escape(username));
+        let account = match self.find(&mut service, &filter).await {
             Err(Trouble::Final(AuthError::Refused(r))) => Err(r),
             Err(e) => return Err(e),
             Ok(None) => Err(Refusal::UnknownAccount),
@@ -337,12 +356,53 @@ impl LdapDirectory {
             RC_INVALID_CREDENTIALS => return Err(entry::refusal_in(&answer.text).into()),
             _ => return Err(Trouble::Final(AuthError::Unavailable("ldap_bind"))),
         }
+        self.admitted(service, account).await
+    }
+
+    /// State and groups of an account that was found.
+    async fn admitted(&self, mut service: Ldap, account: Account) -> Result<Principal, Trouble> {
         account.check_state(self.clock.now_ms())?;
         let groups = self.groups(&mut service, &account.dn).await?;
         if service.unbind().await.is_err() {
             tracing::debug!("directory connection was already closed");
         }
         Ok(account.principal(groups))
+    }
+
+    async fn look_up_on(&self, server: &Server, filter: &str) -> Result<Principal, Trouble> {
+        let mut service = self.connect_service(server).await?;
+        let found = self.find(&mut service, filter).await?;
+        let account = found.ok_or(Refusal::UnknownAccount)?;
+        self.admitted(service, account).await
+    }
+
+    /// The account with this GUID, if the user filter would let some name of it in: "{user}" becomes
+    /// "any value".
+    fn filter_for(&self, identity: &str) -> Result<String, AuthError> {
+        let guid = identity
+            .strip_prefix("ldap:")
+            .and_then(|i| i.split_once('|'))
+            .filter(|(directory, _)| *directory == self.directory_id)
+            .and_then(|(_, guid)| uuid::Uuid::try_parse(guid).ok())
+            .ok_or(Refusal::UnknownAccount)?;
+        // AD stores the first three parts of a GUID in little-endian order.
+        let mut value = String::with_capacity(48);
+        for byte in guid.to_bytes_le() {
+            value.push('\\');
+            value.push_str(&hex(&[byte]));
+        }
+        let people = self.user_filter.replace("{user}", "*");
+        let filter = if people.starts_with('(') {
+            format!("(&(objectGUID={value}){people})")
+        } else {
+            format!("(&(objectGUID={value})({people}))")
+        };
+        if ldap3::parse_filter(filter.as_bytes()).is_err() {
+            return Err(config_error(
+                "the user filter must stay valid with * in place of {user}",
+            ));
+        }
+        Ok(filter)
     }
 
     async fn check_password(
@@ -363,14 +423,30 @@ impl LdapDirectory {
         {
             return Err(Refusal::InvalidInput.into());
         }
+        let question = Question::Password {
+            username,
+            password,
+            gate,
+        };
+        self.ask(&question).await
+    }
+
+    /// Asks one server after the other until one of them decides.
+    async fn ask(&self, question: &Question<'_>) -> Result<Principal, AuthError> {
         let first = self.preferred.load(Ordering::Relaxed);
         let mut last = "ldap_connection";
         for i in 0..self.servers.len() {
             let n = (first + i) % self.servers.len();
-            match self
-                .check_on(&self.servers[n], username, password, gate)
-                .await
-            {
+            let server = &self.servers[n];
+            let answer = match question {
+                Question::Password {
+                    username,
+                    password,
+                    gate,
+                } => self.check_on(server, username, password, *gate).await,
+                Question::Account(filter) => self.look_up_on(server, filter).await,
+            };
+            match answer {
                 Err(Trouble::Next(code)) => {
                     tracing::warn!(server = n, code, "directory server skipped");
                     last = code;
@@ -420,6 +496,16 @@ impl PasswordDirectory for LdapDirectory {
         gate: &'a dyn AccountGate,
     ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
         Box::pin(self.check_password(username, password, gate))
+    }
+
+    fn look_up<'a>(
+        &'a self,
+        identity: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
+        Box::pin(async move {
+            let question = Question::Account(self.filter_for(identity)?);
+            self.ask(&question).await
+        })
     }
 }
 

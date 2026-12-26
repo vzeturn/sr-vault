@@ -25,12 +25,27 @@ struct Record {
     /// Wrong codes in a row, from every address and in every sign-in.
     #[serde(default)]
     wrong: u32,
+    /// The same for codes typed in a session that came through Microsoft. Whoever gets such a session must
+    /// not be able to close the sign-in with the password, so the two are counted apart.
+    #[serde(default)]
+    wrong_microsoft: u32,
     /// Wrong codes since the last sign-in, to be shown at the next one.
     #[serde(default)]
     unseen: u32,
     /// Identity that enrolled it: with a link this is not always the person.
     #[serde(default)]
     enrolled_by: Option<String>,
+}
+
+impl Record {
+    /// The count that a wrong code adds to.
+    fn count(&mut self, microsoft: bool) -> &mut u32 {
+        if microsoft {
+            &mut self.wrong_microsoft
+        } else {
+            &mut self.wrong
+        }
+    }
 }
 
 /// What the person typed: one code, or two that the app showed one after the other. A plain text is one
@@ -198,6 +213,7 @@ impl TotpService {
             secret: Secret::new(STANDARD.encode(raw.as_slice())),
             last_step: 0,
             wrong: 0,
+            wrong_microsoft: 0,
             unseen: 0,
             enrolled_by: Some(by.to_owned()),
         };
@@ -249,7 +265,21 @@ impl TotpService {
         factor_key: &str,
         codes: impl Into<Codes<'a>>,
     ) -> Result<(), AuthError> {
-        let codes = codes.into();
+        self.check(factor_key, codes.into(), false)
+    }
+
+    /// The same for a code that was typed in a session that came through Microsoft. Its wrong codes have a
+    /// count and a limit of their own: at the limit only this way is closed, until an administrator
+    /// unblocks or resets the factor.
+    pub(crate) fn verify_through_microsoft(
+        &self,
+        factor_key: &str,
+        codes: Codes<'_>,
+    ) -> Result<(), AuthError> {
+        self.check(factor_key, codes, true)
+    }
+
+    fn check(&self, factor_key: &str, codes: Codes<'_>, microsoft: bool) -> Result<(), AuthError> {
         // Every step in question must be later than the last accepted one.
         let steps = i64::from(codes.next.is_some());
         let now = self.clock.now_ms();
@@ -261,7 +291,9 @@ impl TotpService {
             factor_key,
             now,
             |r: &mut Record| -> Result<Verdict, AuthError> {
-                if r.wrong >= limit {
+                // A factor that is closed for the directory sign-in is closed here too, not the other way
+                // round.
+                if r.wrong >= limit || (microsoft && r.wrong_microsoft >= limit) {
                     if !last_way_in {
                         return Err(Refusal::FactorBlocked.into());
                     }
@@ -272,18 +304,19 @@ impl TotpService {
                 let refusal = match matching_step(&decode_secret(&r.secret)?, codes, now)? {
                     Some(step) if step - steps > r.last_step => {
                         r.last_step = step;
-                        r.wrong = 0;
+                        *r.count(microsoft) = 0;
                         return Ok(Verdict::Right);
                     }
                     Some(_) if codes.next.is_none() => Refusal::TotpReplayed,
                     _ => Refusal::BadTotp,
                 };
                 // Not an error of the closure: the count has to be saved.
-                r.wrong = r.wrong.saturating_add(1);
                 r.unseen = r.unseen.saturating_add(1);
+                let count = r.count(microsoft);
+                *count = count.saturating_add(1);
                 Ok(Verdict::Wrong {
                     refusal,
-                    wrong: r.wrong,
+                    wrong: *count,
                 })
             },
         )?;
@@ -297,7 +330,9 @@ impl TotpService {
                 }
                 if wrong == limit {
                     let factor = factor();
-                    self.alerts.raise(if last_way_in {
+                    self.alerts.raise(if microsoft {
+                        Alert::MicrosoftCodesBlocked { factor }
+                    } else if last_way_in {
                         Alert::FactorSlowed { factor }
                     } else {
                         Alert::FactorBlocked { factor }
@@ -319,7 +354,7 @@ impl TotpService {
             factor_key,
             now,
             |r: &mut Record| {
-                r.wrong = 0;
+                (r.wrong, r.wrong_microsoft) = (0, 0);
                 Ok::<_, AuthError>(())
             },
         )?;
