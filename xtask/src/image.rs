@@ -1,7 +1,7 @@
 //! Builds the programs and the signed system image (kernel, initramfs, squashfs root) in a container.
 use crate::docker::Container;
 use crate::rootfs::*;
-use crate::{Res, jobs, root, say, sbom, sign::Key};
+use crate::{Res, jobs, root, say, sbom, sign::Key, ui};
 use semver::Version;
 use std::fs;
 use std::path::PathBuf;
@@ -105,9 +105,10 @@ impl Builder {
             .collect();
         c.run(&["mkdir", "-p", "/src", "/w/image"])?;
         c.send_files(&root(), &files, "/src")?;
-        let env = [
+        let jobs = jobs();
+        let mut env = vec![
             ("CARGO_TARGET_DIR", "/target"),
-            ("CARGO_BUILD_JOBS", &jobs()),
+            ("CARGO_BUILD_JOBS", &jobs),
             // The toolchain file also asks for the browser target, which is not needed here.
             ("RUSTUP_TOOLCHAIN", TOOLCHAIN),
             (
@@ -116,6 +117,12 @@ impl Builder {
             ),
             ("SOURCE_DATE_EPOCH", EPOCH),
         ];
+        if ui::exists() {
+            ui::build(c, &env, TOOLCHAIN)?;
+            env.push(("SV_UI_DIST", ui::DIST));
+        } else {
+            say("this source has no browser interface yet: the image goes without it");
+        }
         let manifest = "--manifest-path=/src/Cargo.toml";
         c.run_env(
             &env,
@@ -134,23 +141,19 @@ impl Builder {
                 "stub-vaultd",
             ],
         )?;
-        let tree = [
-            "cargo",
-            "tree",
-            manifest,
-            "--locked",
-            "-p",
-            "sv-server",
-            "-p",
-            "sv-appliance",
-            "-e",
-            "normal",
-            "--prefix",
-            "none",
-            "-f",
-            "{p}|{l}",
-        ];
-        fs::write(self.out.join("crates.txt"), c.output(&tree)?)?;
+        let tree = |of: &[&str]| {
+            let fixed = [
+                "cargo", "tree", manifest, "--locked", "-e", "normal", "--prefix", "none", "-f",
+                "{p}|{l}",
+            ];
+            c.output(&[&fixed, of].concat())
+        };
+        let mut crates = tree(&["-p", "sv-server", "-p", "sv-appliance"])?;
+        if ui::exists() {
+            crates += "\n";
+            crates += &tree(&["-p", "sv-ui", "--target", "wasm32-unknown-unknown"])?;
+        }
+        fs::write(self.out.join("crates.txt"), crates)?;
         Ok(())
     }
 

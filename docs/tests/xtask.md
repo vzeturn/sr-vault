@@ -5,6 +5,7 @@ Unit tests (`cargo test -p xtask`), no container needed:
 - The lists "needed", "forbidden" and "removed" of the image do not contradict each other; every file taken out of a package is checked.
 - Attack: no login or rescue unit stays open, no SSH server, compiler, bash, dbus or sudo in the package list.
 - Attack: the signing key is refused inside the repository, also through a link; an existing key is never replaced; a key that others can read is refused.
+- The tools for the browser interface have the versions that the interface names, each with its checksum.
 - SBOM: no package twice, own crates left out, licence expressions in SPDX form.
 
 Checks in every image build:
@@ -41,6 +42,12 @@ Checks in every image build:
 | Installation without a recovery key, start with the key from the disk, restart | VMware with UEFI, no TPM |
 | Installation with the screens over the serial port, gateway outside of the subnet refused | VMware with BIOS: no TPM, pvscsi, vmxnet3, DMI texts of VMware |
 | Start from the disk, key from the disk | same |
+
+Since the browser interface is in the source, the version under test and the good update both hold the real server with the interface; before
+that the good update holds a small test server. The bad one always ends at once.
+
+The firmware of the VMware machines is built once from the source of the Debian package with the driver for pvscsi, which the package leaves
+out (build/firmware, about five minutes).
 
 The good update is the release of the version under test when that is a release candidate (0.1.0-rc.1 to 0.1.0), else the next patch.
 

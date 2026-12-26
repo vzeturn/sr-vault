@@ -9,7 +9,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use sv_appliance::slots;
 
-const DEBIAN: &str =
+pub const DEBIAN: &str =
     "debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979";
 const TOOLS: &[&str] = &[
     "qemu-system-x86",
@@ -24,6 +24,8 @@ const TOOLS: &[&str] = &[
     "cryptsetup-bin",
 ];
 const DISK: &str = "/vm/disk.img";
+/// Place of the firmware of `crate::firmware`.
+pub const PVSCSI_FIRMWARE: &str = "/vm/pvscsi.fd";
 
 pub struct Host {
     pub c: Container,
@@ -44,7 +46,14 @@ pub enum Kind {
 
 impl Kind {
     fn uefi(self) -> bool {
-        self != Self::Bios
+        self.firmware().is_some()
+    }
+    fn firmware(self) -> Option<&'static str> {
+        match self {
+            Self::Uefi => Some("/usr/share/OVMF/OVMF_CODE_4M.ms.fd"),
+            Self::Vmware | Self::VmwareNoTpm => Some(PVSCSI_FIRMWARE),
+            Self::Bios => None,
+        }
     }
     /// Device of the TPM.
     fn tpm(self) -> Option<&'static str> {
@@ -244,11 +253,12 @@ impl Host {
         add(&format!(
             "-netdev user,id=n0,restrict=on{forward} -drive if=none,id=d0,format=raw,file=/vm/disk.img"
         ));
-        add(if kind.uefi() {
-            "-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on \
-             -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd -drive if=pflash,unit=1,format=raw,file=/vm/vars.fd"
-        } else {
-            "-machine pc"
+        add(&match kind.firmware() {
+            Some(code) => format!(
+                "-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on \
+                 -drive if=pflash,unit=0,format=raw,readonly=on,file={code} -drive if=pflash,unit=1,format=raw,file=/vm/vars.fd"
+            ),
+            None => "-machine pc".into(),
         });
         if let Some(device) = kind.tpm() {
             self.c.run(&[

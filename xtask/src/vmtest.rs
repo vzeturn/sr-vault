@@ -45,7 +45,13 @@ pub fn run(args: &[String]) -> Res<()> {
         let b = Builder::new()?;
         let image = b.image(&v, Server::Real)?;
         fs::rename(iso::make(&b, &image)?, out.join("test.iso"))?;
-        b.image(&good, Server::Stub)?
+        // The finished server comes together with the interface. The program that stands here before it answers nothing.
+        let server = if crate::ui::exists() {
+            Server::Real
+        } else {
+            Server::Stub
+        };
+        b.image(&good, server)?
             .write_bundle(&out.join("good.svu"))?;
         b.image(&bad, Server::Broken)?
             .write_bundle(&out.join("bad.svu"))?;
@@ -65,6 +71,9 @@ pub fn run(args: &[String]) -> Res<()> {
         t.uefi()?;
     }
     if wanted("vmware") {
+        t.host
+            .c
+            .copy_in(&crate::firmware::with_pvscsi()?, crate::vm::PVSCSI_FIRMWARE)?;
         t.vmware()?;
     }
     if wanted("bios") {

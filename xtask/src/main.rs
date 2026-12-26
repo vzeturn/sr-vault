@@ -3,11 +3,13 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 mod docker;
+mod firmware;
 mod image;
 mod iso;
 mod rootfs;
 mod sbom;
 mod sign;
+mod ui;
 mod vm;
 mod vmtest;
 
