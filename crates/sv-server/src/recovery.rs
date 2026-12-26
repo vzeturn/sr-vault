@@ -3,7 +3,7 @@
 //! list from which that owner takes back what is right.
 use crate::authstore::{self, Change, audited, collection};
 use crate::error::{Fail, admin_fail};
-use crate::people::Known;
+use crate::people::{self, Known};
 use crate::setup::wait;
 use crate::state::App;
 use crate::{brand, identity, settings};
@@ -123,8 +123,22 @@ fn whole<T: Default>(found: Result<T, sv_auth::AuthError>) -> Result<T, Fail> {
 /// Accepting switches everything off, so it is not for a vault in use. An owner who comes from elsewhere counts too.
 fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
     let auth = app.auth()?;
-    // A list that is not whole proves nothing. Then the shares decide, and without them nothing changes.
-    let accounts = whole(auth.local.list())?;
+    // The record of one account may be lost, and the list with it. Each owner is looked up by name, so that the lost
+    // record of somebody else says nothing about this one. A lost one of his own does not count: then the shares decide.
+    let enabled = |g: &Grant| -> Result<bool, Fail> {
+        let known = match people::get(&app.vault, &g.subject) {
+            Err(f) if f.damaged() => None,
+            other => other?,
+        };
+        let names = known.map(|k| k.login).into_iter();
+        for name in names.chain([g.subject_display.clone()]) {
+            let account = whole(auth.local.of_identity(&g.subject, &name))?;
+            if account.is_some_and(|a| a.enabled) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
     // The list of the grants holds those that are off too.
     let off: BTreeSet<_> = app
         .vault
@@ -142,10 +156,7 @@ fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
         if !g.subject.starts_with(&identity::local_id("")) {
             return Ok(true);
         }
-        let there = accounts
-            .iter()
-            .any(|a| a.enabled && identity::local_id(&a.id) == g.subject);
-        if there && whole(auth.sign_in.totp().is_enrolled(&g.subject))? {
+        if enabled(&g)? && whole(auth.sign_in.totp().is_enrolled(&g.subject))? {
             return Ok(true);
         }
     }

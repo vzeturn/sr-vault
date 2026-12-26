@@ -451,11 +451,15 @@ is a file that was really damaged.
 - LR8 Row of the brand: the look of before stays and the server starts.
 - LR9 The recovery list shows a lost row by its name as lost. It cannot be confirmed, only removed; then it is gone from the list.
 - LR10 Lost account or machine: the recovery list and the first page still open, and the first page says that records are lost.
-- LR11 Console: a list of accounts that is not whole does not say that an owner can sign in, so the shares open the way back.
+- LR11 Console: an owner whose own account or second factor is lost cannot sign in, so the shares open the way back. A lost record
+  of somebody else does not: the owner is found by name and the step stays closed.
 - LR12 Note of a withdrawal: nobody knows whose sessions had to end, so all end, once per lost note; later sign-ins stay.
 - LR13 Link of a person: a role is taken away and nobody knows what belongs to that person, so all sessions end.
 - LR14 Second factor: the right password alone does not get in and cannot enrol a new factor.
-Not made here: a row whose name nobody knows. The core tests how it is reported; the server treats it as every name of its collection.
+- LR15 A damaged row whose name nobody knows, because its audit records were exported and removed: ways that were never set up are
+  named as off, an owner still signs in with password and second factor, sees it, removes it, and everything is as before.
+- LR16 Recovery with shares while the account of the same name is lost, or a row without a name: the new owner enrols and gets in.
+- Reader tests: a lost setting leaves the break-glass way and the recovery; an only owner without account or factor needs the shares.
 
 ## Browser (browser.rs, run by hand)
 The built interface in a Chromium against `sr-vaultd` as a process of its own:

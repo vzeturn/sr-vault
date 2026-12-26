@@ -372,7 +372,15 @@ async fn a_list_of_accounts_that_is_not_whole_lets_the_shares_decide() {
     let password = "a made up password of the new owner";
     let no = recover(&r.s, &r.shares[..3], name, password).await;
     assert!(no["recovered"].is_null(), "an owner can sign in");
-    let r = r.lose(&collection(Table::LocalAccount), "x", false).await;
+    let accounts = collection(Table::LocalAccount);
+    let mine = r.s.app().vault.kv_list(&accounts, None, 10).unwrap();
+    // The lost account of somebody else says nothing about this owner, who still gets in.
+    let r = r.lose(&accounts, "x", false).await;
+    let no = recover(&r.s, &r.shares[..3], name, password).await;
+    assert!(no["recovered"].is_null(), "an owner can sign in");
+    owner_of(&r.s, &r.owner).await;
+    // His own one does.
+    let r = r.lose(&accounts, &mine[0].key, false).await;
     // Too few shares change nothing.
     let no = recover(&r.s, &r.shares[..2], name, password).await;
     assert!(no["recovered"].is_null());
