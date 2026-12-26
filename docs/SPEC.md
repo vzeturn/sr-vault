@@ -82,7 +82,7 @@ Services: an administrator registers each system, prepares it with a guided scri
 Readiness: the vault checks its environment first, recommends the fitting options with the reason and keeps checking. Details: docs/readiness.md.
 
 ## 9. Defence in depth
-Kernel: nftables default drop, SYN cookies, per-source connection and new-connection limits, dynamic ban set with expiry, optional allow list of client subnets, admin subnet list separate from app subnet list.
+Kernel: nftables default drop, SYN cookies, per-source connection and new-connection limits, dynamic ban set with expiry, optional allow list of client subnets. v0.1.0 has one list for the vault and its administration; a different list of administration networks is refused (a separate list is not built yet).
 TLS: handshake timeout 5 s, limited concurrent handshakes, total and per IP.
 HTTP: header timeout 5 s, body 1 MiB (update upload is streamed separately), request timeout, HTTP/2 stream and reset limits, per-IP and per-identity token buckets; separate concurrency pools for UI, machine API and sign-in, so a flood of one leaves the others working. Overload answers 503 at once.
 Sign-in: exponential delay per account and per IP, no permanent lock from outside (it would itself be a denial of service), identical answers and similar timing for unknown accounts.

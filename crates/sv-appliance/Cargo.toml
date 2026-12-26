@@ -4,9 +4,43 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "Installer, console and root helper of the SR Vault appliance"
+
+# sv-server only needs the protocol and the client: it takes this crate with default-features = false.
+[features]
+default = ["bins"]
+bins = ["dep:ratatui", "dep:rustls", "dep:argon2", "dep:toml"]
+
+[[bin]]
+name = "sv-installer"
+required-features = ["bins"]
+
+[[bin]]
+name = "sv-console"
+required-features = ["bins"]
+
+[[bin]]
+name = "sv-sysd"
+required-features = ["bins"]
 
 [dependencies]
 sv-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+aws-lc-rs = { workspace = true }
+ipnet = { version = "2.12", features = ["serde"] }
+nix = { version = "0.31", features = ["fs", "hostname", "mount", "net", "poll", "socket", "term", "time", "user"] }
+semver = { version = "1", features = ["serde"] }
+ratatui = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+argon2 = { workspace = true, optional = true }
+toml = { version = "1.2", optional = true }
+
+[dev-dependencies]
+rcgen = { workspace = true }
+tempfile = "3"
 
 [lints]
 workspace = true

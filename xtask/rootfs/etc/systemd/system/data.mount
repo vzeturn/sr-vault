@@ -1,0 +1,13 @@
+# sv-sysd opens the partition and then starts this unit. It must not be part of the boot (no default dependencies, wanted by nobody):
+# the boot would wait 90 s for a device that only appears later.
+[Unit]
+Description=Encrypted data of the vault
+DefaultDependencies=no
+Conflicts=umount.target
+Before=umount.target
+
+[Mount]
+What=/dev/mapper/sv-data
+Where=/data
+Type=ext4
+Options=nosuid,nodev,noexec

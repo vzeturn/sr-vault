@@ -1,0 +1,242 @@
+//! Full screen form on the Linux console.
+use super::{Lang, Ui};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Text};
+use ratatui::widgets::{Block, List, ListState, Paragraph, Wrap};
+use ratatui::{DefaultTerminal, Frame};
+use std::io;
+use std::time::Duration;
+use zeroize::Zeroize;
+
+const REFRESH: Duration = Duration::from_secs(3);
+/// A person who left a password or a form open: go back.
+const IDLE: u32 = 100;
+
+pub struct Tui {
+    terminal: DefaultTerminal,
+    pub lang: Lang,
+    log: Vec<String>,
+}
+
+impl Tui {
+    pub fn new(lang: Lang) -> io::Result<Self> {
+        Ok(Self {
+            terminal: ratatui::try_init()?,
+            lang,
+            log: vec![],
+        })
+    }
+    fn key(&self, wait: Duration) -> io::Result<Option<KeyEvent>> {
+        if !event::poll(wait)? {
+            return Ok(None);
+        }
+        Ok(match event::read()? {
+            Event::Key(k) if k.kind != KeyEventKind::Release => Some(k),
+            _ => None,
+        })
+    }
+}
+impl Drop for Tui {
+    fn drop(&mut self) {
+        ratatui::restore();
+    }
+}
+
+fn frame(f: &mut Frame<'_>, title: &str, help: &str) -> Rect {
+    let [main, foot] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
+    let block = Block::bordered()
+        .title(format!(" SR Vault - {title} "))
+        .border_style(Style::new().fg(Color::Cyan));
+    let inner = block.inner(main);
+    f.render_widget(block, main);
+    f.render_widget(
+        Paragraph::new(help).style(Style::new().fg(Color::Gray)),
+        foot,
+    );
+    inner.inner(ratatui::layout::Margin::new(1, 0))
+}
+
+fn text(lines: &[String]) -> Text<'_> {
+    lines
+        .iter()
+        .map(|l| {
+            if l.starts_with('!') {
+                Line::styled(
+                    l.as_str(),
+                    Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Line::raw(l.as_str())
+            }
+        })
+        .collect()
+}
+
+fn rows(lines: &[String], width: u16) -> u16 {
+    let w = usize::from(width.max(1));
+    u16::try_from(
+        lines
+            .iter()
+            .map(|l| l.chars().count().div_ceil(w).max(1))
+            .sum::<usize>(),
+    )
+    .unwrap_or(u16::MAX)
+}
+
+impl Ui for Tui {
+    fn language(&mut self, l: Lang) {
+        self.lang = l;
+    }
+    fn menu(
+        &mut self,
+        title: &str,
+        view: &mut dyn FnMut() -> Vec<String>,
+        items: &[String],
+    ) -> io::Result<usize> {
+        let help = self
+            .lang
+            .t("Mũi tên: chọn   Enter: mở", "Arrows: choose   Enter: open");
+        let mut state = ListState::default().with_selected(Some(0));
+        let mut lines = view();
+        loop {
+            self.terminal.draw(|f| {
+                let area = frame(f, title, help);
+                let need = rows(&lines, area.width).saturating_add(1);
+                let list_rows = u16::try_from(items.len()).unwrap_or(u16::MAX);
+                let [top, bottom] = Layout::vertical([
+                    Constraint::Length(
+                        need.min(area.height.saturating_sub(list_rows.min(area.height / 2))),
+                    ),
+                    Constraint::Min(1),
+                ])
+                .areas(area);
+                f.render_widget(Paragraph::new(text(&lines)).wrap(Wrap { trim: false }), top);
+                let list = List::new(items.iter().map(String::as_str))
+                    .highlight_symbol("> ")
+                    .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+                f.render_stateful_widget(list, bottom, &mut state);
+            })?;
+            match self.key(REFRESH)?.map(|k| k.code) {
+                None => lines = view(),
+                Some(KeyCode::Up) => state.select_previous(),
+                Some(KeyCode::Down | KeyCode::Tab) => state.select_next(),
+                Some(KeyCode::Char(c)) => {
+                    if let Some(n) = c
+                        .to_digit(10)
+                        .and_then(|n| (n as usize).checked_sub(1))
+                        .filter(|n| *n < items.len())
+                    {
+                        state.select(Some(n));
+                    }
+                }
+                Some(KeyCode::Enter) => {
+                    return Ok(state
+                        .selected()
+                        .unwrap_or(0)
+                        .min(items.len().saturating_sub(1)));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn input(
+        &mut self,
+        title: &str,
+        hint: &[String],
+        start: &str,
+        secret: bool,
+    ) -> io::Result<Option<String>> {
+        let help = self.lang.t(
+            "Enter: nhận   Esc: quay lại   Ctrl+U: xóa dòng",
+            "Enter: accept   Esc: back   Ctrl+U: clear",
+        );
+        let mut value = start.to_owned();
+        let mut idle = 0;
+        loop {
+            let mut shown = if secret {
+                "*".repeat(value.chars().count())
+            } else {
+                value.clone()
+            };
+            self.terminal.draw(|f| {
+                let area = frame(f, title, help);
+                let need = rows(hint, area.width)
+                    .saturating_add(1)
+                    .min(area.height.saturating_sub(3));
+                let [top, field, _] = Layout::vertical([
+                    Constraint::Length(need),
+                    Constraint::Length(3),
+                    Constraint::Min(0),
+                ])
+                .areas(area);
+                f.render_widget(Paragraph::new(text(hint)).wrap(Wrap { trim: false }), top);
+                // Keep the end of a long value visible.
+                let room = usize::from(field.width.saturating_sub(4));
+                let skip = shown.chars().count().saturating_sub(room);
+                let part: String = shown.chars().skip(skip).collect();
+                let x = field.x + 1 + u16::try_from(part.chars().count()).unwrap_or(0);
+                f.render_widget(Paragraph::new(part).block(Block::bordered()), field);
+                f.set_cursor_position((x, field.y + 1));
+            })?;
+            shown.zeroize();
+            let Some(k) = self.key(REFRESH)? else {
+                idle += 1;
+                if secret && idle > IDLE {
+                    value.zeroize();
+                    return Ok(None);
+                }
+                continue;
+            };
+            idle = 0;
+            match k.code {
+                KeyCode::Enter => return Ok(Some(value)),
+                KeyCode::Esc => {
+                    value.zeroize();
+                    return Ok(None);
+                }
+                KeyCode::Backspace => drop(value.pop()),
+                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    value.zeroize()
+                }
+                KeyCode::Char(c)
+                    if !k.modifiers.contains(KeyModifiers::CONTROL) && value.len() < 512 =>
+                {
+                    value.push(c)
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn message(&mut self, title: &str, lines: &[String]) -> io::Result<()> {
+        let help = self.lang.t("Enter: tiếp tục", "Enter: go on");
+        self.log.clear();
+        loop {
+            self.terminal.draw(|f| {
+                let area = frame(f, title, help);
+                f.render_widget(Paragraph::new(text(lines)).wrap(Wrap { trim: false }), area);
+            })?;
+            if self.key(REFRESH)?.is_some_and(|k| k.code == KeyCode::Enter) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn progress(&mut self, title: &str, line: &str) -> io::Result<()> {
+        self.log.push(line.to_owned());
+        let log = &self.log;
+        self.terminal.draw(|f| {
+            let area = frame(f, title, "");
+            let first = log.len().saturating_sub(usize::from(area.height));
+            f.render_widget(
+                Paragraph::new(text(&log[first..])).wrap(Wrap { trim: false }),
+                area,
+            );
+        })?;
+        Ok(())
+    }
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=Closed firewall until the settings are loaded
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/lib/sv/closed.nft
+
+[Install]
+WantedBy=sysinit.target

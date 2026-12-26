@@ -1,0 +1,43 @@
+[Unit]
+Description=SR Vault system helper
+ConditionKernelCommandLine=sv.id
+Requires=sv-firewall.service
+After=sv-firewall.service systemd-tmpfiles-setup.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/sv-sysd
+Restart=always
+RestartSec=1
+TimeoutStartSec=300
+RuntimeDirectory=sv
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_IPC_LOCK CAP_KILL CAP_SYS_RESOURCE
+NoNewPrivileges=yes
+# No ProtectSystem: the root file system is a read-only image anyway, and the bind mounts it needs would hide the data partition,
+# which is mounted only after this service has opened it.
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+DeviceAllow=char-* rw
+DeviceAllow=block-* rw
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6 AF_PACKET AF_ALG
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount sethostname
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
