@@ -35,11 +35,45 @@ secret_dto!(
     }
 );
 shown!(MicrosoftRedeem, token_url, client_id);
+dto!(
+    /// GET /settings/microsoft: the settings, and what is still missing before they can be switched on.
+    pub struct MicrosoftStatus {
+        #[serde(flatten)]
+        settings: MicrosoftSettings,
+        /// The test sign-in passed for exactly these ids and this address, and counts until then for switching on.
+        test_valid_until: Option<TimeMs>,
+        /// An emergency account with a second factor has signed in: the way back when Microsoft does not work.
+        way_back: bool,
+    }
+);
 secret_dto!(
-    /// POST /auth/microsoft/finish. The page sends the ID token only, no other token.
+    /// Answer of POST /settings/microsoft/test/start: the page goes to this address.
+    pub struct MicrosoftStart {
+        url: String,
+    }
+);
+shown!(MicrosoftStart);
+dto!(
+    /// Answer of POST /settings/microsoft/test/finish. Nobody was signed in and nothing was linked.
+    pub struct MicrosoftTestResult {
+        ok: bool,
+        message: String,
+        /// Name of the Microsoft account that came back.
+        account: Option<String>,
+    }
+);
+secret_dto!(
+    /// POST /auth/microsoft/finish and /settings/microsoft/test/finish. The page sends the ID token only, no other token,
+    /// or the error that Microsoft gave.
     pub struct MicrosoftFinish {
         state: String,
+        #[serde(default)]
         id_token: String,
+        /// The parameter `error` of the address, or of the answer of the token address.
+        #[serde(default)]
+        error: Option<String>,
+        #[serde(default)]
+        error_description: Option<String>,
     }
 );
 shown!(MicrosoftFinish);
@@ -51,11 +85,14 @@ secret_dto!(
         link_ticket: Option<String>,
         /// Page of the vault to go to.
         return_to: String,
+        /// With `link_ticket`: name of the Microsoft account, to be shown with "use another account".
+        #[serde(default)]
+        microsoft_name: Option<String>,
     }
 );
 shown!(MicrosoftSignIn, return_to);
 secret_dto!(
-    /// POST /auth/microsoft/link: proves the directory account. Answers `MicrosoftSignIn`.
+    /// POST /auth/microsoft/link: proves the directory account. Answers `MicrosoftLinkFactor`.
     pub struct MicrosoftLinkRequest {
         ticket: String,
         username: String,
@@ -63,9 +100,72 @@ secret_dto!(
     }
 );
 shown!(MicrosoftLinkRequest);
+secret_dto!(
+    /// Answer of POST /auth/microsoft/link. Show both names before the code is typed. The ticket goes to /auth/totp, or
+    /// to /auth/totp/enrol when `enrolled` is false, as after a password.
+    pub struct MicrosoftLinkFactor {
+        ticket: String,
+        enrolled: bool,
+        /// Name of the Microsoft account.
+        microsoft: String,
+        /// Login of the directory account.
+        directory: String,
+        /// The names differ: after the code an administrator has to confirm.
+        needs_administrator: bool,
+    }
+);
+shown!(MicrosoftLinkFactor, enrolled, needs_administrator);
+dto!(
+    /// What became of a link after the code.
+    pub struct MicrosoftLink {
+        /// False: waits for an administrator.
+        made: bool,
+        waits_until: Option<TimeMs>,
+    }
+);
+secret_dto!(
+    /// Answer of /auth/totp: `Me`, and with a link what became of it.
+    pub struct SignedIn {
+        #[serde(flatten)]
+        me: Me,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<MicrosoftLink>,
+    }
+);
+shown!(SignedIn, me, link);
+dto!(
+    /// GET /auth/microsoft/links: a link that waits, because the names differ.
+    pub struct MicrosoftLinkInfo {
+        /// Identity of the Microsoft account.
+        microsoft: String,
+        microsoft_name: Option<String>,
+        microsoft_display: String,
+        /// Identity of the directory account.
+        account: String,
+        account_login: String,
+        account_mail: Option<String>,
+        account_display: String,
+        requested_at: TimeMs,
+        ends_at: TimeMs,
+    }
+);
+secret_dto!(
+    /// POST /auth/microsoft/links, with step-up. Accepting needs a code of the administrator's app in this call.
+    pub struct MicrosoftLinkDecision {
+        microsoft: String,
+        account: String,
+        accept: bool,
+        #[serde(default)]
+        code: Option<String>,
+        #[serde(default)]
+        next_code: Option<String>,
+    }
+);
+shown!(MicrosoftLinkDecision, microsoft, account, accept);
 
 dto!(
-    /// A signing key as Microsoft publishes it. Public.
+    /// A signing key as Microsoft publishes it. Public. The server also takes the whole entry of Microsoft, and then leaves
+    /// out keys of another tenant, cloud or kind: hand it on unchanged.
     pub struct MicrosoftKey {
         kid: String,
         /// base64url, as in the key list.
@@ -84,7 +184,9 @@ tags!(MicrosoftKeyState {
     Reported,
     Accepted,
     /// Accepted, and Microsoft no longer lists it.
-    Leaving
+    Leaving,
+    /// Taken away by an administrator. Reports do not bring it back; accepting it does.
+    Removed
 });
 dto!(
     /// GET /auth/microsoft/keys
@@ -93,18 +195,26 @@ dto!(
         /// SHA-256 of the key as hex, to compare on the screen.
         fingerprint: String,
         state: MicrosoftKeyState,
+        /// Who saw it, and for `Leaving` who did not see it any more.
         reported_by: Vec<String>,
+        /// Since when the key is in this state. Both hold the same time.
         first_seen: TimeMs,
         last_seen: TimeMs,
         accepted_at: Option<TimeMs>,
         accepted_by: Vec<String>,
     }
 );
-dto!(
-    /// POST /auth/microsoft/keys/{kid}, with step-up. `accept` false removes the key at once.
+secret_dto!(
+    /// POST /auth/microsoft/keys/{kid}, with step-up and a code of the administrator's app in this call. `accept` false
+    /// removes the key at once.
     pub struct MicrosoftKeyDecision {
         /// The one that was on the screen: a key that changed in between is not accepted.
         fingerprint: String,
         accept: bool,
+        #[serde(default)]
+        code: String,
+        #[serde(default)]
+        next_code: Option<String>,
     }
 );
+shown!(MicrosoftKeyDecision, fingerprint, accept);

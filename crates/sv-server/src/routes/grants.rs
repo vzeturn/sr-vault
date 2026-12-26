@@ -76,7 +76,16 @@ fn put(app: &App, req: &Req, old: Option<&Grant>) -> Result<Response, Fail> {
         system_role: input.system_role,
         expires_at: input.expires_at,
     };
-    ok(&app.vault.put_grant(&req.ctx, grant)?)
+    let done = app.vault.put_grant(&req.ctx, grant)?;
+    if let Some(old) = old
+        && old.system_role.is_some()
+        && ((done.system_role, done.subject_kind, &done.subject)
+            != (old.system_role, old.subject_kind, &old.subject)
+            || done.expires_at.is_some_and(|at| at <= app.now()))
+    {
+        people::role_taken(app, old.subject_kind, &old.subject)?;
+    }
+    ok(&done)
 }
 
 fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -90,6 +99,12 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    app.vault.delete_grant(&req.ctx, req.param("id"))?;
+    let id = req.param("id");
+    let old = app.vault.list_grants(&req.ctx)?;
+    let old = old.into_iter().find(|g| g.id == id);
+    app.vault.delete_grant(&req.ctx, id)?;
+    if let Some(old) = old.filter(|g| g.system_role.is_some()) {
+        people::role_taken(app, old.subject_kind, &old.subject)?;
+    }
     done()
 }

@@ -3,8 +3,8 @@
 //! Every method is one compare-and-swap in one transaction of the vault. The row key is a hash; the real key stands
 //! in front of the value inside the encrypted part, because `list` has to give it back.
 //!
-//! Open SAML requests, tickets between two factors and used AWS signatures stay in memory. A stranger can create
-//! the first kind without signing in, so they must not reach the disk; and an answer to a request that a restart
+//! Open requests to SAML and to Microsoft, tickets between two factors and used AWS signatures stay in memory. A stranger
+//! can create the first two kinds without signing in, so they must not reach the disk; and an answer to a request that a restart
 //! has forgotten is refused, so nothing can be used twice.
 use crate::error::Fail;
 use std::cell::RefCell;
@@ -222,7 +222,9 @@ impl Store for VaultStore {
 /// Short-lived records in memory, everything else in the vault.
 pub struct SplitStore {
     disk: VaultStore,
-    memory: MemoryStore,
+    memory: Arc<MemoryStore>,
+    /// Open requests to Microsoft.
+    requests: MemoryStore,
 }
 
 impl SplitStore {
@@ -230,14 +232,25 @@ impl SplitStore {
     pub fn new(vault: Arc<Vault>) -> Self {
         Self {
             disk: VaultStore::new(vault),
-            memory: MemoryStore::default(),
+            memory: Arc::default(),
+            requests: MemoryStore::default(),
+        }
+    }
+    /// The same storage, but with open requests to Microsoft of its own: what begins at one cannot end at the other.
+    #[must_use]
+    pub fn beside(&self) -> Self {
+        Self {
+            disk: VaultStore::new(Arc::clone(&self.disk.vault)),
+            memory: Arc::clone(&self.memory),
+            requests: MemoryStore::default(),
         }
     }
     fn part(&self, table: Table) -> &dyn Store {
         match table {
             Table::SamlRequest | Table::SamlAssertion | Table::Ticket | Table::AwsReplay => {
-                &self.memory
+                &*self.memory
             }
+            Table::OidcRequest => &self.requests,
             _ => &self.disk,
         }
     }
@@ -278,7 +291,8 @@ impl Store for SplitStore {
         self.part(table).count(table)
     }
     fn purge_expired(&self, now: i64) -> Result<usize, StoreError> {
-        Ok(self.memory.purge_expired(now)? + self.disk.purge_expired(now)?)
+        let memory = self.memory.purge_expired(now)? + self.requests.purge_expired(now)?;
+        Ok(memory + self.disk.purge_expired(now)?)
     }
 }
 

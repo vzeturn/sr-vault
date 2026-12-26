@@ -4,6 +4,7 @@ use crate::config::{Config, ConfigError};
 use crate::denials::Denials;
 use crate::error::Fail;
 use crate::limits::Limiter;
+use crate::microsoft::Trial;
 use crate::tls::{TlsError, TlsState};
 use crate::{authstore::SplitStore, settings, setup};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -108,8 +109,45 @@ impl AlertSink for AuditAlerts {
             Alert::PersonsUnlinked { identity, by } => event
                 .target(identity, None)
                 .detail("by", by.as_deref().unwrap_or("vault")),
+            Alert::MicrosoftCodesBlocked { factor } => event.target(factor, None),
+            Alert::LinkRequested {
+                identity,
+                person,
+                ends_at,
+            } => event
+                .target(identity, None)
+                .detail("person", person)
+                .detail("ends_at", *ends_at),
+            Alert::LinkRefused {
+                identity,
+                person,
+                by,
+            } => event
+                .target(identity, None)
+                .detail("person", person)
+                .detail("by", by),
+            Alert::SigningKeyReported {
+                kid,
+                fingerprint,
+                by,
+            } => event.target(fingerprint, Some(kid)).detail("by", by),
+            Alert::SigningKeyAccepted {
+                kid,
+                fingerprint,
+                by,
+            }
+            | Alert::SigningKeyRemoved {
+                kid,
+                fingerprint,
+                by,
+            } => event
+                .target(fingerprint, Some(kid))
+                .detail("by", by.join(", ")),
+            Alert::SigningKeyUnknown { kid } => event.detail("kid", kid),
+            Alert::SigningKeysUnknown => event,
+            // A new kind of alert is still recorded with its code, and the log says that details are missing.
             other => {
-                tracing::warn!(alert = other.code(), "this alert has no details here yet");
+                tracing::error!(alert = other.code(), "this alert has no details here yet");
                 event
             }
         };
@@ -131,12 +169,15 @@ pub struct Auth {
     pub sigv4: SigV4,
     pub saml: Option<Arc<SamlService>>,
     pub methods: AuthMethods,
+    /// The test sign-in at Microsoft. None: tenant id and client id are not saved.
+    pub trial: Option<Trial>,
     store: Arc<SplitStore>,
 }
 
 impl Auth {
     pub fn purge(&self, now: i64) -> Result<usize, sv_auth::StoreError> {
-        self.store.purge_expired(now)
+        let trial = self.trial.as_ref().map_or(Ok(0), |t| t.purge(now))?;
+        Ok(trial + self.store.purge_expired(now)?)
     }
 }
 
@@ -274,11 +315,15 @@ impl App {
         self.sync_auth(life);
     }
 
-    /// After a change of the SAML, LDAP or session settings. Open tickets and SAML requests go on.
+    /// After a change of the settings for signing in. Open tickets and requests to SAML and Microsoft go on; an open test of
+    /// the Microsoft sign-in ends.
     pub fn reload_auth(&self) -> Result<(), Fail> {
         let _life = self.life();
         let old = self.auth()?;
-        self.set_auth(Some(self.build_auth(Some(&old))?));
+        let new = self.build_auth(Some(&old))?;
+        self.set_auth(Some(Arc::clone(&new)));
+        // A sign-in through the old settings can have ended after the new services looked at the sessions.
+        new.sign_in.close_unbacked_sessions()?;
         Ok(())
     }
 
@@ -332,21 +377,29 @@ impl App {
             Arc::clone(&kept),
             Arc::clone(&clock),
         )?;
+        let mut wanted = crate::microsoft::load(self)?;
+        if wanted.enabled && saml.is_some() {
+            // The routes do not let this happen. Both together would let nobody in at all.
+            tracing::error!("SAML and Microsoft are both on; Microsoft stays off");
+            wanted.enabled = false;
+        }
+        let alerts: Arc<dyn AlertSink> = Arc::new(AuditAlerts(Arc::clone(&self.vault)));
+        let (oidc, trial) = crate::microsoft::services(self, &wanted, &store, &alerts).unzip();
+        let microsoft = oidc.as_ref().is_some_and(|o| o.is_enabled());
         let methods = AuthMethods {
             saml: saml.is_some(),
             ldap: directory.is_some(),
             local: true,
-            sso_label: label,
-            microsoft: false,
-            auto_sign_in: saml.is_some() && sso.auto_sign_in,
+            sso_label: if microsoft { wanted.label } else { label },
+            microsoft,
+            auto_sign_in: (saml.is_some() || microsoft) && sso.auto_sign_in,
         };
-        let alerts: Arc<dyn AlertSink> = Arc::new(AuditAlerts(Arc::clone(&self.vault)));
         let sign_in = SignIn::new(SignInParts {
             throttle: Throttle::new(ThrottleConfig::default(), Arc::clone(&clock))?,
             directory,
             local: Arc::clone(&local),
             saml: saml.clone(),
-            oidc: None,
+            oidc,
             people: People::new(Arc::clone(&kept), Arc::clone(&clock)),
             tickets: Tickets::new(Arc::clone(&kept), Arc::clone(&clock)),
             totp: TotpService::new(
@@ -366,6 +419,7 @@ impl App {
             sigv4,
             saml,
             methods,
+            trial,
             store,
         }))
     }

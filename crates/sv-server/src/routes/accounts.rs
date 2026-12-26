@@ -113,10 +113,15 @@ fn set_roles(
             app.vault.put_grant(ctx, grant)?;
         }
     }
+    let mut taken = false;
     for g in old {
         if g.system_role.is_some_and(|r| !wanted.contains(&r)) {
             app.vault.delete_grant(ctx, &g.id)?;
+            taken = true;
         }
+    }
+    if taken {
+        people::role_taken(app, SubjectKind::User, &local_id(&account.id))?;
     }
     Ok(())
 }

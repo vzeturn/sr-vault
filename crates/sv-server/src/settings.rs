@@ -11,6 +11,9 @@ pub const SSO: &str = "sso";
 pub const LDAP: &str = "ldap";
 pub const SESSION: &str = "session";
 pub const SYSLOG: &str = "syslog";
+pub const MICROSOFT: &str = "microsoft";
+/// Not a setting: the last test sign-in that passed.
+pub const MICROSOFT_TEST: &str = "microsoft-test";
 
 pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
     match vault.kv_get(COLLECTION, name)? {
@@ -21,6 +24,15 @@ pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, 
                 tracing::error!(name, "a stored setting cannot be read");
                 Fail::internal()
             }),
+    }
+}
+
+/// Like [`get`], but a record that cannot be read counts as none, so the page can save a new one and the other ways to
+/// sign in go on. [`get`] has written it to the log.
+pub fn readable<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
+    match get(vault, name) {
+        Err(f) if f == Fail::internal() => Ok(None),
+        other => other,
     }
 }
 

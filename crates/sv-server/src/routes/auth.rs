@@ -3,7 +3,7 @@
 //! A sign-in succeeds only when its audit record is on the disk: without it the new session is closed again.
 //! A refused one is recorded with the reason and a fingerprint of the typed name, because people type passwords
 //! into the wrong field.
-use super::{Access, Route, SMALL};
+use super::{Access, Route, SMALL, microsoft};
 use crate::authstore::audited;
 use crate::back::HOME;
 use crate::dispatch::{self, COOKIE, CSRF_HEADER, Req, bucket, done, ok, set_cookie};
@@ -24,8 +24,8 @@ use sv_auth::{AuthError, Refusal, Secret};
 use sv_core::AuditEvent;
 use sv_types::{
     AuthMethod, EnrolCode, EnrolCodeRequest, MachineSignIn, MachineToken, Me, NextFactor, Outcome,
-    PasswordSignIn, SamlStepUpRequest, SamlStepUpStart, StepUpPurpose, StepUpRequest, SystemRole,
-    TotpAnswer, TotpEnrolRequest, TotpEnrolment,
+    PasswordSignIn, SamlStepUpRequest, SamlStepUpStart, SignedIn, StepUpPurpose, StepUpRequest,
+    SystemRole, TotpAnswer, TotpEnrolRequest, TotpEnrolment,
 };
 use zeroize::Zeroizing;
 
@@ -139,7 +139,25 @@ pub static ROUTES: &[Route] = &[
 ];
 
 /// Records why a sign-in was refused and gives the answer, which says less.
-fn refuse(app: &App, req: &Req, action: &'static str, name: Option<&str>, e: AuthError) -> Fail {
+pub(super) fn refuse(
+    app: &App,
+    req: &Req,
+    action: &'static str,
+    name: Option<&str>,
+    e: AuthError,
+) -> Fail {
+    refuse_known(app, req, action, name, None, e)
+}
+
+/// `identity`: the account that was proved before the refusal.
+pub(super) fn refuse_known(
+    app: &App,
+    req: &Req,
+    action: &'static str,
+    name: Option<&str>,
+    identity: Option<&str>,
+    e: AuthError,
+) -> Fail {
     let why = e.audit_reason();
     let outcome = match e {
         // Guesses that nobody looked at are only counted: they can be many.
@@ -151,6 +169,9 @@ fn refuse(app: &App, req: &Req, action: &'static str, name: Option<&str>, e: Aut
         _ => Outcome::Failure,
     };
     let mut event = AuditEvent::new(action, outcome).detail("why", why);
+    if let Some(identity) = identity {
+        event = event.target(identity, None);
+    }
     if let Some(print) = name.and_then(|n| app.vault.fingerprint(&n.trim().to_lowercase()).ok()) {
         event = event.detail("name_fingerprint", print);
     }
@@ -167,12 +188,12 @@ fn typed(code: String) -> Secret {
 }
 
 /// One code, or two that the app shows one after the other.
-struct Typed(Secret, Option<Secret>);
+pub(super) struct Typed(Secret, Option<Secret>);
 impl Typed {
-    fn new(code: String, next: Option<String>) -> Self {
+    pub(super) fn new(code: String, next: Option<String>) -> Self {
         Self(typed(code), next.map(typed).filter(|c| !c.is_empty()))
     }
-    fn codes(&self) -> Codes<'_> {
+    pub(super) fn codes(&self) -> Codes<'_> {
         Codes {
             code: self.0.expose(),
             next: self.1.as_ref().map(Secret::expose),
@@ -187,7 +208,7 @@ const fn purpose_name(p: Purpose) -> &'static str {
     }
 }
 
-fn describe(app: &App, session: &Session, wrong_codes: u32) -> Result<Me, Fail> {
+pub(super) fn describe(app: &App, session: &Session, wrong_codes: u32) -> Result<Me, Fail> {
     let who = &session.principal;
     Ok(Me {
         id: who.id.clone(),
@@ -211,7 +232,7 @@ fn session_cookie(token: &str, rest: &str) -> Secret {
 }
 
 /// Last step of every sign-in of a person: the record, the end of the session before, the cookie.
-fn opened(
+pub(super) fn opened(
     app: &App,
     auth: &Auth,
     req: &Req,
@@ -251,7 +272,7 @@ fn methods(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
     ok(&app.auth()?.methods)
 }
 
-fn redirect(to: &str) -> Result<Response, Fail> {
+pub(super) fn redirect(to: &str) -> Result<Response, Fail> {
     let mut to = HeaderValue::from_str(to).map_err(|_| Fail::internal())?;
     to.set_sensitive(true);
     let mut res = StatusCode::SEE_OTHER.into_response();
@@ -411,12 +432,19 @@ fn totp(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         other => other,
     }
     .map_err(|e| refuse(app, req, "auth.sign_in", None, e))?;
-    let event = AuditEvent::new("auth.sign_in", Outcome::Success);
+    let mut event = AuditEvent::new("auth.sign_in", Outcome::Success);
+    let link = new.link.as_ref().map(microsoft::link);
+    if let Some(l) = &link {
+        event = event.detail("link", if l.made { "made" } else { "waits" });
+    }
     opened(app, &auth, req, &new, event, |s| {
         if enrolled {
             setup::owner_enrolled(app, &req.ctx, &s.principal)?;
         }
-        ok(&describe(app, s, new.wrong_codes)?)
+        ok(&SignedIn {
+            me: describe(app, s, new.wrong_codes)?,
+            link: link.clone(),
+        })
     })
 }
 
@@ -427,6 +455,15 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let code = enrol_code.map(|c| Secret::new(c.trim().to_owned()));
     let auth = app.auth()?;
     let (ctx, begun) = match code.filter(|c| !c.is_empty()) {
+        // Signed in at Microsoft without a second factor so far: the session stands for the first factor.
+        Some(code) if ticket.is_empty() => {
+            let (session, token) = dispatch::person(app, req)?;
+            session.check_csrf(req.header(CSRF_HEADER))?;
+            let begun = auth
+                .sign_in
+                .oidc_enrol_begin(token.expose(), code.expose(), req.ip);
+            (identity::signed_in(&req.ctx, &session), wait(begun))
+        }
         Some(code) => {
             let code = setup::owner_enrol_code(app, code.expose())?.unwrap_or(code);
             let sign_in = &auth.sign_in;

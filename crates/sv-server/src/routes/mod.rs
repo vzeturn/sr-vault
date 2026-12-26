@@ -17,6 +17,7 @@ pub mod brand;
 pub mod dashboard;
 pub mod grants;
 pub mod machines;
+pub mod microsoft;
 pub mod persons;
 pub mod secrets;
 pub mod settings;
@@ -171,7 +172,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 14] {
+fn tables() -> [&'static [Route]; 15] {
     [
         system::ROUTES,
         auth::ROUTES,
@@ -186,6 +187,7 @@ fn tables() -> [&'static [Route]; 14] {
         brand::ROUTES,
         dashboard::ROUTES,
         settings::ROUTES,
+        microsoft::ROUTES,
         crate::aws::ROUTES,
     ]
 }

@@ -6,7 +6,7 @@ use crate::error::Fail;
 use crate::settings::{self as stored, LDAP, SAML, SESSION, SSO, SYSLOG};
 use crate::setup::wait;
 use crate::state::App;
-use crate::syslog;
+use crate::{microsoft, syslog};
 use axum::response::Response;
 use serde::Serialize;
 use serde_json::Value;
@@ -24,11 +24,12 @@ use sv_types::{
 };
 use zeroize::Zeroize as _;
 
-const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
+pub(super) const READERS: Access =
+    Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
 const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
-const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
+pub(super) const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
 pub const CHANGE: &str = "settings.change";
-const TEST: &str = "settings.test";
+pub(super) const TEST: &str = "settings.test";
 
 pub static ROUTES: &[Route] = &[
     Route::get("/api/v1/settings/saml", READERS, |app, _| ok(&saml(app)?)),
@@ -87,7 +88,13 @@ fn changed<T: Serialize>(old: &T, new: &T) -> Result<String, Fail> {
     Ok(names.map(String::as_str).collect::<Vec<_>>().join(", "))
 }
 
-fn save<T: Serialize>(app: &App, req: &Req, name: &str, old: &T, new: &T) -> Result<(), Fail> {
+pub(super) fn save<T: Serialize>(
+    app: &App,
+    req: &Req,
+    name: &str,
+    old: &T,
+    new: &T,
+) -> Result<(), Fail> {
     let event = AuditEvent::new(CHANGE, Outcome::Success)
         .target(name, None)
         .detail("changed", changed(old, new)?);
@@ -167,6 +174,11 @@ fn put_saml(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     stored::check_saml(&new)?;
     let _one = app.changes();
+    if new.enabled && microsoft::is_on(app)? {
+        return Err(Fail::conflict_because(
+            "The sign-in at Microsoft is on. Only one of SAML and Microsoft can be on: switch Microsoft off first.",
+        ));
+    }
     save(app, req, SAML, &saml(app)?, &new)?;
     app.reload_auth()?;
     ok(&new)

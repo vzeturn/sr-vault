@@ -35,6 +35,13 @@ const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; sty
                    img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; \
                    base-uri 'none'; frame-ancestors 'none'";
 
+/// On this page the browser redeems the code and, for administrators, reads the signing keys. Only here a script may talk to
+/// Microsoft.
+const CSP_MICROSOFT: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
+                   img-src 'self' data:; font-src 'self'; \
+                   connect-src 'self' https://login.microsoftonline.com; form-action 'self'; \
+                   base-uri 'none'; frame-ancestors 'none'";
+
 /// What the listener knows about a connection.
 #[derive(Debug, Clone)]
 pub struct Peer {
@@ -225,6 +232,19 @@ fn answer(fail: &Fail, req: &Request) -> Response {
     fail.answer(&id.unwrap_or_default())
 }
 
+/// The page to which Microsoft sends the browser is the interface itself, with an own rule for its connections.
+fn page_of(path: &str, headers: &HeaderMap) -> Option<Response> {
+    if path != sv_auth::oidc::CALLBACK_PATH {
+        return assets::serve(path, headers);
+    }
+    let mut res = assets::serve("/", headers)?;
+    res.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP_MICROSOFT),
+    );
+    Some(res)
+}
+
 async fn file(req: Request) -> Response {
     let apps = req
         .extensions()
@@ -232,7 +252,7 @@ async fn file(req: Request) -> Response {
         .is_some_and(|c| c.peer.applications_only);
     if !apps
         && matches!(*req.method(), Method::GET | Method::HEAD)
-        && let Some(r) = assets::serve(req.uri().path(), req.headers())
+        && let Some(r) = page_of(req.uri().path(), req.headers())
     {
         return r;
     }

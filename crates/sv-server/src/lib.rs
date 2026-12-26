@@ -22,6 +22,7 @@ pub mod error;
 pub mod identity;
 pub mod limits;
 pub mod logging;
+pub mod microsoft;
 pub mod people;
 pub mod routes;
 pub mod server;
