@@ -5,6 +5,7 @@ use crate::crypto::Secret;
 use crate::error::{AuthError, Refusal};
 use crate::ldap::{AccountGate, PasswordDirectory};
 use crate::local::LocalAccounts;
+use crate::oidc::OidcService;
 use crate::person::{LinkSource, People, ldap_identity};
 use crate::principal::Principal;
 use crate::saml::{SamlClock, SamlPurpose, SamlService, SamlStart};
@@ -15,6 +16,11 @@ use crate::totp::{Codes, Enrolment, TotpService};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use sv_types::AuthMethod;
+
+mod keys;
+mod microsoft;
+mod requests;
+pub use microsoft::{LinkPreview, OidcOutcome, OidcRefused};
 
 /// Which list of accounts the person chose. The answer never says that a name is on the other one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +36,8 @@ pub struct FirstFactor {
     /// False: the person has to enrol first, see [`SignIn::enrol_begin`].
     pub enrolled: bool,
     pub principal: Principal,
+    /// Some: a Microsoft account is to be linked, see [`SignIn::oidc_link`].
+    pub link: Option<LinkPreview>,
 }
 
 /// Secret to show once as text and QR code, and the ticket for [`SignIn::enrol_confirm`].
@@ -59,9 +67,15 @@ pub enum SamlOutcome {
 /// What [`SignIn`] is made of. `directory` and `saml` are None while they are switched off.
 pub struct SignInParts {
     pub throttle: Throttle,
+    /// A Microsoft sign-in takes its rights from here too. If only the sign-in with a password is switched
+    /// off, leave this in place and do not call [`SignIn::password`] with [`Realm::Directory`].
     pub directory: Option<Arc<dyn PasswordDirectory>>,
     pub local: Arc<LocalAccounts>,
     pub saml: Option<Arc<SamlService>>,
+    /// May be there while it is not enabled, so that its signing keys can be prepared. Once it is enabled,
+    /// `saml` must be None, or neither of the two signs anybody in. While it is missing here nobody drops
+    /// the open reports of a person whose access ends, so leave it in place when it is only switched off.
+    pub oidc: Option<Arc<OidcService>>,
     pub people: People,
     pub tickets: Tickets,
     pub totp: TotpService,
@@ -103,9 +117,12 @@ fn was_checked(e: &AuthError) -> bool {
 }
 
 impl SignIn {
-    #[must_use]
-    pub fn new(parts: SignInParts) -> Self {
-        Self { parts }
+    /// Also closes the sessions through Microsoft that the settings do not allow any more, see
+    /// [`Self::close_unbacked_sessions`].
+    pub fn new(parts: SignInParts) -> Result<Self, AuthError> {
+        let new = Self { parts };
+        new.close_unbacked_sessions()?;
+        Ok(new)
     }
 
     /// Settles the attempts of one try: good, wrong, or not decided at all.
@@ -128,14 +145,14 @@ impl SignIn {
         result
     }
 
-    /// First factor: name and password. Never opens a session.
-    pub async fn password(
+    /// Checks name and password, counted for the name, the account behind it and the address.
+    async fn check_password(
         &self,
         realm: Realm,
         username: &str,
         password: &Secret,
         ip: IpAddr,
-    ) -> Result<FirstFactor, AuthError> {
+    ) -> Result<Holder, AuthError> {
         let p = &self.parts;
         let prefix = match realm {
             Realm::Directory => "directory",
@@ -165,17 +182,30 @@ impl SignIn {
             }
             (Realm::Directory, Some(d)) => {
                 let found = d.check(username, password, &gate).await;
-                found.map(|principal| Holder {
-                    principal,
-                    generation: 0,
-                })
+                found.map(Holder::new)
             }
             (Realm::Directory, None) => Err(AuthError::Config("the directory is off".into())),
         };
         let asked = gate.asked.into_inner();
         let inner = asked.unwrap_or_else(PoisonError::into_inner);
         let attempts = inner.into_iter().filter_map(|(_, a)| a);
-        let mut holder = self.settle(attempts.chain([attempt]), result)?;
+        self.settle(attempts.chain([attempt]), result)
+    }
+
+    /// First factor: name and password. Never opens a session.
+    pub async fn password(
+        &self,
+        realm: Realm,
+        username: &str,
+        password: &Secret,
+        ip: IpAddr,
+    ) -> Result<FirstFactor, AuthError> {
+        let holder = self.check_password(realm, username, password, ip).await?;
+        self.first_factor(holder)
+    }
+
+    fn first_factor(&self, mut holder: Holder) -> Result<FirstFactor, AuthError> {
+        let p = &self.parts;
         holder.principal.person = p.people.person_of(&holder.principal.id)?;
         let enrolled = p.totp.is_enrolled(holder.principal.factor_key())?;
         let purpose = if enrolled {
@@ -187,6 +217,7 @@ impl SignIn {
             ticket: p.tickets.issue(&holder, purpose)?,
             enrolled,
             principal: holder.principal,
+            link: None,
         })
     }
 
@@ -199,7 +230,14 @@ impl SignIn {
         check: impl FnOnce(&str) -> Result<T, AuthError>,
     ) -> Result<T, AuthError> {
         let key = who.factor_key();
-        let attempt = self.parts.throttle.begin(&format!("code:{key}"), ip)?;
+        // Counted apart, so nobody who gets a Microsoft session can keep the owner waiting at the sign-in
+        // with the password.
+        let way = if who.microsoft.is_some() {
+            "code-microsoft"
+        } else {
+            "code"
+        };
+        let attempt = self.parts.throttle.begin(&format!("{way}:{key}"), ip)?;
         self.settle([attempt], check(key))
     }
 
@@ -285,7 +323,7 @@ impl SignIn {
         let wrong_codes = p.totp.take_wrong_codes(who.factor_key())?;
         Ok(NewSession {
             wrong_codes,
-            ..self.open(holder, true, true)?
+            ..self.complete(holder)?
         })
     }
 
@@ -307,16 +345,15 @@ impl SignIn {
     /// it, see [`StepUpPurpose::Enrol`]: a stolen cookie must not be enough for a second factor in strange
     /// hands, not even shortly after the owner signed in or confirmed something else.
     pub fn enrol_from_session(&self, session: &Session) -> Result<EnrolStart, AuthError> {
-        if session.principal.method != AuthMethod::Saml {
+        // A Microsoft session is no proof: others can get tokens through the shared app registration. It
+        // needs the code of an administrator, see [`Self::oidc_enrol_begin`].
+        if session.principal.method != AuthMethod::Saml || session.principal.microsoft.is_some() {
             return Err(Refusal::EnrolmentNotAllowed.into());
         }
         if session.enrol_until.is_none() {
             return Err(Refusal::StepUpRequired.into());
         }
-        self.enrol(&Holder {
-            principal: session.principal.clone(),
-            generation: 0,
-        })
+        self.enrol(&Holder::new(session.principal.clone()))
     }
 
     fn enrol(&self, holder: &Holder) -> Result<EnrolStart, AuthError> {
@@ -345,7 +382,7 @@ impl SignIn {
             login: holder.principal.login.clone(),
         });
         let key = holder.principal.factor_key().to_owned();
-        let opened = self.open(holder, true, true);
+        let opened = self.complete(holder);
         if let Err(AuthError::Refused(_)) = opened {
             // The account or its link was taken away in the meantime. The new factor must not stay.
             self.parts.totp.reset(&key)?;
@@ -360,8 +397,21 @@ impl SignIn {
         Ok(
             (who.method != AuthMethod::BreakGlass || p.local.is_current(holder)?)
                 && p.people.person_of(&who.id)? == who.person
+                && self.still_backed(who)?
+                && holder
+                    .link
+                    .as_ref()
+                    .map_or(Ok(true), |l| self.still_backed(l))?
                 && (!needs_factor || p.totp.is_enrolled(who.factor_key())?),
         )
+    }
+
+    /// Both factors were given just now: makes the link that was asked for, if any, and opens the session.
+    fn complete(&self, holder: Holder) -> Result<NewSession, AuthError> {
+        match holder.link.clone() {
+            Some(microsoft) => self.complete_link(holder, &microsoft),
+            None => self.open(holder, true, true),
+        }
     }
 
     /// Opens the session and looks once more. A change by an administrator ends the sessions that it
@@ -372,7 +422,12 @@ impl SignIn {
             return Err(gone());
         }
         let sessions = &self.parts.sessions;
-        let new = sessions.open_browser(holder.principal.clone(), fresh)?;
+        let who = holder.principal.clone();
+        let new = if factor {
+            sessions.open_with_totp(who)?
+        } else {
+            sessions.open_browser(who, fresh)?
+        };
         match self.still_valid(&holder, factor) {
             Ok(true) => Ok(new),
             other => {
@@ -392,12 +447,40 @@ impl SignIn {
     ) -> Result<Session, AuthError> {
         let sessions = &self.parts.sessions;
         let session = sessions.check(token, false)?;
-        let (who, codes) = (&session.principal, codes.into());
-        self.guess_code(who, codes, ip, |key| self.parts.totp.verify(key, codes))?;
-        sessions.step_up(&sessions.handle(token), who, StepUpPurpose::Critical)
+        self.code_in_call(token, &session, codes.into(), ip)?;
+        sessions.step_up_totp(&sessions.handle(token), &session.principal)
+    }
+
+    /// Checks a TOTP code that was typed in an open session. Whoever has a Microsoft session has not shown
+    /// that they know the password, so there wrong codes are counted apart and the fifth in a row ends the
+    /// session.
+    fn code_in_call(
+        &self,
+        token: &str,
+        session: &Session,
+        codes: Codes<'_>,
+        ip: IpAddr,
+    ) -> Result<(), AuthError> {
+        let (who, totp) = (&session.principal, &self.parts.totp);
+        let sessions = &self.parts.sessions;
+        let microsoft = who.microsoft.is_some();
+        let done = self.guess_code(who, codes, ip, |key| {
+            if microsoft {
+                totp.verify_through_microsoft(key, codes)
+            } else {
+                totp.verify(key, codes)
+            }
+        });
+        if microsoft && done.as_ref().map_or_else(was_checked, |()| true) {
+            sessions.count_code(&sessions.handle(token), done.is_ok())?;
+        }
+        done?;
+        // It may have been ended while the caller asked the directory.
+        sessions.check(token, false).map(|_| ())
     }
 
     fn saml(&self) -> Result<&SamlService, AuthError> {
+        self.one_sso()?;
         self.parts
             .saml
             .as_deref()
@@ -441,17 +524,11 @@ impl SignIn {
         }
         who.person = self.parts.people.person_of(&who.id)?;
         match done.purpose {
-            SamlPurpose::SignIn => {
-                let holder = Holder {
-                    principal: who,
-                    generation: 0,
-                };
-                Ok(SamlOutcome::SignedIn {
-                    session: Box::new(self.open(holder, false, done.fresh)?),
-                    signer,
-                    clock,
-                })
-            }
+            SamlPurpose::SignIn => Ok(SamlOutcome::SignedIn {
+                session: Box::new(self.open(Holder::new(who), false, done.fresh)?),
+                signer,
+                clock,
+            }),
             SamlPurpose::StepUp { session, purpose } => Ok(SamlOutcome::SteppedUp {
                 session: Box::new(self.parts.sessions.step_up(&session, &who, purpose)?),
                 purpose,
@@ -463,11 +540,23 @@ impl SignIn {
 
     // ----- What administrators do. The caller has checked the role.
 
-    /// Ends every ticket and session of an identity or person.
+    /// Ends every ticket and session of an identity or person, or of a signing key, and then drops the
+    /// reports of keys and the waiting links that came from there.
     fn end_all(&self, key: &str) -> Result<(), AuthError> {
         self.parts.tickets.revoke_all(key)?;
         self.parts.sessions.close_all(key)?;
-        Ok(())
+        match &self.parts.oidc {
+            Some(oidc) => oidc.forget(key),
+            None => Ok(()),
+        }
+    }
+
+    /// Ends everything that is open of a person: tickets, sessions, reports of signing keys and waiting
+    /// links. To be called when a role is taken away. The second factor stays.
+    pub fn withdraw(&self, identity: &str) -> Result<(), AuthError> {
+        let person = self.parts.people.person_of(identity)?;
+        self.end_all(identity)?;
+        self.end_all(&person)
     }
 
     fn link(
@@ -500,6 +589,10 @@ impl SignIn {
     /// approving their own request is [`People::same_or_unlinked_person`]: for it a link by hand never
     /// proves that two accounts belong to different people.
     fn admin(&self, token: &str, concerned: &[&str]) -> Result<Principal, AuthError> {
+        Ok(self.admin_session(token, concerned)?.principal)
+    }
+
+    fn admin_session(&self, token: &str, concerned: &[&str]) -> Result<Session, AuthError> {
         let session = self.parts.sessions.check(token, true)?;
         if session.kind != SessionKind::Browser || session.step_up_until.is_none() {
             return Err(Refusal::StepUpRequired.into());
@@ -510,12 +603,18 @@ impl SignIn {
                 return Err(Refusal::LinkNotAllowed.into());
             }
         }
-        Ok(session.principal)
+        Ok(session)
     }
 
-    /// States that two identities are one person. Takes the token of the administrator's session.
+    /// States that two identities are one person. Takes the token of the administrator's session. Refused
+    /// for a Microsoft and a directory account: whoever has the one gets the rights of the other, so only
+    /// a full sign-in of the person joins them, see [`Self::oidc_link`].
     pub fn link_persons(&self, admin_token: &str, a: &str, b: &str) -> Result<(), AuthError> {
         let admin = self.admin(admin_token, &[a, b])?;
+        let one_is = |kind: &str| a.starts_with(kind) || b.starts_with(kind);
+        if one_is("oidc:") && one_is("ldap:") {
+            return Err(Refusal::LinkNotAllowed.into());
+        }
         self.link(a, b, LinkSource::Administrator, Some(&admin.id))
     }
 
@@ -540,7 +639,7 @@ impl SignIn {
         }
         self.parts.alerts.raise(Alert::PersonsUnlinked {
             identity: identity.to_owned(),
-            by: admin.id,
+            by: Some(admin.id),
         });
         Ok(true)
     }

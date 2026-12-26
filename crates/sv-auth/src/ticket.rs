@@ -19,6 +19,8 @@ pub enum Purpose {
     EnrolProof,
     /// Proof given, secret shown: confirm it with a first code.
     EnrolConfirm,
+    /// Signed in at Microsoft for the first time: sign in to the directory account with password and code.
+    Link,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -35,6 +37,29 @@ pub struct Holder {
     /// State of a break-glass account when its password was checked, see
     /// [`crate::local::LocalAccounts::is_current`]. 0 for everybody else.
     pub generation: u64,
+    /// Microsoft account that gets linked to `principal` once the second factor is good too.
+    #[serde(default)]
+    pub link: Option<Principal>,
+    /// For [`Purpose::Link`]: hash of the cookie of the browser that signed in at Microsoft.
+    #[serde(default)]
+    pub browser_hash: Option<String>,
+}
+
+impl Holder {
+    /// Without a generation and without a link.
+    #[must_use]
+    pub fn new(principal: Principal) -> Self {
+        Self {
+            principal,
+            generation: 0,
+            link: None,
+            browser_hash: None,
+        }
+    }
+
+    fn answers_to(&self, key: &str) -> bool {
+        self.principal.answers_to(key) || self.link.as_ref().is_some_and(|l| l.answers_to(key))
+    }
 }
 
 #[derive(Clone)]
@@ -133,9 +158,7 @@ impl Tickets {
         let mut gone = 0;
         for (id, raw) in self.store.list(Table::Ticket, now)? {
             let r: Record = crate::store::decode(&raw)?;
-            if r.holder.principal.answers_to(key)
-                && self.store.take(Table::Ticket, &id, now)?.is_some()
-            {
+            if r.holder.answers_to(key) && self.store.take(Table::Ticket, &id, now)?.is_some() {
                 gone += 1;
             }
         }
@@ -153,16 +176,13 @@ mod tests {
 
     fn setup() -> (Tickets, Arc<ManualClock>, Holder) {
         let clock = Arc::new(ManualClock::new(1_800_000_000_000));
-        let p = Holder {
-            principal: Principal::new(
-                "ldap:vault.test|1".into(),
-                AuthMethod::Ldap,
-                "alice@vault.test".into(),
-                "Alice".into(),
-                vec![],
-            ),
-            generation: 0,
-        };
+        let p = Holder::new(Principal::new(
+            "ldap:vault.test|1".into(),
+            AuthMethod::Ldap,
+            "alice@vault.test".into(),
+            "Alice".into(),
+            vec![],
+        ));
         let store = Arc::new(MemoryStore::default());
         (Tickets::new(store, clock.clone()), clock, p)
     }

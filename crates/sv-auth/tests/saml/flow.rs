@@ -7,6 +7,7 @@ use sv_auth::alert::{Alert, AlertSink};
 use sv_auth::crypto::sha256_hex;
 use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::local::{HashCost, LocalAccounts};
+use sv_auth::oidc::{AccountChoice, Administrators, OidcService, OidcSettings};
 use sv_auth::person::People;
 use sv_auth::saml::SamlStart;
 use sv_auth::session::{NewSession, SessionPolicy, Sessions, StepUpPurpose};
@@ -41,6 +42,13 @@ impl PasswordDirectory for Directory {
     ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
         Box::pin(async { Err(Refusal::UnknownAccount.into()) })
     }
+
+    fn look_up<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Principal, AuthError>> + Send + 'a>> {
+        Box::pin(async { Err(Refusal::UnknownAccount.into()) })
+    }
 }
 
 pub struct Flow {
@@ -52,7 +60,13 @@ pub struct Flow {
 }
 
 pub fn flow() -> Flow {
+    flow_with(|_| None)
+}
+
+/// With Microsoft sign-in beside SAML.
+fn flow_with(oidc: impl FnOnce(&World) -> Option<Arc<OidcService>>) -> Flow {
     let world = World::new();
+    let oidc = oidc(&world);
     let (store, clock) = (world.store.clone(), world.clock.clone());
     let service = SamlService::new(
         &settings(metadata(&[&MAIN], SSO)),
@@ -70,6 +84,7 @@ pub fn flow() -> Flow {
         directory: Some(Arc::new(Directory)),
         local: Arc::new(LocalAccounts::new(store.clone(), clock.clone(), cost).unwrap()),
         saml: Some(Arc::new(service.unwrap())),
+        oidc,
         people: People::new(store.clone(), clock.clone()),
         tickets: Tickets::new(store.clone(), clock.clone()),
         totp: TotpService::new(
@@ -83,7 +98,7 @@ pub fn flow() -> Flow {
         alerts: alerts.clone(),
     });
     Flow {
-        signin,
+        signin: signin.unwrap(),
         clock,
         alerts,
         world,
@@ -265,4 +280,92 @@ fn r23_r35_enrolment_needs_a_step_up_made_for_it() {
     f.step_up_for(StepUpPurpose::Enrol, token, |_| {}).unwrap();
     f.clock.advance(5 * 60_000);
     refused(f.enrol(token));
+}
+
+struct Everybody;
+
+impl Administrators for Everybody {
+    fn is_administrator(&self, _: &Principal) -> bool {
+        true
+    }
+}
+
+/// SAML is on, and the Microsoft sign-in is set up beside it.
+fn flow_beside(enabled: bool) -> Flow {
+    flow_with(|w| {
+        let settings = OidcSettings {
+            enabled,
+            tenant_id: "11111111-2222-4333-8444-555555555555".into(),
+            client_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".into(),
+            redirect_uri: "https://vault.example.test/signin/microsoft".into(),
+            equal_suffixes: Vec::new(),
+        };
+        let (store, clock) = (w.store.clone(), w.clock.clone());
+        let alerts = Arc::new(Alerts::default());
+        let new = OidcService::new(&settings, store, clock, Arc::new(Everybody), alerts);
+        Some(Arc::new(new.unwrap()))
+    })
+}
+
+/// K10 and K14: a step-up at the identity provider is not the TOTP of the vault, for the report of a
+/// Microsoft key as little as for the confirmation.
+#[tokio::test]
+async fn k10_keys_need_the_code_of_the_vault() {
+    let f = flow_beside(false);
+    // Gets as far as reading the list, which holds nothing.
+    let through = Some(Refusal::InvalidInput);
+    let report = async |t: &str| {
+        let r = f.signin.oidc_report_keys(t, "{}").await;
+        r.unwrap_err().refusal()
+    };
+    let accept = async |t: &str, code: &str| {
+        let r = f.signin.oidc_accept_keys(t, code, &[], Some("{}"), ip());
+        r.await.unwrap_err().refusal()
+    };
+    let no = Some(Refusal::VaultTotpRequired);
+    let new = f.sign_in();
+    let token = new.token.expose();
+    f.step_up(token, |_| {}).unwrap();
+    assert!(f.is_fresh(token));
+    assert_eq!(report(token).await, no);
+    let none = Some(Refusal::TotpNotEnrolled);
+    assert_eq!(accept(token, "123456").await, none);
+    f.step_up_for(StepUpPurpose::Enrol, token, |_| {}).unwrap();
+    assert_eq!(report(token).await, no);
+    let session = f.signin.sessions().check(token, false).unwrap();
+    let start = f.signin.enrol_from_session(&session).unwrap();
+    let secret = start.enrolment.secret_base32.expose();
+    let code = || {
+        f.clock.advance(30_000);
+        code_for_tests(secret, sv_auth::Clock::now_ms(&*f.clock)).unwrap()
+    };
+    let new = f.signin.enrol_confirm(start.ticket.expose(), &code(), ip());
+    let new = new.unwrap();
+    let token = new.token.expose();
+    assert_eq!(report(token).await, through);
+    assert_eq!(accept(token, &code()).await, through);
+    // A fresh step-up, at the vault or elsewhere, is not the code of this call.
+    f.step_up(token, |_| {}).unwrap();
+    assert_eq!(accept(token, "").await, Some(Refusal::BadTotp));
+    assert_eq!(report(token).await, through);
+}
+
+/// P11: SAML and Microsoft sign-in are never on together, and nothing decides silently for one of them.
+#[test]
+fn p11_only_one_single_sign_on() {
+    let f = flow_beside(false);
+    f.sign_in();
+    let start = |f: &Flow| {
+        let account = AccountChoice::SignedIn;
+        f.signin.oidc_start(ip(), None, None, account).unwrap_err()
+    };
+    start(&f);
+    let admin = f.sign_in();
+    let keys = f.signin.oidc_keys(admin.token.expose());
+    assert!(keys.unwrap().is_empty());
+    let f = flow_beside(true);
+    let both = |e: AuthError| matches!(e, AuthError::Config(t) if t.contains("both"));
+    assert!(both(f.signin.saml_start(ip(), None).unwrap_err()));
+    assert!(both(f.signin.saml_finish("x", "x", "x").unwrap_err()));
+    assert!(both(start(&f)));
 }

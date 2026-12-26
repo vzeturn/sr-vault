@@ -1,7 +1,7 @@
 //! Which identities belong to one person. Names never decide this. Two identities are one person only
-//! through a claim of the identity provider that holds the objectGUID of the directory account, or
-//! through a link that an administrator made. That link proves "the same person" and never "somebody
-//! else": the administrator may be the one who gains from it.
+//! through a claim of the identity provider that holds the objectGUID of the directory account, through
+//! the password of the directory account, or through a link that an administrator made. That last one
+//! proves "the same person" and never "somebody else": the administrator may be the one who gains from it.
 use crate::clock::Clock;
 use crate::error::{AuthError, Refusal};
 use crate::store::{Store, Table, decode, load, save_new};
@@ -10,13 +10,16 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// Longest chain: break-glass account, SAML account, directory account.
+/// Longest chain: break-glass account, SAML or Microsoft account, directory account.
 const MAX_CHAIN: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkSource {
     /// The identity provider named the directory account in a signed claim.
     Claim,
+    /// The person signed in at Microsoft and proved the directory account with its password and
+    /// the TOTP of the vault.
+    Password,
     Administrator,
 }
 
@@ -65,16 +68,20 @@ pub(crate) fn saml_identity(issuer: &str, object_id: &str) -> String {
     format!("saml:{issuer}|{object_id}")
 }
 
+pub(crate) fn oidc_identity(tenant: &Uuid, object_id: &Uuid) -> String {
+    format!("oidc:{tenant}|{object_id}")
+}
+
 pub(crate) fn ldap_identity(directory: &str, guid: &Uuid) -> String {
     format!("ldap:{directory}|{guid}")
 }
 
-/// "saml:ISSUER", "ldap:DIRECTORY", "local" or "machine". Two different identities of one source are
+/// "saml:ISSUER", "oidc:TENANT", "ldap:DIRECTORY", "local" or "machine". Two different identities of one source are
 /// two accounts. None: not an identity.
 fn source_of(identity: &str) -> Option<&str> {
     let (kind, rest) = identity.split_once(':')?;
     match kind {
-        "saml" | "ldap" => {
+        "saml" | "oidc" | "ldap" => {
             let (source, id) = identity.split_once('|')?;
             (source.len() > kind.len() + 1 && !id.is_empty()).then_some(source)
         }
@@ -89,13 +96,13 @@ fn people_source(identity: &str) -> Option<&str> {
     source_of(identity).filter(|s| !matches!(*s, "local" | "machine"))
 }
 
-/// Which end of a link an identity is: the directory account stands for the person, then the SAML
-/// account. A machine is never a person.
+/// Which end of a link an identity is: the directory account stands for the person, then the SAML or
+/// Microsoft account. A machine is never a person.
 fn rank_of(identity: &str) -> Option<u8> {
     source_of(identity)?;
     match identity.split_once(':')?.0 {
         "local" => Some(0),
-        "saml" => Some(1),
+        "saml" | "oidc" => Some(1),
         "ldap" => Some(2),
         _ => None,
     }
@@ -131,7 +138,7 @@ impl People {
         let mut chain = vec![identity.to_owned()];
         let mut at = identity.to_owned();
         while let Some(r) = load::<Record>(&*self.store, Table::PersonLink, &at, now)? {
-            if proof && r.source != LinkSource::Claim {
+            if proof && r.source == LinkSource::Administrator {
                 break;
             }
             if chain.len() == MAX_CHAIN || chain.contains(&r.to) {
@@ -203,6 +210,19 @@ impl People {
         } else {
             Err(Refusal::PersonConflict.into())
         }
+    }
+
+    /// Another Microsoft account than `identity` that points to the directory account.
+    pub(crate) fn microsoft_account_of(
+        &self,
+        account: &str,
+        identity: &str,
+    ) -> Result<Option<String>, AuthError> {
+        let all = self.list()?.into_iter();
+        Ok(all
+            .filter(|l| l.linked_to == account && l.identity.starts_with("oidc:"))
+            .map(|l| l.identity)
+            .find(|i| i != identity))
     }
 
     pub(crate) fn unlink(&self, identity: &str) -> Result<bool, AuthError> {
