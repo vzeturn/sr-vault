@@ -1,0 +1,23 @@
+[Unit]
+Description=SR Vault installer
+ConditionKernelCommandLine=sv.mode=install
+Requires=sv-firewall.service
+After=sv-firewall.service
+
+[Service]
+Type=idle
+ExecStartPre=-/usr/bin/setfont -C /dev/tty1 /usr/lib/sv/console.psf.gz
+ExecStart=/usr/sbin/sv-installer
+Restart=on-failure
+RestartSec=2
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+Environment=TERM=linux
+ProtectKernelLogs=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

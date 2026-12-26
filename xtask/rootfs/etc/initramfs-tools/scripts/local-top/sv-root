@@ -1,0 +1,23 @@
+#!/bin/sh
+# Start from the disk: opens the root file system of the slot with dm-verity. The hash is in /sv/root of this initramfs, and the TPM gives
+# the key of the data partition only when this initramfs was not changed (docs/adr/0004). The start of the ISO never comes here.
+[ "$1" = prereqs ] && exit 0
+. /scripts/functions
+for word in $(cat /proc/cmdline); do
+	case $word in
+	sv.id=*) id=${word#sv.id=} ;;
+	sv.slot=a) part=3 ;;
+	sv.slot=b) part=4 ;;
+	esac
+done
+device=/dev/disk/by-partuuid/${id%?}$part
+seconds=0
+while [ ! -b "$device" ] && [ $seconds -lt 60 ]; do
+	sleep 1
+	seconds=$((seconds + 1))
+done
+read -r hash offset </sv/root
+if ! veritysetup open --panic-on-corruption --hash-offset="$offset" "$device" sv-root "$device" "$hash"; then
+	echo "<3>sv-root: the system image is damaged or missing" >/dev/kmsg
+	panic "The system image is damaged or missing."
+fi
