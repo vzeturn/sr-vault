@@ -34,5 +34,12 @@ The alert "wrong_passwords" comes after 10 wrong passwords for one break-glass a
 ## Other accounts
 Other accounts are blocked after 50 wrong codes in a row. An administrator unblocks the factor, or resets it if the phone is gone.
 
+## Recovery on the console
+When nobody can get in as owner because the vault needs recovery, the console of the appliance says so and offers "Recovery: make a new emergency account". The vault must be open (unsealed) first.
+
+Have at hand as many shares as the vault needs, and a name and a password for a new emergency account. After this step everything that came from the data file is off, and the person named there is the only owner. The console shows an enrolment code once: write it down, open the page of the vault, sign in with the new name and password, type the code and set up the second factor. The page then lists what is off; confirm or remove it there.
+
+If the code is lost, choose "Lost the recovery code? Do the recovery again" on the console. Only the last code counts. Once an owner can sign in, the vault refuses the step.
+
 ## Clock of the identity provider
 For a confirmation with SAML the identity provider must have asked the person after the vault sent the request. The vault accepts a difference of 60 seconds between the clocks; the setting goes from 0 to 120 seconds. If confirmations are refused with "step_up_too_old", look at the measured difference in the log and correct the clocks (the same time source for both). Make the setting larger only until that is done.

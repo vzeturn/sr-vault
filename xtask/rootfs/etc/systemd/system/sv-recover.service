@@ -1,0 +1,21 @@
+[Unit]
+Description=Passes a call of the console to the vault server
+Requires=sv-recover.socket
+After=sv-recover.socket
+
+# Runs as the user of the server, which the server accepts, and only moves bytes. Shares and a password pass through
+# its memory, so it leaves no core dump.
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=60 /data/vault/console.sock
+User=sv-vault
+Group=sv-vault
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+LimitCORE=0

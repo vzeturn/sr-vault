@@ -1,0 +1,6 @@
+#!/bin/sh
+# Part of initramfs-tools at build time only: puts the program and the module for the checked root file system into the initramfs.
+[ "$1" = prereqs ] && exit 0
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/sbin/veritysetup /usr/sbin
+manual_add_modules dm_verity

@@ -1,0 +1,16 @@
+[Unit]
+Description=The way of the console to the recovery step of the vault
+ConditionKernelCommandLine=sv.id
+
+# The socket of the server is for its own user and root only. The console runs as sv-console, so systemd listens here
+# for that user alone and passes each call on (sv-recover.service). The server still asks for the shares.
+[Socket]
+ListenStream=/run/sv/recover.sock
+SocketUser=sv-console
+SocketGroup=sv-console
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

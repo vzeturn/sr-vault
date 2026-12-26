@@ -1,0 +1,22 @@
+[Unit]
+Description=SR Vault installer on the serial port
+ConditionKernelCommandLine=sv.mode=install-serial
+Requires=sv-firewall.service
+After=sv-firewall.service
+
+[Service]
+Type=idle
+ExecStart=/usr/sbin/sv-installer --plain
+Restart=on-failure
+RestartSec=2
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/ttyS0
+TTYReset=yes
+Environment=TERM=vt220
+ProtectKernelLogs=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
