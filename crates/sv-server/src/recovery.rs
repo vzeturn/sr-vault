@@ -415,6 +415,13 @@ pub fn decide(
     if ids.is_empty() || ids.len() > MOST_IDS {
         return Err(Fail::invalid_because("Between 1 and 500 ids."));
     }
+    // The call as such is recorded first: without the audit nothing is decided, and a call that finds nothing is seen too.
+    let action = match decision {
+        Decision::Confirm => "recovery.confirm",
+        Decision::Remove => "recovery.remove",
+    };
+    let event = AuditEvent::new(action, Outcome::Success).detail("asked", ids.len());
+    app.vault.record(ctx, event)?;
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     {

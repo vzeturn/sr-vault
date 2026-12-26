@@ -298,8 +298,8 @@ and every secret has the full protection. It does not matter what the audit chai
 - V7 GET /recovery/unproven: grants, secrets, settings, accounts, second factors, links, machines, keys, colours, each with name,
   kind and what the audit chain says. Password hashes, seeds, keys and passwords are never in it. Unknown rows are listed too.
 - V8 Confirm and remove take a list of ids from the list shown: only an owner, with a fresh second factor for the call. An empty list or
-  more than 500: refused, nothing changes. An id named twice is done once. Each row has its own result and its own audit record, and one
-  that is not found or in conflict stops no other. What is confirmed cannot be removed here.
+  more than 500: refused, nothing changes. An id named twice is done once. Each row has its own result and its own audit record, the call
+  has one before them (without the audit nothing is decided), and a row that is not found or in conflict stops no other. What is confirmed cannot be removed here.
 - V9 A confirmed setting works at once. A removed one is as if it was never set.
 - V10 SAML, LDAP and Microsoft settings that are off: the sign-in with them says 503 `off_after_recovery`, the sign-in page gets their
   names, and the emergency account works. After confirming or removing it the state is gone. Microsoft stays off as long as the
