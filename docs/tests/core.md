@@ -195,9 +195,30 @@ Written before the change. "(A)" is an attack with an older copy of the file.
 
 Cannot happen, no test of its own: stopped half way (the whole accept is one transaction, see crash) and two accepts at once (one writer; the second one finds a normal state and does the same again).
 
+## Cases from the fifth review: lost rows (C1) and rows that are not understood (C2)
+A lasting row of the collection that is damaged or gone in the file was given to the caller as "was never set".
+
+| Case | Expected | Test |
+|---|---|---|
+| C1a | Row gone, one wrong bit, or an old version put back: get, a write with a condition and the list of its collection say Integrity | lost |
+| C1b | Other rows of the collection, new names and other collections work as before | lost |
+| C1c | The name is learned from the audit chain, again at each start, and is in the audit record of the damage | lost |
+| C1d | The owner sees the row as lost. Others cannot remove it, nobody can confirm it. After he removes it (audited) the name counts as never set, also after a restart; twice is refused | lost |
+| C1e | A write without a condition takes the place of the row, or removes it, also after a restart | lost |
+| C1f | A row with an end stays harmless: left out, not lost | lost |
+| C1g | Deleted by the server, got an end, over and purged, or put back after a delete: no loss | lost |
+| C1h | An accept keeps the loss, also a second one, and does not take an old version with an end for the row | lost |
+| C1i | Nobody can name the row: what is not there in a collection of lasting rows is Integrity, and so is each new lasting row; what is there still answers, so an owner can sign in and remove the entry | lost |
+| C1j | Time of an unseal with 10,000 lasting rows, all good and one gone | lost (measurement, run by hand) |
+| C2a | A grant or secret that opens and is not understood gets no new proof in an accept | recover (unit test) |
+
+Cannot happen, no test of its own: stopped half way (a write, a removal and an accept are one transaction each, see crash) and two at once (one writer; a reader looks at the losses before the index, and a loss only goes away while the vault runs).
+
 ## Open
 Known, not repaired, kept here so that nobody takes them for new.
-- Rows of the collection with an end (sessions, codes) have no mark. A copy of the whole file from the same number of records can bring back a session that was ended since; it lives until its own end date.
+- Rows of the collection with an end (sessions, codes) have no mark. A copy of the whole file from the same number of records can bring back a session that was ended since; it lives until its own end date. One that is damaged or gone is given as "not there", so work that must not be lost is written without an end.
+- The name of a lost row comes from the audit chain. When the records are removed by the retention time or damaged, the row has no name (C1i). A collection that had no other lasting row and is named in no record is then not known as one, and an absent row there is given as "not there". A damaged row with an end cannot be told from a lasting one then and closes the same names until the owner removes it.
+- An accept knows a missing row only from its record. When that is gone too, the loss is not seen.
 - A recovery removes them all, also markers against a second use of a signed request or answer. Within the few minutes in which such a request is valid it could be used a second time after a recovery.
 - An accept writes one record for each grant, secret and lasting row in one transaction. How long this takes in a very large vault is not measured.
 - 100 new versions of one secret in a day block more versions for up to 24 hours. This is decided (H3): the other way, removing young versions, lets one writer push out every good value within minutes. A program in a loop blocks only its own secret, reading goes on, and each refusal is in the audit chain.

@@ -7,6 +7,7 @@ use crate::{
     crypto::{Key, KeyRing, Subkeys, hex},
     engine::{Cache, Engine, KvIndex, KvMap, Map, lock, place, rd, wr},
     error::{Error, Result},
+    lost::{self, Lost},
     model::*,
     secrets::SecretRec,
     state::State,
@@ -38,7 +39,7 @@ pub(crate) fn ring_of(mut roots: Vec<(u32, Key)>) -> Result<KeyRing> {
 }
 
 /// A stored row that is not used, and why.
-type Fault = (T, Vec<u8>, &'static str);
+pub(crate) type Fault = (T, Vec<u8>, &'static str);
 
 struct Found {
     chain: Chain,
@@ -75,7 +76,7 @@ fn read_all(txn: &ReadTransaction, ring: &KeyRing) -> Result<Found> {
     if chain.recovery.is_none() {
         // The tree is good, so each row can be judged alone.
         faults = state.compare(txn)?;
-        data = load(txn, ring, &mut faults)?;
+        data = load(txn, ring, Some(&chain), &mut faults)?;
     }
     Ok(Found {
         chain,
@@ -100,7 +101,12 @@ fn any_opens(txn: &ReadTransaction, ring: &KeyRing) -> Result<bool> {
 
 /// Decrypts all metadata. One bad row must not lock everybody out of the other secrets. A grant or approval
 /// that is left out only takes rights away.
-fn load(txn: &ReadTransaction, ring: &KeyRing, faults: &mut Vec<Fault>) -> Result<(Cache, KvMap)> {
+fn load(
+    txn: &ReadTransaction,
+    ring: &KeyRing,
+    chain: Option<&Chain>,
+    faults: &mut Vec<Fault>,
+) -> Result<(Cache, KvMap)> {
     let secrets = load_table(txn, ring, T::Secrets, |r: &SecretRec| &r.id, faults)?;
     // A name belongs to the proven secret, when an old row claims it too.
     let (doubted, good): (Vec<_>, Vec<_>) = secrets.iter().partition(|(_, r)| r.unproven.is_some());
@@ -118,11 +124,17 @@ fn load(txn: &ReadTransaction, ring: &KeyRing, faults: &mut Vec<Fault>) -> Resul
         secrets,
         approvals: load_table(txn, ring, T::Approvals, |a: &ApprovalRecord| &a.id, faults)?,
         kv_off: Arc::default(),
+        kv_lost: Arc::default(),
     };
     let (mut kv, mut kv_off) = (KvMap::new(), BTreeMap::new());
+    let mut lost = Lost::default();
     scan_good(txn, T::Kv, faults, |k, v| {
         let row = Uuid::from_slice(k).ok()?;
         let r = collection::decode(&ring.open_meta(place(T::Kv, k), v).ok()?).ok()?;
+        if let Some(name) = lost::marked(&r) {
+            lost.insert(row, name);
+            return Some(());
+        }
         if r.unproven.is_some() {
             let (collection, key) = (r.collection, r.key);
             kv_off.insert(row, Arc::new(KvOff { collection, key }));
@@ -137,6 +149,7 @@ fn load(txn: &ReadTransaction, ring: &KeyRing, faults: &mut Vec<Fault>) -> Resul
         Some(())
     })?;
     cache.kv_off = Arc::new(kv_off);
+    cache.kv_lost = Arc::new(lost::find(txn, ring, chain, faults, &kv, lost)?);
     Ok((cache, kv))
 }
 
@@ -237,6 +250,12 @@ impl Engine {
                     .detail("table", t.name())
                     .detail("row", hex(key))
                     .detail("what", what);
+                let id = Uuid::from_slice(key).ok().filter(|_| *t == T::Kv);
+                let name = id.and_then(|id| cache.kv_lost.rows().get(&id)?.as_ref());
+                let event = match name {
+                    Some((c, k)) => event.target(&hex(key), Some(&format!("{c}/{k}"))),
+                    None => event,
+                };
                 rows.push(chain.append(&store, &event, seen)?);
             }
             let due = chain.checkpoint_due(now, &shared.options);
@@ -252,7 +271,10 @@ impl Engine {
     pub fn reload(&mut self) -> Result<u64> {
         let ring = self.shared.ring()?;
         let mut faults = Vec::new();
-        let (cache, kv) = self.reading(|txn| load(txn, &ring, &mut faults))?;
+        let (cache, kv) = {
+            let chain = self.chain.clone();
+            self.reading(|txn| load(txn, &ring, chain.as_ref(), &mut faults))?
+        };
         *wr(&self.shared.cache) = cache;
         *wr(&self.shared.kv) = kv;
         Ok(faults.len() as u64)

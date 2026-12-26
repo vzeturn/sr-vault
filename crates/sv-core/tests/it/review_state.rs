@@ -164,7 +164,8 @@ fn an_old_setting_is_not_used() {
     let changed = |(k, v): &&(Vec<u8>, Vec<u8>)| new.iter().any(|(n, w)| n == k && w != v);
     let (k, v) = old.iter().find(changed).unwrap();
     rig.attack(|t| put_raw(t, "kv", k, Some(v)));
-    assert_eq!(rig.v().kv_get("settings", "network"), Ok(None));
+    let network = rig.v().kv_get("settings", "network");
+    assert_eq!(network.err(), Some(Error::Integrity));
     expect_fault(&rig, "kv", k, "changed");
     let other = rig.v().kv_get("settings", "other").unwrap().unwrap();
     assert_eq!(other.value.expose(), b"fine");

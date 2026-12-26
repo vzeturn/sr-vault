@@ -11,6 +11,7 @@ use crate::{
     confirm::our_roots,
     engine::{Engine, lock, place, rd, wr},
     error::{Error, Result},
+    lost::{self, Name},
     model::*,
     protect,
     rekey::own,
@@ -31,35 +32,60 @@ use zeroize::Zeroizing;
 
 const ACCEPT: &str = "vault.accept_state";
 
-/// The last readable record of every grant, secret and lasting row of the collection. Only for the list that
-/// the owner reads and for the count of missing rows.
-struct History {
+pub(crate) struct Mark {
+    seq: u64,
+    /// None: the row was removed, or has an end since then.
+    pub mac: Option<String>,
+    pub name: Option<Name>,
+}
+/// The last readable record of every grant, secret and lasting row of the collection. For the list that the
+/// owner reads, and for the names of rows that are gone.
+pub(crate) struct History {
     epochs: Arc<Vec<AuditEpoch>>,
-    last: BTreeMap<(u8, String), (u64, Option<String>)>,
+    last: BTreeMap<(u8, String), Mark>,
+    /// Every record since the first one was there and could be read.
+    pub whole: bool,
 }
 impl History {
-    fn read(txn: &ReadTransaction, chain: &Chain) -> Result<Self> {
+    pub fn read(txn: &ReadTransaction, chain: &Chain) -> Result<Self> {
         let epochs = chain.epochs.clone();
-        let mut last = BTreeMap::new();
+        let mut last: BTreeMap<_, Mark> = BTreeMap::new();
+        let mut count = 0;
         store::scan(txn, T::Audit, |k, v| {
             let seq = seq_of(k)?;
             let Ok(body) = Row::open(&epochs, k, v).and_then(|r| r.body()) else {
                 return Ok(());
             };
+            count += 1;
             // Everybody who can write the file can write into the spool.
             if !body.details.contains_key(SPOOLED) {
                 for m in body.rows {
-                    last.insert((m.table, m.id), (seq, m.mac));
+                    let id = (m.table, m.id);
+                    // A row keeps its name for its whole life.
+                    let name = m.name.or_else(|| last.get(&id)?.name.clone());
+                    let mac = m.mac;
+                    last.insert(id, Mark { seq, mac, name });
                 }
             }
             Ok(())
         })?;
-        Ok(Self { epochs, last })
+        let whole = chain.base.seq == 0 && count == chain.seq;
+        Ok(Self {
+            epochs,
+            last,
+            whole,
+        })
+    }
+    pub fn mark(&self, t: T, id: &Uuid) -> Option<&Mark> {
+        self.last.get(&(t as u8, id.to_string()))
+    }
+    pub fn names(&self) -> impl Iterator<Item = &Name> {
+        self.last.values().filter_map(|m| m.name.as_ref())
     }
 
     /// `before` is what an earlier recovery found: its own record of the row must not hide that.
     fn says(&self, t: T, id: &Uuid, plain: &[u8], before: Option<ChainSays>) -> ChainSays {
-        let Some((seq, mac)) = self.last.get(&(t as u8, id.to_string())) else {
+        let Some(Mark { seq, mac, .. }) = self.mark(t, id) else {
             return before.unwrap_or(ChainSays::Nothing);
         };
         let Some(mac) = mac else {
@@ -90,7 +116,7 @@ struct Plan {
 fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> Result<Plan> {
     let mut plan = Plan::default();
     let history = History::read(txn, chain)?;
-    let mut seen = BTreeSet::new();
+    let (mut seen, mut unread) = (BTreeSet::new(), BTreeSet::new());
 
     store::scan(txn, T::Grants, |k, v| {
         let Some((id, plain, mut g)) = open::<StoredGrant>(ring, T::Grants, k, v) else {
@@ -100,7 +126,13 @@ fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> 
         let says = history.says(T::Grants, &id, &plain, g.unproven);
         g.unproven = Some(says);
         let event = access::describe(&g.grant, "grant.unproven", Outcome::Failure);
-        plan.add(T::Grants, id, json(&g)?, event.detail("chain", said(says)));
+        plan.add(
+            T::Grants,
+            id,
+            None,
+            json(&g)?,
+            event.detail("chain", said(says)),
+        );
         plan.grants_off += 1;
         Ok(())
     })?;
@@ -129,6 +161,7 @@ fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> 
         plan.add(
             T::Secrets,
             id,
+            None,
             json(&rec)?,
             protect::describe(event, &old, &rec),
         );
@@ -140,12 +173,17 @@ fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> 
         Ok(())
     })?;
     store::scan(txn, T::Kv, |k, v| {
-        let Some((id, plain)) = plain_of(ring, T::Kv, k, v) else {
+        let row = plain_of(ring, T::Kv, k, v);
+        let row = row.and_then(|(id, p)| Some((id, collection::decode(&p).ok()?, p)));
+        let Some((id, mut r, plain)) = row else {
+            unread.extend(Uuid::from_slice(k).ok());
             return Ok(());
         };
-        let Ok(mut r) = collection::decode(&plain) else {
+        let marked = history.mark(T::Kv, &id).is_some_and(|m| m.mac.is_some());
+        if marked && (lost::marked(&r).is_some() || r.expires_at.is_some()) {
+            // The marker of an earlier accept, or a version from before the row lasted: the row is gone.
             return Ok(());
-        };
+        }
         seen.insert((T::Kv as u8, id.to_string()));
         if r.expires_at.is_some() {
             plan.ended.push(k.to_vec());
@@ -154,22 +192,42 @@ fn plan(txn: &ReadTransaction, ring: &crate::crypto::KeyRing, chain: &Chain) -> 
         let says = history.says(T::Kv, &id, &plain, r.unproven);
         r.unproven = Some(says);
         let event = collection::describe("collection.unproven", &id, &r, Outcome::Failure);
+        let event = event.detail("chain", said(says));
         let plain = collection::encode(&r);
-        plan.add(T::Kv, id, plain, event.detail("chain", said(says)));
+        plan.add(T::Kv, id, Some((r.collection, r.key)), plain, event);
         plan.collection += 1;
         Ok(())
     })?;
-    let there = |(id, (_, mac)): &(&(u8, String), &(u64, Option<String>))| {
-        mac.is_some() && !seen.contains(*id)
-    };
-    plan.missing = history.last.iter().filter(there).count() as u64;
+    for (key, mark) in &history.last {
+        if mark.mac.is_none() || seen.contains(key) {
+            continue;
+        }
+        plan.missing += 1;
+        let id = Uuid::parse_str(&key.1).ok();
+        let id = id.filter(|id| key.0 == T::Kv as u8 && !unread.contains(id));
+        // The new tree does not know the row, so a marker keeps its name.
+        if let Some(id) = id {
+            let r = lost::marker(mark.name.clone());
+            let event = collection::describe("collection.lost", &id, &r, Outcome::Failure);
+            let plain = collection::encode(&r);
+            plan.add(T::Kv, id, mark.name.clone(), plain, event);
+        }
+    }
     Ok(plan)
 }
 impl Plan {
-    fn add(&mut self, t: T, id: Uuid, plain: Zeroizing<Vec<u8>>, e: AuditEvent) {
+    fn add(
+        &mut self,
+        t: T,
+        id: Uuid,
+        name: Option<Name>,
+        plain: Zeroizing<Vec<u8>>,
+        e: AuditEvent,
+    ) {
         let change = RowChange {
             table: t,
             id,
+            name,
             plain: Some(plain),
         };
         self.rows.push((change, e));
@@ -357,7 +415,7 @@ impl Engine {
         let mut plan = made?;
         let event = access::describe(owner, "grant.create", Outcome::Success);
         let event = event.detail("by", "recovery shares");
-        plan.add(T::Grants, parse_id(&owner.id)?, json(owner)?, event);
+        plan.add(T::Grants, parse_id(&owner.id)?, None, json(owner)?, event);
         config.only_proven();
         let json = serde_json::to_vec(&config).map_err(|_| Error::Crypto)?;
         lock(&shared.newest).reset();
@@ -368,6 +426,9 @@ impl Engine {
                 let value = ring.open_value(id, u32::from_be_bytes(*n), v);
                 value.is_ok_and(|v| SecretValues::decode(&v).is_ok())
             }),
+            // The same types that `plan` reads: what it leaves out as not understood gets no proof either.
+            T::Grants => open::<StoredGrant>(&ring, t, k, v).is_some(),
+            T::Secrets => open::<SecretRec>(&ring, t, k, v).is_some(),
             T::Kv => ring
                 .open_meta(place(t, k), v)
                 .is_ok_and(|p| collection::decode(&p).is_ok()),
@@ -421,5 +482,104 @@ impl Engine {
             plan.missing,
             unreadable,
         ))
+    }
+}
+
+#[cfg(test)]
+mod review_fifth {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use sv_types::{SubjectKind, SystemRole};
+
+    fn role(subject: &str) -> Grant {
+        Grant {
+            id: String::new(),
+            subject_kind: SubjectKind::User,
+            subject: subject.into(),
+            subject_display: subject.into(),
+            folder: "/".into(),
+            capabilities: Vec::new(),
+            system_role: Some(SystemRole::Owner),
+            expires_at: None,
+        }
+    }
+
+    /// A grant of a newer version: this one opens it and does not know the role. The accept may not give it a
+    /// fresh proof without a mark, or it is in force after the next update and no owner ever saw it.
+    #[test]
+    fn a_grant_that_is_not_understood_gets_no_new_proof() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.db");
+        let options = Options {
+            reserve_bytes: 0,
+            ..Options::default()
+        };
+        let sys = Context::system("test");
+        let v = Vault::open(&path, options.clone()).unwrap();
+        let shares = v.init(&sys, ShareOptions::default()).unwrap();
+        for s in &shares[..3] {
+            v.confirm_share(&sys, s.expose(), None).unwrap();
+        }
+        v.put_grant(&sys, role("owner")).unwrap();
+        let id = Uuid::new_v4();
+        let c = sys.clone();
+        v.writer
+            .submit(move |tx| {
+                let g = Grant {
+                    id: id.to_string(),
+                    ..role("eve")
+                };
+                let text = String::from_utf8(json(&g)?.to_vec()).unwrap();
+                let text = text.replace("\"owner\"", "\"super_owner\"");
+                assert!(text.contains("super_owner"));
+                tx.put_sealed(T::Grants, id.as_bytes(), text.as_bytes())?;
+                tx.log(&c, AuditEvent::new("grant.create", Outcome::Success));
+                Ok(())
+            })
+            .unwrap();
+        drop(v);
+        let db = redb::Database::open(&path).unwrap();
+        let txn = db.begin_write().unwrap();
+        let meta: redb::TableDefinition<'_, &[u8], &[u8]> = redb::TableDefinition::new("meta");
+        let gone = txn
+            .open_table(meta)
+            .unwrap()
+            .remove(&b"audit_head"[..])
+            .unwrap()
+            .is_some();
+        assert!(gone);
+        txn.commit().unwrap();
+        drop(db);
+        let v = Vault::open(&path, options).unwrap();
+        let texts: Vec<&str> = shares[..3].iter().map(|s| s.expose()).collect();
+        for s in &texts {
+            v.unseal_share(&sys, s).unwrap();
+        }
+        assert!(v.status().recovery.is_some());
+        let got = v.accept_state(&sys, &texts, Some(&role("new"))).unwrap();
+        let seen = got.unproven.iter().any(|u| u.id == id.to_string());
+        let ring = v.shared.ring().unwrap();
+        let (proven, plain) = v
+            .writer
+            .alone(move |e| {
+                let shared = e.shared.clone();
+                let txn = store::begin_read(&shared.db)?;
+                let row = store::fetch(&txn, T::Grants, id.as_bytes())?.unwrap();
+                let proven = e
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .check(T::Grants, id.as_bytes(), &row);
+                let plain = ring.open_meta(place(T::Grants, id.as_bytes()), &row)?;
+                Ok((proven.is_ok(), String::from_utf8(plain.to_vec()).unwrap()))
+            })
+            .unwrap();
+        let marked = plain.contains("unproven");
+        println!(
+            "proven {proven}, marked {marked}, listed {seen}, unreadable {}",
+            got.unreadable
+        );
+        assert!(!proven || marked, "a fresh proof without a mark");
+        assert!(seen || got.unreadable > 0, "nobody is told");
     }
 }

@@ -10,6 +10,7 @@ use crate::{
     crypto::{KeyRing, Place},
     error::{Error, Result},
     limits::{Counters, Newest, Room, Waiting},
+    lost::{Lost, Name},
     model::*,
     seal::SealConfig,
     secrets::SecretRec,
@@ -45,6 +46,8 @@ pub(crate) struct Cache {
     pub approvals: Map<Uuid, Arc<ApprovalRecord>>,
     /// Rows of the collection that nobody confirmed after a recovery. They are not in the index.
     pub kv_off: Map<Uuid, Arc<KvOff>>,
+    /// Lasting rows that are damaged or gone.
+    pub kv_lost: Arc<Lost>,
 }
 
 #[derive(Clone, Copy)]
@@ -228,9 +231,14 @@ impl Tx<'_> {
         Ok(())
     }
     /// What the next record says about a row of the collection. None: it is gone, or it does not last.
-    pub fn mark(&mut self, id: Uuid, plain: Option<Zeroizing<Vec<u8>>>) {
+    pub fn mark(&mut self, id: Uuid, name: Option<Name>, plain: Option<Zeroizing<Vec<u8>>>) {
         let table = T::Kv;
-        self.changes.push(RowChange { table, id, plain });
+        self.changes.push(RowChange {
+            table,
+            id,
+            name,
+            plain,
+        });
     }
     pub fn put_sealed(&mut self, t: T, key: &[u8], plain: &[u8]) -> Result<()> {
         let sealed = self.ring.seal_meta(place(t, key), plain)?;
