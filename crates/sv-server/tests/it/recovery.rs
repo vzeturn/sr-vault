@@ -198,12 +198,22 @@ async fn only_the_owner_whom_the_shares_name_gets_in() {
     s.client()
         .post("/api/v1/auth/machine", &w.machine_sign_in)
         .await
-        .fails(401, "sign_in_refused");
+        .fails(401, "bad_credentials");
     old.get(ME).await.is(401);
 
     // Everything is confirmed: they are back as they were.
-    let ids = all_ids(&list(&p).await);
+    // But the account of the first step stays off: the name is in use.
+    let items = list(&p).await;
+    let first = id(&items, "account", NEW);
+    let mut ids = all_ids(&items);
+    ids.retain(|i| *i != first);
     confirm(&s, &p, &ids).await;
+    let only = [first];
+    let r = decide(&s, &p, CONFIRM, &only).await.is(200).json();
+    assert_eq!(r[0]["code"], "conflict", "{r}");
+    assert_eq!(all_ids(&list(&p).await), only);
+    let r = decide(&s, &p, REMOVE, &only).await.is(200).json();
+    assert_eq!(r[0]["done"], true, "{r}");
     assert_eq!(list(&p).await, Vec::<Value>::new());
     s.sign_in("local", OWNER, PASSWORD, &enrolled).await.is(200);
     s.client()
@@ -478,7 +488,7 @@ async fn the_socket_of_the_console_takes_nothing_strange() {
     for bad in [
         "",
         "{",
-        "[]",
+        "[3]",
         r#"{"recover":{"shares":["x"]}}"#,
         "\u{0}\u{0}",
     ] {
@@ -541,6 +551,7 @@ async fn the_key_of_a_lasting_row_tells_nothing() {
     let w = World::new().await;
     everything_in_erp(&w);
     let s = lose_the_head(w.s, &w.disk, &w.shares).await;
+    new_owner(&s, &w.shares).await;
     let rows = s.app().vault.unproven_collection(&Context::system("test"));
     let mut seen = std::collections::BTreeSet::new();
     for r in rows.unwrap() {
