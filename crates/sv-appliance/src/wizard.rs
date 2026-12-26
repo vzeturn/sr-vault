@@ -244,7 +244,7 @@ pub fn clients_form(
             let clients = networks(if t == "-" { "" } else { t })?;
             let f = FirewallConfig {
                 clients,
-                admins: if t == "-" { vec![] } else { now.admins.clone() },
+                admins: vec![],
                 ..now.clone()
             };
             f.check().map_err(|e| e.to_string())?;

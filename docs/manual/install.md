@@ -44,7 +44,7 @@ It must report a successful verification. If one of the two checks fails, delete
 | TPM | virtual TPM 2.0 |
 | Network | one card in the network of your servers |
 
-Without a TPM the installation works, but the key of the data partition then lies on the same disk, and the vault cannot open by itself after a restart. The virtual TPM belongs to the machine: include it in moves and copies, and keep the recovery key of step 4.
+Without a TPM the installation works, but the key of the data partition then lies on the same disk, and the vault cannot open by itself after a restart. The virtual TPM belongs to the machine: include it in moves and copies, and keep the recovery key of step 4. A virtual TPM added after the installation is not taken into use: it needs a new installation and a restore of a backup. Somebody who has the disk of a machine without a TPM can also change it so that the shares are caught when they are typed.
 
 The release run starts the ISO under QEMU/KVM only. The steps for Hyper-V and VMware follow their documentation; try them with a test machine first.
 
@@ -88,7 +88,7 @@ Have ready: host name, IP address with its prefix (for example `10.0.0.20/24`), 
 1. Start the machine and open its screen. Choose "SR Vault - cai dat / install", then the language.
 2. Choose the disk and type its name to agree. **Everything on this disk is erased.**
 3. Host name, then "Static IP address": address with prefix, gateway, VLAN (0 for none), DNS servers, time servers.
-4. Time zone. Then the allowed networks, for example `10.0.0.0/8`. Only these can open the vault.
+4. Time zone. Then the allowed networks, for example `10.0.0.0/8`. Only these can open the vault. Version 0.1.0 has one list: the same networks reach the vault and its administration.
 5. A console password of at least 12 characters, typed twice.
 6. The recovery key. **Write it down now**; it is not shown again. Type its last 4 characters.
 7. Read the summary, choose "ERASE the disk and install". When it is finished, take the ISO out of the drive and restart.

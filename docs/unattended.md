@@ -11,7 +11,7 @@ disk = "/dev/disk/by-id/scsi-..."    # device path or serial number; exactly one
 # erase = "/dev/disk/by-id/scsi-..." # repeat "disk" here when that disk is not empty
 console_password_hash = "$argon2id$v=19$m=19456,t=2,p=1$..."  # or console_password = "..." (at least 12 characters)
 serial_console = false               # console also on COM1
-tpm = "auto"                         # auto (default) or off
+tpm = "auto"                         # auto (default): needs UEFI and a TPM 2.0, else refused; off: the disk key lies on the disk
 recovery_key = "..."                 # needed when the machine has a TPM 2.0, starts with UEFI and tpm is auto; at least 24 letters and digits
 timezone = "Asia/Ho_Chi_Minh"
 finish = "reboot"                    # reboot (default) or power_off
@@ -28,7 +28,7 @@ ntp = ["10.0.0.3"]                   # IP addresses only: the firewall opens exa
 
 [firewall]
 clients = ["10.0.0.0/8"]             # networks that may open the vault; empty: every address
-admins = ["10.0.5.0/24"]             # networks that may use the administration; empty: as clients
+admins = []                          # leave empty: v0.1.0 has one list (clients) for the vault and its administration
 ```
 
 - An unknown name in the file is an error, so a typing mistake cannot switch off a setting.

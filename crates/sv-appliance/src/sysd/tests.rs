@@ -2,7 +2,7 @@ use super::host::Paths;
 use super::*;
 use crate::cmd::testing::Recorder;
 use crate::config::tests::sample;
-use crate::proto::{DataState, UpdateSource};
+use crate::proto::{DataState, UpdateSource, UpdateState};
 use crate::secret::{SecretText, code, password};
 use crate::store::write_json;
 
@@ -481,4 +481,132 @@ fn socket_input() {
 fn peer_is_read_from_the_socket() {
     let (a, _b) = UnixStream::pair().unwrap();
     assert_eq!(peer_uid(&a).unwrap(), nix::unistd::getuid().as_raw());
+}
+
+/// Version 1.1.0 is confirmed in slot a, but slot b with 1.0.0 runs, without an update that waits.
+fn other_slot_runs(saved: UpdateState) -> T {
+    let mut t = t(|_| None);
+    let esp = t.dir.path().join("esp");
+    fs::create_dir_all(esp.join("sv")).unwrap();
+    let mut env = crate::slots::GrubEnv::first(crate::slots::Slot::A);
+    env.set_slot(crate::slots::Slot::A, true);
+    crate::sysd::update::write_env(&esp, &env).unwrap();
+    write_json(&t.dir.path().join("state/update.json"), &saved).unwrap();
+    let c = t.core.get_mut().unwrap();
+    c.boot = Boot::from_cmdline("sv.id=0123abcd-1111-4222-8333-444455556660 sv.slot=b").unwrap();
+    c.slot = crate::slots::Slot::A;
+    t
+}
+
+fn confirmed_slot(t: &T) -> Option<crate::slots::Slot> {
+    crate::sysd::update::read_env(&t.dir.path().join("esp"))
+        .unwrap()
+        .slot()
+}
+
+#[test]
+fn a_start_that_no_update_asked_for_is_never_confirmed() {
+    let version = || "1.1.0".to_string();
+    for saved in [
+        UpdateState::None,
+        UpdateState::Active { version: version() },
+        UpdateState::Returned { version: version() },
+        UpdateState::Writing { version: version() },
+        UpdateState::Failed { message: version() },
+    ] {
+        let t = other_slot_runs(saved.clone());
+        let mut c = lock(&t.core);
+        c.opened();
+        assert!(!c.in_trial(), "{saved:?}");
+        assert!(c.keep_trial().is_err(), "{saved:?}");
+        assert_eq!(confirmed_slot(&t), Some(crate::slots::Slot::A), "{saved:?}");
+        assert!(
+            c.events
+                .after(0)
+                .iter()
+                .any(|e| e.action == "update.previous_once"),
+            "{saved:?}"
+        );
+        // The good slot must not be overwritten from here.
+        let (r, _) = c.handle(
+            Role::Vault,
+            &mut 0,
+            Request::ApplyUpdate {
+                source: UpdateSource::Uploaded("u".into()),
+                allow_downgrade: false,
+            },
+        );
+        assert_eq!(code_of(&r), Some(ErrorCode::Busy), "{saved:?}");
+    }
+}
+
+#[test]
+fn the_start_that_an_update_asked_for_is_confirmed() {
+    let t = other_slot_runs(UpdateState::Ready {
+        version: "1.0.0".into(),
+    });
+    let mut c = lock(&t.core);
+    c.opened();
+    assert!(c.in_trial());
+    c.keep_trial().unwrap();
+    assert_eq!(confirmed_slot(&t), Some(crate::slots::Slot::B));
+}
+
+#[test]
+fn an_event_that_cannot_be_saved_reaches_the_audit_chain() {
+    let t = t(|_| None);
+    let mut c = lock(&t.core);
+    c.opened();
+    let file = t.dir.path().join("state/events.jsonl");
+    let _ = fs::remove_file(&file);
+    fs::create_dir(&file).unwrap(); // every write fails, as on a damaged or full disk
+    let (r, _) = c.handle(
+        Role::Console,
+        &mut u64::MAX.clone(),
+        Request::BreakGlass { minutes: 60 },
+    );
+    let known = c
+        .events
+        .after(0)
+        .iter()
+        .any(|e| e.action == "break_glass.open");
+    assert!(
+        known || !matches!(r, Response::Done),
+        "break-glass is open and no event says so"
+    );
+}
+
+#[test]
+fn one_bad_line_does_not_lose_the_events() {
+    let t = t(|_| None);
+    let file = t.dir.path().join("state/events.jsonl");
+    let mut earlier = crate::sysd::events::Events::load(file.clone()).unwrap();
+    earlier
+        .add(1, "earlier", "system", true, String::new())
+        .unwrap();
+    let mut bytes = fs::read(&file).unwrap();
+    bytes.extend([0xff, b'\n']);
+    fs::write(&file, bytes).unwrap();
+    let mut c = lock(&t.core);
+    c.opened();
+    c.event("console.login", "console", false, String::new());
+    let all = c.events.after(0);
+    assert!(all.iter().any(|e| e.action == "earlier"), "{all:?}");
+    let text = fs::read(&file).unwrap();
+    assert!(String::from_utf8_lossy(&text).contains("console.login"));
+}
+
+#[test]
+fn a_locked_machine_can_be_restarted_at_the_console() {
+    let t = t(|_| None);
+    for r in [Request::Restart, Request::PowerOff] {
+        let answer = ask(&t, Role::Console, &mut 0, r);
+        assert!(matches!(answer, Response::Done), "{answer:?}");
+    }
+    // Nothing else opens without the password, and an open machine still asks for it.
+    let r = ask(&t, Role::Console, &mut 0, Request::PreviousSlot);
+    assert_eq!(code_of(&r), Some(ErrorCode::LoginNeeded));
+    lock(&t.core).opened();
+    let r = ask(&t, Role::Console, &mut 0, Request::Restart);
+    assert_eq!(code_of(&r), Some(ErrorCode::LoginNeeded));
 }

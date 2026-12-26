@@ -17,6 +17,8 @@ How a change can go wrong is listed first; the attack cases are marked (A).
   an empty client list means any client, a list limits it; bans and their rest time survive a reload.
 - Bans: loopback and own address refused, time limited to 24 h, list limited to 10,000.
 
+- A list of administration networks that differs from the clients: refused with the reason; empty or the same networks: accepted (A).
+
 ## Commit-confirm (unit, fake clock)
 - Change, confirm: stays. Change, no confirmation: returns after 120 s, not before.
 - Confirm after the deadline, with a wrong id, twice, or from the old address is refused.
@@ -30,7 +32,9 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 ## Rights on the socket (unit)
 - Unknown user id: refused before a command is read (A). Server role: no permanent change, no downgrade, no previous slot, no setup code, no unlock (A).
 - Console role without the password: status only. Password: wrong refused, delay grows, expires after 5 minutes.
-- While the data partition is locked only unlock, status, restart and power off work.
+- While the data partition is locked only unlock, status, restart and power off work; restart and power off need no password then (an open machine asks for it).
+- An event that cannot be written to the disk still reaches the audit chain; one damaged line does not lose the other events.
+- A key file on the disk (no TPM): the console says so for as long as the vault runs.
 - Setup code: the file of the server, shown as long as it exists. A link, a long file, control characters or small letters in it: nothing is shown (A).
 - The server gets its settings file before it starts, new at every change of the network, and also when the settings are damaged.
 - Debug output of a request never contains a password, key or share (A).
@@ -40,6 +44,8 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - The same or a lower version is refused; a downgrade needs the console (A).
 - The slot is marked for one trial start only after the written data was read back.
 - VM: healthy update stays. Update whose service never gets healthy returns to the old slot by itself.
+- A slot that runs without being current and without an update in state Ready or Trial is never confirmed, however long it runs; an update cannot overwrite the good slot from there (A).
+- The GRUB menu has one entry: no other version is started at the screen without the console password (A).
 - grubenv: exact 1024 bytes, round trip, damaged content refused, unknown keys kept.
 
 ## Start from the disk, measured by the TPM (docs/adr/0004, unit and VM)
@@ -56,6 +62,8 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - Disk not empty: refused without `erase`, or with `erase` that names something else.
 - The same setup file started again on a finished installation: refused, so a forgotten ISO never erases the vault (VM).
 - TPM present and no recovery key in the file: refused before anything is erased.
+- `tpm = "auto"` (also the default) without UEFI or without a TPM 2.0: refused with the cause, with or without a recovery key in the file; `tpm = "off"` installs (A).
+- A recovery key with fewer than 8 different characters, or shorter than 24: refused (A).
 - Every check comes before the first command that writes (unit: recorded command list).
 - Damaged system image on the medium: refused before anything is erased.
 

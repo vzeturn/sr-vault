@@ -55,3 +55,7 @@ The good update is the release of the version under test when that is a release 
 
 Not covered by a machine: Hyper-V (drivers are only checked for presence), VMware itself (the machines above are QEMU with the devices
 of VMware; firmware, TPM and CPU of ESXi are not the real ones), real hardware, the full screen form of the installer (looked at by picture).
+
+## Release image (unit)
+
+- `iso` and `update-bundle` run only on a clean tree: a changed file, a file git does not know, or no repository at all is refused (A).

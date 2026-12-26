@@ -21,9 +21,9 @@ impl Events {
         let mut list: Vec<Event> = Vec::new();
         match File::open(&path) {
             Ok(f) => {
-                for l in BufReader::new(f).lines() {
-                    // A half line can only be the last one written before a power cut.
-                    if let Ok(e) = serde_json::from_str(&l?) {
+                // As bytes: one damaged line, text or not, must not lose the others.
+                for l in BufReader::new(f).split(b'\n') {
+                    if let Ok(e) = serde_json::from_slice(&l?) {
                         list.push(e);
                     }
                 }
@@ -57,6 +57,8 @@ impl Events {
             detail,
         };
         self.next += 1;
+        // Into the list first: the server must hear of it even when the disk cannot be written.
+        self.list.push(e.clone());
         if !self.path.as_os_str().is_empty() {
             // The new line at the start ends a line that a power cut left half written.
             let mut line = vec![b'\n'];
@@ -70,7 +72,6 @@ impl Events {
             f.write_all(&line)?;
             f.sync_all()?;
         }
-        self.list.push(e);
         if self.list.len() > KEEP * 2 && self.seen > 0 {
             self.compact()?;
         }
