@@ -4,7 +4,6 @@ use sv_auth::Clock;
 use sv_auth::oidc::{LINK_REQUEST_TTL_MS, LinkRequest, OidcSettings};
 use sv_auth::session::{LinkResult, NewSession};
 use sv_auth::signin::{OidcOutcome, Realm};
-use sv_auth::store::MemoryStore;
 
 const ANN_AD: &str = "ldap:corp.test|ann";
 const BOB_AD: &str = "ldap:corp.test|bob";
@@ -72,7 +71,7 @@ async fn p18_names_that_agree_need_nobody_else() {
         (settings(), "ann", false),
         (settings(), "", false),
     ] {
-        let store = Arc::new(MemoryStore::default());
+        let store = Arc::new(Records::default());
         let w = World::on(store, Some(d.clone()), T0, &settings);
         w.accept(&w.root("root").await, &[&MAIN]);
         w.rename(ANN, name);

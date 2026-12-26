@@ -6,6 +6,7 @@ use crate::{
     access::StoredGrant,
     audit::{Base, Chain, RowChange, Spooled},
     ceremony::Sets,
+    collection::KvOff,
     crypto::{KeyRing, Place},
     error::{Error, Result},
     limits::{Counters, Newest, Room, Waiting},
@@ -29,6 +30,7 @@ use std::{
 };
 use sv_types::{Grant, Outcome, TimeMs};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 pub(crate) type Map<K, V> = Arc<BTreeMap<K, V>>;
 
@@ -41,6 +43,8 @@ pub(crate) struct Cache {
     pub grants: Map<Uuid, Arc<Grant>>,
     pub off: Map<Uuid, Arc<StoredGrant>>,
     pub approvals: Map<Uuid, Arc<ApprovalRecord>>,
+    /// Rows of the collection that nobody confirmed after a recovery. They are not in the index.
+    pub kv_off: Map<Uuid, Arc<KvOff>>,
 }
 
 #[derive(Clone, Copy)]
@@ -185,7 +189,7 @@ pub(crate) struct Tx<'a> {
     pub exported: u64,
     recovery: bool,
     staged: BTreeMap<(T, Vec<u8>), Option<Vec<u8>>>,
-    /// Grants and secrets changed by this job, for its audit records.
+    /// Lasting rows changed by this job, for its audit records.
     changes: Vec<RowChange>,
     kv_batch: &'a KvChanges,
     kv_staged: KvChanges,
@@ -217,11 +221,16 @@ impl Tx<'_> {
     }
     /// Encrypts a metadata record under its table and id.
     pub fn put_record(&mut self, t: T, id: &Uuid, record: &impl Serialize) -> Result<()> {
-        let plain = serde_json::to_vec(record).map_err(|_| Error::Crypto)?;
+        let plain = Zeroizing::new(serde_json::to_vec(record).map_err(|_| Error::Crypto)?);
         self.put_sealed(t, id.as_bytes(), &plain)?;
         self.changes
             .extend(RowChange::of(t, id.as_bytes(), Some(plain)));
         Ok(())
+    }
+    /// What the next record says about a row of the collection. None: it is gone, or it does not last.
+    pub fn mark(&mut self, id: Uuid, plain: Option<Zeroizing<Vec<u8>>>) {
+        let table = T::Kv;
+        self.changes.push(RowChange { table, id, plain });
     }
     pub fn put_sealed(&mut self, t: T, key: &[u8], plain: &[u8]) -> Result<()> {
         let sealed = self.ring.seal_meta(place(t, key), plain)?;
