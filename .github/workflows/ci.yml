@@ -141,6 +141,10 @@ jobs:
             file: crates/sv-auth/tests/sigv4_cli.rs
             image: docker pull -q amazon/aws-cli:latest
             test: cargo test --locked -p sv-auth --test sigv4_cli -- --ignored
+          - name: AWS CLI and boto3 on the server
+            file: crates/sv-server/tests/it/aws_sdk.rs
+            image: docker pull -q amazon/aws-cli:2.31.0 && docker pull -q python:3.13-slim
+            test: cargo test --locked -p sv-server --test it aws_sdk:: -- --ignored --test-threads=1
     env:
       IMAGE: ${{ matrix.image }}
       TEST: ${{ matrix.test }}

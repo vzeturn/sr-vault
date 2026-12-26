@@ -124,7 +124,7 @@ Settings
 - MS8 Reading and changing: owner and administrator change, the auditor reads (table.rs walks this). A key is accepted only by an
   owner (MS31), a link of an owner confirmed only by an owner (MS28a); the route asks this after the body is read. A change needs a fresh code.
 - MS9 Switching off, another tenant and another client end the Microsoft sessions at once; emergency and directory sessions go on.
-- MS10 A stored setting that is broken switches off this way in only: the emergency account comes in.
+- MS10 A stored setting that is broken switches off this way in only: the emergency account comes in. One that cannot be read counts as off until an owner has looked at it (503 `off_after_recovery`).
 
 Test sign-in
 - MS10a A directory that is wanted but cannot be used switches Microsoft off too: without a directory an account would come in

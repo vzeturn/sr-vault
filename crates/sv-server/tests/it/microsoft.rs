@@ -491,13 +491,20 @@ async fn a_broken_stored_setting_closes_only_this_way() {
     let o = Office::open().await;
     let mut common = settings(true);
     common["tenant_id"] = json!("common");
-    for broken in [json!("rubbish"), json!({ "enabled": "yes" }), common] {
+    // What cannot be read may have been anything: off until an owner has looked at it. What can be read says itself that
+    // it is no good.
+    let (unknown, no_good) = ((503, "off_after_recovery"), (404, "not_configured"));
+    for (broken, (status, code)) in [
+        (json!("rubbish"), unknown),
+        (json!({ "enabled": "yes" }), unknown),
+        (common, no_good),
+    ] {
         stored(&o.s, "microsoft", &broken);
         stored(&o.s, "microsoft-test", &json!([1]));
         o.s.app().reload_auth().unwrap();
         let methods = o.s.client().get(METHODS).await.is(200).json();
         assert_eq!(methods["microsoft"], false, "{broken}");
-        o.s.client().get(START).await.fails(404, "not_configured");
+        o.s.client().get(START).await.fails(status, code);
         let r = o.s.sign_in("local", OWNER, PASSWORD, &o.owner).await;
         let owner = Person::from(&o.s.client(), &r.is(200), o.owner.totp.clone());
         // It can be put right on the page.
