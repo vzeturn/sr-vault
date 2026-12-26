@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::net::IpAddr;
 
+/// Browser and API; the second one asks for a client certificate and serves applications only.
+const PORTS: &str = "tcp dport { 443, 8443 }";
 pub const MAX_BANS: usize = 10_000;
 pub const MAX_BAN_SECONDS: u32 = 86_400;
 
@@ -169,14 +171,14 @@ pub fn ruleset(
         let (rate, conn) = (fw.new_connections_per_second, fw.max_connections_per_ip);
         let _ = writeln!(
             o,
-            "\t\t{from} tcp dport 443 ct state new add @rate{n} {{ {f} saddr limit rate over {rate}/second burst {} packets }} drop",
+            "\t\t{from} {PORTS} ct state new add @rate{n} {{ {f} saddr limit rate over {rate}/second burst {} packets }} drop",
             rate * 2
         );
         let _ = writeln!(
             o,
-            "\t\t{from} tcp dport 443 ct state new add @conn{n} {{ {f} saddr ct count over {conn} }} drop"
+            "\t\t{from} {PORTS} ct state new add @conn{n} {{ {f} saddr ct count over {conn} }} drop"
         );
-        let _ = writeln!(o, "\t\t{from} tcp dport 443 ct state new accept");
+        let _ = writeln!(o, "\t\t{from} {PORTS} ct state new accept");
     }
     o.push_str(
         "\t}\n\tchain output {\n\t\ttype filter hook output priority filter; policy drop;\n",
@@ -223,7 +225,7 @@ mod tests {
     use crate::config::{Outbound, tests::sample};
 
     #[test]
-    fn default_drop_and_only_443() {
+    fn default_drop_and_only_the_two_ports_of_the_vault() {
         let c = sample("10.0.0.20/24");
         let t = ruleset(&c.network, &c.firewall, &c.network.dns, &[]);
         assert_eq!(t.matches("policy drop").count(), 3);
@@ -232,7 +234,7 @@ mod tests {
             .lines()
             .filter(|l| l.contains("dport") && l.contains("ct state new"))
         {
-            assert!(l.contains("tcp dport 443"), "{l}");
+            assert!(l.contains(" tcp dport { 443, 8443 } ct state new "), "{l}");
         }
         assert!(t.contains("ip daddr 10.0.0.2 meta l4proto { tcp, udp } th dport 53 accept"));
         assert!(t.contains("ip daddr 10.0.0.3 udp dport 123 accept"));
@@ -257,7 +259,8 @@ mod tests {
         let t = ruleset(&c.network, &c.firewall, &[], &[]);
         assert!(t.contains("elements = { 10.1.0.0/16, 10.9.0.0/24 }"), "{t}");
         assert!(
-            t.contains("ip saddr @clients4 tcp dport 443") && !t.contains("meta nfproto ipv4 tcp")
+            t.contains("ip saddr @clients4 tcp dport { 443, 8443 }")
+                && !t.contains("meta nfproto ipv4 tcp")
         );
         assert!(t.contains("ip daddr 10.5.5.5/32 tcp dport 636 accept"));
         assert!(t.contains("udp sport 67 udp dport 68 accept") && !t.contains("dport 53"));

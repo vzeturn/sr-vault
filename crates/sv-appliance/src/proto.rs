@@ -73,9 +73,8 @@ pub enum Request {
     BreakGlass {
         minutes: u16,
     },
+    /// The code for the first setup. sr-vaultd makes it and deletes it when the vault is set up.
     SetupCode,
-    /// The vault is initialised: the setup code is deleted.
-    SetupDone,
     /// Events for the audit chain with a number above `after`.
     Events {
         after: u64,
@@ -226,7 +225,7 @@ impl Request {
             (_, R::Status | R::Interfaces) => Verdict::Yes,
             // The code is shown to whoever sees the console; it works only until the first setup.
             (Role::Console, R::SetupCode | R::Login { .. } | R::UnlockData { .. }) => Verdict::Yes,
-            (Role::Console, R::Ban { .. } | R::SetupDone | R::Events { .. }) => Verdict::No,
+            (Role::Console, R::Ban { .. } | R::Events { .. }) => Verdict::No,
             (Role::Console, _) if login => Verdict::Yes,
             (Role::Console, _) => Verdict::Login,
             (
@@ -253,7 +252,6 @@ impl Request {
                 | R::Bans
                 | R::Restart
                 | R::PowerOff
-                | R::SetupDone
                 | R::Events { .. },
             ) => Verdict::Yes,
             (Role::Vault, _) => Verdict::No,

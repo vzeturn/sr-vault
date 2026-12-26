@@ -90,6 +90,34 @@ pub fn timesyncd(n: &NetConfig) -> String {
     format!("[Time]\nNTP={}\nFallbackNTP=\n", list.join(" "))
 }
 
+/// /run/sv/sr-vaultd.toml, the settings of the server. The names go into the certificate of the internal CA (SPEC section 11): the host
+/// name comes first, also with every search domain, then the fixed addresses. The address of a DHCP lease is not in it. Without
+/// network settings (damaged file) the server still starts, for the console.
+pub fn vaultd(n: Option<&NetConfig>) -> String {
+    let mut names = Vec::new();
+    if let Some(n) = n {
+        let host = n.hostname.as_str();
+        names.push(host.to_owned());
+        if !host.contains('.') {
+            names.extend(
+                n.search_domains
+                    .iter()
+                    .map(|d| format!("{host}.{}", d.as_str())),
+            );
+        }
+        if let Ipv4::Static { address, .. } = &n.ipv4 {
+            names.push(address.addr().to_string());
+        }
+        names.extend(n.ipv6.iter().map(|v6| v6.address.addr().to_string()));
+    } else {
+        names.push("localhost".into());
+    }
+    format!(
+        "listen = \"[::]:443\"\nlisten_client_cert = \"[::]:8443\"\ndata_dir = \"{}\"\ntls_names = {names:?}\n",
+        crate::VAULT_DIR
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +148,38 @@ mod tests {
                 && !t.contains("[DHCPv4]")
         );
         assert_eq!(timesyncd(&n), "[Time]\nNTP=10.0.0.3\nFallbackNTP=\n");
+    }
+
+    #[test]
+    fn settings_of_the_server() {
+        let names = |t: &str| {
+            let t: toml::Table = t.parse().unwrap();
+            assert_eq!(t["data_dir"].as_str(), Some("/data/vault"));
+            assert_eq!(t["listen"].as_str(), Some("[::]:443"));
+            assert_eq!(t["listen_client_cert"].as_str(), Some("[::]:8443"));
+            assert_eq!(t.len(), 4, "the server refuses names it does not know");
+            let l = t["tls_names"].as_array().unwrap().iter();
+            l.map(|v| v.as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let mut n = sample("10.0.0.20/24").network;
+        n.hostname = crate::values::HostName::parse("vault").unwrap();
+        n.search_domains = vec![crate::values::DnsName::parse("example.internal").unwrap()];
+        assert_eq!(
+            names(&vaultd(Some(&n))),
+            ["vault", "vault.example.internal", "10.0.0.20"]
+        );
+        n.hostname = crate::values::HostName::parse("vault.example.internal").unwrap();
+        n.ipv4 = Ipv4::Dhcp;
+        n.ipv6 = Some(Ipv6 {
+            address: "fd00::2/64".parse().unwrap(),
+            gateway: None,
+        });
+        assert_eq!(
+            names(&vaultd(Some(&n))),
+            ["vault.example.internal", "fd00::2"]
+        );
+        assert_eq!(names(&vaultd(None)), ["localhost"]);
     }
 
     #[test]

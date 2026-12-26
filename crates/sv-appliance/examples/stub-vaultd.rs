@@ -26,7 +26,22 @@ fn answer(config: Arc<ServerConfig>, s: TcpStream) -> io::Result<()> {
     s.flush()
 }
 
+/// Uses the settings file like the real server, and shows a made-up setup code.
+fn settings() -> io::Result<String> {
+    let wrong = |what: &str| io::Error::other(format!("settings: {what}"));
+    let path = std::env::args().skip_while(|a| a != "--config").nth(1);
+    let text = std::fs::read_to_string(path.ok_or_else(|| wrong("--config"))?)?;
+    let t: toml::Table = text.parse().map_err(io::Error::other)?;
+    let get = |k: &str| t.get(k).and_then(|v| v.as_str()).ok_or_else(|| wrong(k));
+    let code = std::path::Path::new(get("data_dir")?).join("setup-code");
+    if !code.exists() {
+        std::fs::write(code, "STUBS-STUBS-STUBS-STUBS")?;
+    }
+    Ok(get("listen")?.to_owned())
+}
+
 fn main() -> io::Result<()> {
+    let listen = settings()?;
     let k =
         rcgen::generate_simple_self_signed(vec!["localhost".into()]).map_err(io::Error::other)?;
     let config = ServerConfig::builder_with_provider(Arc::new(
@@ -41,7 +56,7 @@ fn main() -> io::Result<()> {
     )
     .map_err(io::Error::other)?;
     let config = Arc::new(config);
-    for s in TcpListener::bind("0.0.0.0:443")?.incoming().flatten() {
+    for s in TcpListener::bind(listen)?.incoming().flatten() {
         let config = config.clone();
         std::thread::spawn(move || answer(config, s));
     }

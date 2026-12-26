@@ -11,10 +11,10 @@ use crate::proto::{
     Change, DataState, ErrorCode, Request, Response, Role, Status, UpdateSource, UpdateState,
     Verdict,
 };
-use crate::secret::{self, SecretText, password};
+use crate::secret::{SecretText, password};
 use crate::slots::{Boot, ESP, Slot};
+use crate::store;
 use crate::values::Invalid;
-use crate::{UID_VAULT, store};
 use semver::Version;
 use std::fs;
 use std::io;
@@ -180,11 +180,11 @@ impl<R: Runner> Core<R> {
             }
             Err(e) => {
                 self.data = DataState::Damaged;
+                if let Err(e) = self.with_host(|h| h.write_vaultd(None)) {
+                    note(&e);
+                }
                 self.event("settings.load", "system", false, e.to_string());
             }
-        }
-        if let Err(e) = self.setup_code() {
-            note(&format!("setup code: {e}"));
         }
         // Not started by the boot itself: its folders are on /data, and a boot that waits for /data waits for this service.
         if let Err(e) = self.runner.run(
@@ -276,27 +276,23 @@ impl<R: Runner> Core<R> {
         Ok(())
     }
 
-    fn setup_code(&mut self) -> io::Result<()> {
-        let (kept, shared) = (self.state_file("setup-code"), self.run_file("setup-code"));
-        if self.state_file("setup-done").exists() {
-            store::remove(&kept)?;
-            return store::remove(&shared);
+    /// The first setup is open as long as the server keeps this file. It belongs to the server, so a link is not followed and only the
+    /// form of a code is shown: a server that somebody took over cannot bring other files or commands of the terminal to the console.
+    fn setup_code(&self) -> Option<SecretText> {
+        if self.data != DataState::Open {
+            return None;
         }
-        let code = match store::read_limited(&kept) {
-            Ok(b) if !b.is_empty() => {
-                SecretText::new(String::from_utf8(b).map_err(io::Error::other)?)
-            }
-            _ => {
-                let c = secret::code(4)?;
-                store::write_bytes(&kept, c.expose().as_bytes(), 0o600)?;
-                c
-            }
-        };
-        store::write_bytes(&shared, code.expose().as_bytes(), 0o400)?;
-        if self.live {
-            std::os::unix::fs::chown(&shared, Some(UID_VAULT), None)?;
-        }
-        Ok(())
+        let code =
+            store::read_owned_by_others(&PathBuf::from(&self.paths.vault).join("setup-code"), 64)
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())?;
+        let code = SecretText::new(code);
+        let text = code.expose().trim_end();
+        let good = !text.is_empty()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-');
+        good.then(|| SecretText::new(text.to_owned()))
     }
 
     fn with_host<T>(&mut self, f: impl FnOnce(&mut Real<'_, R>) -> T) -> T {
@@ -616,20 +612,7 @@ impl<R: Runner> Core<R> {
                 self.event("break_glass.open", by, true, format!("{minutes} minutes"));
                 done()
             }
-            Request::SetupCode => {
-                let code = store::read_limited(&self.run_file("setup-code"))
-                    .ok()
-                    .and_then(|b| String::from_utf8(b).ok())
-                    .map(SecretText::new);
-                Ok((Response::SetupCode(code), After::Nothing))
-            }
-            Request::SetupDone => {
-                store::write_bytes(&self.state_file("setup-done"), b"1\n", 0o600)
-                    .map_err(failed)?;
-                self.setup_code().map_err(failed)?;
-                self.event("setup.done", by, true, String::new());
-                done()
-            }
+            Request::SetupCode => Ok((Response::SetupCode(self.setup_code()), After::Nothing)),
             Request::Events { after } => {
                 Ok((Response::Events(self.events.after(after)), After::Nothing))
             }
@@ -778,7 +761,7 @@ impl<R: Runner> Core<R> {
                 .take(10)
                 .map(String::from)
                 .collect(),
-            setup_open: self.data == DataState::Open && self.run_file("setup-code").exists(),
+            setup_open: self.setup_code().is_some(),
             break_glass_until: self.break_glass,
         }
     }

@@ -15,6 +15,7 @@ pub struct Paths {
     pub state: String,
     pub run: String,
     pub staging: String,
+    pub vault: String,
     pub networkd: String,
     pub timesyncd: String,
     pub netif: String,
@@ -31,6 +32,7 @@ impl Paths {
             state: crate::STATE_DIR.into(),
             run: "/run/sv".into(),
             staging: crate::STAGING_DIR.into(),
+            vault: crate::VAULT_DIR.into(),
             networkd: "/run/systemd/network".into(),
             timesyncd: "/run/systemd/timesyncd.conf.d".into(),
             netif: "/run/systemd/netif/state".into(),
@@ -125,6 +127,14 @@ impl<R: Runner> Real<'_, R> {
         )
     }
 
+    /// Settings file of sr-vaultd. The server reads it at its start.
+    pub fn write_vaultd(&self, n: Option<&NetConfig>) -> Result<(), String> {
+        Self::write(
+            format!("{}/sr-vaultd.toml", self.paths.run),
+            &render::vaultd(n),
+        )
+    }
+
     fn write(path: String, text: &str) -> Result<(), String> {
         crate::store::write_bytes(Path::new(&path), text.as_bytes(), 0o644)
             .map_err(|e| format!("{path}: {e}"))
@@ -140,6 +150,7 @@ impl<R: Runner> Host for Real<'_, R> {
         }
         // The rules come first: the new address is never reachable under the old, maybe wider, rules.
         self.load_firewall(c)?;
+        self.write_vaultd(Some(&c.network))?;
         if self.last.as_ref() != Some(&c.network) {
             for f in fs::read_dir(&self.paths.networkd)
                 .map_err(|e| e.to_string())?

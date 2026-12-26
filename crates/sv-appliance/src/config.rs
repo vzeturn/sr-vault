@@ -213,7 +213,7 @@ pub struct Outbound {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FirewallConfig {
-    /// Subnets that may reach port 443. Both lists empty: any address.
+    /// Subnets that may reach the vault (443 and 8443). Both lists empty: any address.
     pub clients: Vec<IpNet>,
     /// Subnets of administrators. The kernel opens 443 for them too; sr-vaultd limits admin calls to them.
     pub admins: Vec<IpNet>,

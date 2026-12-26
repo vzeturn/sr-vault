@@ -9,14 +9,15 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/sr-vaultd
+# sv-sysd writes the file from the network settings.
+ExecStart=/usr/bin/sr-vaultd --config /run/sv/sr-vaultd.toml
 Restart=always
 RestartSec=5
 User=sv-vault
 Group=sv-vault
 SupplementaryGroups=tss
 WorkingDirectory=/data/vault
-Environment=SV_DATA_DIR=/data/vault SV_UPDATES_DIR=/data/updates SV_SYSD_SOCKET=/run/sv/sysd.sock
+Environment=SV_UPDATES_DIR=/data/updates SV_SYSD_SOCKET=/run/sv/sysd.sock
 UMask=0077
 LimitCORE=0
 LimitMEMLOCK=infinity

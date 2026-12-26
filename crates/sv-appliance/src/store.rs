@@ -42,6 +42,23 @@ pub fn read_limited(path: &Path) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// A small file in a folder of a program with fewer rights: links are not followed, only a regular file counts, longer ones are refused.
+pub fn read_owned_by_others(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let f = File::options()
+        .read(true)
+        .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits())
+        .open(path)?;
+    let mut out = Vec::new();
+    if f.metadata()?.is_file() {
+        f.take(max + 1).read_to_end(&mut out)?;
+    }
+    if out.is_empty() || out.len() as u64 > max {
+        return Err(io::Error::other("not a small regular file"));
+    }
+    Ok(out)
+}
+
 /// None when the file does not exist; an error when it cannot be read or parsed.
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     match read_limited(path) {

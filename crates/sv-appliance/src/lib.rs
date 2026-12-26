@@ -42,6 +42,8 @@ pub const SOCKET: &str = "/run/sv/sysd.sock";
 pub const DATA: &str = "/data";
 /// Settings of the helper on the encrypted partition.
 pub const STATE_DIR: &str = "/data/sysd";
+/// Data folder of sr-vaultd.
+pub const VAULT_DIR: &str = "/data/vault";
 /// Uploaded update bundles; sr-vaultd writes here, sv-sysd reads.
 pub const STAGING_DIR: &str = "/data/updates";
 pub const UPDATE_KEY: &str = "/usr/lib/sv/update.pub";

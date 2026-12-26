@@ -22,6 +22,7 @@ Checks in every image build:
 | Same setup file a second time is refused | same |
 | Good update: other slot, trial, active, HTTPS answers | same |
 | Nothing answers on ports 22, 80, 111, 5355 | same |
+| The server runs with the settings file of the helper; its setup code is on the console | same |
 | Address in use by another machine is refused, the old one keeps working | same |
 | Wrong address without confirmation returns by itself | same |
 | Confirmed address stays | same |

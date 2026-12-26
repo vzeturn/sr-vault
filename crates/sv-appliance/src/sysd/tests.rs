@@ -25,6 +25,7 @@ fn t(answer: fn(&str) -> Option<Result<String, i32>>) -> T {
         state: p("state"),
         run: p("run"),
         staging: p("staging"),
+        vault: p("vault"),
         networkd: p("networkd"),
         timesyncd: p("timesyncd"),
         netif: p("x") + "/state",
@@ -268,26 +269,53 @@ fn firewall_change_leaves_the_links_alone() {
 }
 
 #[test]
-fn setup_code_until_setup_is_done() {
+fn setup_code_is_the_file_of_the_server() {
     let t = t(|_| None);
-    lock(&t.core).opened();
-    let Response::SetupCode(Some(a)) = ask(&t, Role::Console, &mut 0, Request::SetupCode) else {
-        panic!()
+    let file = t.dir.path().join("vault/setup-code");
+    let shown = || {
+        let Response::Status(s) = ask(&t, Role::Console, &mut 0, Request::Status) else {
+            panic!()
+        };
+        let Response::SetupCode(c) = ask(&t, Role::Console, &mut 0, Request::SetupCode) else {
+            panic!()
+        };
+        assert_eq!(s.setup_open, c.is_some());
+        c.map(|c| c.expose().to_owned())
     };
+    fs::write(&file, "ABCDE-FGH23-JKLMN-PQRST\n").unwrap();
+    assert_eq!(
+        code_of(&ask(&t, Role::Console, &mut 0, Request::SetupCode)),
+        Some(ErrorCode::Locked)
+    );
     lock(&t.core).opened();
-    let Response::SetupCode(Some(b)) = ask(&t, Role::Console, &mut 0, Request::SetupCode) else {
-        panic!()
-    };
-    assert_eq!(a, b, "the same code after a restart");
-    assert!(matches!(
-        ask(&t, Role::Vault, &mut 0, Request::SetupDone),
-        Response::Done
-    ));
-    lock(&t.core).opened();
-    assert!(matches!(
-        ask(&t, Role::Console, &mut 0, Request::SetupCode),
-        Response::SetupCode(None)
-    ));
+    assert_eq!(shown().as_deref(), Some("ABCDE-FGH23-JKLMN-PQRST"));
+    // Attack: the folder belongs to the server, the reader is root.
+    for bad in ["", "\x1b[2J", "ABCDE FGH23", "abc", &"A".repeat(65)] {
+        fs::write(&file, bad).unwrap();
+        assert_eq!(shown(), None, "{bad:?}");
+    }
+    fs::remove_file(&file).unwrap();
+    assert_eq!(shown(), None, "the vault is set up");
+    let other = t.dir.path().join("other");
+    fs::write(&other, "SECRET").unwrap();
+    std::os::unix::fs::symlink(&other, &file).unwrap();
+    assert_eq!(shown(), None, "a link is not followed");
+}
+
+#[test]
+fn the_server_gets_its_settings_before_it_starts() {
+    let read = |t: &T| fs::read_to_string(t.dir.path().join("run/sr-vaultd.toml")).unwrap();
+    let t1 = t(|_| None);
+    lock(&t1.core).opened();
+    assert!(read(&t1).contains("\"10.0.0.20\""));
+    let config = Box::new(sample("10.0.0.21/24"));
+    ask(&t1, Role::Vault, &mut 0, Request::SetConfig { config });
+    assert!(read(&t1).contains("\"10.0.0.21\""));
+    // Damaged settings: the server still starts, the console repairs them.
+    let t2 = t(|_| None);
+    fs::write(t2.dir.path().join("state/config.json"), "x").unwrap();
+    lock(&t2.core).opened();
+    assert!(read(&t2).contains("tls_names = [\"localhost\"]"));
 }
 
 #[test]

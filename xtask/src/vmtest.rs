@@ -266,6 +266,10 @@ impl Test {
             self.host.https(8050),
             "HTTPS answers on the address of the machine",
         )?;
+        self.check(
+            s.contains("Setup code: "),
+            "the console shows the setup code of the server",
+        )?;
         let closed = [8022, 8080, 8111, 8355].iter().all(|p| !self.host.open(*p));
         self.check(closed, "nothing answers on ports 22, 80, 111 and 5355")?;
 

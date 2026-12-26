@@ -13,7 +13,7 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 
 ## Files written for the system (unit)
 - networkd files for static, DHCP, VLAN and IPv6; a value can never start a new line or section (A: every rendered line is checked).
-- Firewall: default drop in, out and forward; only port 443 is open; only configured destinations are reachable; DHCP rules only with DHCP;
+- Firewall: default drop in, out and forward; only the ports 443 and 8443 (client certificates) are open; only configured destinations are reachable; DHCP rules only with DHCP;
   an empty client list means any client, a list limits it; bans and their rest time survive a reload.
 - Bans: loopback and own address refused, time limited to 24 h, list limited to 10,000.
 
@@ -31,6 +31,8 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - Unknown user id: refused before a command is read (A). Server role: no permanent change, no downgrade, no previous slot, no setup code, no unlock (A).
 - Console role without the password: status only. Password: wrong refused, delay grows, expires after 5 minutes.
 - While the data partition is locked only unlock, status, restart and power off work.
+- Setup code: the file of the server, shown as long as it exists. A link, a long file, control characters or small letters in it: nothing is shown (A).
+- The server gets its settings file before it starts, new at every change of the network, and also when the settings are damaged.
 - Debug output of a request never contains a password, key or share (A).
 
 ## Update (unit and VM)
@@ -64,4 +66,4 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 ## Whole system (VM, no route to the internet)
 - UEFI with Secure Boot and TPM, and BIOS without TPM: unattended install, restart, status on the serial console.
 - Wrong static address returns by itself after 120 s; the same with the VM switched off in the window.
-- Services: sr-vaultd is started by sv-sysd after /data is mounted, never while the partition is locked (also unit); the boot does not wait for /data (unit in xtask); no failed unit; no listening port but 443; no SSH server, compiler or package manager in the image.
+- Services: sr-vaultd is started by sv-sysd after /data is mounted, never while the partition is locked (also unit); the boot does not wait for /data (unit in xtask); no failed unit; no listening port but those of the vault; no SSH server, compiler or package manager in the image.
