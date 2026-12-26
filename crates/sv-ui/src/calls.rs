@@ -45,6 +45,7 @@ pub const CALLS: &[Call] = &[
     call(Post, "/auth/step-up"),
     call(Post, "/auth/logout"),
     call(Get, "/auth/saml/start"),
+    call(Get, "/auth/saml/metadata"),
     call(Post, "/auth/saml/step-up"),
     part(Get, "/auth/microsoft/start", Part::Microsoft),
     part(Post, "/auth/microsoft/redeem", Part::Microsoft),

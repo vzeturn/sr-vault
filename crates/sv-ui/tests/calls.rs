@@ -139,6 +139,10 @@ const OTHER: &[&str] = &[
     "/brand/{}",
     "/oauth2/v2.0/token",
     "/api/v1",
+    // An address that the sign-in refuses to go to.
+    "/api",
+    // "saml" or "microsoft": both starts are in the list.
+    "{}/auth/{}/start",
     "/settings/",
 ];
 
@@ -165,7 +169,7 @@ fn every_path_in_the_pages_is_in_the_list() -> Out {
                 OTHER.contains(&path.as_str()) || CALLS.iter().any(|c| c.path == path)
             } else if path.starts_with("{}/") {
                 let end = &path[2..];
-                CALLS.iter().any(|c| c.path.ends_with(end))
+                OTHER.contains(&path.as_str()) || CALLS.iter().any(|c| c.path.ends_with(end))
             } else {
                 continue;
             };

@@ -4,7 +4,7 @@ use crate::k;
 use crate::parts::Part;
 
 /// What the filter offers. The server compares whole parts of the name: "secret" finds "secret.reveal".
-pub const GROUPS: [(&str, L, Option<Part>); 13] = [
+pub const GROUPS: [(&str, L, Option<Part>); 14] = [
     ("secret", k!(nav_secrets), None),
     ("auth", k!(signin_title), None),
     ("approval", k!(nav_approvals), None),
@@ -18,6 +18,7 @@ pub const GROUPS: [(&str, L, Option<Part>); 13] = [
     ("vault", k!(live.grp_vault), None),
     ("backup", k!(backup), Some(Part::Backup)),
     ("store", k!(live.grp_store), None),
+    ("tls", k!(set_tls), Some(Part::Certificate)),
 ];
 
 /// None: no words for it, the name itself is shown.
@@ -31,7 +32,22 @@ pub fn words(action: &str) -> Option<L> {
         "secret.put_version" => k!(live.act_put),
         "secret.use" => k!(act_app_read),
         "secret.unproven" => k!(live.act_unproven),
-        "auth.sign_in" | "auth.machine" => k!(act_sign_in),
+        "secret.confirm" => k!(live.act_confirm_unproven),
+        "secret.change_stages" => k!(live.act_stages),
+        "secret.change_protection" => k!(live.act_protection),
+        "secret.read_meta" => k!(live.act_meta),
+        "secret.rotation" => k!(live.act_schedule),
+        "secret.purge" => k!(live.act_purge),
+        "auth.sign_in"
+        | "auth.machine"
+        | "auth.ldap"
+        | "auth.microsoft"
+        | "auth.microsoft_redeem" => k!(act_sign_in),
+        "auth.microsoft_link" => k!(live.act_ms_link),
+        "auth.microsoft_link_decision" => k!(live.act_ms_link_decide),
+        "auth.microsoft_key_report" => k!(live.act_ms_key),
+        "auth.microsoft_key_decision" => k!(live.act_ms_key_decide),
+        "auth.factor_reset" => k!(live.act_factor_reset),
         "auth.sign_out" => k!(act_sign_out),
         "auth.password" => k!(live.act_password),
         "auth.step_up" | "auth.step_up_start" => k!(act_step_up),
@@ -46,15 +62,20 @@ pub fn words(action: &str) -> Option<L> {
         "approval.note" => k!(live.act_note),
         "rotation.request" => k!(act_rotate),
         "grant.create" | "grant.update" | "grant.delete" => k!(act_policy),
+        "grant.list" => k!(live.act_grants_read),
+        "grant.confirm" => k!(live.act_confirm_grant),
+        "grant.unproven" => k!(live.act_grant_unproven),
         "account.create" | "account.update" | "account.delete" => k!(live.act_account),
+        "account.display" => k!(live.act_display),
         "machine.create" | "machine.update" | "machine.delete" => k!(live.act_machine),
         "machine.credentials" => k!(live.act_credentials),
         "person.link" => k!(live.act_link),
         "person.unlink" => k!(live.act_unlink),
         "settings.change" => k!(act_settings),
-        "settings.test" => k!(live.act_test),
+        "settings.test" | "settings.test_start" | "settings.test_redeem" => k!(live.act_test),
         "access.refused" | "http.refused" | "aws.refused" => k!(live.act_refused),
         "audit.export" | "audit.exported" => k!(act_export),
+        "audit.read" | "audit.counts" | "audit.gaps" => k!(live.act_audit_read),
         "audit.verify" => k!(live.act_check),
         "audit.accept_damage" => k!(live.act_damage),
         "audit.differs" => k!(live.act_differs),
@@ -62,6 +83,12 @@ pub fn words(action: &str) -> Option<L> {
         "audit.prune" => k!(live.act_prune),
         "backup.create" => k!(act_backup),
         "backup.finished" => k!(live.act_backup_end),
+        "backup.failed" => k!(live.act_backup_failed),
+        "backup.download" => k!(live.act_backup_file),
+        "backup.remove" => k!(live.act_backup_remove),
+        "backup.restore" => k!(live.act_restore_start),
+        "backup.restore_cancel" => k!(live.act_restore_stop),
+        "backup.restore_share" => k!(live.act_restore_share),
         "backup.restored" => k!(live.act_restored),
         "store.changed" => k!(live.act_store),
         "store.damaged_row" => k!(live.act_damaged),
@@ -74,6 +101,10 @@ pub fn words(action: &str) -> Option<L> {
         "vault.auto_unseal" => k!(live.act_auto),
         "vault.accept_state" => k!(live.act_accept),
         "vault.confirm_unproven" => k!(live.act_confirm_unproven),
+        "vault.unproven" => k!(live.act_unproven_read),
+        "vault.rekey_shares" => k!(live.act_shares_new),
+        "tls.csr" => k!(live.act_csr),
+        "tls.import" => k!(live.act_tls),
         "vault.recovery" => k!(live.act_recovery),
         "vault.root_rotation" => k!(live.act_root),
         _ => return None,
