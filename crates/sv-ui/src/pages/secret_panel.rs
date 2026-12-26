@@ -1,0 +1,171 @@
+//! One secret: values, facts, versions, rotation.
+use crate::api::{self, Verb};
+use crate::i18n::{fill, tx};
+use crate::icons::Icon;
+use crate::labels;
+use crate::pages::{changes, reveal, rotation_edit, secret_edit};
+use crate::route::Route;
+use crate::state::{app, may};
+use crate::ui::{
+    Job, ago, confirm, fetch, icon_button, icon_text, notice, secret_name, show, tag, when,
+};
+use crate::{browser, k, t};
+use leptos::prelude::*;
+use sv_types::*;
+
+pub fn panel(id: String, folder: String, changed: Callback<()>) -> impl IntoView {
+    let path = format!("/secrets/{}", crate::util::enc(&id));
+    let one = fetch::<SecretMeta>(move || path.clone());
+    let back = Route::Secrets { folder, id: None }.href();
+    let close = Callback::new(move |()| browser::go(&back));
+    let updated = Callback::new(move |()| {
+        one.reload();
+        changed.run(());
+    });
+    let before = StoredValue::new_local(browser::focused());
+    Effect::new(move |_| request_animation_frame(|| browser::focus_id("panel")));
+    on_cleanup(move || {
+        if let Some(Some(e)) = before.try_get_value()
+            && e.is_connected()
+            && e.focus().is_err()
+        {
+            leptos::logging::warn!("focus could not return");
+        }
+    });
+    let key = move |e: leptos::ev::KeyboardEvent| {
+        // An open dialog has its own Escape.
+        let in_dialog =
+            browser::focused().is_some_and(|f| matches!(f.closest("dialog"), Ok(Some(_))));
+        if e.key() == "Escape" && !in_dialog {
+            close.run(());
+        }
+    };
+    view! {
+        <aside id="panel" class="panel" tabindex="-1" aria-label=t!(secret_details) on:keydown=key>
+            <div class="panel-close">{icon_button(Icon::Close, k!(close), move || close.run(()))}</div>
+            {show(one, move |m| details(m, close, updated))}
+        </aside>
+    }
+}
+
+fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl IntoView {
+    let editing = RwSignal::new(false);
+    let removing = RwSignal::new(false);
+    let rotating = RwSignal::new(false);
+    let job = Job::new();
+    let meta = StoredValue::new(m.clone());
+    let path = StoredValue::new(format!("/secrets/{}", crate::util::enc(&m.id)));
+    let write = may(&m, Capability::Write);
+    let rotate = may(&m, Capability::Rotate);
+    let versions = fetch::<Vec<VersionInfo>>(move || format!("{}/versions", path.get_value()));
+    let restore = move || {
+        job.run(
+            move || async move {
+                api::post::<_, SecretMeta>(&format!("{}/restore", path.get_value()), &()).await
+            },
+            move |_| {
+                app().say(true, k!(restored));
+                updated.run(());
+            },
+        );
+    };
+    let remove = Callback::new(move |()| {
+        job.run(
+            move || async move { api::delete(&path.get_value()).await },
+            move |()| {
+                removing.set(false);
+                app().say(true, k!(secret_removed));
+                updated.run(());
+                close.run(());
+            },
+        );
+    });
+    view! {
+        <header class="panel-head">
+            <h2>{secret_name(&m.name)}</h2>
+            <p class="tags">
+                {tag(labels::sensitivity_tone(m.sensitivity), labels::sensitivity(m.sensitivity))}
+                {tag("plain", labels::kind(m.kind))}
+                {m.require_approval.then(|| tag("gold", k!(needs_approval)))}
+            </p>
+            {(!m.description.is_empty()).then(|| view! { <p>{m.description.clone()}</p> })}
+        </header>
+        {m.deleted_at.is_none().then(|| changes::waiting_for(&m.id))}
+        {m.deleted_at.map(|_| view! {
+            {notice("warn", t!(secret_is_removed))}
+            {icon_text("btn", Icon::Rotate, k!(restore), restore)}
+        })}
+        {m.deleted_at.is_none().then(|| view! { <section><h3>{t!(values)}</h3>{reveal::fields(&m)}</section> })}
+        <section>
+            <h3>{t!(facts)}</h3>
+            <dl class="facts">
+                <dt>{t!(col_changed)}</dt><dd>{when(m.updated_at)}</dd>
+                <dt>{t!(col_created)}</dt><dd>{when(m.created_at)}</dd>
+                <dt>{t!(expires)}</dt><dd>{match m.expires_at { Some(e) => when(e).into_any(), None => t!(no_expiry).into_any() }}</dd>
+                {m.tags.iter().map(|(k, v)| view! { <dt>{k.clone()}</dt><dd>{v.clone()}</dd> }).collect_view()}
+            </dl>
+        </section>
+        <section>
+            <div class="section-head">
+                <h3>{t!(nav_rotation)}</h3>
+                {rotate.then(|| icon_text("btn small", Icon::Rotate, k!(rotation_open), move || rotating.set(true)))}
+            </div>
+            {match m.rotation.clone() {
+                None => view! { <p class="quiet">{t!(rotation_none)}</p> }.into_any(),
+                Some(r) => view! {
+                    <dl class="facts">
+                        <dt>{t!(col_state)}</dt><dd>{tag(labels::rotation_tone(r.state), labels::rotation(r.state))}</dd>
+                        <dt>{t!(last_success)}</dt><dd>{ago(r.last_success)}</dd>
+                        <dt>{t!(next_run)}</dt><dd>{r.next_run.map(when)}</dd>
+                    </dl>
+                    {r.last_error.map(|e| notice("bad", e))}
+                }.into_any(),
+            }}
+        </section>
+        <section>
+            <h3>{t!(versions)}</h3>
+            {show(versions, |list| view! {
+                <ol class="versions">
+                    {list.into_iter().map(|v| view! {
+                        <li>
+                            <b>{move || fill(tx().version_n, &[("n", &v.version.to_string())])}</b>
+                            <span>{when(v.created_at)}" "{v.created_by}</span>
+                            {v.stages.into_iter().map(|s| view! { <code class="stage">{s}</code> }).collect_view()}
+                        </li>
+                    }).collect_view()}
+                </ol>
+            })}
+        </section>
+        {move || (!removing.get()).then(|| job.error_line())}
+        {(write && m.deleted_at.is_none()).then(|| view! {
+            <footer class="panel-end">
+                {icon_text("btn", Icon::Edit, k!(edit), move || editing.set(true))}
+                {icon_text("btn quiet-danger", Icon::Trash, k!(remove), move || removing.set(true))}
+            </footer>
+        })}
+        {move || editing.get().then(|| secret_edit::editor(Some(meta.get_value()), String::new(),
+            Callback::new(move |()| editing.set(false)),
+            Callback::new(move |_| { editing.set(false); updated.run(()); })))}
+        {move || removing.get().then(|| confirm(k!(secret_remove_title), k!(secret_remove_text), k!(remove), job,
+            Callback::new(move |()| removing.set(false)), remove))}
+        {move || rotating.get().then(|| rotation_edit::dialog_for(meta.get_value(),
+            Callback::new(move |()| rotating.set(false)), updated))}
+    }
+}
+
+pub async fn save(
+    id: Option<String>,
+    body: std::sync::Arc<SecretInput>,
+) -> Result<SecretMeta, api::Fail> {
+    match id {
+        Some(id) => {
+            api::send(
+                Verb::Put,
+                &format!("/secrets/{}", crate::util::enc(&id)),
+                &*body,
+            )
+            .await
+        }
+        None => api::post("/secrets", &*body).await,
+    }
+}

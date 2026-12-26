@@ -1,0 +1,730 @@
+//! The routes of the made-up API.
+use super::data::{DAY, MINUTE, Store, hash};
+use crate::api::Verb::{self, Delete, Get, Post, Put};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use sv_types::admin::BackupInfo;
+use sv_types::*;
+
+pub type Out = Result<String, (u16, &'static str)>;
+
+pub fn ok<T: Serialize>(v: &T) -> Out {
+    serde_json::to_string(v).map_err(|_| (500, "internal"))
+}
+pub fn page<T: Serialize>(items: &[T]) -> Out {
+    ok(&json!({ "items": items, "next_cursor": null }))
+}
+pub fn body<T: DeserializeOwned>(json: &str) -> Result<T, (u16, &'static str)> {
+    serde_json::from_str(json).map_err(|_| (400, "invalid"))
+}
+pub const NONE: Out = Ok(String::new());
+pub const MISSING: (u16, &str) = (404, "not_found");
+
+pub fn at<T>(list: &mut [T], id: &str, key: fn(&T) -> &str) -> Result<usize, (u16, &'static str)> {
+    list.iter().position(|x| key(x) == id).ok_or(MISSING)
+}
+
+/// Joins what was sent with the fields the server adds.
+fn merge<T: DeserializeOwned>(json: &str, extra: Value) -> Result<T, (u16, &'static str)> {
+    let mut v: Value = body(json)?;
+    if let (Some(v), Value::Object(e)) = (v.as_object_mut(), extra) {
+        v.extend(e);
+    }
+    serde_json::from_value(v).map_err(|_| (400, "invalid"))
+}
+
+fn plain(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let hex: Vec<u8> = bytes.by_ref().take(2).collect();
+            out.push(
+                std::str::from_utf8(&hex)
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+                    .unwrap_or(b'%'),
+            );
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl Store {
+    pub fn handle(&mut self, verb: Verb, path: &str, json: &str, now: i64) -> (u16, String) {
+        let (route, query) = path.split_once('?').unwrap_or((path, ""));
+        let parts: Vec<String> = route.trim_matches('/').split('/').map(plain).collect();
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let query: BTreeMap<String, String> = query
+            .split('&')
+            .filter_map(|p| p.split_once('='))
+            .map(|(k, v)| (k.to_owned(), plain(v)))
+            .collect();
+        match self.allowed(&parts).and_then(|()| self.route(verb, &parts, &query, json, now)) {
+            Ok(text) => (200, text),
+            Err((status, code)) => {
+                (status, json!({ "code": code, "message": "made up", "request_id": format!("r-{:06}", self.number() % 1_000_000) }).to_string())
+            }
+        }
+    }
+
+    pub fn stepped_up(&self, now: i64) -> Result<(), (u16, &'static str)> {
+        let until = self.me.as_ref().and_then(|m| m.step_up_until);
+        if until.is_some_and(|u| u > now) {
+            Ok(())
+        } else {
+            Err((403, "step_up_required"))
+        }
+    }
+
+    fn allowed(&self, parts: &[&str]) -> Result<(), (u16, &'static str)> {
+        if self.second.blocked && !matches!(parts[0], "status" | "brand" | "init") {
+            return Err((409, "shares_unconfirmed"));
+        }
+        let open = matches!(parts[0], "status" | "brand" | "init" | "unseal" | "auth")
+            || parts.last() == Some(&"confirm");
+        if open {
+            return Ok(());
+        }
+        if self.sealed {
+            return Err((503, "sealed"));
+        }
+        if self.me.is_none() {
+            return Err((401, "unauthenticated"));
+        }
+        match self.scene.as_str() {
+            "error" => Err((500, "internal")),
+            "noperm" if !matches!(parts[0], "audit" | "dashboard") => Err((403, "forbidden")),
+            _ => Ok(()),
+        }
+    }
+
+    fn status(&self, now: i64) -> Status {
+        Status {
+            initialised: self.initialised,
+            sealed: self.sealed,
+            version: self.update.current_version.clone(),
+            shares_needed: 3,
+            shares_given: self.shares_given,
+            auto_unseal: false,
+            time: now,
+        }
+    }
+
+    fn route(
+        &mut self,
+        verb: Verb,
+        parts: &[&str],
+        query: &BTreeMap<String, String>,
+        json: &str,
+        now: i64,
+    ) -> Out {
+        match (verb, parts) {
+            (Get, ["status"]) => ok(&self.status(now)),
+            (Get, ["brand"]) => ok(&self.brand),
+            (Post, ["init"]) => {
+                let r: InitRequest = body(json)?;
+                self.initialised = true;
+                self.sealed = false;
+                self.second.blocked = true;
+                self.issue(r.shares, r.threshold)
+            }
+            (_, ["init" | "rekey", "confirm"]) => self.share_back(verb, json),
+            (Post, ["rekey"]) => {
+                self.stepped_up(now)?;
+                let r: RekeyRequest = body(json)?;
+                self.issue(r.shares, r.threshold)
+            }
+            (_, ["changes", rest @ ..]) => self.change_routes(verb, rest, query, json, now),
+            (_, ["people", rest @ ..]) => {
+                if verb != Get {
+                    self.stepped_up(now)?;
+                }
+                self.people_routes(verb, rest, json)
+            }
+            (Post, ["unseal"]) => {
+                if body::<UnsealRequest>(json)?.share.trim().len() < 8 {
+                    return Err((400, "bad_share"));
+                }
+                self.shares_given += 1;
+                if self.shares_given >= 3 {
+                    (self.sealed, self.shares_given) = (false, 0);
+                }
+                ok(&self.status(now))
+            }
+            (Post, ["seal"]) => {
+                (self.sealed, self.me) = (true, None);
+                ok(&self.status(now))
+            }
+            (_, ["auth", rest @ ..]) => self.auth(verb, rest, json, now),
+            (_, ["readiness", rest @ ..]) => self.readiness(verb, rest, json, now),
+            (Get, ["dashboard"]) => ok(&self.dashboard()),
+            (Get, ["folders"]) => ok(&self.folders()),
+            (_, ["secrets", rest @ ..]) => self.secret_routes(verb, rest, query, json, now),
+            (_, ["approvals", rest @ ..]) => self.approval_routes(verb, rest, json, now),
+            (_, ["audit", rest @ ..]) => self.audit_routes(verb, rest, query, now),
+            (_, ["settings", rest @ ..]) => self.setting_routes(verb, rest, json, now),
+            (Get, ["machines"]) => page(&self.machines),
+            (Post, ["machines"]) => {
+                let id = format!("m-{}", self.number() % 100_000);
+                let m = merge(
+                    json,
+                    json!({ "id": id, "access_key_id": null, "last_used": null }),
+                )?;
+                self.machines.push(m);
+                self.credentials(&id)
+            }
+            (Post, ["machines", id, "credentials"]) => self.credentials(id),
+            (Put, ["machines", id]) => {
+                let i = at(&mut self.machines, id, |m| &m.id)?;
+                let old = &self.machines[i];
+                self.machines[i] = merge(
+                    json,
+                    json!({ "id": id, "access_key_id": old.access_key_id, "last_used": old.last_used }),
+                )?;
+                ok(&self.machines[i])
+            }
+            (Delete, ["machines", id]) => {
+                let i = at(&mut self.machines, id, |m| &m.id)?;
+                self.machines.remove(i);
+                NONE
+            }
+            (Get, ["rotation-targets"]) => page(&self.targets),
+            (Post | Put, ["rotation-targets", rest @ ..]) => {
+                let id = rest.first().map_or_else(
+                    || format!("t-{}", self.number() % 100_000),
+                    |i| (*i).to_owned(),
+                );
+                let new: RotationTarget = merge(json, json!({ "id": id }))?;
+                match at(&mut self.targets, &id, |t| &t.id) {
+                    Ok(i) => self.targets[i] = new.clone(),
+                    Err(_) => self.targets.push(new.clone()),
+                }
+                ok(&new)
+            }
+            (Delete, ["rotation-targets", id]) => {
+                if self.rotations.values().any(|r| r.target_id == *id) {
+                    return Err((409, "conflict"));
+                }
+                let i = at(&mut self.targets, id, |t| &t.id)?;
+                self.targets.remove(i);
+                NONE
+            }
+            (Get, ["grants"]) => page(&self.grants),
+            (Post | Put, ["grants", rest @ ..]) => {
+                let id = rest.first().map_or_else(
+                    || format!("g-{}", self.number() % 100_000),
+                    |i| (*i).to_owned(),
+                );
+                let new: Grant = merge(json, json!({ "id": id }))?;
+                // Like the vault: "all folders" is said with "/", never by leaving it empty.
+                if new.system_role.is_none() && new.folder.is_empty() {
+                    return Err((400, "invalid"));
+                }
+                match at(&mut self.grants, &id, |g| &g.id) {
+                    Ok(i) => self.grants[i] = new.clone(),
+                    Err(_) => self.grants.push(new.clone()),
+                }
+                ok(&new)
+            }
+            (Delete, ["grants", id]) => {
+                let i = at(&mut self.grants, id, |g| &g.id)?;
+                self.grants.remove(i);
+                NONE
+            }
+            (Get, ["local-accounts"]) => page(&self.accounts),
+            (Post | Put, ["local-accounts", rest @ ..]) => {
+                let id = rest.first().map_or_else(
+                    || format!("l-{}", self.number() % 100_000),
+                    |i| (*i).to_owned(),
+                );
+                let place = at(&mut self.accounts, &id, |a| &a.id).ok();
+                let (totp, used) = place.map_or((false, None), |i| {
+                    (self.accounts[i].totp_enrolled, self.accounts[i].last_used)
+                });
+                let new: LocalAccount = merge(
+                    json,
+                    json!({ "id": id, "totp_enrolled": totp, "last_used": used }),
+                )?;
+                match place {
+                    Some(i) => self.accounts[i] = new.clone(),
+                    None => self.accounts.push(new.clone()),
+                }
+                ok(&new)
+            }
+            (Delete, ["local-accounts", id]) => {
+                let i = at(&mut self.accounts, id, |a| &a.id)?;
+                self.accounts.remove(i);
+                NONE
+            }
+            (Get, ["tls"]) => ok(&self.tls),
+            (Post, ["tls", "csr"]) => {
+                let text = self.made_up(64);
+                ok(&CsrAnswer {
+                    csr_pem: format!(
+                        "-----BEGIN CERTIFICATE REQUEST-----\n{text}\n-----END CERTIFICATE REQUEST-----\n"
+                    ),
+                })
+            }
+            (Post, ["tls", "import"]) => {
+                (self.tls.self_issued, self.tls.not_after) = (false, now + 365 * DAY);
+                self.tls.issuer = "CN=Corp Issuing CA".into();
+                ok(&self.tls)
+            }
+            (Get, ["backups"]) => ok(&self.backups),
+            (Post, ["backup"]) => {
+                let id = format!("b-{}", self.number() % 100_000);
+                let b = BackupInfo {
+                    id,
+                    created_at: now,
+                    bytes: 48_512_000,
+                    sha256: hash(self.seed),
+                    created_by: self.my_name(),
+                };
+                self.backups.insert(0, b.clone());
+                ok(&b)
+            }
+            (Get, ["update"]) => ok(&self.update),
+            (Post, ["update"]) => {
+                self.update.staged_version = Some("0.1.1".into());
+                ok(&self.update)
+            }
+            (Post, ["restore"]) => NONE,
+            _ => Err(MISSING),
+        }
+    }
+
+    pub fn my_name(&self) -> String {
+        self.me
+            .as_ref()
+            .map(|m| m.display.clone())
+            .unwrap_or_default()
+    }
+
+    fn credentials(&mut self, id: &str) -> Out {
+        let i = at(&mut self.machines, id, |m| &m.id)?;
+        let access_key_id = format!(
+            "SRV{}",
+            self.made_up(17)
+                .to_uppercase()
+                .replace(['-', '_', '+', '='], "7")
+        );
+        self.machines[i].access_key_id = Some(access_key_id.clone());
+        let machine = self.machines[i].clone();
+        let credentials = MachineCredentials {
+            role_id: machine.id.clone(),
+            secret_id: self.made_up(43),
+            access_key_id,
+            secret_access_key: self.made_up(40),
+        };
+        ok(&MachineCreated {
+            machine,
+            credentials,
+        })
+    }
+
+    fn dashboard(&self) -> Dashboard {
+        let count =
+            |f: &dyn Fn(&SecretMeta) -> bool| self.secrets.iter().filter(|s| f(s)).count() as u64;
+        let warn = |severity, code: &str| Warning {
+            severity,
+            code: code.into(),
+            message: "made up".into(),
+        };
+        let empty = self.secrets.is_empty();
+        Dashboard {
+            secrets: self.secrets.len() as u64,
+            machines: Some(self.machines.len() as u64),
+            reveals_24h: Some(if empty { 0 } else { 14 }),
+            denied_24h: Some(if empty { 0 } else { 2 }),
+            rotations_due: Some(if empty { 0 } else { 1 }),
+            rotations_failed: Some(count(&|s| {
+                s.rotation
+                    .as_ref()
+                    .is_some_and(|r| r.state == RotationState::Failed)
+            })),
+            expiring: count(&|s| s.expires_at.is_some()),
+            approvals_waiting: self
+                .approvals
+                .iter()
+                .filter(|a| a.state == ApprovalState::Waiting)
+                .count() as u64,
+            warnings: if empty {
+                vec![]
+            } else {
+                vec![
+                    warn(Severity::Critical, "rotation_failed"),
+                    warn(Severity::Warning, "tls_expiring"),
+                ]
+            },
+            recent: self.audit.iter().take(8).cloned().collect(),
+        }
+    }
+
+    fn folders(&self) -> Vec<Folder> {
+        let mut all: BTreeMap<String, u64> = BTreeMap::new();
+        for s in &self.secrets {
+            let mut path = String::new();
+            let mut parts: Vec<&str> = s.name.split('/').collect();
+            parts.pop();
+            for p in parts {
+                if !path.is_empty() {
+                    path.push('/');
+                }
+                path.push_str(p);
+                *all.entry(path.clone()).or_default() += 1;
+            }
+        }
+        all.into_iter()
+            .map(|(path, secrets)| Folder { path, secrets })
+            .collect()
+    }
+
+    fn secret_routes(
+        &mut self,
+        verb: Verb,
+        parts: &[&str],
+        query: &BTreeMap<String, String>,
+        json: &str,
+        now: i64,
+    ) -> Out {
+        let q = |k: &str| query.get(k).map(String::as_str).unwrap_or_default();
+        match (verb, parts) {
+            (Get, []) => {
+                let needle = q("q").to_lowercase();
+                let found: Vec<&SecretMeta> = self
+                    .secrets
+                    .iter()
+                    .filter(|s| s.deleted_at.is_none())
+                    .filter(|s| {
+                        q("folder").is_empty() || s.name.starts_with(&format!("{}/", q("folder")))
+                    })
+                    .filter(|s| {
+                        needle.is_empty()
+                            || s.name.to_lowercase().contains(&needle)
+                            || s.description.to_lowercase().contains(&needle)
+                    })
+                    .filter(|s| q("kind").is_empty() || json!(s.kind) == json!(q("kind")))
+                    .filter(|s| q("rotating").is_empty() || s.rotation.is_some())
+                    .collect();
+                page(&found)
+            }
+            (Post, []) => {
+                let r: SecretInput = body(json)?;
+                if self.secrets.iter().any(|s| s.name == r.name) {
+                    return Err((409, "conflict"));
+                }
+                let id = format!("s-{}", self.number() % 100_000);
+                let base = self.secrets.first().cloned();
+                let mut new = SecretMeta {
+                    id,
+                    name: String::new(),
+                    kind: r.kind,
+                    sensitivity: r.sensitivity,
+                    description: String::new(),
+                    fields: vec![],
+                    tags: BTreeMap::new(),
+                    current_version: 0,
+                    created_at: now,
+                    updated_at: now,
+                    expires_at: None,
+                    deleted_at: None,
+                    require_reason: false,
+                    require_approval: false,
+                    rotation: None,
+                    allowed: base.map(|b| b.allowed).unwrap_or_default(),
+                };
+                change(&mut new, r, now);
+                self.secrets.push(new.clone());
+                ok(&new)
+            }
+            (_, [id, rest @ ..]) => {
+                let i = at(&mut self.secrets, id, |s| &s.id)?;
+                match (verb, rest) {
+                    (Get, []) => ok(&self.secrets[i]),
+                    (Put, []) => {
+                        let new: SecretInput = body(json)?;
+                        self.may_edit(&self.secrets[i], &new)?;
+                        change(&mut self.secrets[i], new, now);
+                        ok(&self.secrets[i])
+                    }
+                    (Delete, []) => {
+                        self.secrets[i].deleted_at = Some(now);
+                        NONE
+                    }
+                    (Post, ["restore"]) => {
+                        self.secrets[i].deleted_at = None;
+                        ok(&self.secrets[i])
+                    }
+                    (Get, ["versions"]) => {
+                        let top = self.secrets[i].current_version;
+                        let who = ["SR Vault", "Trần Quốc Bảo", "Nguyễn Minh Anh"];
+                        let all: Vec<VersionInfo> = (1..=top)
+                            .rev()
+                            .map(|v| VersionInfo {
+                                version: v,
+                                created_at: self.secrets[i].updated_at
+                                    - i64::from(top - v) * 30 * DAY,
+                                created_by: who[(v % 3) as usize].into(),
+                                stages: match top - v {
+                                    0 => vec!["AWSCURRENT".into()],
+                                    1 => vec!["AWSPREVIOUS".into()],
+                                    _ => vec![],
+                                },
+                            })
+                            .collect();
+                        ok(&all)
+                    }
+                    (Get, ["rotation"]) => ok(&self.rotations.get(*id)),
+                    (Put, ["rotation"]) => {
+                        let r: RotationConfig = body(json)?;
+                        self.secrets[i].rotation = Some(RotationSummary {
+                            driver: r.driver,
+                            state: RotationState::Idle,
+                            last_success: None,
+                            next_run: Some(now + i64::from(r.interval_days) * DAY),
+                            last_error: None,
+                        });
+                        self.rotations.insert((*id).to_owned(), r.clone());
+                        ok(&r)
+                    }
+                    (Post, ["rotate"]) => {
+                        if let Some(r) = self.secrets[i].rotation.as_mut() {
+                            (r.state, r.last_error) = (RotationState::Pending, None);
+                        }
+                        NONE
+                    }
+                    (Post, ["reveal"]) => self.reveal(i, &body(json)?, now),
+                    _ => Err(MISSING),
+                }
+            }
+            _ => Err(MISSING),
+        }
+    }
+
+    fn reveal(&mut self, i: usize, r: &RevealRequest, now: i64) -> Out {
+        let s = self.secrets[i].clone();
+        if !s.allowed.contains(&Capability::Reveal) {
+            return Err((403, "forbidden"));
+        }
+        let me = self.my_name();
+        let open = |a: &Approval| {
+            a.secret_id == s.id && a.requester == me && a.release_until.is_some_and(|t| t > now)
+        };
+        if s.require_approval && !self.approvals.iter().any(open) {
+            return Err((403, "approval_required"));
+        }
+        if s.require_reason && r.reason.as_deref().unwrap_or_default().trim().is_empty() {
+            return Err((400, "reason_required"));
+        }
+        if s.sensitivity == Sensitivity::Critical
+            && self
+                .me
+                .as_ref()
+                .and_then(|m| m.step_up_until)
+                .is_none_or(|t| t < now)
+        {
+            return Err((403, "step_up_required"));
+        }
+        let values = r
+            .fields
+            .iter()
+            .map(|f| {
+                let v = match f.as_str() {
+                    "username" => s.name.rsplit('/').next().unwrap_or_default().to_owned(),
+                    "domain" => "CORP".into(),
+                    "host" => "pg01.corp.example".into(),
+                    "ssid" => "Khach".into(),
+                    "note" => "<img src=x onerror=alert(2)>".into(),
+                    "private_key" => format!("-----BEGIN MADE-UP KEY-----\n{}\n{}\n-----END MADE-UP KEY-----", self.made_up(64), self.made_up(64)),
+                    "connection_string" => {
+                        format!("Server=sql-erp.corp.example;Database=ERP;User Id=erp_app;Password={};Encrypt=True", self.made_up(24))
+                    }
+                    _ => self.made_up(24),
+                };
+                (f.clone(), v)
+            })
+            .collect();
+        ok(&Revealed {
+            version: s.current_version,
+            values,
+        })
+    }
+
+    fn approval_routes(&mut self, verb: Verb, parts: &[&str], json: &str, now: i64) -> Out {
+        match (verb, parts) {
+            (Get, []) => page(&self.approvals),
+            (Post, []) => {
+                let r: ApprovalInput = body(json)?;
+                let i = at(&mut self.secrets, &r.secret_id, |s| &s.id)?;
+                let new = Approval {
+                    id: format!("a-{}", self.number() % 100_000),
+                    secret_name: self.secrets[i].name.clone(),
+                    secret_id: r.secret_id,
+                    requester: self.my_name(),
+                    reason: r.reason,
+                    state: ApprovalState::Waiting,
+                    created_at: now,
+                    release_until: None,
+                    decided_by: None,
+                    change: None,
+                };
+                self.approvals.insert(0, new.clone());
+                ok(&new)
+            }
+            (Post, [id, "decide"]) => {
+                let r: ApprovalDecision = body(json)?;
+                let me = self.my_name();
+                let i = at(&mut self.approvals, id, |a| &a.id)?;
+                let a = &mut self.approvals[i];
+                if a.requester == me {
+                    return Err((403, "own_request"));
+                }
+                a.state = if r.approve {
+                    ApprovalState::Approved
+                } else {
+                    ApprovalState::Refused
+                };
+                a.release_until = r.approve.then_some(now + i64::from(r.minutes) * MINUTE);
+                a.decided_by = Some(me);
+                ok(a)
+            }
+            _ => Err(MISSING),
+        }
+    }
+
+    fn audit_routes(
+        &mut self,
+        verb: Verb,
+        parts: &[&str],
+        query: &BTreeMap<String, String>,
+        now: i64,
+    ) -> Out {
+        let has = |k: &str, text: &str| {
+            query
+                .get(k)
+                .is_none_or(|v| text.to_lowercase().contains(&v.to_lowercase()))
+        };
+        match (verb, parts) {
+            (Get, []) => {
+                let found: Vec<&AuditRecord> = self
+                    .audit
+                    .iter()
+                    .filter(|r| has("actor", &r.actor_display) && has("action", &r.action))
+                    .filter(|r| has("target", r.target_name.as_deref().unwrap_or_default()))
+                    .filter(|r| {
+                        query
+                            .get("outcome")
+                            .is_none_or(|o| json!(r.outcome) == json!(o))
+                    })
+                    .collect();
+                page(&found)
+            }
+            (Get, ["verify"]) => {
+                let state = match self.scene.as_str() {
+                    "damaged" => ChainState::Damaged,
+                    "compared" => ChainState::Complete,
+                    _ => ChainState::NotCompared,
+                };
+                ok(&ChainReport {
+                    state,
+                    checked: 18_255,
+                    first_bad_seq: (state == ChainState::Damaged).then_some(9_120),
+                    last_checkpoint: Some(now - 12 * MINUTE),
+                    compared_at: (state == ChainState::Complete).then_some(now - 3 * MINUTE),
+                })
+            }
+            (Post, ["export"]) => Ok(self
+                .audit
+                .iter()
+                .filter_map(|r| serde_json::to_string(r).ok())
+                .collect::<Vec<_>>()
+                .join("\n")),
+            _ => Err(MISSING),
+        }
+    }
+
+    fn setting_routes(&mut self, verb: Verb, parts: &[&str], json: &str, now: i64) -> Out {
+        match (verb, parts) {
+            (Get, ["network"]) => ok(&self.network),
+            (Put, ["network"]) => {
+                let pending = NetworkPending {
+                    settings: body(json)?,
+                    confirm_before: now + 120_000,
+                };
+                self.network.pending = Some(pending.clone());
+                ok(&NetworkChange {
+                    pending,
+                    confirm_token: self.made_up(32),
+                })
+            }
+            (Post, ["network", "confirm"]) => {
+                body::<NetworkConfirm>(json)?;
+                if let Some(p) = self.network.pending.take() {
+                    self.network.current = p.settings;
+                }
+                NONE
+            }
+            (Put, ["brand"]) => {
+                let r: BrandInput = body(json)?;
+                (
+                    self.brand.product_name,
+                    self.brand.organisation,
+                    self.brand.colours,
+                ) = (r.product_name, r.organisation, r.colours);
+                self.brand.revision += 1;
+                ok(&self.brand)
+            }
+            (Delete, ["brand"]) => {
+                self.brand = Brand {
+                    revision: self.brand.revision + 1,
+                    ..Brand::default()
+                };
+                ok(&self.brand)
+            }
+            (Put | Delete, ["brand", "assets", slot]) => {
+                let (b, on) = (&mut self.brand, verb == Put);
+                match *slot {
+                    "logo-light" => b.has_logo_light = on,
+                    "logo-dark" => b.has_logo_dark = on,
+                    "favicon" => b.has_favicon = on,
+                    "font-headline" => b.fonts.headline = on,
+                    "font-subhead" => b.fonts.subhead = on,
+                    "font-body" => b.fonts.body = on,
+                    _ => return Err(MISSING),
+                }
+                b.revision += 1;
+                ok(b)
+            }
+            (Post, [_, "test"]) => ok(&TestResult {
+                ok: true,
+                message: "TLS 1.3, 12 ms".into(),
+            }),
+            (Get, [name]) => ok(self.settings.get(*name).ok_or(MISSING)?),
+            (Put, [name]) => {
+                let v: Value = body(json)?;
+                self.settings.insert((*name).to_owned(), v.clone());
+                ok(&v)
+            }
+            _ => Err(MISSING),
+        }
+    }
+}
+
+pub fn change(s: &mut SecretMeta, r: SecretInput, now: i64) {
+    (s.name, s.kind, s.sensitivity, s.description, s.tags) =
+        (r.name, r.kind, r.sensitivity, r.description, r.tags);
+    (
+        s.expires_at,
+        s.require_reason,
+        s.require_approval,
+        s.updated_at,
+    ) = (r.expires_at, r.require_reason, r.require_approval, now);
+    if let Some(v) = r.values {
+        s.fields = v.into_keys().collect();
+        s.current_version += 1;
+    }
+}

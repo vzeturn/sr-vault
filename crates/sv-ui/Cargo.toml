@@ -4,9 +4,41 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "sv-ui"
+
+[lib]
+name = "sv_ui"
+
+[[bin]]
+name = "sv-ui"
+path = "src/main.rs"
+
+[[bin]]
+name = "sv-ui-dist"
+path = "src/bin/sv-ui-dist.rs"
+
+[features]
+# In-memory API with made-up data for screenshots and work on the screens. Does not compile in a release build.
+mock = []
 
 [dependencies]
 sv-types = { workspace = true }
+leptos = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+zeroize = { workspace = true }
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+qrcodegen = "1.8"
+send_wrapper = "0.6"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AbortSignal", "Blob", "BlobPropertyBag", "Clipboard", "Crypto", "CssStyleDeclaration", "Document", "DomRect", "DomRectList", "DomRectReadOnly", "DomTokenList", "Element", "Event", "EventInit", "EventTarget",
+    "File", "FileList", "FontFace", "FontFaceDescriptors", "FontFaceLoadStatus", "FontFaceSet", "Headers", "History", "HtmlAnchorElement", "HtmlDialogElement",
+    "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "HtmlTextAreaElement", "KeyboardEvent", "Location", "MediaQueryList", "Navigator",
+    "Node", "NodeList", "Range", "RequestCache", "ReferrerPolicy", "RequestCredentials", "RequestInit", "RequestRedirect", "Response", "SecurityPolicyViolationEvent", "Storage", "TreeWalker", "Url", "Window",
+] }
 
 [lints]
 workspace = true
