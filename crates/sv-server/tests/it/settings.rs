@@ -46,6 +46,8 @@ async fn a_wrong_saml_setting_is_refused_and_the_old_one_works_on() {
     o.put(SAML, &bad).await.fails(400, "invalid");
     // The sign-in with the settings in use still works.
     w.saml_session().await;
+    // The fixture wrote its settings past the route. Saved by the route they hold the ends of the certificates.
+    o.put(SAML, &json!(now)).await.is(200);
     // Off and half filled in: kept for later. The administrators can still come in with their accounts.
     let mut draft = json!(now);
     draft["enabled"] = json!(false);

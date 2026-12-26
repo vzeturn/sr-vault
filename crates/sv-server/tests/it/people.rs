@@ -172,6 +172,11 @@ impl Server {
         let body = json!({ "ticket": first["ticket"], "code": p.code(self) });
         self.client().post("/api/v1/auth/totp", &body).await
     }
+    /// A new session of an enrolled person of the directory.
+    pub async fn again(&self, login: &str, p: &Person) -> Person {
+        let r = self.sign_in("ldap", login, DIRECTORY_PASSWORD, p).await;
+        Person::from(&self.client(), &r.is(200), p.totp.clone())
+    }
 
     pub fn put_grant(
         &self,

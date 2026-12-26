@@ -14,6 +14,8 @@ use sv_types::SubjectKind;
 
 const COLLECTION: &str = "withdrawals";
 const PAGE: usize = 1000;
+/// Longer than anything that a note is about: a session lives 24 hours at most, a link waits for 3 days.
+const KEEP_MS: i64 = 7 * 24 * 3_600_000;
 
 /// Whose open things end.
 #[derive(Debug, Serialize, Deserialize)]
@@ -51,7 +53,7 @@ pub fn taking<T>(
         collection: COLLECTION.into(),
         key: key.clone(),
         value: SecretBytes::new(value),
-        expires_at: None,
+        expires_at: Some(app.now() + KEEP_MS),
         expected: None,
     };
     write(app, note)?;

@@ -257,7 +257,7 @@ again and the administrator tries a second time. After that no session is open, 
 - WD4 The second factor is replaced with a new one-time code.
 - WD5 Nobody tries again: the work of every minute ends the sessions.
 - WD6 A Microsoft sign-in that runs while Microsoft is switched off: its session ends before its answer is sent.
-- WD7 A change that is refused ends nothing.
+- WD7 A change that is refused ends nothing, and a change that came to its end is not repeated.
 
 ## Browser (browser.rs, run by hand)
 The built interface in a Chromium against `sr-vaultd` as a process of its own:

@@ -542,6 +542,12 @@ impl World {
                 "GET",
                 "auth/saml/metadata"
                 | "auth/me"
+                | "dashboard"
+                | "settings/saml"
+                | "settings/sso"
+                | "settings/ldap"
+                | "settings/session"
+                | "settings/syslog"
                 | "secrets"
                 | "secrets/{id}"
                 | "secrets/{id}/versions"

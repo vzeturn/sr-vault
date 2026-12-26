@@ -204,7 +204,7 @@ async fn a_change_that_is_refused_ends_nothing() {
     o.owner.step_up(&o.s).await;
     o.owner.delete(&path).await.is(204);
     bob.get(ME).await.is(401);
-    let bob = o.s.person("bob").await;
+    let bob = o.s.again("bob", &bob).await;
     let app = o.s.app().clone();
     tokio::task::spawn_blocking(move || sv_server::background::minute(&app))
         .await
