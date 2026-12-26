@@ -62,7 +62,12 @@ impl Backups {
 fn paths(app: &App, id: &str) -> Option<(PathBuf, PathBuf)> {
     let good = id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
     let dir = app.config.backups();
-    good.then(|| (dir.join(format!("{id}.svbak")), dir.join(format!("{id}.json"))))
+    good.then(|| {
+        (
+            dir.join(format!("{id}.svbak")),
+            dir.join(format!("{id}.json")),
+        )
+    })
 }
 
 /// The newest first. Files without a complete description do not count.
@@ -193,7 +198,7 @@ fn state(app: &App, step: &mut Step, set: &str) -> RestoreState {
     if matches!(step, Step::Waiting(w) if w.since + WAIT_MS < app.now()) {
         drop_waiting(app, step);
     }
-    let given = match step {
+    let given = match &*step {
         Step::Waiting(w) => w.sets.iter().find(|(id, _)| id == set),
         _ => None,
     };
@@ -249,7 +254,11 @@ pub fn take(app: &App, ctx: &Context, set: &str, upload: &Path) -> Result<Restor
         Err(Error::Storage | Error::DiskFull) => return Err(Fail::disk_full()),
         _ => return Err(Fail::invalid_because("This file is not a backup.")),
     }
-    note(app, ctx, AuditEvent::new(RESTORE, Outcome::Success).detail("step", "file"))?;
+    note(
+        app,
+        ctx,
+        AuditEvent::new(RESTORE, Outcome::Success).detail("step", "file"),
+    )?;
     fs::rename(upload, setup::waiting_file(&app.config.data_dir)).map_err(disk)?;
     *step = Step::Waiting(Waiting {
         since: app.now(),
@@ -263,7 +272,11 @@ pub fn cancel(app: &App, ctx: &Context) -> Result<(), Fail> {
     if !matches!(*step, Step::Waiting(_)) {
         return Err(nothing_waits());
     }
-    note(app, ctx, AuditEvent::new("backup.restore_cancel", Outcome::Success))?;
+    note(
+        app,
+        ctx,
+        AuditEvent::new("backup.restore_cancel", Outcome::Success),
+    )?;
     drop_waiting(app, &mut step);
     Ok(())
 }
@@ -355,7 +368,10 @@ pub fn give(app: &App, ctx: &Context, set: &str, share: &str) -> Result<RestoreS
     if app.vault.status().initialised
         && let Err(e) = app.vault.seal(&crate::identity::system_for("restore", ctx))
     {
-        tracing::warn!(code = e.code(), "the old vault ends without its seal record");
+        tracing::warn!(
+            code = e.code(),
+            "the old vault ends without its seal record"
+        );
     }
     app.sync_auth(&life);
     tracing::info!("a backup was restored; the server starts again with it");

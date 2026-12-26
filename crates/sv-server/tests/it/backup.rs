@@ -9,30 +9,47 @@ use std::sync::Arc;
 use std::time::Duration;
 use sv_core::{AuditFilter, Context, Options, Vault};
 use sv_types::admin::BackupInfo;
-use sv_types::{ChainReport, ChainState, Dashboard, RestoreState, SecretMeta, Status};
+use sv_types::{Capability, ChainReport, ChainState, Dashboard, RestoreState, SecretMeta, Status};
 
 const RESTORE: &str = "/api/v1/restore";
 const NEW: &str = "/api/v1/restore/new";
 const SHARES: &str = "/api/v1/restore/shares";
 
 async fn with_secret() -> (Server, Vec<String>, Person, String) {
-    let s = Server::with_hooks(|c| c.keep_backups = 2, |h| h.directory = Some(Arc::new(Directory))).await;
+    let s = Server::with_hooks(
+        |c| c.keep_backups = 2,
+        |h| h.directory = Some(Arc::new(Directory)),
+    )
+    .await;
     let code = s.setup_code();
     let shares = s.set_up().await;
     let owner = s.enrol("local", OWNER, PASSWORD, &code).await;
-    let r = owner.post("/api/v1/secrets", &input("erp/db")).await.is(200);
+    use Capability::{List, Manage, Reveal, Rotate, Write};
+    s.give(&owner, "/", &[List, Reveal, Write, Rotate, Manage]);
+    let r = owner
+        .post("/api/v1/secrets", &input("erp/db"))
+        .await
+        .is(200);
     (s, shares, owner, r.to::<SecretMeta>().id)
 }
 async fn make(owner: &Person) -> (BackupInfo, Bytes) {
     let info: BackupInfo = owner.post("/api/v1/backup", &json!({})).await.is(200).to();
-    let file = owner.get(&format!("/api/v1/backups/{}/file", info.id)).await.is(200);
+    let file = owner
+        .get(&format!("/api/v1/backups/{}/file", info.id))
+        .await
+        .is(200);
     (info, file.body)
 }
 async fn send(c: &Client, path: &str, file: &Bytes) -> Reply {
     c.send(Method::POST, path, file.clone()).await
 }
 fn actions(vault: &Vault) -> Vec<String> {
-    let all = vault.audit_query(&Context::system("test"), &AuditFilter::default(), None, 1000);
+    let all = vault.audit_query(
+        &Context::system("test"),
+        &AuditFilter::default(),
+        None,
+        1000,
+    );
     all.unwrap().items.into_iter().map(|r| r.action).collect()
 }
 async fn state(s: &Server) -> RestoreState {
@@ -44,10 +61,15 @@ async fn finish(s: Server, shares: &[String]) -> Server {
     assert!(last.done && !last.waiting && usize::from(last.given) == 0);
     let app = s.app().clone();
     let ends = app.restart.notified();
-    tokio::time::timeout(Duration::from_secs(5), ends).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), ends)
+        .await
+        .unwrap();
     assert!(app.vault.status().sealed);
     // The vault in this process is the old one, so nobody may open it again.
-    let again = s.client().post("/api/v1/unseal", &json!({ "share": shares[0] })).await;
+    let again = s
+        .client()
+        .post("/api/v1/unseal", &json!({ "share": shares[0] }))
+        .await;
     again.fails(503, "restarting");
     drop(app);
     let s = s.again().await;
@@ -103,7 +125,9 @@ async fn a_backup_opens_on_a_new_machine() {
     let wrong = c.with("x-setup-code", "AAAAA-AAAAA-AAAAA-AAAAA");
     send(&wrong, NEW, &file).await.fails(403, "bad_setup_code");
     let right = c.with("x-setup-code", code.trim());
-    send(&right, NEW, &Bytes::from_static(b"no backup")).await.fails(400, "invalid");
+    send(&right, NEW, &Bytes::from_static(b"no backup"))
+        .await
+        .fails(400, "invalid");
     let rest = json!({ "share": shares[0] });
     c.post(SHARES, &rest).await.fails(409, "conflict");
     assert!(!state(&n).await.waiting);
@@ -116,7 +140,10 @@ async fn a_backup_opens_on_a_new_machine() {
         send(&right, NEW, &bad).await.is(200);
         let mut c = n.client();
         for share in &shares[..2] {
-            c = n.client().with("cookie", &cookie(&c.post(SHARES, &json!({ "share": share })).await.is(200)));
+            c = n.client().with(
+                "cookie",
+                &cookie(&c.post(SHARES, &json!({ "share": share })).await.is(200)),
+            );
         }
         let r = c.post(SHARES, &json!({ "share": shares[2] })).await;
         r.fails(400, "invalid");
@@ -129,12 +156,17 @@ async fn a_backup_opens_on_a_new_machine() {
     // Shares of another vault, typing errors, and a stranger who gives one of them twice.
     let other = Server::start().await.set_up().await;
     for bad in [other[0].as_str(), "SRV1-RUBBISH", ""] {
-        c.post(SHARES, &json!({ "share": bad })).await.fails(400, "bad_share");
+        c.post(SHARES, &json!({ "share": bad }))
+            .await
+            .fails(400, "bad_share");
     }
     let stranger = c.post(SHARES, &json!({ "share": shares[4] })).await.is(200);
     assert_eq!(stranger.to::<RestoreState>().given, 1);
     let stranger = n.client().with("cookie", &cookie(&stranger));
-    stranger.post(SHARES, &json!({ "share": shares[4] })).await.fails(400, "bad_share");
+    stranger
+        .post(SHARES, &json!({ "share": shares[4] }))
+        .await
+        .fails(400, "bad_share");
     let seen: RestoreState = stranger.get(RESTORE).await.is(200).to();
     assert!(seen.waiting && seen.given == 1);
     assert_eq!(state(&n).await.given, 0);
@@ -144,18 +176,29 @@ async fn a_backup_opens_on_a_new_machine() {
     n.shares("/api/v1/unseal", &shares[1..4]).await;
     // Sessions of the time of the backup are over.
     let old = n.client().with("cookie", owner.client.header("cookie"));
-    old.get("/api/v1/auth/me").await.fails(401, "unauthenticated");
-    let again = Person { client: n.client(), ..owner.clone() };
+    old.get("/api/v1/auth/me")
+        .await
+        .fails(401, "unauthenticated");
+    let again = Person {
+        client: n.client(),
+        ..owner.clone()
+    };
     n.clock.advance(120_000);
     let r = n.sign_in("local", OWNER, PASSWORD, &again).await.is(200);
     let again = Person::from(&n.client(), &r, owner.totp.clone());
     let all = json!({ "fields": [], "reason": null, "version": null });
-    let r = again.post(&format!("/api/v1/secrets/{id}/reveal"), &all).await.is(200);
+    let r = again
+        .post(&format!("/api/v1/secrets/{id}/reveal"), &all)
+        .await
+        .is(200);
     assert!(r.text().contains(VALUE));
     let report: ChainReport = again.get("/api/v1/audit/verify").await.is(200).to();
     assert_eq!(report.state, ChainState::NotCompared);
     let found = actions(&n.app().vault);
-    assert!(found.contains(&"backup.restored".to_owned()) && found.contains(&"account.create".to_owned()));
+    assert!(
+        found.contains(&"backup.restored".to_owned())
+            && found.contains(&"account.create".to_owned())
+    );
     let _ = (info, s);
 }
 
@@ -164,9 +207,14 @@ async fn a_backup_opens_on_a_new_machine() {
 async fn a_restore_over_a_vault_in_use_waits_for_the_shares() {
     let (s, shares, owner, id) = with_secret().await;
     let (_, file) = make(&owner).await;
-    owner.post("/api/v1/secrets", &input("erp/later")).await.is(200);
+    owner
+        .post("/api/v1/secrets", &input("erp/later"))
+        .await
+        .is(200);
     s.clock.advance(6 * 60_000);
-    send(&owner.client, RESTORE, &file).await.fails(403, "step_up_required");
+    send(&owner.client, RESTORE, &file)
+        .await
+        .fails(403, "step_up_required");
     owner.step_up(&s).await;
     // The way of a new machine is closed.
     let c = s.client().with("x-setup-code", "AAAAA-AAAAA-AAAAA-AAAAA");
@@ -184,7 +232,14 @@ async fn a_restore_over_a_vault_in_use_waits_for_the_shares() {
     let data = s.app().config.data_dir.clone();
     let count = |part: &str| {
         let all = std::fs::read_dir(&data).unwrap();
-        all.filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(part)).count()
+        all.filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(part)
+        })
+        .count()
     };
     assert_eq!(count("restor") + count("upload"), 0);
 
@@ -213,6 +268,8 @@ async fn a_restore_over_a_vault_in_use_waits_for_the_shares() {
         old.unseal_share(&ctx, x).unwrap();
     });
     let found = actions(&old);
-    assert!(found.contains(&"backup.restore".to_owned()) && found.contains(&"vault.seal".to_owned()));
+    assert!(
+        found.contains(&"backup.restore".to_owned()) && found.contains(&"vault.seal".to_owned())
+    );
     assert_eq!(count("restored"), 0);
 }

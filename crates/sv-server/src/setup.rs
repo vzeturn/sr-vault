@@ -322,7 +322,10 @@ mod tests {
             }
             if steps >= 2 {
                 let made = fs::metadata(next_file(d)).unwrap().modified().unwrap();
-                let made = made.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                let made = made
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs();
                 let old = d.join(format!("vault.redb.before-restore-{made}"));
                 fs::hard_link(vault_file(d), old).unwrap();
             }

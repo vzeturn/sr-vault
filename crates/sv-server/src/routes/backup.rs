@@ -15,11 +15,7 @@ use std::sync::Arc;
 use sv_core::AuditEvent;
 use sv_types::{Outcome, SystemRole, UnsealRequest};
 
-const MAKERS: Access = Access::Roles(&[
-    SystemRole::Owner,
-    SystemRole::Admin,
-    SystemRole::Operator,
-]);
+const MAKERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Operator]);
 const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
 const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
 const MAX: u64 = 64 << 30;
