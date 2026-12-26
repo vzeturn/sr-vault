@@ -141,8 +141,9 @@ fn many_addresses_get_a_fixed_number_of_records() {
         assert_eq!(many[0].source_ip, None);
     }
     // The places are free again in the next minute.
-    d.lock().sweep(now + WINDOW);
-    assert_eq!((d.lock().callers.len(), d.lock().strangers), (0, 0));
+    let mut t = d.lock();
+    t.sweep(now + WINDOW);
+    assert_eq!((t.callers.len(), t.strangers), (0, 0));
 }
 
 /// A disk that refuses for hours: the numbers stay, the memory does not grow.

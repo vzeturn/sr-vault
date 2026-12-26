@@ -35,7 +35,8 @@ async fn a_critical_secret_comes_back_only_with_a_fresh_second_factor() {
     assert!(records.iter().any(|r| r.outcome == Outcome::Denied
         && r.details.get("why").is_some_and(|why| why == "step_up")));
     assert!(records.iter().all(|r| r.outcome != Outcome::Success));
-    w.owner.get(&critical).await.fails(404, "not_found");
+    let still = w.owner.get(&critical).await.is(200).json();
+    assert!(!still["deleted_at"].is_null());
     restore(&normal).await.is(200);
     w.owner.step_up(&w.s).await;
     restore(&critical).await.is(200);

@@ -71,12 +71,12 @@ impl Two {
 }
 
 const OWNERS: &str = "cn=the-owners,dc=corp,dc=example";
-const BY_LDAP: (SubjectKind, &str) = (SubjectKind::LdapGroup, "cn=bob-group,dc=corp,dc=example");
+const BY_LDAP: (SubjectKind, &str) = (SubjectKind::LdapGroup, "cn=by-group-group,dc=corp,dc=example");
 const BY_SAML: (SubjectKind, &str) = (SubjectKind::SamlGroup, "vault-admins");
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_owner_by_group_is_an_owner_for_codes_and_links() {
-    let t = Two::of("bob").await;
+    let t = Two::of("by-group").await;
     for (by, person) in [(BY_LDAP, &t.ldap), (BY_SAML, &t.saml)] {
         let role = t.owner_by(by);
         let me = person.get("/api/v1/auth/me").await.is(200).json();
