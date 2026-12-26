@@ -93,12 +93,12 @@ Have ready: host name, IP address with its prefix (for example `10.0.0.20/24`), 
 6. The recovery key. **Write it down now**; it is not shown again. Type its last 4 characters.
 7. Read the summary, choose "ERASE the disk and install". When it is finished, take the ISO out of the drive and restart.
 
-The console then shows `https://` with your address. The address can be changed later at the console or in the settings; a change that nobody confirms within two minutes is taken back.
+The console then shows `https://` with your address and, on the line `TLS SHA-256`, the fingerprint of the certificate. The address can be changed later at the console; a change that nobody confirms within two minutes is taken back.
 
 For an installation without questions see "Unattended installation" in the documents of the same version.
 
 ## 5. First setup
-1. In a browser of an allowed network open `https://10.0.0.20` (your address). The browser warns about the certificate, because the vault made it itself. Continue only from a network you trust, and import a certificate of your own CA later.
+1. In a browser of an allowed network open `https://10.0.0.20` (your address). The browser warns about the certificate, because the vault made it itself. Before you go on, open that certificate in the browser (from the warning page or the address bar) and compare its SHA-256 fingerprint with the line `TLS SHA-256` on the console screen. Every pair of characters must be the same. If they differ, stop: something between you and the vault answers in its place. Continue only from a network you trust, and import a certificate of your own CA later.
 2. Enter the setup code from the console. It proves that you are at the machine.
 3. Choose the number of shares and how many are needed. The default is 5 and 3.
 4. Decide whether the vault opens by itself after a restart (needs a TPM). It is convenient at night, but somebody who takes the machine together with its TPM can then open it.
@@ -115,7 +115,15 @@ For an installation without questions see "Unattended installation" in the docum
 | Emergency account and its second factor | Sealed; each use raises an alert | No sign-in while the directory is down |
 | Backups | On another system | The data since then is gone |
 
+**Do not type the recovery key without a known cause.** The machine asks for it after the TPM or Secure Boot changed, for example after a move to another host or new firmware settings. If it asks and you know of no such change, somebody may have changed the machine or its disk to read the key. Do not type it; find out first, and if in doubt restore a backup on a new machine.
+
 The makers cannot recover any of them. A snapshot of the virtual machine is not a backup: keep backups of the vault, and protect snapshots and copies of the disk like the vault itself.
+
+## 7. Changes after the installation
+- **Update.** At the console only, from a medium: a CD image or a disk with the volume label `SVUPDATE` that holds the update bundle under the name `update.svu`. Attach it to the virtual machine, then choose "Update from medium (label SVUPDATE)" and give the console password. "Go back to the previous version" returns to the version before. Uploading an update in the browser is not included in version 0.1.0.
+- **Network.** At the console only: "Change network" and "Change allowed networks". Changing the network in the browser is not included in version 0.1.0.
+- **Blocking an address in the firewall** is not included in version 0.1.0. Who can connect is set by the allowed networks.
+- **What was done at the console** is in the audit log, under actions that start with `appliance.`. It arrives some seconds later; while the vault is sealed it waits in the machine.
 
 # Tiếng Việt
 
@@ -206,12 +214,12 @@ Chuẩn bị sẵn: tên máy, địa chỉ IP kèm độ dài mạng (ví dụ 
 6. Khóa khôi phục. **Hãy chép lại ngay**, khóa không hiện lại lần nữa. Gõ 4 ký tự cuối của khóa.
 7. Đọc phần tóm tắt, chọn "XÓA ổ đĩa và cài đặt". Khi cài xong, tháo ISO khỏi ổ đĩa ảo và khởi động lại.
 
-Sau đó màn hình console hiện `https://` kèm địa chỉ của bạn. Địa chỉ có thể đổi về sau tại console hoặc trong phần cài đặt; thay đổi không được xác nhận trong hai phút sẽ tự trở về như cũ.
+Sau đó màn hình console hiện `https://` kèm địa chỉ của bạn và, ở dòng `TLS SHA-256`, dấu vân tay của chứng chỉ. Địa chỉ có thể đổi về sau tại console; thay đổi không được xác nhận trong hai phút sẽ tự trở về như cũ.
 
 Để cài không cần trả lời câu hỏi, xem "Unattended installation" trong tài liệu của cùng phiên bản.
 
 ## 5. Thiết lập lần đầu
-1. Trên trình duyệt thuộc mạng được phép, mở `https://10.0.0.20` (địa chỉ của bạn). Trình duyệt cảnh báo về chứng chỉ vì kho tự tạo chứng chỉ này. Chỉ tiếp tục khi bạn tin mạng đang dùng, và về sau hãy nhập chứng chỉ của CA riêng.
+1. Trên trình duyệt thuộc mạng được phép, mở `https://10.0.0.20` (địa chỉ của bạn). Trình duyệt cảnh báo về chứng chỉ vì kho tự tạo chứng chỉ này. Trước khi đi tiếp, hãy mở chứng chỉ đó trong trình duyệt (từ trang cảnh báo hoặc thanh địa chỉ) và đối chiếu dấu vân tay SHA-256 với dòng `TLS SHA-256` trên màn hình console. Mọi cặp ký tự phải giống nhau. Nếu khác, hãy dừng lại: có thứ gì đó ở giữa đang trả lời thay cho kho. Chỉ tiếp tục khi bạn tin mạng đang dùng, và về sau hãy nhập chứng chỉ của CA riêng.
 2. Nhập mã thiết lập hiện trên console. Mã này chứng minh bạn đang ở tại máy.
 3. Chọn tổng số mảnh khóa và số mảnh cần để mở. Mặc định là 5 và 3.
 4. Quyết định kho có tự mở sau khi khởi động lại hay không (cần TPM). Cách này tiện khi máy khởi động lại ban đêm, nhưng người lấy được cả máy ảo lẫn TPM có thể mở kho.

@@ -2,7 +2,7 @@
 use crate::client::{Client, ClientError};
 use crate::proto::{DataState, ErrorCode, Request, Response, Status, UpdateSource, UpdateState};
 use crate::secret::SecretText;
-use crate::ui::{Lang, Ui, ask};
+use crate::ui::{Lang, Ui};
 use crate::{https, recover, wizard};
 use std::io;
 use std::path::Path;
@@ -215,15 +215,6 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
     if let Some(u) = update {
         o.push(format!("{}: {u}", l.t("Cập nhật", "Update")));
     }
-    if s.break_glass_until.is_some() {
-        o.push(
-            l.t(
-                "! Tài khoản khẩn cấp đang được mở.",
-                "! The break-glass account is open.",
-            )
-            .into(),
-        );
-    }
     o
 }
 
@@ -237,7 +228,6 @@ enum Action {
     Recover,
     /// The vault asks for nothing: for a code that was lost.
     RecoverAgain,
-    BreakGlass,
     Update,
     Downgrade,
     Previous,
@@ -248,12 +238,11 @@ enum Action {
 }
 use Action as A;
 
-const OPEN: [Action; 11] = [
+const OPEN: [Action; 10] = [
     A::Refresh,
     A::Network,
     A::Clients,
     A::Unseal,
-    A::BreakGlass,
     A::Update,
     A::Downgrade,
     A::Previous,
@@ -279,7 +268,6 @@ impl Action {
                 "Mất mã khôi phục? Làm lại bước khôi phục",
                 "Lost the recovery code? Do the recovery again",
             ),
-            A::BreakGlass => l.t("Mở tài khoản khẩn cấp", "Open break-glass account"),
             A::Update => l.t(
                 "Cập nhật từ đĩa (nhãn SVUPDATE)",
                 "Update from medium (label SVUPDATE)",
@@ -450,24 +438,6 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
             };
             return ui.message(&name, &[text]);
         }
-        A::BreakGlass => {
-            let hint = [l
-                .t(
-                    "Mở trong bao nhiêu phút (1-60)?",
-                    "For how many minutes (1-60)?",
-                )
-                .to_owned()];
-            let minutes = ask(ui, &name, &hint, "15", &|t| {
-                t.parse::<u16>()
-                    .ok()
-                    .filter(|m| (1..=60).contains(m))
-                    .ok_or_else(|| "1-60".to_owned())
-            })?;
-            let Some(minutes) = minutes else {
-                return Ok(());
-            };
-            Request::BreakGlass { minutes }
-        }
         A::Password => {
             let Some(new) = wizard::password_form(ui, l)? else {
                 return Ok(());
@@ -579,7 +549,6 @@ pub(crate) mod tests {
             vault_running: true,
             failed_units: vec![],
             setup_open: false,
-            break_glass_until: None,
         };
         Fake {
             status,
@@ -682,18 +651,14 @@ pub(crate) mod tests {
     #[test]
     fn dangerous_actions_ask_twice_and_need_the_password() {
         let mut b = fake(DataState::Open);
-        round(&mut Script::new(&["10", "0"]), &mut b).unwrap();
-        round(&mut Script::new(&["10", "1", "<back>"]), &mut b).unwrap();
+        round(&mut Script::new(&["9", "0"]), &mut b).unwrap();
+        round(&mut Script::new(&["9", "1", "<back>"]), &mut b).unwrap();
         assert!(b.got.is_empty());
         let p = b.password.clone();
-        round(&mut Script::new(&["9", "1", p.expose()]), &mut b).unwrap();
+        round(&mut Script::new(&["8", "1", p.expose()]), &mut b).unwrap();
         assert_eq!(b.got, ["Restart"]);
         round(&mut Script::new(&["3", "a share"]), &mut b).unwrap();
-        round(&mut Script::new(&["4", "99", "10"]), &mut b).unwrap();
-        assert_eq!(
-            b.got[1..],
-            ["share".to_string(), "BreakGlass { minutes: 10 }".into()]
-        );
+        assert_eq!(b.got[1..], ["share".to_string()]);
     }
 
     #[test]

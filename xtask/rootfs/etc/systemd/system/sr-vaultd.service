@@ -21,7 +21,7 @@ WorkingDirectory=/data/vault
 # others can open.
 RuntimeDirectory=sr-vault
 RuntimeDirectoryMode=0700
-Environment=SV_UPDATES_DIR=/data/updates SV_SYSD_SOCKET=/run/sv/sysd.sock
+Environment=SV_SYSD_SOCKET=/run/sv/sysd.sock
 UMask=0077
 LimitCORE=0
 LimitMEMLOCK=infinity

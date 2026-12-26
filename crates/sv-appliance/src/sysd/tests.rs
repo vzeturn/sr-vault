@@ -147,25 +147,6 @@ fn login_delay_and_rights() {
         ask(&t, Role::Console, &mut login, Request::GetConfig),
         Response::Config(_)
     ));
-    assert!(matches!(
-        ask(
-            &t,
-            Role::Console,
-            &mut login,
-            Request::BreakGlass { minutes: 10 }
-        ),
-        Response::Done
-    ));
-    assert!(t.dir.path().join("run/break-glass.json").exists());
-    assert_eq!(
-        code_of(&ask(
-            &t,
-            Role::Console,
-            &mut login,
-            Request::BreakGlass { minutes: 600 }
-        )),
-        Some(ErrorCode::Invalid)
-    );
     login = 1; // long ago
     assert_eq!(
         code_of(&ask(&t, Role::Console, &mut login, Request::GetConfig)),
@@ -563,16 +544,68 @@ fn an_event_that_cannot_be_saved_reaches_the_audit_chain() {
     let (r, _) = c.handle(
         Role::Console,
         &mut u64::MAX.clone(),
-        Request::BreakGlass { minutes: 60 },
+        Request::ApplyUpdate {
+            source: UpdateSource::Medium,
+            allow_downgrade: true,
+        },
     );
-    let known = c
-        .events
-        .after(0)
-        .iter()
-        .any(|e| e.action == "break_glass.open");
+    let known = c.events.after(0).iter().any(|e| e.action == "update.start");
     assert!(
         known || !matches!(r, Response::Done),
-        "break-glass is open and no event says so"
+        "an older version may be installed and no event says so"
+    );
+}
+
+#[test]
+fn what_happens_at_the_console_has_a_name() {
+    let t = t(|l| l.starts_with("cryptsetup").then_some(Err(2)));
+    let wrong = code(4).unwrap();
+    // While the data partition is locked: kept until it is open.
+    let unlock = Request::UnlockData {
+        recovery_key: wrong.clone(),
+    };
+    assert_eq!(
+        code_of(&ask(&t, Role::Console, &mut 0, unlock)),
+        Some(ErrorCode::WrongPassword)
+    );
+    let mut c = lock(&t.core);
+    c.opened();
+    drop(c);
+    std::thread::sleep(Duration::from_millis(1100));
+    let login = Request::Login { password: wrong };
+    assert_eq!(
+        code_of(&ask(&t, Role::Console, &mut 0, login)),
+        Some(ErrorCode::WrongPassword)
+    );
+    let mut config = sample("10.0.0.20/24");
+    config.firewall.clients = vec!["10.9.0.0/16".parse().unwrap()];
+    let set = Request::SetConfig {
+        config: Box::new(config),
+    };
+    ask(&t, Role::Console, &mut u64::MAX.clone(), set);
+    let older = Request::ApplyUpdate {
+        source: UpdateSource::Medium,
+        allow_downgrade: true,
+    };
+    ask(&t, Role::Console, &mut u64::MAX.clone(), older);
+    let events = lock(&t.core).events.after(0);
+    let has = |action: &str, ok: bool, detail: &str| {
+        events
+            .iter()
+            .any(|e| e.action == action && e.ok == ok && e.detail.contains(detail))
+    };
+    assert!(
+        has("data.unlock", false, "wrong recovery key"),
+        "{events:?}"
+    );
+    assert!(has("console.login", false, ""), "{events:?}");
+    assert!(
+        has("network.change", true, "1 client networks"),
+        "{events:?}"
+    );
+    assert!(
+        has("update.start", true, "downgrade allowed: true"),
+        "{events:?}"
     );
 }
 

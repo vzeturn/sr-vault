@@ -89,3 +89,27 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - UEFI with Secure Boot and TPM, and BIOS without TPM: unattended install, restart, status on the serial console.
 - Wrong static address returns by itself after 120 s; the same with the VM switched off in the window.
 - Services: sr-vaultd is started by sv-sysd after /data is mounted, never while the partition is locked (also unit); the boot does not wait for /data (unit in xtask); no failed unit; no listening port but those of the vault; no SSH server, compiler or package manager in the image.
+
+## Events of the helper into the audit chain (unit and server test)
+The server asks the helper about every 10 seconds, writes each event as an audit record "appliance.<action>" and keeps the place
+it reached in the same transaction. The place is the number, the time and the action of the last stored event.
+The server asks from one below that number and expects the stored event first. When it is not there, the list is another one
+(new installation, restored backup, lost end of the file): the server reads it from the start. What the helper still holds is
+then stored once more at most, never again and again, and new events are never held back.
+
+- An event arrives once; the next round and a restart of the server store nothing again.
+- A stop after the write and before the next question: nothing is lost or doubled.
+- A stop after the answer and before the write: the events are asked again and stored once.
+- Two readers at once: the second write is refused as a whole.
+- Sealed: the helper is not asked; after the vault is opened the events arrive.
+- 5,000 events arrive in pages, each once and in order; a page always fits what the client reads.
+- Helper away, then back: nothing is lost; after some minutes without an answer the dashboard warns.
+- A damaged, huge or endless answer: refused, the server goes on. Numbers that do not rise: refused (A).
+- Long texts, new lines and unknown characters in an event are cut or replaced; they are data only (A).
+- Numbers start again, or the helper has a longer list of another installation: read from the start, then settled.
+- A wrong console password, a wrong recovery key, changed allowed networks and an installed older version appear with their names.
+  An event made while the data partition was locked is kept when it opens (A).
+- An auditor sees the records; the syslog sender sends them.
+
+## Not included in v0.1.0
+Uploading an update in the browser, changing the network in the browser and banning addresses in the firewall: no page of the server asks the helper for them. The helper's requests for them exist and keep their tests above, but no line here is a promise of the product; the console is the way to update and to change the network. There is no break-glass action at the console: the emergency account of the server is the only emergency way in.
