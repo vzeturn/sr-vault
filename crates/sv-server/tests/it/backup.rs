@@ -116,7 +116,18 @@ async fn a_backup_is_made_listed_and_handed_out_unchanged() {
     // Names from outside stay in the folder, and what a crash left behind is not a backup.
     std::fs::write(dir.join("part-x"), "half").unwrap();
     std::fs::write(dir.join(format!("{}.svbak", info.id)), "half").unwrap();
-    for id in [info.id.as_str(), "..%2F..%2Fvault.redb", "%2e%2e", "x"] {
+    // A whole backup, but outside.
+    for end in ["svbak", "json"] {
+        let from = dir.join(format!("{}.{end}", all[0].id));
+        std::fs::copy(from, dir.join(format!("../outside.{end}"))).unwrap();
+    }
+    for id in [
+        info.id.as_str(),
+        "..%2Foutside",
+        "..%2F..%2Fvault.redb",
+        "%2e%2e",
+        "x",
+    ] {
         let r = owner.get(&format!("/api/v1/backups/{id}/file")).await;
         r.fails(404, "not_found");
     }
