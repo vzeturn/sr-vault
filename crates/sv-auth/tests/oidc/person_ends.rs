@@ -62,6 +62,42 @@ async fn p26_other_settings_close_the_sessions() {
     }
 }
 
+/// P26: a key stands for one app registration only, also where another one knows the same key.
+#[tokio::test]
+async fn p26_the_same_key_in_another_registration() {
+    let (w, d) = linked().await;
+    let changed = OidcSettings {
+        client_id: "99999999-2222-4333-8444-555555555555".into(),
+        ..settings()
+    };
+    let new = World::on(w.store.clone(), Some(d), w.clock.now_ms(), &changed);
+    let root = new.root("other").await;
+    assert_eq!(new.accept(&root, &[&MAIN]).len(), 1);
+    // The instance with the old settings was still answering.
+    let late = w.session(&MAIN, ANN).await;
+    assert_eq!(new.s.close_unbacked_sessions().unwrap(), 1);
+    let r = new.s.sessions().check(late.token.expose(), true);
+    assert_eq!(why(r), Some(Refusal::SessionInvalid));
+}
+
+/// P27: the wait after wrong codes in a Microsoft session is not one of the person with the password.
+#[tokio::test]
+async fn p27_the_wait_is_counted_apart() {
+    let (w, d) = linked().await;
+    let new = w.session(&MAIN, ANN).await;
+    let code = w.code_of(ANN_AD);
+    let step = |code: &str| w.s.step_up_totp(new.token.expose(), code, ip(66));
+    for _ in 0..4 {
+        let _ = step("000000");
+    }
+    assert!(matches!(step(&code), Err(AuthError::Throttled { .. })));
+    // At the same moment.
+    let first = w.s.password(Realm::Directory, "ann", &d.password, ip(1));
+    let first = first.await.unwrap();
+    let done = w.s.second_factor(first.ticket.expose(), &code, ip(1));
+    assert!(done.is_ok());
+}
+
 /// P27: whoever has only the Microsoft account of a person can guess codes. That costs the session, and
 /// never the way in of the person.
 #[tokio::test]

@@ -6,10 +6,12 @@ use aws_lc_rs::{hmac, rand, rsa, signature};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::io::Write as _;
 use std::net::IpAddr;
 use std::pin::pin;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 use sv_auth::alert::{Alert, AlertSink};
 use sv_auth::clock::ManualClock;
 use sv_auth::crypto::{random_token, sha256_hex};
@@ -20,7 +22,7 @@ use sv_auth::oidc::{OidcService, OidcSettings, SigningKey};
 use sv_auth::person::People;
 use sv_auth::session::{NewSession, SessionPolicy, Sessions};
 use sv_auth::signin::{EnrolStart, FirstFactor, OidcOutcome, Realm, SignIn, SignInParts};
-use sv_auth::store::MemoryStore;
+use sv_auth::store::{Bytes, MemoryStore, Store, StoreError, Table};
 use sv_auth::throttle::{Throttle, ThrottleConfig};
 use sv_auth::ticket::Tickets;
 use sv_auth::totp::{TotpPolicy, TotpService, code_for_tests};
@@ -149,6 +151,81 @@ impl Alerts {
     }
 }
 
+/// The records, with a way to look at the moment between two writes of one call.
+#[derive(Default)]
+pub struct Records {
+    inner: MemoryStore,
+    /// Runs once after the next write to this table.
+    after: Mutex<Option<(Table, Hook)>>,
+}
+
+impl Records {
+    fn written(&self, table: Table) {
+        let mut hook = self.after.lock().unwrap();
+        let now = hook.take_if(|(t, _)| *t == table);
+        drop(hook);
+        if let Some((_, run)) = now {
+            run();
+        }
+    }
+}
+
+impl Store for Records {
+    fn get(&self, table: Table, key: &str, now: i64) -> Result<Option<Bytes>, StoreError> {
+        self.inner.get(table, key, now)
+    }
+
+    fn insert_new(
+        &self,
+        table: Table,
+        key: &str,
+        value: &[u8],
+        expires_at: Option<i64>,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let done = self.inner.insert_new(table, key, value, expires_at, now)?;
+        if done {
+            self.written(table);
+        }
+        Ok(done)
+    }
+
+    fn replace(
+        &self,
+        table: Table,
+        key: &str,
+        expected: &[u8],
+        value: &[u8],
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let done = self.inner.replace(table, key, expected, value, now)?;
+        if done {
+            self.written(table);
+        }
+        Ok(done)
+    }
+
+    fn take(&self, table: Table, key: &str, now: i64) -> Result<Option<Bytes>, StoreError> {
+        let taken = self.inner.take(table, key, now)?;
+        if taken.is_some() {
+            self.written(table);
+        }
+        Ok(taken)
+    }
+
+    fn list(&self, table: Table, now: i64) -> Result<Vec<(String, Bytes)>, StoreError> {
+        self.inner.list(table, now)
+    }
+
+    fn count(&self, table: Table) -> Result<usize, StoreError> {
+        self.inner.count(table)
+    }
+
+    fn purge_expired(&self, now: i64) -> Result<usize, StoreError> {
+        self.inner.purge_expired(now)
+    }
+}
+
 /// Persons and identities that the policy calls administrators.
 #[derive(Default)]
 pub struct Admins(pub Mutex<HashSet<String>>);
@@ -173,11 +250,39 @@ pub struct Ticket {
     pub browser: String,
 }
 
+/// Real time that a test may take. They all together need a few seconds.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// A lock that is taken twice stops a test for good, and no runtime can break that off. This ends the run
+/// instead and names the test.
+pub struct Limit {
+    _alive: mpsc::Sender<()>,
+}
+
+impl Limit {
+    fn new() -> Self {
+        let (alive, ended) = mpsc::channel::<()>();
+        let test = std::thread::current().name().unwrap_or("?").to_owned();
+        std::thread::spawn(move || {
+            if ended.recv_timeout(LIMIT) == Err(mpsc::RecvTimeoutError::Timeout) {
+                // Not eprintln: that would be kept back for the report of a test that never ends.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "{test} hangs: still running after {LIMIT:?}"
+                );
+                std::process::abort();
+            }
+        });
+        Self { _alive: alive }
+    }
+}
+
 pub struct World {
+    _limit: Limit,
     pub s: SignIn,
     pub local: Arc<LocalAccounts>,
     pub clock: Arc<ManualClock>,
-    pub store: Arc<MemoryStore>,
+    pub store: Arc<Records>,
     pub alerts: Arc<Alerts>,
     pub admins: Arc<Admins>,
     /// The TOTP apps of the people.
@@ -223,6 +328,16 @@ impl World {
         })
     }
 
+    /// Does something between the next write to this table and the rest of that call.
+    pub fn after(&self, table: Table, run: impl FnOnce() + Send + 'static) {
+        *self.store.after.lock().unwrap() = Some((table, Box::new(run)));
+    }
+
+    /// Did what waited for a write happen?
+    pub fn has_run(&self) -> bool {
+        self.store.after.lock().unwrap().is_none()
+    }
+
     pub fn rename(&self, oid: &str, name: &str) {
         let name = if name.is_empty() {
             json!(null)
@@ -233,13 +348,13 @@ impl World {
     }
 
     pub fn new(directory: Option<Arc<dyn PasswordDirectory>>, now: i64) -> Self {
-        let store = Arc::new(MemoryStore::default());
+        let store = Arc::new(Records::default());
         Self::on(store, directory, now, &settings())
     }
 
     /// With the records of an earlier one: a restart with other settings.
     pub fn on(
-        store: Arc<MemoryStore>,
+        store: Arc<Records>,
         directory: Option<Arc<dyn PasswordDirectory>>,
         now: i64,
         settings: &OidcSettings,
@@ -257,7 +372,7 @@ impl World {
     }
 
     fn build(
-        store: Arc<MemoryStore>,
+        store: Arc<Records>,
         clock: Arc<ManualClock>,
         directory: Option<Arc<dyn PasswordDirectory>>,
         admins: Arc<Admins>,
@@ -297,6 +412,7 @@ impl World {
             alerts: alerts.clone(),
         });
         Self {
+            _limit: Limit::new(),
             s: s.unwrap(),
             local,
             clock,

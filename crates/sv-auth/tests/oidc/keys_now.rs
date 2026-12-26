@@ -112,6 +112,27 @@ async fn k11_a_removed_link_takes_the_reports_along() {
     assert_eq!(w.word_of(&NEXT), [BOB_AD]);
 }
 
+/// K11: a report through Microsoft ends with the person and with the key as well, although both could be
+/// good again when it is read.
+#[tokio::test]
+async fn k11_a_report_ends_with_all_it_rests_on() {
+    type Change = fn(&World, &NewSession);
+    let ways: [(&str, Change); 2] = [
+        ("person", |w, _| w.s.withdraw(ANN_AD).unwrap()),
+        ("key", |w, root| assert!(w.remove(root, &MAIN).unwrap())),
+    ];
+    for (name, change) in ways {
+        let (w, d, root) = ready().await;
+        let ann = w.link(ANN, "ann", &d.password).await;
+        let ann = w.with_totp(ann).await;
+        w.make_admin(&ann);
+        w.report(&ann, &both());
+        assert_eq!(w.word_of(&NEXT).len(), 1, "{name}");
+        change(&w, &root);
+        assert_eq!(w.state(&NEXT), None, "{name}");
+    }
+}
+
 /// K11: break-glass accounts prove nobody, but what they reported goes as well.
 #[tokio::test]
 async fn k11_a_changed_break_glass_account_has_no_say() {
@@ -221,14 +242,18 @@ async fn k14_a_key_needs_a_code_in_the_call() {
         w.s.oidc_remove_key(token, code, &main, ip(1))
     };
     let used = code_for_tests(&secret, w.clock.now_ms()).unwrap();
-    for (code, expected) in [
-        (used.as_str(), Refusal::TotpReplayed),
-        ("", Refusal::BadTotp),
-        ("000000", Refusal::BadTotp),
-    ] {
-        assert_eq!(why(accept(code)), Some(expected));
-        assert_eq!(why(remove(code)), Some(expected));
+    assert_eq!(why(accept(&used)), Some(Refusal::TotpReplayed));
+    assert_eq!(why(remove(&used)), Some(Refusal::TotpReplayed));
+    for code in ["", "000000"] {
+        // After a few wrong codes the next try has to wait.
+        w.clock.advance(60_000);
+        assert_eq!(why(accept(code)), Some(Refusal::BadTotp));
+        w.clock.advance(60_000);
+        assert_eq!(why(remove(code)), Some(Refusal::BadTotp));
     }
+    // These calls are no faster way to guess.
+    assert!(matches!(accept("000000"), Err(AuthError::Throttled { .. })));
+    assert!(matches!(remove("000000"), Err(AuthError::Throttled { .. })));
     assert_eq!(w.state(&evil), None);
     assert_eq!(w.state(&MAIN), Some(KeyState::Accepted));
     w.clock.advance(10 * 60_000);
