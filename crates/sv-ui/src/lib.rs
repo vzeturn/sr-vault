@@ -2,10 +2,12 @@
 #[cfg(all(feature = "mock", not(debug_assertions)))]
 compile_error!("the mock API must not be part of a release build");
 
+pub mod actions;
 pub mod api;
 pub mod brand;
 mod brand_page;
 mod browser;
+pub mod calls;
 pub mod entra;
 mod forms;
 mod gate;
@@ -18,6 +20,7 @@ mod microsoft;
 pub mod mock;
 mod outside;
 mod pages;
+pub mod parts;
 pub mod route;
 pub mod samples;
 mod shares;
@@ -26,6 +29,8 @@ mod signin;
 mod state;
 mod ui;
 pub mod util;
+
+pub use ui::is_known;
 
 use i18n::Lang;
 use leptos::prelude::*;

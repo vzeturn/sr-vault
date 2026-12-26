@@ -3,6 +3,8 @@ use crate::cdp::Out;
 use crate::keys::{microsoft_answers, sign_in};
 use crate::page::Page;
 use crate::{Case, Run};
+use sv_ui::parts::{Part, released};
+use sv_ui::route::Route;
 
 type Steps = fn(&mut Page) -> Out;
 
@@ -10,11 +12,31 @@ const WIDE: &[u32] = &[1920, 1280];
 const NARROW: &[u32] = &[768, 390];
 const ALL: &[u32] = &[1920, 1280, 768, 390];
 
+/// The address as the run wants it: with SV_PARTS=release nothing of a part that is switched off, and None for its own screens.
+fn shown(name: &str, address: &str) -> Option<String> {
+    if std::env::var("SV_PARTS").as_deref() != Ok("release") {
+        return Some(address.to_owned());
+    }
+    let hash = address.find('#').map_or("#/", |at| &address[at..]);
+    let microsoft = name.starts_with("ms") || name == "going";
+    if Route::parse_with(hash, |p| p.is_none_or(released)) == Route::Missing && name != "missing"
+        || (microsoft && !released(Part::Microsoft))
+    {
+        return None;
+    }
+    let (path, rest) = address.split_at(address.find('#').unwrap_or(address.len()));
+    let sign = if path.contains('?') { '&' } else { '?' };
+    Some(format!("{path}{sign}parts=release{rest}"))
+}
+
 /// Opens one screen and measures it. A page is loaded once and then takes every width and look.
 fn screen(run: &mut Run, name: &str, address: &str, widths: &[u32], steps: Steps) -> Out {
+    let Some(address) = shown(name, address) else {
+        return Ok(());
+    };
     run.page(name, |p| {
         microsoft_answers(p);
-        p.open(address)?;
+        p.open(&address)?;
         steps(p)?;
         for width in widths {
             p.size(*width)?;
@@ -168,5 +190,8 @@ screens! {
     "empty", "/?mock=empty#/secrets";
     "error", "/?mock=error#/secrets";
     "noperm", "/?mock=noperm#/access";
+    "missing", "/#/not-there";
+    "changeready", "/#/secrets/s-15";
+    "changefilled", "/#/secrets/s-15", |p| p.press("Sửa");
     "offline", "/?mock=offline";
 }

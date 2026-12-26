@@ -3104,6 +3104,7 @@ dependencies = [
  "send_wrapper",
  "serde",
  "serde_json",
+ "sv-server",
  "sv-types",
  "wasm-bindgen",
  "wasm-bindgen-futures",

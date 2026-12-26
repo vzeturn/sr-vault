@@ -3,6 +3,7 @@ use crate::api::{self, Verb};
 use crate::forms::{dialog_end, field, problem};
 use crate::i18n::{L, fill, tx};
 use crate::icons::Icon;
+use crate::parts::{Part, on};
 use crate::shares::{Counts, enter_back, shown};
 use crate::shell::admin_only;
 use crate::state::app;
@@ -21,7 +22,7 @@ use zeroize::Zeroize;
 pub fn page() -> impl IntoView {
     view! {
         {page_head(k!(nav_system), k!(system_lead), ())}
-        {admin_only(|| view! { <div class="system">{update()}{backup()}{rekey()}{seal()}</div> })}
+        {admin_only(|| view! { <div class="system">{on(Part::Update).then(update)}{on(Part::Backup).then(backup)}{on(Part::Restore).then(restore)}{on(Part::Rekey).then(rekey)}{seal()}</div> })}
     }
 }
 
@@ -196,9 +197,6 @@ fn update() -> impl IntoView {
 fn backup() -> impl IntoView {
     let list = fetch::<Vec<BackupInfo>>(|| "/backups".into());
     let make = Job::new();
-    let job = Job::new();
-    let word = RwSignal::new(String::new());
-    let sure = move || word.with(|w| w.trim() == tx().restore_word);
     let start = move || {
         make.run(
             || async { api::post::<_, BackupInfo>("/backup", &()).await },
@@ -234,6 +232,16 @@ fn backup() -> impl IntoView {
                 let heads = vec![(k!(col_time), ""), (k!(col_who), "opt2"), (k!(col_size), "num"), (k!(sha256), "opt"), (k!(file), "")];
                 table(k!(backup), heads, rows).into_any()
             })}
+        </section>
+    }
+}
+
+fn restore() -> impl IntoView {
+    let job = Job::new();
+    let word = RwSignal::new(String::new());
+    let sure = move || word.with(|w| w.trim() == tx().restore_word);
+    view! {
+        <section class="sheet">
             <details class="restore">
                 <summary>{t!(restore_title)}</summary>
                 {notice("warn", t!(restore_text))}

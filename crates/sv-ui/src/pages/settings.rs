@@ -4,7 +4,8 @@ use crate::forms::{check, choice, field, problem};
 use crate::i18n::L;
 use crate::labels;
 use crate::logic::{host_ok, overlay, subnet_ok};
-use crate::pages::{branding, microsoft, network, saml, tls};
+use crate::pages::{branding, microsoft, missing, network, saml, tls};
+use crate::parts::{Part, has, on};
 use crate::route::Route;
 use crate::shell::admin_only;
 use crate::state::app;
@@ -15,17 +16,18 @@ use leptos::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
 use sv_types::*;
 
-pub const TABS: [(&str, L); 10] = [
-    ("microsoft", |x| x.ms.tab),
-    ("saml", |x| x.set_saml),
-    ("ldap", |x| x.set_ldap),
-    ("session", |x| x.set_session),
-    ("network", |x| x.set_network),
-    ("ntp", |x| x.set_ntp),
-    ("firewall", |x| x.set_firewall),
-    ("tls", |x| x.set_tls),
-    ("syslog", |x| x.set_syslog),
-    ("branding", |x| x.set_branding),
+/// Name in the address, title, and the part it belongs to.
+pub const TABS: [(&str, L, Option<Part>); 10] = [
+    ("microsoft", |x| x.ms.tab, Some(Part::Microsoft)),
+    ("saml", |x| x.set_saml, None),
+    ("ldap", |x| x.set_ldap, None),
+    ("session", |x| x.set_session, None),
+    ("network", |x| x.set_network, Some(Part::Network)),
+    ("ntp", |x| x.set_ntp, Some(Part::Clock)),
+    ("firewall", |x| x.set_firewall, Some(Part::Firewall)),
+    ("tls", |x| x.set_tls, Some(Part::Certificate)),
+    ("syslog", |x| x.set_syslog, None),
+    ("branding", |x| x.set_branding, None),
 ];
 
 pub fn page() -> impl IntoView {
@@ -40,7 +42,7 @@ pub fn page() -> impl IntoView {
         {page_head(k!(nav_settings), k!(settings_lead), ())}
         <div class="settings">
             <nav class="tabs" aria-label=t!(nav_settings)>
-                {TABS.into_iter().map(|(id, label)| view! {
+                {TABS.into_iter().filter(|(_, _, part)| has(*part)).map(|(id, label, _)| view! {
                     <a href=Route::Settings(id.into()).href() aria-current=move || tab.with(|t| t == id).then_some("page")>{crate::i18n::t(label)}</a>
                 }).collect_view()}
             </nav>
@@ -48,14 +50,15 @@ pub fn page() -> impl IntoView {
                 {admin_only(move || match tab.get().as_str() {
                     "ldap" => ldap().into_any(),
                     "session" => session().into_any(),
-                    "network" => network::page().into_any(),
-                    "ntp" => ntp().into_any(),
-                    "firewall" => firewall().into_any(),
-                    "tls" => tls::page().into_any(),
+                    "network" if on(Part::Network) => network::page().into_any(),
+                    "ntp" if on(Part::Clock) => ntp().into_any(),
+                    "firewall" if on(Part::Firewall) => firewall().into_any(),
+                    "tls" if on(Part::Certificate) => tls::page().into_any(),
                     "syslog" => syslog().into_any(),
                     "branding" => branding::page().into_any(),
                     "saml" => saml::page().into_any(),
-                    _ => microsoft::page().into_any(),
+                    "microsoft" if on(Part::Microsoft) => microsoft::page().into_any(),
+                    _ => missing().into_any(),
                 })}
             </div>
         </div>

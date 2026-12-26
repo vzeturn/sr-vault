@@ -205,7 +205,7 @@ fn keys_are_due() -> bool {
 /// After a sign-in without Microsoft: once a day the browser of an administrator passes through the page that may read the
 /// keys, and comes back to where it was. Without this, nobody would report a new key when Microsoft changes it.
 pub fn keys_now_and_then() {
-    if !keys_are_due() {
+    if !crate::parts::on(crate::parts::Part::Microsoft) || !keys_are_due() {
         return;
     }
     spawn_local(async move {

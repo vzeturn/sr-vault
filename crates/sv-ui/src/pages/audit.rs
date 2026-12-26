@@ -1,9 +1,11 @@
 //! Audit log: filters, state of the hash chain, details, export.
+use crate::actions::{GROUPS, words};
 use crate::api;
 use crate::i18n::{fill, t, tx};
 use crate::icons::{Icon, icon};
 use crate::labels::{self, All, wire};
 use crate::pages::secrets::pager;
+use crate::parts::has;
 use crate::state::app;
 use crate::ui::{
     Job, blank, button, dialog, fetch, icon_text, notice, page_head, show, skeleton, table, tag,
@@ -14,56 +16,9 @@ use crate::{browser, k, t};
 use leptos::prelude::*;
 use sv_types::*;
 
-const ACTIONS: [&str; 12] = [
-    "secret", "auth", "approval", "rotation", "policy", "machine", "account", "network",
-    "settings", "backup", "update", "seal",
-];
-
-/// Known actions in words; the verb itself for the rest.
+/// Known actions in words; the name itself for the rest.
 pub fn action_text(action: String) -> impl Fn() -> String + Send + Sync + 'static {
-    move || {
-        let x = tx();
-        match action.as_str() {
-            "secret.reveal" => x.act_reveal,
-            "secret.create" => x.act_create,
-            "secret.update" => x.act_update,
-            "secret.delete" => x.act_delete,
-            "secret.restore" => x.act_restore,
-            "app.read" => x.act_app_read,
-            "auth.sign_in" | "auth.machine" => x.act_sign_in,
-            "auth.sign_out" => x.act_sign_out,
-            "auth.step_up" => x.act_step_up,
-            "approval.request" => x.act_ask,
-            "approval.decide" => x.act_decide,
-            "rotation.run" => x.act_rotate,
-            "policy.change" | "grant.create" | "grant.update" | "grant.delete" => x.act_policy,
-            "network.change" => x.act_network,
-            "settings.change" => x.act_settings,
-            "backup.create" => x.act_backup,
-            "vault.seal" => x.act_seal,
-            "vault.unseal" => x.act_unseal,
-            "audit.export" => x.act_export,
-            other => return other.to_owned(),
-        }
-        .to_owned()
-    }
-}
-
-fn action_group(a: &str) -> crate::i18n::L {
-    match a {
-        "secret" => k!(nav_secrets),
-        "auth" => k!(signin_title),
-        "approval" => k!(nav_approvals),
-        "rotation" => k!(nav_rotation),
-        "policy" => k!(nav_access),
-        "machine" => k!(nav_machines),
-        "account" => k!(local_accounts),
-        "network" => k!(set_network),
-        "settings" => k!(nav_settings),
-        "backup" => k!(backup),
-        "update" => k!(update),
-        _ => k!(act_seal),
-    }
+    move || words(&action).map_or_else(|| action.clone(), |w| w(tx()).to_owned())
 }
 
 pub fn page() -> impl IntoView {
@@ -144,7 +99,7 @@ pub fn page() -> impl IntoView {
             <label class="stacked"><span>{t!(col_action)}</span>
                 <select prop:value=move || action.get() on:change=move |e| action.set(event_target_value(&e))>
                     <option value="">{t!(all)}</option>
-                    {ACTIONS.into_iter().map(|a| view! { <option value=a>{t(action_group(a))}</option> }).collect_view()}
+                    {GROUPS.into_iter().filter(|(.., part)| has(*part)).map(|(a, name, _)| view! { <option value=a>{t(name)}</option> }).collect_view()}
                 </select>
             </label>
             <label class="stacked"><span>{t!(col_outcome)}</span>

@@ -4,6 +4,7 @@ use crate::forms::{check, dialog_end, field, problem, segmented};
 use crate::i18n::t;
 use crate::icons::Icon;
 use crate::logic::subnet_ok;
+use crate::parts::{Part, on};
 use crate::samples::{Lang, Way, note, sample};
 use crate::state::app;
 use crate::ui::{
@@ -29,7 +30,7 @@ pub fn page() -> impl IntoView {
         } else {
             rows(p.items, editing).into_any()
         })}
-        {samples()}
+        {on(Part::Samples).then(samples)}
         {move || editing.get().map(|m| editor(m, Callback::new(move |()| editing.set(None)),
             Callback::new(move |new: Option<MachineCreated>| {
                 editing.set(None);

@@ -67,6 +67,28 @@ impl Second {
             });
             waiting.insert(id, to);
         }
+        // Asked by the one who is signed in, approved, and not made yet.
+        let high = |s: &&SecretMeta| !s.require_approval && s.sensitivity == Sensitivity::High;
+        if let Some(s) = secrets.iter().rev().find(high) {
+            let to = SecretInput {
+                sensitivity: Sensitivity::Normal,
+                ..input(s)
+            };
+            changes.push(ChangeRequest {
+                id: "c-ready".into(),
+                secret_id: s.id.clone(),
+                secret_name: s.name.clone(),
+                new_name: to.name.clone(),
+                new_sensitivity: to.sensitivity,
+                weakens: vec![Weakening::SensitivityDown],
+                requester: PEOPLE[0].1.into(),
+                reason: "Tài khoản này chỉ còn dùng cho máy thử".into(),
+                state: ApprovalState::Approved,
+                created_at: now - 40 * MINUTE,
+                decided_by: Some(PEOPLE[1].1.into()),
+            });
+            waiting.insert("c-ready".into(), to);
+        }
         Self {
             changes,
             waiting,
@@ -157,12 +179,30 @@ impl Store {
         ok(&check)
     }
 
-    pub fn may_edit(&self, old: &SecretMeta, new: &SecretInput) -> Result<(), (u16, &'static str)> {
+    /// As the vault: an approval lets the one who asked make the same edit once.
+    pub fn may_edit(
+        &mut self,
+        old: &SecretMeta,
+        new: &SecretInput,
+    ) -> Result<(), (u16, &'static str)> {
         if weakens(old, new).is_empty() {
-            Ok(())
-        } else {
-            Err((403, "second_person_required"))
+            return Ok(());
         }
+        let what = |i: &SecretInput| {
+            let switches = (i.require_reason, i.require_approval);
+            (i.name.clone(), i.sensitivity, switches)
+        };
+        let me = self.my_name();
+        let s = &mut self.second;
+        let found = s.changes.iter_mut().find(|c| {
+            c.secret_id == old.id
+                && c.requester == me
+                && c.state == ApprovalState::Approved
+                && s.waiting.get(&c.id).is_some_and(|w| what(w) == what(new))
+        });
+        let c = found.ok_or((403, "second_person_required"))?;
+        c.state = ApprovalState::Expired;
+        Ok(())
     }
 
     pub fn change_routes(
@@ -226,12 +266,6 @@ impl Store {
                     < 2;
                 if r.approve && !proved {
                     return Err((403, "persons_not_linked"));
-                }
-                if let Some(to) = self.second.waiting.remove(*id)
-                    && r.approve
-                {
-                    let s = at(&mut self.secrets, &c.secret_id, |s| &s.id)?;
-                    change(&mut self.secrets[s], to, now);
                 }
                 let c = &mut self.second.changes[i];
                 c.state = if r.approve {
@@ -388,8 +422,25 @@ mod tests {
         call(s, Post, &format!("/changes/{id}/decide"), yes)?;
         assert_eq!(
             call(s, Get, &path, Value::Null)?["require_approval"],
+            json!(true),
+            "an approval changes nothing by itself"
+        );
+        // Only the one who asked, only this edit, only once.
+        assert_eq!(call(s, Verb::Put, &path, to.clone()), two);
+        s.second.changes[0].requester = PEOPLE[0].1.into();
+        let mut other = to.clone();
+        other["require_reason"] = json!(false);
+        other["sensitivity"] = json!("normal");
+        assert_eq!(call(s, Verb::Put, &path, other), two);
+        call(s, Verb::Put, &path, to.clone())?;
+        assert_eq!(
+            call(s, Get, &path, Value::Null)?["require_approval"],
             json!(false)
         );
+        let mut back = to.clone();
+        back["require_approval"] = json!(true);
+        call(s, Verb::Put, &path, back)?;
+        assert_eq!(call(s, Verb::Put, &path, to.clone()), two);
         // Out of a protected folder.
         to["name"] = json!("ops/other");
         assert_eq!(call(s, Verb::Put, &path, to), two);

@@ -5,6 +5,7 @@ use crate::i18n::t;
 use crate::icons::Icon;
 use crate::labels;
 use crate::pages::{accounts, people};
+use crate::parts::{Part, on};
 use crate::state::app;
 use crate::ui::{Job, blank, confirm, dialog, fetch, icon_text, page_head, show, table, tag, when};
 use crate::util::enc;
@@ -93,6 +94,15 @@ fn editor(old: Option<Grant>, close: Callback<()>, done: Callback<()>) -> impl I
             .map(|g| g.capabilities.clone())
             .unwrap_or_else(|| vec![Capability::List]),
     );
+    // A right that this release cannot use is shown only where somebody has it already.
+    let rights: Vec<_> = labels::options(labels::capability)
+        .into_iter()
+        .filter(|(c, _)| {
+            *c != Capability::Rotate
+                || on(Part::Rotation)
+                || caps.with_untracked(|has| has.contains(c))
+        })
+        .collect();
     let role = RwSignal::new(
         old.as_ref()
             .and_then(|g| g.system_role)
@@ -193,7 +203,7 @@ fn editor(old: Option<Grant>, close: Callback<()>, done: Callback<()>) -> impl I
                 {move || if on_folder.get() {
                     view! {
                         {field("g-folder", k!(folder), folder).mono().hint(k!(grant_folder_hint)).view()}
-                        {many(k!(col_rights), caps, labels::options(labels::capability))}
+                        {many(k!(col_rights), caps, rights.clone())}
                         {problem(move || (tried.get() && !caps_ok()).then_some(k!(grant_caps_bad)))}
                     }.into_any()
                 } else {

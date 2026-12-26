@@ -4,6 +4,7 @@ use crate::i18n::{fill, tx};
 use crate::icons::Icon;
 use crate::labels;
 use crate::pages::{changes, reveal, rotation_edit, secret_edit};
+use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::state::{app, may};
 use crate::ui::{
@@ -56,7 +57,6 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
     let meta = StoredValue::new(m.clone());
     let path = StoredValue::new(format!("/secrets/{}", crate::util::enc(&m.id)));
     let write = may(&m, Capability::Write);
-    let rotate = may(&m, Capability::Rotate);
     let versions = fetch::<Vec<VersionInfo>>(move || format!("{}/versions", path.get_value()));
     let restore = move || {
         job.run(
@@ -105,23 +105,7 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
                 {m.tags.iter().map(|(k, v)| view! { <dt>{k.clone()}</dt><dd>{v.clone()}</dd> }).collect_view()}
             </dl>
         </section>
-        <section>
-            <div class="section-head">
-                <h3>{t!(nav_rotation)}</h3>
-                {rotate.then(|| icon_text("btn small", Icon::Rotate, k!(rotation_open), move || rotating.set(true)))}
-            </div>
-            {match m.rotation.clone() {
-                None => view! { <p class="quiet">{t!(rotation_none)}</p> }.into_any(),
-                Some(r) => view! {
-                    <dl class="facts">
-                        <dt>{t!(col_state)}</dt><dd>{tag(labels::rotation_tone(r.state), labels::rotation(r.state))}</dd>
-                        <dt>{t!(last_success)}</dt><dd>{ago(r.last_success)}</dd>
-                        <dt>{t!(next_run)}</dt><dd>{r.next_run.map(when)}</dd>
-                    </dl>
-                    {r.last_error.map(|e| notice("bad", e))}
-                }.into_any(),
-            }}
-        </section>
+        {on(Part::Rotation).then(|| rotation(&m, rotating))}
         <section>
             <h3>{t!(versions)}</h3>
             {show(versions, |list| view! {
@@ -148,8 +132,32 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
             Callback::new(move |_| { editing.set(false); updated.run(()); })))}
         {move || removing.get().then(|| confirm(k!(secret_remove_title), k!(secret_remove_text), k!(remove), job,
             Callback::new(move |()| removing.set(false)), remove))}
-        {move || rotating.get().then(|| rotation_edit::dialog_for(meta.get_value(),
+        {move || (on(Part::Rotation) && rotating.get()).then(|| rotation_edit::dialog_for(meta.get_value(),
             Callback::new(move |()| rotating.set(false)), updated))}
+    }
+}
+
+fn rotation(m: &SecretMeta, open: RwSignal<bool>) -> impl IntoView + use<> {
+    let rotate = may(m, Capability::Rotate);
+    let state = m.rotation.clone();
+    view! {
+        <section>
+            <div class="section-head">
+                <h3>{t!(nav_rotation)}</h3>
+                {rotate.then(|| icon_text("btn small", Icon::Rotate, k!(rotation_open), move || open.set(true)))}
+            </div>
+            {match state {
+                None => view! { <p class="quiet">{t!(rotation_none)}</p> }.into_any(),
+                Some(r) => view! {
+                    <dl class="facts">
+                        <dt>{t!(col_state)}</dt><dd>{tag(labels::rotation_tone(r.state), labels::rotation(r.state))}</dd>
+                        <dt>{t!(last_success)}</dt><dd>{ago(r.last_success)}</dd>
+                        <dt>{t!(next_run)}</dt><dd>{r.next_run.map(when)}</dd>
+                    </dl>
+                    {r.last_error.map(|e| notice("bad", e))}
+                }.into_any(),
+            }}
+        </section>
     }
 }
 

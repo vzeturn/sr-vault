@@ -2,6 +2,7 @@ use crate::i18n::{L, t};
 use crate::icons::{Icon, icon};
 use crate::labels;
 use crate::pages::audit::action_text;
+use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::ui::{blank, fetch, page_head, show, table, tag, when};
 use crate::{k, t};
@@ -12,7 +13,7 @@ pub fn page() -> impl IntoView {
     let data = fetch::<Dashboard>(|| "/dashboard".into());
     view! {
         {page_head(k!(nav_dashboard), k!(dash_lead), ())}
-        {crate::pages::readiness::overview_line()}
+        {on(Part::Readiness).then(crate::pages::readiness::overview_line)}
         {show(data, content)}
     }
 }
@@ -45,8 +46,10 @@ fn content(d: Dashboard) -> impl IntoView {
         </section>
         <dl class="figures">
             {figure(d.approvals_waiting, k!(dash_approvals), Some(Route::Approvals), true)}
-            {figure(d.rotations_failed, k!(dash_rot_failed), Some(Route::Rotation), true)}
-            {figure(d.rotations_due, k!(dash_rot_due), Some(Route::Rotation), false)}
+            {on(Part::Rotation).then(|| view! {
+                {figure(d.rotations_failed, k!(dash_rot_failed), Some(Route::Rotation), true)}
+                {figure(d.rotations_due, k!(dash_rot_due), Some(Route::Rotation), false)}
+            })}
             {figure(d.expiring, k!(dash_expiring), Some(secrets.clone()), false)}
             {figure(d.denied_24h, k!(dash_denied), Some(Route::Audit), false)}
             {figure(d.reveals_24h, k!(dash_reveals), Some(Route::Audit), false)}
@@ -65,12 +68,7 @@ fn content(d: Dashboard) -> impl IntoView {
 }
 
 /// A number the vault does not know, or does not tell this person, is said in words and never shown as 0.
-fn figure(
-    n: impl Into<Option<u64>>,
-    label: L,
-    to: Option<Route>,
-    alarm: bool,
-) -> impl IntoView {
+fn figure(n: impl Into<Option<u64>>, label: L, to: Option<Route>, alarm: bool) -> impl IntoView {
     let n: Option<u64> = n.into();
     let alarm = alarm && n.is_some_and(|n| n > 0);
     view! {
@@ -117,7 +115,7 @@ fn warning(w: Warning) -> impl IntoView {
         <li>
             {tag(tone, level)}
             <span>{move || known.map_or_else(|| text.clone(), |l| l(crate::i18n::tx()).to_owned())}</span>
-            <a href=to>{t!(look)}</a>
+            {(Route::parse(to) != Route::Missing).then(|| view! { <a href=to>{t!(look)}</a> })}
         </li>
     }
 }

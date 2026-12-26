@@ -3,11 +3,13 @@
 //!
 //! SV_BROWSER: path of a Chromium or its headless shell. SV_DIST: a build with the feature "mock".
 //! SV_RELEASE: a release build. SV_AXE: axe.min.js of axe-core. SV_SHOTS: folder for pictures, not needed.
+//! SV_PARTS=release: the screens as a release shows them, without the parts that are switched off.
 //! SV_ONLY: only the cases with this text in their name. SV_BROWSER_ARGS: more arguments, for example --no-sandbox.
 mod cdp;
 mod keys;
 mod layout;
 mod page;
+mod parts;
 mod ready;
 mod serve;
 mod signin;
@@ -119,7 +121,14 @@ fn all(dist: &str, cases: &[Case]) -> Out {
 #[test]
 #[ignore = "needs a browser and a mock build"]
 fn flows() -> Out {
-    let cases: Vec<Case> = [vault::CASES, work::CASES, signin::CASES, ready::CASES].concat();
+    let cases: Vec<Case> = [
+        vault::CASES,
+        work::CASES,
+        signin::CASES,
+        ready::CASES,
+        parts::CASES,
+    ]
+    .concat();
     all("SV_DIST", &cases)
 }
 

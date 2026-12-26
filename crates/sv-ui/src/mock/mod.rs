@@ -35,21 +35,33 @@ fn later(ms: i64) {
     AHEAD.with(|a| a.set(a.get() + ms));
 }
 
+thread_local! { static EVERY_PART: Cell<bool> = const { Cell::new(true) }; }
+/// False with "parts=release" in the address: then the page has what a release has.
+pub fn every_part() -> bool {
+    EVERY_PART.with(Cell::get)
+}
+
 /// Reads the situation before the page tidies its address.
 pub fn open() {
+    EVERY_PART.with(|e| e.set(param("parts") != "release"));
     probe::open();
     let now = crate::util::pc_now();
     STORE.with(|s| *s.borrow_mut() = Some(Store::new(&scene(), now)));
 }
 
 fn scene() -> String {
+    param("mock")
+}
+
+fn param(name: &str) -> String {
     let search = web_sys::window()
         .and_then(|w| w.location().search().ok())
         .unwrap_or_default();
     search
         .trim_start_matches('?')
         .split('&')
-        .find_map(|p| p.strip_prefix("mock="))
+        .filter_map(|p| p.split_once('='))
+        .find_map(|(k, v)| (k == name).then_some(v))
         .unwrap_or_default()
         .to_owned()
 }

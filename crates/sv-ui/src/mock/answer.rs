@@ -447,7 +447,8 @@ impl Store {
                     (Get, []) => ok(&self.secrets[i]),
                     (Put, []) => {
                         let new: SecretInput = body(json)?;
-                        self.may_edit(&self.secrets[i], &new)?;
+                        let old = self.secrets[i].clone();
+                        self.may_edit(&old, &new)?;
                         change(&mut self.secrets[i], new, now);
                         ok(&self.secrets[i])
                     }

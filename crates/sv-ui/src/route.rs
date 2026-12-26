@@ -1,4 +1,6 @@
 //! Addresses after the "#". The server only has to serve one page.
+use crate::pages::settings::TABS;
+use crate::parts::{Part, has};
 use crate::util::{dec, enc, query};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -21,10 +23,40 @@ pub enum Route {
     NetworkConfirm(String),
     /// The server sends the browser here when SAML did not work.
     SignInFailed,
+    /// No such page, or one of a part that this release does not have. The page does not tell which.
+    Missing,
 }
 
 impl Route {
     pub fn parse(hash: &str) -> Route {
+        Route::parse_with(hash, has)
+    }
+
+    /// `has` says which parts are there.
+    pub fn parse_with(hash: &str, has: impl Fn(Option<Part>) -> bool) -> Route {
+        let there = |tab: &str| TABS.iter().any(|(id, _, part)| *id == tab && has(*part));
+        let r = match Route::known(hash) {
+            Route::Settings(tab) if tab.is_empty() => TABS
+                .iter()
+                .find(|(_, _, part)| has(*part))
+                .map_or(Route::Missing, |(id, ..)| Route::Settings((*id).into())),
+            Route::Settings(tab) if !there(&tab) => Route::Missing,
+            r => r,
+        };
+        if has(r.part()) { r } else { Route::Missing }
+    }
+
+    /// The part that a page belongs to. A tab of the settings has its part in the list of the tabs.
+    pub fn part(&self) -> Option<Part> {
+        match self {
+            Route::Rotation => Some(Part::Rotation),
+            Route::Readiness(_) => Some(Part::Readiness),
+            Route::NetworkConfirm(_) => Some(Part::Network),
+            _ => None,
+        }
+    }
+
+    fn known(hash: &str) -> Route {
         let path = hash.trim_start_matches('#').trim_start_matches('/');
         let (path, qs) = path.split_once('?').unwrap_or((path, ""));
         let param = |name: &str| {
@@ -46,16 +78,13 @@ impl Route {
             "rotation" => Route::Rotation,
             "audit" => Route::Audit,
             "access" => Route::Access,
-            "settings" => Route::Settings(if rest.is_empty() {
-                "microsoft".into()
-            } else {
-                rest
-            }),
+            "settings" => Route::Settings(rest),
             "system" => Route::System,
             "readiness" => Route::Readiness(rest == "setup"),
             "network-confirm" => Route::NetworkConfirm(rest),
             "signin-failed" => Route::SignInFailed,
-            _ => Route::Dashboard,
+            "" if rest.is_empty() => Route::Dashboard,
+            _ => Route::Missing,
         }
     }
 
@@ -74,6 +103,7 @@ impl Route {
             Route::Rotation => "#/rotation".into(),
             Route::Audit => "#/audit".into(),
             Route::Access => "#/access".into(),
+            Route::Settings(tab) if tab.is_empty() => "#/settings".into(),
             Route::Settings(tab) => format!("#/settings/{}", enc(tab)),
             Route::System => "#/system".into(),
             Route::Readiness(first) => if *first {
@@ -84,6 +114,7 @@ impl Route {
             .into(),
             Route::NetworkConfirm(token) => format!("#/network-confirm/{}", enc(token)),
             Route::SignInFailed => "#/signin-failed".into(),
+            Route::Missing => "#/not-found".into(),
         }
     }
 
@@ -101,6 +132,7 @@ impl Route {
             Route::System => "system",
             Route::Readiness(_) => "readiness",
             Route::NetworkConfirm(_) => "network-confirm",
+            Route::Missing => "missing",
         }
     }
 }
@@ -132,23 +164,54 @@ mod tests {
             Route::Readiness(true),
             Route::NetworkConfirm("x/y+z".into()),
             Route::SignInFailed,
+            Route::Missing,
         ] {
-            assert_eq!(Route::parse(&r.href()), r, "{}", r.href());
+            assert_eq!(Route::parse_with(&r.href(), |_| true), r, "{}", r.href());
         }
     }
 
+    /// Case 60. The other half is in tests/calls.rs, with the real list of a release.
     #[test]
-    fn anything_else_is_the_dashboard() {
+    fn a_page_of_a_part_that_is_off_is_not_there() {
+        use crate::parts::{ALL, Part};
+        let pages = [
+            ("#/rotation", Part::Rotation),
+            ("#/readiness", Part::Readiness),
+            ("#/readiness/setup", Part::Readiness),
+            ("#/network-confirm/abc", Part::Network),
+            ("#/settings/microsoft", Part::Microsoft),
+            ("#/settings/network", Part::Network),
+            ("#/settings/ntp", Part::Clock),
+            ("#/settings/firewall", Part::Firewall),
+            ("#/settings/tls", Part::Certificate),
+        ];
+        for (page, part) in pages {
+            let without = |p: Option<Part>| p != Some(part);
+            assert_eq!(Route::parse_with(page, without), Route::Missing, "{page}");
+            for other in ALL.into_iter().filter(|p| *p != part) {
+                let without = |p: Option<Part>| p != Some(other);
+                assert_ne!(Route::parse_with(page, without), Route::Missing, "{page}");
+            }
+        }
+        // The first tab that is there opens, not one that is gone.
+        let first = Route::parse_with("#/settings", |p| p.is_none());
+        assert_eq!(first, Route::Settings("saml".into()));
+    }
+
+    #[test]
+    fn anything_else_is_not_there() {
+        for h in ["", "#", "#/"] {
+            assert_eq!(Route::parse(h), Route::Dashboard, "{h}");
+        }
         for h in [
-            "",
-            "#",
-            "#/",
             "#/nope",
+            "#/settings/nope",
+            "#/not-found",
             "#javascript:alert(1)",
             "#//evil.example",
             "#/%zz%",
         ] {
-            assert_eq!(Route::parse(h), Route::Dashboard, "{h}");
+            assert_eq!(Route::parse(h), Route::Missing, "{h}");
         }
     }
 }

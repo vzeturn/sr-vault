@@ -20,3 +20,16 @@ pub mod secrets;
 pub mod settings;
 pub mod system;
 pub mod tls;
+
+use crate::icons::Icon;
+use crate::ui::{blank, page_head};
+use crate::{k, t};
+use leptos::prelude::*;
+
+/// For an address without a page, and for the pages of parts that this release does not have.
+pub fn missing() -> impl IntoView {
+    view! {
+        {page_head(k!(live.missing), k!(live.missing_lead), ())}
+        {blank(Icon::Search, k!(live.missing_title), k!(live.missing_text), view! { <a class="btn" href="#/">{t!(live.missing_home)}</a> })}
+    }
+}

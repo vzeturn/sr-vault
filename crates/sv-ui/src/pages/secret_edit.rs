@@ -170,6 +170,26 @@ pub fn editor(
     });
     // The server knows more reasons, for example a protected folder.
     let refused = RwSignal::new(false);
+    // Somebody approved an edit of this person: it is filled in, and saved once more in the usual way.
+    let approved = RwSignal::new(false);
+    if let Some(id) = id.get_value() {
+        leptos::task::spawn_local(async move {
+            let Some(c) = changes::approved(&id).await else {
+                return;
+            };
+            let off = |w| c.weakens.contains(&w);
+            // The editor may be closed by now.
+            name.try_set(c.new_name.clone());
+            sensitivity.try_set(c.new_sensitivity);
+            if off(Weakening::ReasonOff) {
+                reason.try_set(false);
+            }
+            if off(Weakening::ApprovalOff) {
+                approval.try_set(false);
+            }
+            approved.try_set(true);
+        });
+    }
     Effect::new(move |_| {
         if job
             .err
@@ -179,7 +199,9 @@ pub fn editor(
             refused.set(true);
         }
     });
-    let second = Memo::new(move |_| !is_new && (refused.get() || weak.with(|w| !w.is_empty())));
+    let second = Memo::new(move |_| {
+        !is_new && (refused.get() || (!approved.get() && weak.with(|w| !w.is_empty())))
+    });
     let why = RwSignal::new(String::new());
     let why_ok = move || why.with(|w| w.trim().chars().count() >= 5);
     let ask = move || {
@@ -245,6 +267,7 @@ pub fn editor(
         close,
         view! {
             <form on:submit=send novalidate>
+                {move || (approved.get() && !second.get()).then(|| notice("good", t!(live.change_filled)))}
                 {field("s-name", k!(col_name), name).mono().hint(k!(secret_name_hint)).required().focus().view()}
                 {problem(move || (tried.get() && !name_ok()).then_some(k!(secret_name_bad)))}
                 <div class="row">

@@ -751,12 +751,12 @@ catalogue! {
     change_reason: "Vì sao cần thay đổi" | "Why the change is needed";
     change_values_apart: "Yêu cầu chờ duyệt không chứa giá trị mới. Hãy lưu giá trị mới trước, rồi mới gửi yêu cầu này." | "A waiting request holds no new values. Save the new values first, then send this request.";
     change_send: "Gửi yêu cầu" | "Send the request";
-    change_sent: "Đã gửi. Thay đổi có hiệu lực sau khi người thứ hai duyệt." | "Sent. The change takes effect after a second person approves it.";
+    change_sent: "Đã gửi. Sau khi người thứ hai duyệt, hãy mở lại bí mật này và lưu thay đổi trong vòng 24 giờ." | "Sent. After a second person approves it, open this secret again and save the change within 24 hours.";
     change_waiting: "{name} đã xin thay đổi mức bảo vệ của bí mật này. Yêu cầu đang chờ duyệt." | "{name} asked to change the protection of this secret. The request waits for approval.";
     changes_title: "Thay đổi mức bảo vệ" | "Changes of the protection";
     views_title: "Xem giá trị" | "Viewing values";
     change_approve_title: "Duyệt thay đổi này?" | "Approve this change?";
-    change_approve_text: "Thay đổi có hiệu lực ngay sau khi duyệt." | "The change takes effect at once.";
+    change_approve_text: "Duyệt xong, bí mật chưa đổi ngay: người xin phải lưu lại đúng thay đổi này trong vòng 24 giờ." | "Approving does not change the secret yet: the one who asked saves exactly this change within 24 hours.";
     new_name: "Tên mới" | "New name";
 
     // People and their accounts

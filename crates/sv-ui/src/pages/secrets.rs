@@ -3,6 +3,7 @@ use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::labels::{self, wire};
 use crate::pages::{secret_edit, secret_panel};
+use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::state::app;
 use crate::ui::{
@@ -177,19 +178,23 @@ fn rows(list: Vec<SecretMeta>, folder: Memo<String>, open: Memo<Option<String>>)
                     </td>
                     <td class="opt2">{t(labels::kind(s.kind))}</td>
                     <td class="opt2">{tag(labels::sensitivity_tone(s.sensitivity), labels::sensitivity(s.sensitivity))}</td>
-                    <td class="opt">{s.rotation.map(|r| tag(labels::rotation_tone(r.state), labels::rotation(r.state)))}</td>
+                    {on(Part::Rotation).then(|| view! {
+                        <td class="opt">{s.rotation.map(|r| tag(labels::rotation_tone(r.state), labels::rotation(r.state)))}</td>
+                    })}
                     <td class="nowrap">{ago(Some(s.updated_at))}</td>
                 </tr>
             }
             .into_any()
         })
         .collect();
-    let heads = vec![
+    let mut heads = vec![
         (k!(col_name), ""),
         (k!(col_kind), "opt2"),
         (k!(col_sensitivity), "opt2"),
-        (k!(nav_rotation), "opt"),
-        (k!(col_changed), ""),
     ];
+    if on(Part::Rotation) {
+        heads.push((k!(nav_rotation), "opt"));
+    }
+    heads.push((k!(col_changed), ""));
     table(k!(nav_secrets), heads, rows)
 }

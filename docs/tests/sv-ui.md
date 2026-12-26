@@ -9,7 +9,7 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = the driver 
 | 3 | Every character of both catalogues is covered by a bundled font range | host |
 | 4 | WCAG 2.2 AA contrast for all token pairs in use, light and dark: 4.5 for text, 3 for control borders, icons and focus | host |
 | 5 | Light and dark define the same tokens; no colour literal outside the token file | host |
-| 6 | Route text to Route and back; unknown route goes to the dashboard; a broken percent code does not panic | host |
+| 6 | Route text to Route and back; an unknown route shows "page not found"; a broken percent code does not panic | host |
 | 7 | A folder or search text with &, #, %, spaces or Vietnamese letters cannot add a query parameter to an API path | host |
 | 8 | 30 s countdown: visible at 29.9 s, gone at 30 s, gone when the clock jumps forward, gone when it jumps back before the start | host |
 | 9 | Session: warn 2 minutes before the end, sign out at the end; the server clock is used, not the PC clock | host |
@@ -62,3 +62,10 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = the driver 
 | 56 | Results of a browser are marked with whose browser it was; a check that the CSP or a missing id prevented is "not tested", not "failed" | browser |
 | 58 | A right on all folders goes to the vault as "/", and an empty text is refused by the mock as by the vault; opened again it stays the same right | browser |
 | 57 | Measured at 390, 768, 1280 and 1920 px, light and dark, on all screens: no text over an icon or another text, nothing cut off, no sideways scrolling, no empty cell in a grid of figures, field text in normal weight, WCAG AA | browser |
+| 59 | A part that is switched off has no menu entry, page, tab, button or link; its address shows "page not found" and nothing else; its calls do not leave the page. One list decides (`src/parts.rs`). Following every link of the pages ends nowhere at "not found" | host, browser |
+| 60 | Every call of the pages has a route on the server, and every path written in the pages is in the list of calls; a call without a route is found; a part that the server has completely is not left switched off by mistake | host (tests/calls.rs) |
+| 61 | An approved change of the protection is made by the one who asked: the panel says that it is approved, the editor fills it in, and it is saved without another request; the approval alone changes nothing, and it works once, for this edit and this person only | mock test, browser |
+| 62 | A number that the server does not know is shown as "not available", never as 0; each warning of the server has a sentence, and a link only to a page that is there | browser |
+| 63 | Every action in the audit log and every refusal that the server can send has words in both languages | host (tests/calls.rs) |
+| 64 | A request that lowers the protection of a secret is marked in the list and in the dialog of approvals | browser |
+| 65 | A link that a person confirmed with the directory password is named so, and an administrator can remove it; a link of the sign-in service cannot be removed | browser |

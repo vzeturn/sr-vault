@@ -94,6 +94,10 @@ pub enum Payload {
 }
 
 async fn exchange(verb: Verb, path: &str, payload: Payload) -> Result<Zeroizing<Vec<u8>>, Fail> {
+    if !crate::calls::allowed(verb, path) {
+        leptos::logging::error!("this call is not in the list of calls");
+        return Err(Fail::new("not_found"));
+    }
     let csrf = app().csrf();
     #[cfg(feature = "mock")]
     let answer = {

@@ -5,6 +5,7 @@ use crate::entra::Entry;
 use crate::i18n::{L, Lang, fill, t, tx};
 use crate::icons::{Icon, countdown_ring, icon};
 use crate::logic::{SHOW_MS, WARN_MS, left, secs};
+use crate::parts::{Part, has, on};
 use crate::route::Route;
 use crate::state::{Look, Phase, app};
 use crate::ui::{
@@ -20,9 +21,10 @@ struct Item {
     label: L,
 }
 
+/// The menu, the search and the titles: only what this release has.
 fn items() -> Vec<Item> {
     let item = |route, icon, label| Item { route, icon, label };
-    vec![
+    let all = vec![
         item(Route::Dashboard, Icon::Home, k!(nav_dashboard)),
         item(
             Route::Secrets {
@@ -38,18 +40,21 @@ fn items() -> Vec<Item> {
         item(Route::Audit, Icon::List, k!(nav_audit)),
         item(Route::Access, Icon::People, k!(nav_access)),
         item(
-            Route::Settings("microsoft".into()),
+            Route::Settings(String::new()),
             Icon::Sliders,
             k!(nav_settings),
         ),
         item(Route::Readiness(false), Icon::Pulse, k!(ready.title)),
         item(Route::System, Icon::Disk, k!(nav_system)),
-    ]
+    ];
+    all.into_iter().filter(|i| has(i.route.part())).collect()
 }
 
 pub fn title(r: &Route) -> L {
-    if matches!(r, Route::NetworkConfirm(_)) {
-        return k!(net_confirm_title);
+    match r {
+        Route::NetworkConfirm(_) => return k!(net_confirm_title),
+        Route::Missing => return k!(live.missing),
+        _ => {}
     }
     items()
         .into_iter()
@@ -62,7 +67,7 @@ pub fn window() -> impl IntoView {
     let screen = Memo::new(move |_| app().route.with(Route::screen));
     let from_microsoft = Memo::new(move |_| {
         app().entry.with(|e| match e {
-            Entry::Microsoft(a) => Some(a.clone()),
+            Entry::Microsoft(a) if on(Part::Microsoft) => Some(a.clone()),
             _ => None,
         })
     });
@@ -71,7 +76,7 @@ pub fn window() -> impl IntoView {
             if let Some(arrival) = from_microsoft.get() {
                 return microsoft::page(arrival).into_any();
             }
-            if screen.get() == "network-confirm" {
+            if on(Part::Network) && screen.get() == "network-confirm" {
                 return gate::network_confirm().into_any();
             }
             match phase.get() {
@@ -159,12 +164,13 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
                         "secrets" => pages::secrets::page().into_any(),
                         "approvals" => pages::approvals::page().into_any(),
                         "machines" => pages::machines::page().into_any(),
-                        "rotation" => pages::rotation::page().into_any(),
+                        "rotation" if on(Part::Rotation) => pages::rotation::page().into_any(),
                         "audit" => pages::audit::page().into_any(),
                         "access" => pages::access::page().into_any(),
                         "settings" => pages::settings::page().into_any(),
                         "system" => pages::system::page().into_any(),
-                        "readiness" => pages::readiness::page().into_any(),
+                        "readiness" if on(Part::Readiness) => pages::readiness::page().into_any(),
+                        "missing" => pages::missing().into_any(),
                         _ => pages::dashboard::page().into_any(),
                     }}
                 </main>

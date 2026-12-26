@@ -4,6 +4,7 @@ use crate::brand_page::brand_slot;
 use crate::forms::{check, field, problem};
 use crate::i18n::{fill, tx};
 use crate::icons::{Icon, icon, ring};
+use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::shares::{Counts, enter_back, shown};
 use crate::shell::preferences;
@@ -131,7 +132,12 @@ pub fn setup() -> impl IntoView {
     let done = Callback::new(move |()| {
         app().say(true, k!(back_done));
         // Where the first person who signs in arrives.
-        browser::go(&Route::Readiness(true).href());
+        let first = if on(Part::Readiness) {
+            Route::Readiness(true)
+        } else {
+            Route::Dashboard
+        };
+        browser::go(&first.href());
         app().confirming.set(false);
         app().asked_me.set(false);
         app().load_status();

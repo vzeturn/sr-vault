@@ -11,6 +11,9 @@ pub const CASES: &[Case] = &[
     ("provider", |run| run.page("provider", provider)),
     ("approval", |run| run.page("approval", approval)),
     ("change", |run| run.page("change", change)),
+    ("approved-change", |run| {
+        run.page("approved-change", approved_change)
+    }),
     ("chain", |run| {
         for (scene, says) in [
             ("", "chưa được đối chiếu với bản sao"),
@@ -208,7 +211,7 @@ fn change(p: &mut Page) -> Out {
     p.ok("needs a reason", stays);
     p.fill("s-why", "ung dung chay dem")?;
     p.press("Gửi yêu cầu")?;
-    let sent = p.sees("Thay đổi có hiệu lực sau khi");
+    let sent = p.sees("Sau khi người thứ hai duyệt");
     p.ok("request is sent", sent);
     p.press("Sửa")?;
     p.fill("s-name", "ops/sql-sa")?;
@@ -247,5 +250,25 @@ fn change(p: &mut Page) -> Out {
     p.press("Duyệt")?;
     let done = p.sees("Đã duyệt yêu cầu");
     p.ok("approved after the link", done);
+    Ok(())
+}
+
+/// Case 61: after the approval the one who asked makes the edit, once.
+fn approved_change(p: &mut Page) -> Out {
+    p.open("/#/secrets/s-15")?;
+    let told = p.sees("đã duyệt thay đổi của bạn");
+    p.ok("the panel says that it is approved", told);
+    p.audit("change-ready")?;
+    p.press("Sửa")?;
+    let filled = p.sees("Thay đổi đã được duyệt và được điền sẵn");
+    p.ok("the editor says that it is filled in", filled);
+    let to = p.value("s-sens")?;
+    p.ok("the approved level is chosen", to == "normal");
+    p.audit("change-filled")?;
+    p.press("Lưu")?;
+    let saved = p.sees("Đã lưu");
+    p.ok("saved without another request", saved);
+    let asked = p.probe("sent", "/changes", "")?;
+    p.ok("no new request", asked.lines().all(str::is_empty));
     Ok(())
 }

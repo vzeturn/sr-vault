@@ -23,24 +23,54 @@ pub fn explain(list: Vec<Weakening>) -> impl IntoView {
     )
 }
 
-/// In the details of a secret: somebody asked for a change that is not decided yet.
+/// Approved, and not made yet: the server lets the one who asked make exactly this edit, once.
+fn is_mine_to_make(c: &ChangeRequest, me: &str) -> bool {
+    c.state == ApprovalState::Approved && c.requester == me && !c.weakens.is_empty()
+}
+
+fn my_name() -> Option<String> {
+    app()
+        .me
+        .with_untracked(|m| m.as_ref().map(|m| m.display.clone()))
+}
+
+pub async fn approved(secret: &str) -> Option<ChangeRequest> {
+    let me = my_name()?;
+    let path = format!("/changes?secret={}", enc(secret));
+    let page: Page<ChangeRequest> = api::get(&path).await.ok()?;
+    page.items
+        .into_iter()
+        .find(|c| c.secret_id == secret && is_mine_to_make(c, &me))
+}
+
+/// In the details of a secret: somebody asked for a change that is not decided yet, or that still has to be made.
 pub fn waiting_for(secret: &str) -> impl IntoView + use<> {
     let id = secret.to_owned();
     let path = format!("/changes?secret={}", enc(&id));
     let list = fetch::<Page<ChangeRequest>>(move || path.clone());
+    let me = my_name();
     show(list, move |p: Page<ChangeRequest>| {
         p.items
             .into_iter()
-            .filter(|c| c.state == ApprovalState::Waiting && c.secret_id == id)
-            .map(|c| {
-                notice(
-                    "info",
-                    view! {
-                        <span>{move || fill(tx().change_waiting, &[("name", &c.requester)])}</span>
-                        {weakens(&c.weakens)}
-                        <a href="#/approvals">{t!(nav_approvals)}</a>
-                    },
-                )
+            .filter(|c| c.secret_id == id)
+            .filter_map(|c| {
+                let mine = me.as_deref().is_some_and(|me| is_mine_to_make(&c, me));
+                if mine {
+                    let by = c.decided_by.clone().unwrap_or_default();
+                    let text = move || fill(tx().live.change_ready, &[("name", &by)]);
+                    return Some(notice("good", view! { <span>{text}</span>{weakens(&c.weakens)} }).into_any());
+                }
+                (c.state == ApprovalState::Waiting).then(|| {
+                    notice(
+                        "info",
+                        view! {
+                            <span>{move || fill(tx().change_waiting, &[("name", &c.requester)])}</span>
+                            {weakens(&c.weakens)}
+                            <a href="#/approvals">{t!(nav_approvals)}</a>
+                        },
+                    )
+                    .into_any()
+                })
             })
             .collect_view()
     })

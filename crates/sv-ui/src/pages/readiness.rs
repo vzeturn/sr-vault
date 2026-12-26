@@ -118,7 +118,7 @@ fn tab_of(path: &str) -> Option<&'static str> {
     let name = if name == "sso" { "microsoft" } else { name };
     // These two have forms of their own that cannot be filled in from outside.
     TABS.iter()
-        .map(|(id, _)| *id)
+        .map(|(id, ..)| *id)
         .find(|id| *id == name && !matches!(name, "network" | "tls" | "branding"))
 }
 
