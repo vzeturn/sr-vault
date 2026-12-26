@@ -1,10 +1,6 @@
-<!-- if early -->
-> [!WARNING]
-> SR Vault is in development. Do not store real secrets in it.
-
-<!-- end -->
 <!-- if trial -->
-This is a pre-release for trying out. It is not meant for production.
+> [!WARNING]
+> This is a pre-release for trying out. Do not store real secrets in it.
 
 <!-- end -->
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
@@ -44,3 +40,13 @@ This release has no update bundle, because the project has no release key yet. *
 - This ISO: unattended installation in a virtual machine (QEMU/KVM, UEFI with Secure Boot, TPM 2.0, no internet), start from the disk, answer over HTTPS.
 
 Not tested by this run: Hyper-V, VMware, Proxmox, real hardware, BIOS.
+
+## Not in this version
+These parts are in work and switched off. The interface does not show them, and the server refuses their calls.
+- Password rotation, and the guided set-up of the systems whose passwords are rotated
+- Code samples in the secret page
+- The check of the environment (readiness)
+
+## What was not tried
+- **VMware ESXi itself.** The installation was tried under QEMU/KVM with the virtual hardware that VMware offers (UEFI, PVSCSI, VMXNET 3), with and without a TPM.
+- **A real Microsoft Entra tenant.** The sign-in was tried against a stand-in provider. Before it is switched on, the settings page makes a test sign-in with your tenant; keep an emergency account with its second factor as the way back.

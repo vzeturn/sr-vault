@@ -262,8 +262,14 @@ fn the_notes_say_whether_updates_are_possible() {
     assert!(all("1.2.3", false).contains("no update bundle"));
     assert!(all("1.2.3-rc.1", false).contains("pre-release"));
     assert!(!all("1.2.3", false).contains("pre-release"));
-    assert!(all("0.1.0", false).contains("Do not store real secrets"));
-    assert!(!all("1.0.0", false).contains("Do not store real secrets"));
+    // Only an official release may hold real secrets, whatever its number.
+    assert!(all("0.1.0-rc.1", true).contains("Do not store real secrets"));
+    assert!(!all("0.1.0", true).contains("Do not store real secrets"));
+    // What is switched off and what nobody tried stands in every release.
+    for v in ["0.1.0-rc.1", "0.1.0"] {
+        let text = all(v, true);
+        assert!(text.contains("## Not in this version") && text.contains("## What was not tried"));
+    }
 }
 
 #[test]

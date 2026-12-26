@@ -185,7 +185,7 @@ pub fn collect(repository: &Path, dist: &Path, to: &Path, version: &str, signed:
     Ok(())
 }
 
-/// Fills the template. Blocks stand between <!-- if NAME --> and <!-- end -->; NAME is signed, unsigned, trial or early.
+/// Fills the template. Blocks stand between <!-- if NAME --> and <!-- end -->; NAME is signed, unsigned or trial.
 pub fn notes(template: &str, version: &str, signed: bool) -> Res<String> {
     let v: Version = version.parse()?;
     let mut out = String::new();
@@ -202,7 +202,6 @@ pub fn notes(template: &str, version: &str, signed: bool) -> Res<String> {
                     "signed" => signed,
                     "unsigned" => !signed,
                     "trial" => !v.pre.is_empty(),
-                    "early" => v.major == 0,
                     _ => return Err(format!("unknown mark in the template: {name}").into()),
                 });
             }
