@@ -71,7 +71,10 @@ impl Two {
 }
 
 const OWNERS: &str = "cn=the-owners,dc=corp,dc=example";
-const BY_LDAP: (SubjectKind, &str) = (SubjectKind::LdapGroup, "cn=by-group-group,dc=corp,dc=example");
+const BY_LDAP: (SubjectKind, &str) = (
+    SubjectKind::LdapGroup,
+    "cn=by-group-group,dc=corp,dc=example",
+);
 const BY_SAML: (SubjectKind, &str) = (SubjectKind::SamlGroup, "vault-admins");
 
 #[tokio::test(flavor = "multi_thread")]

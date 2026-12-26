@@ -41,7 +41,13 @@ mod tests {
         let clock = Arc::new(ManualClock::new(1_800_000_000_000));
         let sessions = Sessions::new(store.clone(), clock, SessionPolicy::default());
         let open = |id: &str| {
-            let who = Principal::new(id.into(), AuthMethod::Ldap, id.into(), id.into(), Vec::new());
+            let who = Principal::new(
+                id.into(),
+                AuthMethod::Ldap,
+                id.into(),
+                id.into(),
+                Vec::new(),
+            );
             sessions.open_browser(who, false).unwrap()
         };
         let (kept, lost) = (open("ldap:a"), open("ldap:b"));
