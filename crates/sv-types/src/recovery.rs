@@ -45,6 +45,8 @@ dto!(
         grant: Option<Grant>,
         /// What helps to recognise a wrong row, for example the address of the directory.
         details: BTreeMap<String, String>,
+        /// Damaged or gone: nobody can read what it said, so it can only be removed. Never read it as "was not set".
+        lost: bool,
     }
 );
 dto!(

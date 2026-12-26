@@ -20,6 +20,7 @@ mod flood;
 mod foundation;
 mod guards;
 mod idp;
+mod lost;
 mod microsoft;
 mod microsoft_people;
 mod microsoft_sign_in;

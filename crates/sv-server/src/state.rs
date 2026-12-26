@@ -9,6 +9,7 @@ use crate::microsoft::Trial;
 use crate::temp::Temp;
 use crate::tls::{TlsError, TlsState};
 use crate::{authstore::SplitStore, settings, setup};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use sv_auth::cidr::Cidr;
@@ -25,9 +26,7 @@ use sv_auth::ticket::Tickets;
 use sv_auth::totp::{TotpPolicy, TotpService};
 use sv_auth::{Alert, AlertSink, AuthError, Clock, Store, SystemClock};
 use sv_core::{AuditEvent, AutoUnseal, Context, Options, Vault};
-use sv_types::{
-    AuthMethods, LdapMode, LdapSettings, Outcome, SamlSettings, SessionSettings, SsoSettings,
-};
+use sv_types::{AuthMethods, LdapMode, LdapSettings, Outcome, SamlSettings, SessionSettings};
 use tokio::sync::Notify;
 
 /// Starts a rotation now: secret id, on behalf of the caller in the context. The caller's right is checked before.
@@ -258,7 +257,8 @@ pub struct App {
     /// Held while a break-glass account changes, so that two calls cannot remove the last owner together.
     accounts: Mutex<()>,
     changes: Mutex<()>,
-    withdrawals: Mutex<()>,
+    /// Lost notes for which everything has ended already, see withdrawals.rs.
+    withdrawals: Mutex<BTreeSet<String>>,
 }
 
 pub struct LifeGuard<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
@@ -299,7 +299,7 @@ impl App {
             auth: Slot::default(),
             life: Mutex::new(()),
             accounts: Mutex::new(()),
-            withdrawals: Mutex::new(()),
+            withdrawals: Mutex::default(),
             config,
         };
         crate::brand::load(&app);
@@ -333,12 +333,10 @@ impl App {
     }
 
     /// One change that takes something away at a time, see withdrawals.rs.
-    pub fn withdrawals(&self) -> LifeGuard<'_> {
-        LifeGuard(
-            self.withdrawals
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
+    pub fn withdrawals(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.withdrawals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn accounts(&self) -> LifeGuard<'_> {
@@ -413,9 +411,9 @@ impl App {
         );
         let kept: Arc<dyn Store> = store.clone();
 
-        let sso: SsoSettings = settings::get(&self.vault, settings::SSO)?.unwrap_or_default();
-        // A wrong setting switches off this way in, never the break-glass accounts.
-        let saml: Option<SamlSettings> = settings::get(&self.vault, settings::SAML)?;
+        // A wrong or damaged setting switches off this way in, never the break-glass accounts.
+        let sso = settings::sso(&self.vault)?;
+        let saml: Option<SamlSettings> = settings::readable(&self.vault, settings::SAML)?;
         let saml = saml.filter(|s| s.enabled);
         let mut off_after_recovery = crate::recovery::ways_off(&self.vault)?;
         let label = saml.as_ref().map(|s| s.label.clone()).unwrap_or_default();
@@ -426,7 +424,7 @@ impl App {
                 .ok()
                 .map(Arc::new)
         });
-        let ldap: Option<LdapSettings> = settings::get(&self.vault, settings::LDAP)?;
+        let ldap: Option<LdapSettings> = settings::readable(&self.vault, settings::LDAP)?;
         let directory_wanted = ldap.as_ref().is_some_and(|s| s.mode != LdapMode::Off);
         let directory = match (&self.hooks.directory, ldap) {
             (Some(d), _) => Some(Arc::clone(d)),
@@ -442,7 +440,13 @@ impl App {
         let directory = directory.filter(|_| !ldap_off);
         // Whether the directory was on is not known until an owner has looked at its settings.
         let directory_wanted = directory_wanted || ldap_off;
-        let session: Option<SessionSettings> = settings::get(&self.vault, settings::SESSION)?;
+        let session = if settings::is_damaged::<SessionSettings>(&self.vault, settings::SESSION)? {
+            // What was set may have been shorter than the defaults.
+            tracing::error!("the session settings are damaged; the shortest times hold");
+            Some(settings::STRICT_SESSION)
+        } else {
+            settings::get(&self.vault, settings::SESSION)?
+        };
         let policy = session.map_or_else(SessionPolicy::default, |s| SessionPolicy {
             idle_ms: i64::from(s.idle_minutes.clamp(1, 1440)) * 60_000,
             absolute_ms: i64::from(s.absolute_hours.clamp(1, 24)) * 3_600_000,

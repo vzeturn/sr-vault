@@ -90,16 +90,34 @@ pub enum Trouble {
     Unconfirmed,
     #[error("The vault could not give or note the records.")]
     Vault,
+    #[error("The settings are damaged. Save them again.")]
+    Damaged,
+}
+
+impl From<sv_core::Error> for Trouble {
+    fn from(_: sv_core::Error) -> Self {
+        Self::Vault
+    }
 }
 
 pub fn settings(app: &App) -> Result<SyslogSettings, Fail> {
     let found = settings::get(&app.vault, settings::SYSLOG)?;
-    Ok(found.unwrap_or(SyslogSettings {
+    Ok(found.unwrap_or_else(empty))
+}
+
+/// For the page on which they are repaired: damaged ones are shown as empty. Never to decide whether records go out.
+pub fn settings_shown(app: &App) -> Result<SyslogSettings, Fail> {
+    let found = settings::readable(&app.vault, settings::SYSLOG)?;
+    Ok(found.unwrap_or_else(empty))
+}
+
+fn empty() -> SyslogSettings {
+    SyslogSettings {
         enabled: false,
         host: String::new(),
         port: 6514,
         ca_pem: String::new(),
-    }))
+    }
 }
 
 /// Says what is wrong.
@@ -285,7 +303,7 @@ struct Batch {
 }
 
 /// What has to go out now. None: nothing, off, or sealed.
-fn next(app: &App) -> Result<Option<Batch>, sv_core::Error> {
+fn next(app: &App) -> Result<Option<Batch>, Trouble> {
     let vault = &app.vault;
     let head = match vault.audit_head() {
         Ok(h) => h,
@@ -311,9 +329,13 @@ fn next(app: &App) -> Result<Option<Batch>, sv_core::Error> {
     if head.seq <= mark.seq {
         return Ok(None);
     }
-    let Ok(settings) = settings(app) else {
-        return Err(sv_core::Error::Integrity);
-    };
+    let settings = settings(app).map_err(|f| {
+        if f == Fail::internal() {
+            Trouble::Damaged
+        } else {
+            Trouble::Vault
+        }
+    })?;
     if !settings.enabled {
         return Ok(None);
     }
@@ -329,7 +351,7 @@ fn next(app: &App) -> Result<Option<Batch>, sv_core::Error> {
         seq: last.seq,
         hash: last.hash.clone(),
     };
-    let data = frames(host_name(app), &records).ok_or(sv_core::Error::Integrity)?;
+    let data = frames(host_name(app), &records).ok_or(Trouble::Vault)?;
     Ok(Some(Batch {
         settings,
         data,
@@ -394,10 +416,7 @@ fn note(app: &App, mark: &Mark) -> Result<(), sv_core::Error> {
 async fn step(app: &Arc<App>) -> Result<bool, Trouble> {
     let a = Arc::clone(app);
     let found = tokio::task::spawn_blocking(move || next(&a)).await;
-    let Some(batch) = found
-        .map_err(|_| Trouble::Vault)?
-        .map_err(|_| Trouble::Vault)?
-    else {
+    let Some(batch) = found.map_err(|_| Trouble::Vault)?? else {
         return Ok(false);
     };
     deliver(&batch.settings, &batch.data).await?;
@@ -443,7 +462,8 @@ pub fn warnings(app: &App, out: &mut Vec<Warning>) -> Result<(), Fail> {
             message,
         });
     };
-    if !settings(app)?.enabled {
+    let damaged = settings::is_damaged::<SyslogSettings>(&app.vault, settings::SYSLOG)?;
+    if !damaged && !settings(app)?.enabled {
         add(
             Severity::Info,
             "syslog_off",
@@ -455,7 +475,8 @@ pub fn warnings(app: &App, out: &mut Vec<Warning>) -> Result<(), Fail> {
         let s = app.forwarder.state();
         (s.trouble, s.mark.as_ref().map_or(0, |m| m.seq))
     };
-    if let Some(t) = trouble {
+    // Known at once, not only after the next try to send.
+    if let Some(t) = damaged.then_some(Trouble::Damaged).or(trouble) {
         let waiting = app.vault.audit_head()?.seq.saturating_sub(mark);
         add(
             Severity::Warning,

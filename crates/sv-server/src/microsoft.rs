@@ -119,6 +119,11 @@ pub fn may_be_on(
     old: &MicrosoftSettings,
     new: &MicrosoftSettings,
 ) -> Result<(), Fail> {
+    if settings::is_damaged::<sv_types::SamlSettings>(&app.vault, settings::SAML)? {
+        return Err(Fail::conflict_because(
+            "The SAML settings are damaged, so nobody knows whether SAML was on. Save them again first.",
+        ));
+    }
     let saml: Option<sv_types::SamlSettings> = settings::get(&app.vault, settings::SAML)?;
     if saml.is_some_and(|s| s.enabled) {
         return Err(Fail::conflict_because(

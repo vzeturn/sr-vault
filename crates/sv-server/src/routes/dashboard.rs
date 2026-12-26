@@ -46,7 +46,11 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let stats = app.vault.stats()?;
     (out.secrets, out.expiring) = (stats.secrets, stats.expiring_30d);
-    out.machines = Some(app.auth()?.machines.list()?.len() as u64);
+    // Null when a record is damaged: then the number is not known. A warning says it.
+    out.machines = match app.auth()?.machines.list().map_err(Fail::from) {
+        Err(f) if f == Fail::internal() => None,
+        other => Some(other?.len() as u64),
+    };
     let counts = app.vault.audit_counts(ctx, app.now() - DAY)?;
     if counts.complete {
         out.reveals_24h = Some(count(&counts, |a, o| {
@@ -119,6 +123,7 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
             "The audit chain is damaged or is not the one that was forwarded.",
         ));
     }
+    lost(app, &mut out)?;
     if status.new_shares_waiting || !status.shares_confirmed {
         out.push(warn(
             Normal,
@@ -213,6 +218,35 @@ fn ending(out: &mut Vec<Warning>, code: &str, what: &str, left: i64, limit: i64)
         d => format!("ends in {d} days."),
     };
     out.push(warn(severity, code, format!("{what} {when}")));
+}
+
+/// Records that are damaged or gone. What they said does not count until somebody looked at it.
+fn lost(app: &App, out: &mut Vec<Warning>) -> Result<(), Fail> {
+    let all = app
+        .vault
+        .unproven_collection(&Context::system("dashboard"))?;
+    let (settings, others): (Vec<_>, Vec<_>) = all
+        .iter()
+        .filter(|r| r.lost)
+        .partition(|r| r.collection == crate::settings::COLLECTION);
+    if !settings.is_empty() {
+        let names: Vec<_> = settings.iter().map(|r| r.item.key.as_str()).collect();
+        let names = names.join(", ");
+        out.push(warn(
+            Severity::Critical,
+            "settings_lost",
+            format!("These settings are damaged and do not work: {names}. Save them again."),
+        ));
+    }
+    if !others.is_empty() {
+        let n = others.len();
+        out.push(warn(
+            Severity::Critical,
+            "records_lost",
+            format!("{n} records are damaged or gone. An owner looks at them in the list after a recovery."),
+        ));
+    }
+    Ok(())
 }
 
 fn storage(app: &App, space: Space, out: &mut Vec<Warning>) {
