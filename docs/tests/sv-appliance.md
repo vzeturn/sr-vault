@@ -72,6 +72,19 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - Wrong disk name typed: nothing starts. Wrong values are asked again. Passwords that differ are asked again.
 - Console: network change not confirmed returns; every action asks for the password.
 
+## Recovery on the console (unit; one case against the console socket of the real server)
+- The vault reports no reason: the recovery is not offered as a step to take; only "lost the code" is there while the vault is open, and the server refuses it when an owner can sign in.
+- Sealed: the screen says to open the vault with the shares first, nothing is asked and nothing is sent.
+- Too few shares, a wrong share, a share of another vault: refused (bad_share), nothing was changed.
+- Conflict, restarting, sealed, not initialised, invalid, too large, an unknown code: each has its own words and "nothing was changed".
+- The socket is gone before the step: said at once, nothing is asked. Gone in the middle (no answer): the screen says that it is not known whether it was done and to do it again.
+- The code was lost: the step is done again, only the last code counts (real server).
+- Going back at the warning, at any share, at the name, at either password: nothing is sent.
+- An empty share, name or password is asked again; passwords that differ are asked again.
+- The answer is too long or is no JSON: an error without any of its content.
+- The code is on one screen, once; after it the screen is cleared. Shares and password are in no screen.
+- The way in: only the console user (and root) can open the socket of the forwarder; the forwarder runs as the user of the server (unit in xtask; the running image is not covered by these tests).
+
 ## Whole system (VM, no route to the internet)
 - UEFI with Secure Boot and TPM, and BIOS without TPM: unattended install, restart, status on the serial console.
 - Wrong static address returns by itself after 120 s; the same with the VM switched off in the window.

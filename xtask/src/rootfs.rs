@@ -300,6 +300,7 @@ pub const NEEDED: &[&str] = &[
     "usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed",
     "usr/lib/grub/i386-pc/modinfo.sh",
     "usr/lib/systemd/systemd-cryptsetup",
+    "usr/lib/systemd/systemd-socket-proxyd",
     "usr/bin/systemd-cryptenroll",
     "usr/sbin/cryptsetup",
     "usr/sbin/sfdisk",
@@ -316,6 +317,8 @@ pub const NEEDED: &[&str] = &[
     "usr/share/zoneinfo/Asia/Ho_Chi_Minh",
     "etc/systemd/system/sr-vaultd.service",
     "etc/systemd/system/data.mount",
+    "etc/systemd/system/sv-recover.service",
+    "etc/systemd/system/sockets.target.wants/sv-recover.socket",
     "etc/systemd/system/multi-user.target.wants/sv-sysd.service",
     "etc/systemd/system/multi-user.target.wants/sv-console.service",
     "etc/systemd/system/multi-user.target.wants/sv-installer.service",
@@ -363,6 +366,27 @@ mod tests {
                 "{n} waits for /data"
             );
         }
+    }
+
+    #[test]
+    fn the_way_to_the_recovery_is_for_the_console_alone() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/rootfs/");
+        let text = |n: &str| std::fs::read_to_string(format!("{root}{n}")).unwrap();
+        let socket = text("etc/systemd/system/sv-recover.socket");
+        for line in [
+            "ListenStream=/run/sv/recover.sock",
+            "SocketUser=sv-console",
+            "SocketGroup=sv-console",
+            "SocketMode=0600",
+        ] {
+            assert!(socket.lines().any(|l| l == line), "{line}");
+        }
+        let service = text("etc/systemd/system/sv-recover.service");
+        for line in ["User=sv-vault", "Group=sv-vault", "CapabilityBoundingSet="] {
+            assert!(service.lines().any(|l| l == line), "{line}");
+        }
+        let preset = text("usr/lib/systemd/system-preset/00-sv.preset");
+        assert!(preset.contains("\nenable sv-recover.socket\n"));
     }
 
     #[test]
