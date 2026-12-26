@@ -27,6 +27,7 @@ mod outside;
 mod owners;
 mod people;
 mod refusals;
+mod restored;
 mod samples;
 mod secrets;
 mod settings;

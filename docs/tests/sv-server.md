@@ -267,6 +267,14 @@ Races and stops
 - K16 The old vault gets a second name before the exchange, also when a file with that name exists. A file that cannot be looked at stops
   the start; it does not count as "no restore".
 
+### What a restore needs (restored.rs, backup.rs)
+- K17 Over a vault in use the shares have to open that vault too. A backup of another vault, and one from before a change of shares, is
+  refused with a text that names the new machine; nothing waits then, and the audit says why. After the change a new backup and the new
+  shares are enough. A restore on a new machine asks for the shares of the backup alone, as before.
+- K18 The head of a file is anybody's text. Our vault id alone, and our vault id with our share set, prove nothing: the shares are tried
+  on the seal record in use (S11 in core.md).
+- K19 The shares are changed between the upload and the last share: refused, the file is dropped, the vault goes on.
+
 ## Certificate of the server (certificate.rs, routes/tls.rs)
 - Q1 The internal certificate, its names and end, and the CA to install are shown. No private key is in any answer, record or log.
 - Q2 A request has a new key that stays on the machine (0600). The answer of the CA fits only the last request, takes effect for the next

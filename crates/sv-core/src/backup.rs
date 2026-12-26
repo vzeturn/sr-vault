@@ -250,12 +250,7 @@ impl Vault {
     }
 }
 
-/// Restores a backup into an empty directory as `file`. Refused when `file` exists. Nothing is left on
-/// failure. The vault is sealed afterwards; the shares of the backup open it.
-pub fn restore_backup(input: &mut dyn Read, shares: &[&str], file: &Path) -> Result<BackupInfo> {
-    if fs::symlink_metadata(file).is_ok() {
-        return Err(Error::Conflict("there is already a vault here"));
-    }
+fn head(input: &mut dyn Read) -> Result<([u8; 12], Vec<u8>, Header)> {
     let mut magic = [0; 12];
     exact(input, &mut magic)?;
     let n = u32::from_be_bytes([magic[8], magic[9], magic[10], magic[11]]) as usize;
@@ -268,6 +263,26 @@ pub fn restore_backup(input: &mut dyn Read, shares: &[&str], file: &Path) -> Res
     if header.schema > store::SCHEMA {
         return Err(Error::NewerSchema);
     }
+    Ok((magic, json, header))
+}
+
+impl Vault {
+    /// Does this backup name the vault and the share set in use? Anybody can write that into a file, so a yes proves
+    /// nothing: [`Vault::proves_shares`] decides. A no saves the holders from giving shares for nothing.
+    pub fn backup_names_our_shares(&self, input: &mut dyn Read) -> Result<bool> {
+        let seal = head(input)?.2.seal;
+        let ours = self.writer.alone_urgent(|e| e.config())?;
+        Ok(seal.vault_id == ours.vault_id && seal.set_id == ours.set_id)
+    }
+}
+
+/// Restores a backup into an empty directory as `file`. Refused when `file` exists. Nothing is left on
+/// failure. The vault is sealed afterwards; the shares of the backup open it.
+pub fn restore_backup(input: &mut dyn Read, shares: &[&str], file: &Path) -> Result<BackupInfo> {
+    if fs::symlink_metadata(file).is_ok() {
+        return Err(Error::Conflict("there is already a vault here"));
+    }
+    let (magic, json, header) = head(input)?;
     // The shares first: nothing touches the disk before they are proven.
     let (_, roots) = header.seal.open_texts(shares)?;
     let root = roots.iter().find(|(e, _)| *e == header.epoch);

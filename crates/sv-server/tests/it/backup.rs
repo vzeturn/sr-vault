@@ -14,11 +14,11 @@ use sv_types::{
     Capability, ChainReport, ChainState, Dashboard, RestoreState, SecretMeta, Status, SystemRole,
 };
 
-const RESTORE: &str = "/api/v1/restore";
-const NEW: &str = "/api/v1/restore/new";
-const SHARES: &str = "/api/v1/restore/shares";
+pub const RESTORE: &str = "/api/v1/restore";
+pub const NEW: &str = "/api/v1/restore/new";
+pub const SHARES: &str = "/api/v1/restore/shares";
 
-async fn with_secret() -> (Server, Vec<String>, Person, String) {
+pub async fn with_secret() -> (Server, Vec<String>, Person, String) {
     let s = Server::with_hooks(
         |c| c.keep_backups = 2,
         |h| h.directory = Some(Arc::new(Directory)),
@@ -35,7 +35,7 @@ async fn with_secret() -> (Server, Vec<String>, Person, String) {
         .is(200);
     (s, shares, owner, r.to::<SecretMeta>().id)
 }
-async fn make(s: &Server, owner: &Person) -> (BackupInfo, Bytes) {
+pub async fn make(s: &Server, owner: &Person) -> (BackupInfo, Bytes) {
     owner.step_up(s).await;
     let info: BackupInfo = owner.post("/api/v1/backup", &json!({})).await.is(200).to();
     let file = owner
@@ -44,7 +44,7 @@ async fn make(s: &Server, owner: &Person) -> (BackupInfo, Bytes) {
         .is(200);
     (info, file.body)
 }
-async fn send(c: &Client, path: &str, file: &Bytes) -> Reply {
+pub async fn send(c: &Client, path: &str, file: &Bytes) -> Reply {
     c.send(Method::POST, path, file.clone()).await
 }
 fn actions(vault: &Vault) -> Vec<String> {
@@ -56,11 +56,11 @@ fn actions(vault: &Vault) -> Vec<String> {
     );
     all.unwrap().items.into_iter().map(|r| r.action).collect()
 }
-async fn state(s: &Server) -> RestoreState {
+pub async fn state(s: &Server) -> RestoreState {
     s.client().get(RESTORE).await.is(200).to()
 }
 /// Gives the shares as one browser, up to the end of the process, and starts it again.
-async fn finish(s: Server, shares: &[String]) -> Server {
+pub async fn finish(s: Server, shares: &[String]) -> Server {
     let last: RestoreState = s.shares(SHARES, shares).await.to();
     assert!(last.done && !last.waiting && usize::from(last.given) == 0);
     let app = s.app().clone();
@@ -299,9 +299,9 @@ async fn a_restore_over_a_vault_in_use_waits_for_the_shares() {
 }
 
 const DAILY: &str = "/api/v1/settings/backup";
-const HOUR: i64 = 3_600_000;
+pub const HOUR: i64 = 3_600_000;
 
-async fn codes(p: &Person) -> Vec<String> {
+pub async fn codes(p: &Person) -> Vec<String> {
     let d: Dashboard = p.get("/api/v1/dashboard").await.is(200).to();
     d.warnings.into_iter().map(|w| w.code).collect()
 }
@@ -309,7 +309,7 @@ async fn list(p: &Person) -> Vec<BackupInfo> {
     p.get("/api/v1/backups").await.is(200).to()
 }
 /// The owner after some time, when the old session is over.
-async fn later(s: &Server, owner: &Person, ms: i64) -> Person {
+pub async fn later(s: &Server, owner: &Person, ms: i64) -> Person {
     s.clock.advance(ms);
     let r = s.sign_in("local", OWNER, PASSWORD, owner).await.is(200);
     Person::from(&s.client(), &r, owner.totp.clone())
@@ -456,4 +456,19 @@ async fn after_a_restore_the_dashboard_says_that_old_rights_are_back() {
     s.shares("/api/v1/unseal", &shares[..3]).await;
     let owner = later(&s, &owner, 120_000).await;
     assert!(codes(&owner).await.contains(&"restored".to_owned()));
+}
+
+/// Reader, D-3: one owner brings the backup of a vault of his own and its shares. The holders of this vault are not asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn reader_one_owner_alone_does_not_replace_the_vault_with_a_foreign_one() {
+    let (other, foreign, stranger, _) = with_secret().await;
+    let (_, file) = make(&other, &stranger).await;
+    let (s, _, owner, _) = with_secret().await;
+    owner.step_up(&s).await;
+    let r = send(&owner.client, RESTORE, &file).await;
+    if r.status != 200 {
+        return;
+    }
+    let last: RestoreState = s.shares(SHARES, &foreign[..3]).await.to();
+    assert!(!last.done, "replaced without one share of this vault");
 }
