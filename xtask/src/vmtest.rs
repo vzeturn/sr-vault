@@ -20,6 +20,17 @@ const PREVIOUS: usize = 8;
 const RESTART: usize = 10;
 const POWER_OFF: usize = 11;
 
+/// What the settings file says about the key of the data partition.
+#[derive(Clone, Copy)]
+enum DiskKey {
+    /// A recovery key: the TPM gives the key.
+    Recovery,
+    /// `tpm = "off"`: the key lies on the disk.
+    TpmOff,
+    /// Neither of the two: a machine with a TPM must refuse this.
+    Unsaid,
+}
+
 struct Test {
     host: Host,
     out: PathBuf,
@@ -73,17 +84,17 @@ pub fn run(args: &[String]) -> Res<()> {
     if only == Some("short") {
         t.short()?;
     }
+    // One red kind of machine must not hide the others. VMware last: it builds its firmware first.
     if wanted("uefi") {
-        t.uefi()?;
-    }
-    if wanted("vmware") {
-        t.host
-            .c
-            .copy_in(&crate::firmware::with_pvscsi()?, crate::vm::PVSCSI_FIRMWARE)?;
-        t.vmware()?;
+        t.part("UEFI", t.uefi());
     }
     if wanted("bios") {
-        t.bios()?;
+        t.part("BIOS", t.bios());
+    }
+    if wanted("vmware") {
+        let firmware = crate::firmware::with_pvscsi()
+            .and_then(|f| t.host.c.copy_in(&f, crate::vm::PVSCSI_FIRMWARE));
+        t.part("VMware", firmware.and_then(|()| t.vmware()));
     }
     let red = t.red.borrow();
     say(&format!(
@@ -123,6 +134,14 @@ impl Test {
         self.ok(what);
         Ok(())
     }
+    /// The error of one kind of machine is red at the end; the other kinds still run.
+    fn part(&self, name: &str, result: Res<()>) {
+        if let Err(e) = result {
+            println!("   RED {name}: {e}");
+            let first = e.to_string().lines().next().unwrap_or_default().to_string();
+            self.red.borrow_mut().push(format!("{name}: {first}"));
+        }
+    }
     /// A check that the rest of the run does not depend on: red at the end, after the other checks have run.
     fn check_later(&self, good: bool, what: &str) {
         if good {
@@ -149,11 +168,11 @@ impl Test {
         Ok(())
     }
 
-    fn setup_medium(&self, kind: Kind, recovery: bool) -> Res<()> {
-        let key = if recovery {
-            format!("recovery_key = \"{}\"\n", self.recovery.expose())
-        } else {
-            "tpm = \"off\"\n".into()
+    fn setup_medium(&self, kind: Kind, disk_key: DiskKey) -> Res<()> {
+        let key = match disk_key {
+            DiskKey::Recovery => format!("recovery_key = \"{}\"\n", self.recovery.expose()),
+            DiskKey::TpmOff => "tpm = \"off\"\n".into(),
+            DiskKey::Unsaid => String::new(),
         };
         let text = format!(
             "version = 1\nlanguage = \"en\"\ndisk = \"{}\"\nconsole_password = \"{}\"\nserial_console = true\n{key}timezone = \"Asia/Ho_Chi_Minh\"\nfinish = \"power_off\"\n\
@@ -223,7 +242,7 @@ impl Test {
             second: Some("/vm/setup.img"),
         };
 
-        self.setup_medium(kind, false)?;
+        self.setup_medium(kind, DiskKey::Unsaid)?;
         let log = self.log("uefi-1-refused");
         let mut vm = self.host.boot(kind, install, &log)?;
         let line = vm
@@ -240,7 +259,7 @@ impl Test {
             .succeeds(&["cmp", "-n", "1073741824", "/vm/disk.img", "/dev/zero"]);
         self.check(empty, "the refused installation wrote nothing to the disk")?;
 
-        self.setup_medium(kind, true)?;
+        self.setup_medium(kind, DiskKey::Recovery)?;
         let mut vm = self.host.boot(kind, install, &self.log("uefi-2-install"))?;
         vm.expect("sv-installer: finished", 600)?;
         vm.wait_off(120)?;
@@ -566,7 +585,12 @@ impl Test {
     /// Unattended installation and first start; gives the state of the console.
     fn install_and_start(&self, kind: Kind, name: &str) -> Res<Vm<'_>> {
         self.host.new_machine()?;
-        self.setup_medium(kind, kind.tpm().is_some())?;
+        let disk_key = if kind.tpm().is_some() {
+            DiskKey::Recovery
+        } else {
+            DiskKey::TpmOff
+        };
+        self.setup_medium(kind, disk_key)?;
         let install = Media {
             iso: Some("/vm/test.iso"),
             second: Some("/vm/setup.img"),
