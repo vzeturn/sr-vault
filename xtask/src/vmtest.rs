@@ -14,6 +14,7 @@ use sv_appliance::slots::ROOT_B;
 // Numbers of the console menu.
 const NETWORK: usize = 2;
 const CLIENTS: usize = 3;
+const UNSEAL: usize = 4;
 const UPDATE: usize = 6;
 const PREVIOUS: usize = 8;
 const RESTART: usize = 10;
@@ -162,6 +163,22 @@ impl Test {
             vm.send(self.password.expose())?;
             vm.expect(next, 60)?;
         }
+        Ok(())
+    }
+
+    /// Gives one key share at the console.
+    fn give_share(&self, vm: &mut Vm<'_>, share: &str) -> Res<()> {
+        self.action(vm, UNSEAL, None, "--- Unseal with key shares ---")?;
+        vm.expect("> ", 10)?;
+        vm.send(share)?;
+        vm.expect("The share was accepted.", 60)?;
+        vm.expect("Enter> ", 10)?;
+        vm.send("")
+    }
+
+    fn opens_at_console(&self, vm: &mut Vm<'_>, vault: &Vault) -> Res<()> {
+        vault.open_at_console(&self.host, &mut |share| self.give_share(vm, share))?;
+        self.ok("the vault, closed again by the owner, opens with its shares given one by one at the console");
         Ok(())
     }
 
@@ -431,6 +448,7 @@ impl Test {
         if let Some(v) = &vault {
             v.unseal(&self.host)?;
             self.ok("after the way back the same vault is there, closed; its shares open it; secret, owner account and settings are as before");
+            self.opens_at_console(&mut vm, v)?;
         }
         self.action(&mut vm, POWER_OFF, Some("Power off"), "OK")?;
         vm.wait_off(120)?;
@@ -575,7 +593,8 @@ impl Test {
         say("UEFI with TPM: installation, first start, set up, first secret");
         self.fresh_logs("short")?;
         let mut vm = self.install_and_start(Kind::Uefi, "short")?;
-        self.set_up(&mut vm)?;
+        let vault = self.set_up(&mut vm)?;
+        self.opens_at_console(&mut vm, &vault)?;
         vm.power_cut()
     }
 

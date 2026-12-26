@@ -267,16 +267,34 @@ impl Vault {
 
     /// Password and second factor still open a session of the owner, who finds the settings as they were.
     fn owner_again(&self, h: &Host) -> Res<()> {
+        let me = self.sign_in(h)?;
+        if me["roles"] != json!(["owner"]) {
+            return Err("the account of the owner is not the one of before".into());
+        }
+        settings_kept(h)
+    }
+
+    /// The owner with password and second factor. The session stays in the cookies.
+    fn sign_in(&self, h: &Host) -> Res<Value> {
         h.c.run(&["rm", "-f", "/vm/cookies"])?;
         let login = json!({ "username": OWNER, "password": self.password.expose() });
         let first = call(h, "auth/local", Some(&login))?;
         let code = next_code(h, self.factor.expose(), &self.step)?;
         let answer = json!({ "ticket": first["ticket"], "code": code });
-        let me = call(h, "auth/totp", Some(&answer))?;
-        if me["roles"] != json!(["owner"]) {
-            return Err("the account of the owner is not the one of before".into());
+        call(h, "auth/totp", Some(&answer))
+    }
+
+    /// Closes the open vault as the owner. `give` puts one share in at the console; enough of them open it again.
+    pub fn open_at_console(&self, h: &Host, give: &mut dyn FnMut(&str) -> Res<()>) -> Res<()> {
+        let me = self.sign_in(h)?;
+        let csrf = format!("X-CSRF-Token: {}", text(&me, "csrf")?);
+        send(h, "POST", "seal", None, &csrf)?;
+        wanted(&status(h)?, "sealed", true)?;
+        for share in &self.shares[..usize::from(THRESHOLD)] {
+            give(share)?;
         }
-        settings_kept(h)
+        wanted(&status(h)?, "sealed", false)?;
+        self.read(h)
     }
 
     /// After a start the same vault is there and closed; too few shares leave it closed, enough open it, and the secret, the

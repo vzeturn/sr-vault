@@ -26,6 +26,8 @@ Checks in every image build:
 | The server runs with the settings file of the helper; its setup code is on the console | same |
 | Real server: HTTPS answers with the browser interface; a wrong setup code is refused, the one from the console sets the vault up and then is gone | same |
 | Real server: after the update, and after the way back from the bad one, the same vault is there and closed; two of three shares leave it closed, three open it | same |
+| Real server: owner account and changed settings stay over the update and over the way back | same |
+| Real server: closed by the owner, the vault opens with its shares given one by one at the console | same |
 | Address in use by another machine is refused, the old one keeps working | same |
 | Wrong address without confirmation returns by itself | same |
 | Confirmed address stays | same |

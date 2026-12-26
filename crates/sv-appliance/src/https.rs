@@ -12,6 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use zeroize::Zeroize;
 
+/// The cookie under which the server collects the shares of one person. The console has to bring it back, as a browser does.
+const SHARE_SET: &str = "__Host-sv-shares";
+
 const PORT: u16 = 443;
 const MAX_ANSWER: u64 = 64 * 1024;
 
@@ -55,6 +58,8 @@ pub struct Answer {
     pub body: Vec<u8>,
     /// SHA-256 of the certificate, upper case hex with colons.
     pub fingerprint: String,
+    /// The share-set cookie of the answer, as `name=value`.
+    pub share_set: Option<SecretText>,
 }
 
 pub fn fingerprint(der: &[u8]) -> String {
@@ -91,11 +96,19 @@ fn call(
         ClientConnection::new(Arc::new(config), name).map_err(io::Error::other)?,
         tcp,
     );
-    let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
         body.len()
     );
-    tls.write_all(head.as_bytes())?;
+    if let Some(c) = cookie {
+        head.push_str("Cookie: ");
+        head.push_str(c.expose());
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    let sent = tls.write_all(head.as_bytes());
+    head.zeroize();
+    sent?;
     tls.write_all(body)?;
     tls.flush()?;
     let mut raw = Vec::new();
@@ -115,7 +128,26 @@ fn call(
         status,
         body,
         fingerprint: print,
+        share_set: share_set(&raw),
     })
+}
+
+fn share_set(raw: &[u8]) -> Option<SecretText> {
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    std::str::from_utf8(&raw[..end])
+        .ok()?
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|(_, v)| v.split(';').next().map(str::trim))
+        .find(|pair| {
+            pair.split_once('=').is_some_and(|(name, value)| {
+                name == SHARE_SET
+                    && !value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_graphic())
+            })
+        })
+        .map(|pair| SecretText::new(pair.to_owned()))
 }
 
 fn parse(raw: &[u8]) -> Option<(u16, Vec<u8>)> {
@@ -168,7 +200,7 @@ pub fn unseal(share: &SecretText, set: &mut Option<SecretText>) -> io::Result<bo
     unseal_at(PORT, share, set)
 }
 
-fn unseal_at(port: u16, share: &SecretText, _set: &mut Option<SecretText>) -> io::Result<bool> {
+fn unseal_at(port: u16, share: &SecretText, set: &mut Option<SecretText>) -> io::Result<bool> {
     #[derive(serde::Serialize)]
     struct Body<'a> {
         share: &'a str,
@@ -176,9 +208,14 @@ fn unseal_at(port: u16, share: &SecretText, _set: &mut Option<SecretText>) -> io
     let mut body = serde_json::to_vec(&Body {
         share: share.expose(),
     })?;
-    let r = call(port, "POST", "/api/v1/unseal", None, &body);
+    let r = call(port, "POST", "/api/v1/unseal", set.as_ref(), &body);
     body.zeroize();
-    Ok(r?.status < 300)
+    let r = r?;
+    // A share that was not taken comes without the cookie; the set that is there stays.
+    if let Some(new) = r.share_set {
+        *set = Some(new);
+    }
+    Ok(r.status < 300)
 }
 
 #[cfg(test)]

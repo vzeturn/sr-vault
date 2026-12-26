@@ -31,6 +31,7 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 
 ## Rights on the socket (unit)
 - Unknown user id: refused before a command is read (A). Server role: no permanent change, no downgrade, no previous slot, no setup code, no unlock (A).
+- Unseal at the console: the server collects the shares under a cookie; the console sends it back with every later share, also after a share that was not taken, and takes no other cookie.
 - Console role without the password: status only. Password: wrong refused, delay grows, expires after 5 minutes.
 - While the data partition is locked only unlock, status, restart and power off work; restart and power off need no password then (an open machine asks for it).
 - An event that cannot be written to the disk still reaches the audit chain; one damaged line does not lose the other events.
