@@ -293,6 +293,37 @@ async fn the_owner_confirms_or_removes_what_the_list_shows() {
     p.get(ME).await.is(200);
 }
 
+/// V5: the new owner has the name of the old one. He gets nothing of the old account, and it cannot push him out.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_name_of_an_old_account_gives_nothing() {
+    let w = World::new().await;
+    let old_id = w.owner.id.clone();
+    let s = lose_the_head(w.s, &w.disk, &w.shares).await;
+    let done = recover(&s, &w.shares[..3], OWNER, NEW_PASSWORD).await;
+    let code = done["recovered"]["enrol_code"].as_str().unwrap();
+    s.password("local", OWNER, PASSWORD)
+        .await
+        .fails(401, "bad_credentials");
+    let p = s.enrol("local", OWNER, NEW_PASSWORD, code).await;
+    assert_ne!(p.id, old_id);
+
+    let items = list(&p).await;
+    let old = [id(&items, "account", OWNER)];
+    let r = decide(&s, &p, CONFIRM, &old).await.is(200).json();
+    assert_eq!(
+        (&r[0]["done"], &r[0]["code"]),
+        (&json!(false), &json!("conflict"))
+    );
+    p.get(ME).await.is(200);
+    let r = decide(&s, &p, REMOVE, &old).await.is(200).json();
+    assert_eq!(r[0]["done"], true, "{r}");
+    p.get(ME).await.is(200);
+    s.sign_in("local", OWNER, NEW_PASSWORD, &p).await.is(200);
+    s.password("local", OWNER, PASSWORD)
+        .await
+        .fails(401, "bad_credentials");
+}
+
 /// V10: SAML.
 #[tokio::test(flavor = "multi_thread")]
 async fn saml_that_is_off_says_so_until_it_is_confirmed() {
@@ -502,6 +533,27 @@ async fn the_socket_of_the_console_takes_nothing_strange() {
     };
     s.client().get("/api/v1/status").await.is(200);
     assert_eq!(std::fs::read_to_string(&at).unwrap(), "mine");
+}
+
+/// R1: collection and key of a lasting row stand in the audit chain, so a key is a fixed name or a hash.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_of_a_lasting_row_tells_nothing() {
+    let w = World::new().await;
+    everything_in_erp(&w);
+    let s = lose_the_head(w.s, &w.disk, &w.shares).await;
+    let rows = s.app().vault.unproven_collection(&Context::system("test"));
+    let mut seen = std::collections::BTreeSet::new();
+    for r in rows.unwrap() {
+        let (table, key) = (r.collection.as_str(), r.item.key.as_str());
+        let hash = key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit());
+        let name = ["settings", "brand"].contains(&table)
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b"-_.".contains(&b));
+        assert!(hash || name, "{table}: a key that is no hash");
+        seen.insert(r.collection);
+    }
+    assert!(seen.len() >= 6, "{seen:?}");
 }
 
 /// R2: what happens every day writes no lasting row, over all tables, so the audit chain does not grow with it.
