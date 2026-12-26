@@ -3,7 +3,7 @@
 //! list from which that owner takes back what is right.
 use crate::authstore::{self, Change, audited, collection};
 use crate::error::{Fail, admin_fail};
-use crate::people::Known;
+use crate::people::{self, Known};
 use crate::setup::wait;
 use crate::state::App;
 use crate::{brand, identity, settings};
@@ -78,6 +78,7 @@ pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
     let auth = app.auth()?;
     let now = app.now();
     let made = trial.list(Table::LocalAccount, now).map_err(failed)?;
+    make_room(app, &system, &made)?;
     let event = AuditEvent::new("account.create", Outcome::Success)
         .target(&known.id, Some(&owner.username));
     let to = Change::Put(Table::LocalAccount);
@@ -108,14 +109,51 @@ pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
     })
 }
 
+/// A lost row under the name of the new owner, or one without a name, would refuse the account and its second factor, and
+/// then nobody gets in. Nothing of the file counts any more, so the step removes such rows. The core records each one.
+fn make_room(app: &App, system: &Context, made: &[(String, Bytes)]) -> Result<(), Fail> {
+    for r in app.vault.unproven_collection(system)? {
+        if made
+            .iter()
+            .any(|(key, _)| authstore::may_be_lost(&r, Table::LocalAccount, key))
+        {
+            app.vault.remove_unproven_row(system, &r.id)?;
+        }
+    }
+    Ok(())
+}
+
 fn failed(e: sv_auth::StoreError) -> Fail {
     sv_auth::AuthError::from(e).into()
+}
+
+/// What was found, or nothing when a record of it is lost. Only for a look: whoever decides on it has to refuse then.
+fn whole<T: Default>(found: Result<T, sv_auth::AuthError>) -> Result<T, Fail> {
+    match found.map_err(Fail::from) {
+        Err(f) if f.damaged() => Ok(T::default()),
+        other => other,
+    }
 }
 
 /// Accepting switches everything off, so it is not for a vault in use. An owner who comes from elsewhere counts too.
 fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
     let auth = app.auth()?;
-    let accounts = auth.local.list()?;
+    // The record of one account may be lost, and the list with it. Each owner is looked up by name, so that the lost
+    // record of somebody else says nothing about this one. A lost one of his own does not count: then the shares decide.
+    let enabled = |g: &Grant| -> Result<bool, Fail> {
+        let known = match people::get(&app.vault, &g.subject) {
+            Err(f) if f.damaged() => None,
+            other => other?,
+        };
+        let names = known.map(|k| k.login).into_iter();
+        for name in names.chain([g.subject_display.clone()]) {
+            let account = whole(auth.local.of_identity(&g.subject, &name))?;
+            if account.is_some_and(|a| a.enabled) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
     // The list of the grants holds those that are off too.
     let off: BTreeSet<_> = app
         .vault
@@ -133,28 +171,40 @@ fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
         if !g.subject.starts_with(&identity::local_id("")) {
             return Ok(true);
         }
-        let there = accounts
-            .iter()
-            .any(|a| a.enabled && identity::local_id(&a.id) == g.subject);
-        if there && auth.sign_in.totp().is_enrolled(&g.subject)? {
+        if enabled(&g)? && whole(auth.sign_in.totp().is_enrolled(&g.subject))? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// Sign-in ways whose settings are off, until an owner confirms or removes them or saves new ones.
+/// Sign-in ways whose settings are off or damaged, until an owner confirms or removes them or saves new ones.
 pub fn ways_off(vault: &Vault) -> Result<Vec<String>, Fail> {
-    let mut off = BTreeSet::new();
-    for r in vault.unproven_collection(&Context::system("settings"))? {
-        if r.collection == settings::COLLECTION
-            && [settings::SAML, settings::LDAP, settings::MICROSOFT].contains(&r.item.key.as_str())
-            && vault.kv_get(settings::COLLECTION, &r.item.key)?.is_none()
-        {
-            off.insert(r.item.key);
+    let damaged = [
+        (
+            settings::LDAP,
+            settings::is_damaged::<LdapSettings>(vault, settings::LDAP)?,
+        ),
+        (
+            settings::MICROSOFT,
+            settings::is_damaged::<MicrosoftSettings>(vault, settings::MICROSOFT)?,
+        ),
+        (
+            settings::SAML,
+            settings::is_damaged::<SamlSettings>(vault, settings::SAML)?,
+        ),
+    ];
+    let unproven = vault.unproven_collection(&Context::system("settings"))?;
+    let mut off = Vec::new();
+    for (way, damaged) in damaged {
+        let listed = unproven
+            .iter()
+            .any(|r| r.collection == settings::COLLECTION && r.item.key == way);
+        if damaged || listed && vault.kv_get(settings::COLLECTION, way)?.is_none() {
+            off.push(way.to_owned());
         }
     }
-    Ok(off.into_iter().collect())
+    Ok(off)
 }
 
 /// Everything that is off, for the owner.
@@ -180,6 +230,7 @@ pub fn list(app: &App, ctx: &Context) -> Result<Vec<OffItem>, Fail> {
                 chain: says(u.chain),
                 grant,
                 details,
+                lost: false,
             }
         })
         .collect();
@@ -230,15 +281,12 @@ struct Names {
 impl Names {
     fn new(app: &App, rows: &[UnprovenRow]) -> Result<Self, Fail> {
         let auth = app.auth()?;
-        let mut people: HashMap<_, _> = auth
-            .local
-            .list()?
+        // Without the names the list is harder to read; without the list nothing could be repaired.
+        let mut people: HashMap<_, _> = whole(auth.local.list())?
             .into_iter()
             .map(|a| (identity::local_id(&a.id), a.username))
             .collect();
-        let mut machines: HashMap<_, _> = auth
-            .machines
-            .list()?
+        let mut machines: HashMap<_, _> = whole(auth.machines.list())?
             .into_iter()
             .map(|m| (m.id, m.name))
             .collect();
@@ -264,7 +312,9 @@ impl Names {
     }
 
     fn show(&self, r: &UnprovenRow) -> OffItem {
-        let (kind, name, details) = if r.collection == settings::COLLECTION {
+        let (kind, name, details) = if r.lost {
+            lost(r)
+        } else if r.collection == settings::COLLECTION {
             let value = r.item.value.expose();
             (
                 OffKind::Setting,
@@ -294,6 +344,7 @@ impl Names {
                 .filter(|(_, v)| !v.is_empty())
                 .map(|(k, v)| (k.to_owned(), v))
                 .collect(),
+            lost: r.lost,
         }
     }
 
@@ -337,6 +388,23 @@ impl Names {
 }
 
 type Details = Vec<(&'static str, String)>;
+
+/// Of a lost row only its name is known, and that says something to people only for the settings and the brand.
+fn lost(r: &UnprovenRow) -> (OffKind, String, Details) {
+    let (kind, name) = if r.collection == settings::COLLECTION {
+        (OffKind::Setting, r.item.key.clone())
+    } else if r.collection == brand::COLLECTION {
+        (OffKind::Brand, r.item.key.clone())
+    } else {
+        (kind_of(&r.collection), String::new())
+    };
+    let what = if r.collection.is_empty() {
+        "A record is damaged and nobody can say which one. Look through accounts, second factors, machines and settings before it is removed."
+    } else {
+        "The record is damaged or gone. Its content cannot be shown. Set it up again, then remove this entry if it is still here."
+    };
+    (kind, name, vec![("problem", what.to_owned())])
+}
 
 fn kind_of(name: &str) -> OffKind {
     [

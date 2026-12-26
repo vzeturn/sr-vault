@@ -96,7 +96,7 @@ pub fn seen(app: &App, who: &Principal) -> Result<Option<KvOp>, Fail> {
         match get(&app.vault, &who.id) {
             Ok(Some(old)) => known.display = old.display,
             Ok(None) => {}
-            Err(e) if e.code == Fail::record_damaged().code => return Ok(None),
+            Err(e) if e.damaged() => return Ok(None),
             Err(e) => return Err(e),
         }
     }
@@ -189,7 +189,16 @@ pub fn guard(app: &App, ctx: &Context, ids: &[&str], action: &str) -> Result<(),
 ///
 /// The rights themselves are asked for with every request; this is for what somebody began while they had them. Machines
 /// hold no system roles.
+///
+/// When a record is damaged that says what belongs to somebody, the sessions of everybody end.
 pub fn role_taken(app: &App, kind: SubjectKind, subject: &str) -> Result<(), Fail> {
+    match end_open(app, kind, subject) {
+        Err(f) if f.damaged() => crate::withdrawals::everybody(app),
+        other => other,
+    }
+}
+
+fn end_open(app: &App, kind: SubjectKind, subject: &str) -> Result<(), Fail> {
     let auth = app.auth()?;
     match kind {
         SubjectKind::User => auth.sign_in.withdraw(subject)?,

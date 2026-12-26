@@ -35,7 +35,7 @@ impl Change {
 }
 
 /// The same browser at the server after its start.
-fn moved(c: &Client, s: &Server) -> Client {
+pub fn moved(c: &Client, s: &Server) -> Client {
     let mut new = s.client();
     new.headers = c.headers.clone();
     new

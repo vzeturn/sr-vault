@@ -3,7 +3,7 @@ use crate::error::Fail;
 use serde::{Serialize, de::DeserializeOwned};
 use sv_auth::saml::SamlService;
 use sv_core::{AuditEvent, Context, KvOp, SecretBytes, Vault};
-use sv_types::SamlSettings;
+use sv_types::{SamlSettings, SessionSettings, SsoSettings};
 
 pub const COLLECTION: &str = "settings";
 pub const SAML: &str = "saml";
@@ -32,9 +32,35 @@ pub fn get<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, 
 /// sign in go on. [`get`] has written it to the log.
 pub fn readable<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<Option<T>, Fail> {
     match get(vault, name) {
-        Err(f) if f == Fail::internal() => Ok(None),
+        Err(f) if f.damaged() => Ok(None),
         other => other,
     }
+}
+
+/// For the time in which the settings of the sessions are damaged: short, and still enough to repair them.
+pub const STRICT_SESSION: SessionSettings = SessionSettings {
+    idle_minutes: 5,
+    absolute_hours: 1,
+    step_up_minutes: 5,
+};
+
+/// Is there a record that cannot be read? Then nobody knows what was set, which is not the same as nothing.
+pub fn is_damaged<T: DeserializeOwned>(vault: &Vault, name: &str) -> Result<bool, Fail> {
+    match get::<T>(vault, name) {
+        Ok(_) => Ok(false),
+        Err(f) if f.damaged() => Ok(true),
+        Err(f) => Err(f),
+    }
+}
+
+/// While the record is damaged nobody is sent on without a click: that may be what it said.
+pub fn sso(vault: &Vault) -> Result<SsoSettings, Fail> {
+    if is_damaged::<SsoSettings>(vault, SSO)? {
+        return Ok(SsoSettings {
+            auto_sign_in: false,
+        });
+    }
+    Ok(get(vault, SSO)?.unwrap_or_default())
 }
 
 #[must_use]

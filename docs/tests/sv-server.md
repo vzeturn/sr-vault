@@ -263,7 +263,7 @@ record and is removed by a recovery. So everything short-lived or often changed 
 | settings | microsoft-test | no | an administrator tests the settings with success |
 | brand | look and names of the files | no | an administrator changes it |
 | setup | owner_code | yes | once |
-| withdrawals | hash of the content | 7 days; removed at once when all is done | rights are taken away from an account, a machine or a grant |
+| withdrawals | hash of the content | no; removed at once when all is done | rights are taken away from an account, a machine or a grant |
 | forwarding | syslog | ten years, renewed | every batch of the forwarding |
 | SamlRequest, SamlAssertion, OidcRequest, Ticket, AwsReplay | - | in memory only | every sign-in, every signed write |
 
@@ -435,6 +435,31 @@ again and the administrator tries a second time. After that no session is open, 
 - WD5 Nobody tries again: the work of every minute ends the sessions.
 - WD6 A Microsoft sign-in that runs while Microsoft is switched off: its session ends before its answer is sent.
 - WD7 A change that is refused ends nothing, and a change that came to its end is not repeated.
+
+## Lost rows (lost.rs)
+A lasting row is damaged in the file or taken out of it while the server is off. The core says so instead of "not there". One
+such row never closes the vault for its owner, and it never counts as "not set", "not enrolled" or "nothing to do". Each case
+is a file that was really damaged.
+- LR1 SAML settings: the vault opens, an emergency account signs in with password and second factor, SAML is off and named as off,
+  the page of the settings opens. Saving them again repairs it. Damaged and gone behave the same.
+- LR2 LDAP settings: the directory is off and named, and Microsoft stays off with it. The stored password is not guessed.
+- LR3 Microsoft settings: Microsoft is off and named. While the SAML settings are lost Microsoft cannot be switched on.
+- LR4 SSO settings: nobody is sent on without a click; everything else works.
+- LR5 Session settings: the strictest times hold until they are saved again, not the defaults, which may be longer than the lost ones.
+- LR6 Syslog settings: the first page says that they are damaged, not that the forwarding is off.
+- LR7 Settings of the backup: a backup is made every day and as few as possible are removed.
+- LR8 Row of the brand: the look of before stays and the server starts.
+- LR9 The recovery list shows a lost row by its name as lost. It cannot be confirmed, only removed; then it is gone from the list.
+- LR10 Lost account or machine: the recovery list and the first page still open, and the first page says that records are lost.
+- LR11 Console: an owner whose own account or second factor is lost cannot sign in, so the shares open the way back. A lost record
+  of somebody else does not: the owner is found by name and the step stays closed.
+- LR12 Note of a withdrawal: nobody knows whose sessions had to end, so all end, once per lost note; later sign-ins stay.
+- LR13 Link of a person: a role is taken away and nobody knows what belongs to that person, so all sessions end.
+- LR14 Second factor: the right password alone does not get in and cannot enrol a new factor.
+- LR15 A damaged row whose name nobody knows, because its audit records were exported and removed: ways that were never set up are
+  named as off, an owner still signs in with password and second factor, sees it, removes it, and everything is as before.
+- LR16 Recovery with shares while the account of the same name is lost, or a row without a name: the new owner enrols and gets in.
+- Reader tests: a lost setting leaves the break-glass way and the recovery; an only owner without account or factor needs the shares.
 
 ## Browser (browser.rs, run by hand)
 The built interface in a Chromium against `sr-vaultd` as a process of its own:

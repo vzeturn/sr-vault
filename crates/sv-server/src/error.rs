@@ -191,6 +191,15 @@ fn from_store(code: &str) -> Fail {
     }
 }
 
+impl Fail {
+    /// A record is damaged or gone, or it is there and its content says nothing. A failure of the storage, a sealed vault
+    /// and a busy one are something else.
+    #[must_use]
+    pub fn damaged(&self) -> bool {
+        self.code == Self::record_damaged().code || self.code == Self::internal().code
+    }
+}
+
 impl From<AuthError> for Fail {
     fn from(e: AuthError) -> Self {
         match e {

@@ -38,7 +38,7 @@ pub static ROUTES: &[Route] = &[
         .json(NORMAL)
         .step_up(),
     Route::get("/api/v1/settings/sso", READERS, |app, _| {
-        ok(&stored::get::<SsoSettings>(&app.vault, SSO)?.unwrap_or_default())
+        ok(&stored::sso(&app.vault)?)
     }),
     Route::put("/api/v1/settings/sso", OWNER, CHANGE, put_sso).step_up(),
     Route::get("/api/v1/settings/ldap", READERS, |app, _| {
@@ -55,7 +55,7 @@ pub static ROUTES: &[Route] = &[
     }),
     Route::put("/api/v1/settings/session", SETTERS, CHANGE, put_session).step_up(),
     Route::get("/api/v1/settings/syslog", READERS, |app, _| {
-        ok(&syslog::settings(app)?)
+        ok(&syslog::settings_shown(app)?)
     }),
     Route::put("/api/v1/settings/syslog", OWNER, CHANGE, put_syslog).step_up(),
     Route::post("/api/v1/settings/syslog/test", OWNER, TEST, test_syslog)
@@ -128,7 +128,7 @@ fn check(good: bool, why: &'static str) -> Result<(), Fail> {
 }
 
 fn saml(app: &App) -> Result<SamlSettings, Fail> {
-    if let Some(s) = stored::get(&app.vault, SAML)? {
+    if let Some(s) = stored::readable(&app.vault, SAML)? {
         return Ok(s);
     }
     let host = app.config.tls_names.first();
@@ -206,14 +206,14 @@ fn test_saml(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn put_sso(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new: SsoSettings = req.json()?;
     let _one = app.changes();
-    let old = stored::get(&app.vault, SSO)?.unwrap_or_default();
+    let old = stored::sso(&app.vault)?;
     save(app, req, SSO, &old, &new)?;
     app.reload_auth()?;
     ok(&new)
 }
 
 fn ldap(app: &App) -> Result<Hidden, Fail> {
-    let found = stored::get(&app.vault, LDAP)?;
+    let found = stored::readable(&app.vault, LDAP)?;
     Ok(Hidden(found.unwrap_or_else(|| LdapSettings {
         mode: LdapMode::Off,
         urls: Vec::new(),
@@ -293,7 +293,7 @@ fn test_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 fn session(app: &App) -> Result<SessionSettings, Fail> {
-    if let Some(s) = stored::get(&app.vault, SESSION)? {
+    if let Some(s) = stored::readable(&app.vault, SESSION)? {
         return Ok(s);
     }
     let p = SessionPolicy::default();
@@ -325,7 +325,7 @@ fn put_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         syslog::check(&new).map_err(Fail::invalid_because)?;
     }
     let _one = app.changes();
-    save(app, req, SYSLOG, &syslog::settings(app)?, &new)?;
+    save(app, req, SYSLOG, &syslog::settings_shown(app)?, &new)?;
     app.forwarder.changed();
     ok(&new)
 }

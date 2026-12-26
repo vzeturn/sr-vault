@@ -47,11 +47,10 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let stats = app.vault.stats()?;
     (out.secrets, out.expiring) = (stats.secrets, stats.expiring_30d);
     // One damaged record must not take the whole page away. Without the list there is no number.
-    let machines = app.auth()?.machines.list().map_err(Fail::from);
-    let lost = matches!(&machines, Err(e) if e.code == Fail::record_damaged().code);
-    if !lost {
-        out.machines = Some(machines?.len() as u64);
-    }
+    out.machines = match app.auth()?.machines.list().map_err(Fail::from) {
+        Err(f) if f.damaged() => None,
+        other => Some(other?.len() as u64),
+    };
     let counts = app.vault.audit_counts(ctx, app.now() - DAY)?;
     if counts.complete {
         out.reveals_24h = Some(count(&counts, |a, o| {
@@ -67,13 +66,6 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         out.recent = app.vault.audit_query(ctx, &all, None, 10)?.items;
     }
     out.warnings = warnings(app, &counts)?;
-    if lost {
-        out.warnings.push(warn(
-            Severity::Critical,
-            "record_damaged",
-            "A stored record of the machines is damaged or gone. An owner finds it on the list of the recovery and can remove it there.",
-        ));
-    }
     ok(&out)
 }
 
@@ -131,6 +123,7 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
             "The audit chain is damaged or is not the one that was forwarded.",
         ));
     }
+    lost(app, &mut out)?;
     if status.new_shares_waiting || !status.shares_confirmed {
         out.push(warn(
             Normal,
@@ -225,6 +218,35 @@ fn ending(out: &mut Vec<Warning>, code: &str, what: &str, left: i64, limit: i64)
         d => format!("ends in {d} days."),
     };
     out.push(warn(severity, code, format!("{what} {when}")));
+}
+
+/// Records that are damaged or gone. What they said does not count until somebody looked at it.
+fn lost(app: &App, out: &mut Vec<Warning>) -> Result<(), Fail> {
+    let all = app
+        .vault
+        .unproven_collection(&Context::system("dashboard"))?;
+    let (settings, others): (Vec<_>, Vec<_>) = all
+        .iter()
+        .filter(|r| r.lost)
+        .partition(|r| r.collection == crate::settings::COLLECTION);
+    if !settings.is_empty() {
+        let names: Vec<_> = settings.iter().map(|r| r.item.key.as_str()).collect();
+        let names = names.join(", ");
+        out.push(warn(
+            Severity::Critical,
+            "settings_lost",
+            format!("These settings are damaged and do not work: {names}. Save them again."),
+        ));
+    }
+    if !others.is_empty() {
+        let n = others.len();
+        out.push(warn(
+            Severity::Critical,
+            "record_damaged",
+            format!("{n} stored records are damaged or gone. An owner finds them on the list of the recovery and can remove them there."),
+        ));
+    }
+    Ok(())
 }
 
 fn storage(app: &App, space: Space, out: &mut Vec<Warning>) {

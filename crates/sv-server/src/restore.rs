@@ -454,7 +454,8 @@ pub fn reviewed(app: &App, ctx: &Context) -> Result<(), Fail> {
     Ok(())
 }
 
-fn empty(vault: &Vault, collection: &str) -> Result<(), Fail> {
+/// Only for collections of short-lived rows.
+pub fn empty(vault: &Vault, collection: &str) -> Result<(), Fail> {
     loop {
         let some = vault.kv_list(collection, None, 200)?;
         if some.is_empty() {

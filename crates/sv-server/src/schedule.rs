@@ -19,6 +19,16 @@ const MOST: u32 = 60;
 
 /// On from the first day: a vault without a backup is worse than one that needs some room.
 pub fn settings(app: &App) -> Result<BackupSettings, Fail> {
+    if settings::is_damaged::<BackupSettings>(&app.vault, BACKUP)? {
+        // Nobody knows how many were to be kept, so as few as possible are removed.
+        tracing::error!("the settings of the daily backup are damaged; one is made every day");
+        return Ok(BackupSettings {
+            enabled: true,
+            hour: 2,
+            minute: 0,
+            keep: MOST,
+        });
+    }
     let found = settings::get(&app.vault, BACKUP)?;
     Ok(found.unwrap_or(BackupSettings {
         enabled: true,

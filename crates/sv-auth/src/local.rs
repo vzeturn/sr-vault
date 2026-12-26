@@ -284,11 +284,7 @@ impl LocalAccounts {
     }
 
     /// The account with this identity, if it still has this name. Reads no other record.
-    pub(crate) fn of_identity(
-        &self,
-        id: &str,
-        login: &str,
-    ) -> Result<Option<LocalAccount>, AuthError> {
+    pub fn of_identity(&self, id: &str, login: &str) -> Result<Option<LocalAccount>, AuthError> {
         let now = self.clock.now_ms();
         let r: Option<Record> = load(&*self.store, Table::LocalAccount, login, now)?;
         Ok(r.filter(|r| identity(&r.id) == id).map(|r| LocalAccount {

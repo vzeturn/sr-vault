@@ -17,17 +17,17 @@ use tokio::net::UnixStream;
 
 const NEW: &str = "new.owner";
 const NEW_PASSWORD: &str = "a made up password of the new owner";
-const LIST: &str = "/api/v1/recovery/unproven";
-const CONFIRM: &str = "/api/v1/recovery/confirm";
-const REMOVE: &str = "/api/v1/recovery/remove";
+pub const LIST: &str = "/api/v1/recovery/unproven";
+pub const CONFIRM: &str = "/api/v1/recovery/confirm";
+pub const REMOVE: &str = "/api/v1/recovery/remove";
 const ME: &str = "/api/v1/auth/me";
-const METHODS: &str = "/api/v1/auth/methods";
-const SAML_START: &str = "/api/v1/auth/saml/start";
+pub const METHODS: &str = "/api/v1/auth/methods";
+pub const SAML_START: &str = "/api/v1/auth/saml/start";
 
 const META: redb::TableDefinition<&[u8], &[u8]> = redb::TableDefinition::new("meta");
 
 /// The end of the audit chain is lost while the server is off. The vault is open again after it, with `shares`.
-async fn lose_the_head(s: Server, disk: &Disk, shares: &[String]) -> Server {
+pub async fn lose_the_head(s: Server, disk: &Disk, shares: &[String]) -> Server {
     let now = s.now();
     s.running.stop().await;
     {
@@ -43,7 +43,7 @@ async fn lose_the_head(s: Server, disk: &Disk, shares: &[String]) -> Server {
     start(disk, now, shares).await
 }
 
-async fn start(disk: &Disk, now: i64, shares: &[String]) -> Server {
+pub async fn start(disk: &Disk, now: i64, shares: &[String]) -> Server {
     let s = on_disk(disk).await;
     s.clock.set(now);
     let last = s.shares("/api/v1/unseal", &shares[..3]).await;
@@ -66,20 +66,20 @@ async fn say(s: &Server, line: impl AsRef<[u8]>) -> Value {
     serde_json::from_slice(&all).unwrap_or_default()
 }
 
-async fn recover(s: &Server, shares: &[String], name: &str, password: &str) -> Value {
+pub async fn recover(s: &Server, shares: &[String], name: &str, password: &str) -> Value {
     let ask = json!({ "shares": shares, "owner_username": name, "owner_password": password });
     say(s, json!({ "recover": ask }).to_string()).await
 }
 
 /// The step on the console and the first sign-in of its owner.
-async fn new_owner(s: &Server, shares: &[String]) -> Person {
+pub async fn new_owner(s: &Server, shares: &[String]) -> Person {
     let done = recover(s, &shares[..3], NEW, NEW_PASSWORD).await;
     let code = done["recovered"]["enrol_code"].as_str();
     let code = code.unwrap_or_else(|| panic!("{}: {}", done["code"], done["message"]));
     s.enrol("local", NEW, NEW_PASSWORD, code).await
 }
 
-async fn list(p: &Person) -> Vec<Value> {
+pub async fn list(p: &Person) -> Vec<Value> {
     let r = p.get(LIST).await.is(200).json();
     r["items"].as_array().unwrap().clone()
 }
@@ -93,7 +93,7 @@ fn id(items: &[Value], kind: &str, name: &str) -> String {
     one["id"].as_str().unwrap().to_owned()
 }
 
-async fn decide(s: &Server, p: &Person, path: &str, ids: &[String]) -> Reply {
+pub async fn decide(s: &Server, p: &Person, path: &str, ids: &[String]) -> Reply {
     p.step_up(s).await;
     p.post(path, &json!({ "ids": ids })).await
 }
@@ -118,7 +118,7 @@ async fn recovery_of(s: &Server) -> Value {
     r["recovery"].clone()
 }
 
-async fn off(s: &Server) -> Value {
+pub async fn off(s: &Server) -> Value {
     s.client().get(METHODS).await.is(200).json()["off_after_recovery"].clone()
 }
 
