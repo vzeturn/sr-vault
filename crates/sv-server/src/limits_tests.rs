@@ -279,7 +279,7 @@ fn one_network_neither_fills_the_list_nor_takes_the_whole_reserve() {
     l.enter(Pool::SignIn, ip(1)).unwrap();
 }
 
-/// H4
+/// H2
 #[test]
 fn known_machines_have_a_reserve_for_work_bodies_and_memory() {
     let l = Limiter::new(&Limits::default());
