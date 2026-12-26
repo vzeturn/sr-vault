@@ -141,7 +141,7 @@ async fn a_lost_second_factor_is_not_a_new_enrolment() {
     assert!(r.status.is_client_error(), "{}", r.text());
     admin.step_up(&s).await;
     let code = admin.post(CODES, &ask).await.is(200).json();
-    let code = code["enrol_code"].as_str().unwrap();
+    let code = code["code"].as_str().unwrap();
     let new = s.enrol("ldap", "bob", DIRECTORY_PASSWORD, code).await;
     assert_eq!(new.id, bob);
 }
