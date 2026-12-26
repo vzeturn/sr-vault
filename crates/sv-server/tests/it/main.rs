@@ -26,3 +26,4 @@ mod settings;
 mod support;
 mod syslog;
 mod table;
+mod tls;

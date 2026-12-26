@@ -456,6 +456,9 @@ impl World {
                 | "settings/ldap"
                 | "settings/session"
                 | "settings/syslog"
+                | "settings/backup"
+                | "tls"
+                | "tls/ca"
                 | "secrets"
                 | "secrets/{id}"
                 | "secrets/{id}/versions"
@@ -506,6 +509,23 @@ impl World {
                 (204, json!({ "identity": both["saml"] }))
             }
             ("POST", "audit/export" | "backup") => (200, json!({})),
+            ("PUT", "settings/backup") => (
+                200,
+                json!({ "enabled": true, "hour": 4, "minute": 5, "keep": 3 }),
+            ),
+            ("POST", "tls/csr") => (
+                200,
+                json!({ "common_name": "", "names": ["vault.corp.example"] }),
+            ),
+            ("POST", "tls/import") => {
+                let c = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+                let key = c.signing_key.serialize_pem();
+                (
+                    200,
+                    json!({ "certificate_pem": c.cert.pem(), "private_key_pem": key,
+                        "pfx_base64": null, "pfx_password": null }),
+                )
+            }
             ("PUT", "settings/brand") => (200, brand("#112233")),
             ("PUT", "settings/saml") | ("POST", "settings/saml/test") => {
                 (200, json!(self.idp.settings()))
@@ -539,6 +559,7 @@ impl World {
     }
     /// Path and content of a new backup.
     async fn backup(&self) -> (String, Bytes) {
+        self.owner.step_up(&self.s).await;
         let r = self.owner.post("/api/v1/backup", &json!({})).await.is(200);
         let id = r.json()["id"].as_str().unwrap().to_owned();
         let path = format!("/api/v1/backups/{id}/file");
