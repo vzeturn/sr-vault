@@ -389,6 +389,42 @@ mod tests {
         assert!(preset.contains("\nenable sv-recover.socket\n"));
     }
 
+    /// The helper keeps its events for the audit chain, and the console opens the break-glass account through a file.
+    /// Both are empty words when the server never asks for them.
+    #[test]
+    fn reader_the_server_takes_what_the_helper_offers() {
+        fn sources(dir: &std::path::Path, all: &mut String) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    sources(&p, all);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    all.push_str(&std::fs::read_to_string(&p).unwrap());
+                }
+            }
+        }
+        let read = |dir: &str| {
+            let mut all = String::new();
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+            sources(&root.join(dir), &mut all);
+            all
+        };
+        let (server, appliance) = (
+            read("crates/sv-server/src"),
+            read("crates/sv-appliance/src"),
+        );
+        assert!(server.contains("fn "), "the server was not found");
+        let mut missing = Vec::new();
+        // Login, unlocking, network, update and way back at the console: who tells the audit chain?
+        if appliance.contains("Request::Events") && !server.contains("SV_SYSD_SOCKET") {
+            missing.push("events of the helper");
+        }
+        if appliance.contains("Request::BreakGlass") && !server.contains("break-glass.json") {
+            missing.push("time limit of the break-glass account");
+        }
+        assert!(missing.is_empty(), "the server never reads: {missing:?}");
+    }
+
     #[test]
     fn lists_do_not_contradict_each_other() {
         let removed = |p: &str| {
