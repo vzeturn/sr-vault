@@ -28,11 +28,16 @@ async fn waiting(o: &Office) -> Person {
     bea
 }
 
-/// The record of a change did not find its write if it says that nothing changed.
-fn written_with_the_change(records: &[sv_types::AuditRecord]) {
+/// The record of a change did not find its write if it says that nothing changed. The alert comes right after the write:
+/// a record that stands behind it was written by itself, and could be missing.
+fn written_with_the_change(o: &Office, records: &[sv_types::AuditRecord], alert: &str) {
     for r in records {
         assert!(!r.details.contains_key("nothing_changed"), "{:?}", r.action);
     }
+    let done = records.iter().filter(|r| r.outcome == Outcome::Success);
+    let done = done.map(|r| r.seq).max();
+    let told = o.s.audit(alert).iter().map(|r| r.seq).max();
+    assert!(done.is_some() && done < told, "{alert}: {done:?} {told:?}");
 }
 
 fn decision(o: &Office, by: &Person, accept: bool, code: bool) -> Value {
@@ -113,7 +118,7 @@ async fn a_link_with_another_name_waits_for_another_administrator() {
             .count()
             >= 4
     );
-    written_with_the_change(&records);
+    written_with_the_change(&o, &records, "auth.persons_linked");
     drop(role);
 }
 
@@ -129,7 +134,7 @@ async fn a_link_that_waits_can_be_refused_and_ends_by_itself() {
     assert_eq!(o.s.audit("auth.link_refused").len(), 1);
     let records = o.s.audit("auth.microsoft_link_decision");
     assert_eq!(records.len(), 1);
-    written_with_the_change(&records);
+    written_with_the_change(&o, &records, "auth.link_refused");
     o.admin.post(LINKS, &no).await.fails(404, "not_found");
     let yes = decision(&o, &o.admin, true, true);
     o.admin.post(LINKS, &yes).await.fails(404, "not_found");
@@ -246,7 +251,7 @@ async fn a_reported_key_opens_nothing_until_it_is_accepted() {
     assert!(records.iter().any(|r| r.actor_id == o.admin.id
         && r.outcome == Outcome::Success
         && r.target_name.as_deref() == Some("key-2")));
-    written_with_the_change(&records);
+    written_with_the_change(&o, &records, "auth.signing_key_removed");
 }
 
 /// The enrolment of somebody who came from Microsoft without a second factor stands on the cookie alone. A foreign page
