@@ -103,8 +103,11 @@ async fn a_body_without_a_length_ends_at_the_limit() {
     let (r, sent) = in_pieces(c, "POST", ALL, json, 3 << 20).await;
     assert!(r.starts_with("HTTP/1.1 413"), "{sent} {r}");
     let logo = "/api/v1/settings/brand/assets/logo-light";
-    let (r, sent) = in_pieces(c, "PUT", logo, "image/svg+xml", 8 << 20).await;
+    let most = 64 << 20;
+    let (r, sent) = in_pieces(c, "PUT", logo, "image/svg+xml", most).await;
     assert!(r.starts_with("HTTP/1.1 413"), "{sent} {r}");
+    // The look at the finished file comes too late: the disk would be full by then.
+    assert!(sent < most, "all of it was taken");
 }
 
 /// G4. A step after the opening of the session fails: the person gets no session, and none stays behind.
