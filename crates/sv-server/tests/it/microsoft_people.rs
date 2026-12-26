@@ -449,3 +449,66 @@ async fn an_emergency_account_without_its_role_is_out() {
     p.get(ME).await.fails(401, "unauthenticated");
     assert_eq!(key.of(&o.owner.get(KEYS).await), Value::Null);
 }
+
+/// Attack: an administrator makes a signing key, accepts it alone and signs a token in the name of an owner. Only an
+/// owner decides what somebody proves an identity of an owner with (docs/SPEC.md).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_does_not_become_an_owner_with_a_key_of_their_own() {
+    const OWNERS: &str = "/api/v1/local-accounts";
+    let o = Office::open().await;
+    let ann = o.s.person(ANN).await;
+    o.link(ANN, ANN, &ann).await.is(200);
+    let _role = o.s.give_role(&ann, SystemRole::Owner);
+    // What only an owner may read, and the administrator may not.
+    o.signed_in(ANN).await.get(OWNERS).await.is(200);
+    o.admin.get(OWNERS).await.is(403);
+
+    let own = Entra::new("key-own");
+    let key = own.report(&o.admin).await;
+    o.admin.step_up(&o.s).await;
+    let body = json!({ "fingerprint": key["fingerprint"], "accept": true,
+        "code": o.admin.code(&o.s) });
+    let accepted = o.admin.post(&format!("{KEYS}/key-own"), &body).await;
+    let round = o.leave().await;
+    let forged = own.token(&round.claims(ANN, o.s.now()));
+    let r = o.finish(&round, &forged).await;
+    assert!(
+        r.json()["me"].is_null(),
+        "accepted with {}, then signed in as the owner {}",
+        accepted.status,
+        r.json()["me"]["id"]
+    );
+
+    // An owner still brings a new key in, and the real sign-in goes on.
+    let next = Entra::new("key-2");
+    next.accept(&o.s, &o.owner).await;
+    let round = o.leave().await;
+    let token = next.token(&round.claims(ANN, o.s.now()));
+    let r = o.finish(&round, &token).await.is(200);
+    assert_eq!(r.json()["me"]["id"], oidc_id(ANN));
+}
+
+/// Attack: the directory account of Bea is an owner, and a Microsoft account with another name asks to be tied to it.
+/// An administrator who is no owner must not decide that (docs/SPEC.md); linking by hand already asks this.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_owner_confirms_the_link_to_an_account_of_an_owner() {
+    let o = Office::open().await;
+    let bea = waiting(&o).await;
+    let _role = o.s.give_role(&bea, SystemRole::Owner);
+    o.admin.step_up(&o.s).await;
+    let r = o
+        .admin
+        .post(LINKS, &decision(&o, &o.admin, true, true))
+        .await;
+    assert_eq!(r.status.as_u16(), 403, "{}", r.text());
+    assert!(o.come(B_BEA).await.is(200).json()["me"].is_null());
+
+    // Another owner of the directory does.
+    let ann = o.s.person(ANN).await;
+    let _other = o.s.give_role(&ann, SystemRole::Owner);
+    ann.step_up(&o.s).await;
+    ann.post(LINKS, &decision(&o, &ann, true, true))
+        .await
+        .is(200);
+    assert_eq!(o.signed_in(B_BEA).await.id, oidc_id(B_BEA));
+}
