@@ -447,6 +447,9 @@ The built interface in a Chromium against `sr-vaultd` as a process of its own:
 - B5 Secret made; its value is not on the page before it is asked for with a reason, then it is shown unchanged.
 - B6 Both are in the audit log with person, name and reason, without the value.
 - B7 No request to another host, no break of the content policy, no exception, no error answer that is not known here.
+- B8 A backup is made on the page of the system; the page of the daily backup shows the stored settings.
+- B9 The backup is put back over the vault in use with its shares; the server comes back sealed, the secret is there, and an owner
+  confirms the warning about the restore.
 
 ## Load (flood.rs, run by hand)
 An application reads its secret from a second address, with a token over an open connection and as an AWS client with a new
