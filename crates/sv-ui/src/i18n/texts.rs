@@ -690,7 +690,7 @@ catalogue! {
     brand_rights: "Chỉ tải lên logo và phông chữ mà tổ chức của bạn có quyền sử dụng." | "Upload only logos and fonts that your organisation is allowed to use.";
 
     // System
-    system_lead: "Cập nhật, sao lưu và niêm phong." | "Update, backup and seal.";
+    system_lead: "Sao lưu, khôi phục và niêm phong." | "Backup, restore and seal.";
     update: "Cập nhật" | "Update";
     update_text: "Tải tệp cập nhật đã ký lên. Nếu phiên bản mới không khởi động tốt, máy chủ tự quay về phiên bản cũ." | "Upload a signed update file. If the new version does not start well, the server returns to the old one by itself.";
     update_current: "Đang chạy" | "Running";

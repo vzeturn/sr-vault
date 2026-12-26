@@ -28,7 +28,7 @@ The second command proves that GitHub built this file from this repository. On W
 
 <!-- if signed -->
 ## Update
-Upload sr-vault-{version}.svu on the update page, or bring it on a medium with the label SVUPDATE. The vault starts the new version on trial and returns to the old one when it is not healthy. Make a backup first.
+Put sr-vault-{version}.svu under the name `update.svu` on a medium with the label SVUPDATE, attach it to the virtual machine, and choose the update at the console. The vault starts the new version on trial and returns to the old one when it is not healthy. Make a backup first.
 <!-- end -->
 <!-- if unsigned -->
 ## Updates are not possible yet
@@ -46,6 +46,11 @@ These parts are in work and switched off. The interface does not show them, and 
 - Password rotation, and the guided set-up of the systems whose passwords are rotated
 - Code samples in the secret page
 - The check of the environment (readiness)
+- Updates and network settings in the browser: both are done at the console of the machine
+
+## Known limits
+- One signed export of the audit log holds at most 256 MiB. Forward the log to another machine if you expect more.
+- When an owner links a Microsoft account whose name differs, another owner with a directory account has to confirm it.
 
 ## What was not tried
 - **VMware ESXi itself.** The installation was tried under QEMU/KVM with the virtual hardware that VMware offers (UEFI, PVSCSI, VMXNET 3), with and without a TPM.
