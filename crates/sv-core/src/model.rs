@@ -391,6 +391,9 @@ pub enum UnprovenItem {
 pub struct UnprovenRow {
     pub id: Id,
     pub chain: ChainSays,
+    /// The row is damaged or gone in the file. There is no value to show and nothing to confirm. It can be
+    /// written again without a condition, or removed. Empty names: nobody can say which row it was.
+    pub lost: bool,
     pub collection: String,
     /// What the row said.
     pub item: KvItem,

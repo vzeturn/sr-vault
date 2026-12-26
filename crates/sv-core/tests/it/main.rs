@@ -6,6 +6,7 @@ mod backup;
 mod collection;
 mod common;
 mod crash;
+mod lost;
 mod props;
 mod review_audit;
 mod review_collection;

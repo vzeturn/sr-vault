@@ -193,7 +193,13 @@ fn with_a_lost_head_every_setting_and_account_is_off() {
     unseal(rig.v(), &rig.shares);
     let got = accept(&rig, Some(&role("owner", SystemRole::Owner))).unwrap();
     assert_eq!((got.collection_unproven, got.missing), (2, 1));
-    assert!(off(&rig).iter().all(|r| r.chain == ChainSays::Nothing));
+    // The chain that is left knows of "eve" and not of the removal: a lost row.
+    let (lost, there): (Vec<_>, Vec<_>) = off(&rig).into_iter().partition(|r| r.lost);
+    assert!(there.iter().all(|r| r.chain == ChainSays::Nothing));
+    let names: Vec<_> = lost.iter().map(|r| r.item.key.as_str()).collect();
+    assert_eq!((there.len(), names), (2, vec!["eve"]));
+    let eve = rig.v().kv_get("accounts", "eve");
+    assert_eq!(eve.err(), Some(Error::Integrity));
     assert_eq!(
         (get(&rig, "settings", "a"), get(&rig, "accounts", "b")),
         (None, None)
@@ -300,7 +306,8 @@ fn one_old_setting_follows_the_same_rule_without_a_recovery() {
     put(&rig, "settings", "a", "new", None);
     rig.attack(|t| put_raw(t, "kv", &k, Some(&old)));
     assert_eq!(rig.v().status().recovery, None);
-    assert_eq!(get(&rig, "settings", "a"), None);
+    let a = rig.v().kv_get("settings", "a");
+    assert_eq!(a.err(), Some(Error::Integrity));
     assert_eq!(accept_owner(&rig).collection_unproven, 2);
     assert_eq!(of_key(&rig, "a").chain, ChainSays::Changed);
     assert_eq!(of_key(&rig, "other").chain, ChainSays::Nothing);

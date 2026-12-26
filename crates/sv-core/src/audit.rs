@@ -7,6 +7,7 @@ use crate::{
     engine::{Engine, place},
     error::{Error, Result},
     gaps::Gap,
+    lost::Name,
     model::*,
     state::{Mac, State},
     store::{self, T, border, row},
@@ -71,13 +72,20 @@ pub(crate) fn epoch_of(epochs: &[AuditEpoch], seq: u64) -> Result<&AuditEpoch> {
 pub(crate) struct RowChange {
     pub table: T,
     pub id: Uuid,
+    /// Rows of the collection: what to miss when the row is gone.
+    pub name: Option<Name>,
     pub plain: Option<Zeroizing<Vec<u8>>>,
 }
 impl RowChange {
     /// Grants and secrets. The collection adds its own, because only it knows which rows last.
     pub fn of(table: T, key: &[u8], plain: Option<Zeroizing<Vec<u8>>>) -> Option<Self> {
         let id = Uuid::from_slice(key).ok()?;
-        matches!(table, T::Grants | T::Secrets).then_some(Self { table, id, plain })
+        matches!(table, T::Grants | T::Secrets).then_some(Self {
+            table,
+            id,
+            name: None,
+            plain,
+        })
     }
 }
 /// What a record holds about a row: a mark of its content after the change, or that it was removed.
@@ -86,6 +94,8 @@ pub(crate) struct RowMark {
     pub table: u8,
     pub id: String,
     pub mac: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Name>,
 }
 
 /// The record before the oldest one still stored.
@@ -371,6 +381,7 @@ impl Chain {
         let mark = |c: &RowChange| RowMark {
             table: c.table as u8,
             id: c.id.to_string(),
+            name: c.name.clone(),
             mac: c.plain.as_ref().map(|p| keys.row_mac(c.table, &c.id, p)),
         };
         body.rows = changes.iter().map(mark).collect();
