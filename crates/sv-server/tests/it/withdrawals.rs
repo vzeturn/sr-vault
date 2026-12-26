@@ -179,6 +179,24 @@ async fn a_change_that_nobody_tries_again() {
     panic!("the change does not come to its end");
 }
 
+/// WD7
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_is_refused_ends_nothing() {
+    let o = Office::ready().await;
+    let bob = o.s.person("bob").await;
+    let grant = o.s.give_role(&bob, SystemRole::Owner);
+    // An administrator takes nothing away from an owner.
+    o.admin.step_up(&o.s).await;
+    let path = format!("/api/v1/grants/{}", grant.id);
+    let r = o.admin.delete(&path).await;
+    assert!(r.status.is_client_error(), "{}", r.status);
+    let app = o.s.app().clone();
+    tokio::task::spawn_blocking(move || sv_server::background::minute(&app))
+        .await
+        .unwrap();
+    bob.get(ME).await.is(200);
+}
+
 /// WD6: a sign-in that began before Microsoft was switched off ends after it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_by_settings_that_are_gone() {

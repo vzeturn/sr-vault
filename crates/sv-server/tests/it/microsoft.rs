@@ -586,7 +586,11 @@ async fn the_test_proves_the_settings_and_opens_nothing() {
     let mut wrong = round.claims(ANN, s.now());
     wrong["tid"] = json!("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee");
     let r = o.test_ends(&o.admin, &round, &o.entra.token(&wrong)).await;
-    assert_eq!(r.is(200).json()["ok"], false);
+    let r = r.is(200).json();
+    assert_eq!(
+        (&r["ok"], &r["code"]),
+        (&json!(false), &json!("oidc_issuer"))
+    );
     // Another administrator with the cookie of this one, and this one without it.
     let round = leave_for_test(s, &o.admin).await;
     let token = o.token(&round, ANN);
@@ -632,7 +636,7 @@ async fn the_test_proves_the_settings_and_opens_nothing() {
     assert_eq!(r.json()["client_id"], CLIENT);
     let r = o.test_ends(&o.admin, &round, &token).await.is(200);
     assert!(r.header("set-cookie").is_empty());
-    assert_eq!(r.json()["ok"], true);
+    assert!(r.json()["ok"] == true && r.json()["code"].is_null());
     assert!(state().await.is_number());
     let r = o.test_ends(&o.admin, &round, &token).await.is(200);
     assert_eq!(r.json()["ok"], false);

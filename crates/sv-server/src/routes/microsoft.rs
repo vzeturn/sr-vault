@@ -253,6 +253,7 @@ fn test_finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             MicrosoftTestResult {
                 ok: true,
                 message: "The sign-in works. Nobody was signed in and nothing was linked.".into(),
+                code: None,
                 account: Some(name_of(&who)),
             }
         }
@@ -273,6 +274,7 @@ fn test_finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
                     },
                     str::to_owned,
                 ),
+                code: Some(reason.to_owned()),
                 account: None,
             }
         }

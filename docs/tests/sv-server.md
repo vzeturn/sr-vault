@@ -99,6 +99,8 @@ Settings
 - MS10 A stored setting that is broken switches off this way in only: the emergency account comes in.
 
 Test sign-in
+- MS10a A directory that is wanted but cannot be used switches Microsoft off too: without a directory an account would come in
+  without the link.
 - MS11 A passed test makes no session, no cookie of a session, no link, no person in the list, and is recorded with who did it.
 - MS12 The state of a test is refused at the real sign-in, and the state of a real sign-in at the test.
 - MS13 The test of one administrator is refused in the session of another one, and with another browser cookie.
@@ -244,6 +246,17 @@ The systems are made-up drivers behind the interface that the rotation part will
 - C11 An account held by another secret: said, with the name only for who may see it.
 - C12 Delete is refused while secrets use the service.
 - C13 Without the rotation part every step that needs it says "not available"; nothing counts as checked.
+
+## Withdrawals (withdrawals.rs)
+The change and the end of the sessions are two writes. The storage fails at each write of the change in turn; the server starts
+again and the administrator tries a second time. After that no session is open, whatever the second answer says.
+- WD1 A role is taken away.
+- WD2 The link between a Microsoft account and a directory account is removed.
+- WD3 An emergency account is deleted.
+- WD4 The second factor is replaced with a new one-time code.
+- WD5 Nobody tries again: the work of every minute ends the sessions.
+- WD6 A Microsoft sign-in that runs while Microsoft is switched off: its session ends before its answer is sent.
+- WD7 A change that is refused ends nothing.
 
 ## Browser (browser.rs, run by hand)
 The built interface in a Chromium against `sr-vaultd` as a process of its own:

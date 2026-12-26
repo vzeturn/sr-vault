@@ -58,6 +58,9 @@ dto!(
     pub struct MicrosoftTestResult {
         ok: bool,
         message: String,
+        /// Why it did not work, for a page with texts of its own: the same code as in the audit.
+        #[serde(default)]
+        code: Option<String>,
         /// Name of the Microsoft account that came back.
         account: Option<String>,
     }
