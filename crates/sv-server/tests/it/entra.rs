@@ -94,11 +94,10 @@ impl Entra {
     }
     pub fn of(&self, page: &Reply) -> Value {
         let page = page.json();
-        let found = page["items"].as_array().unwrap().iter();
+        let mut found = page["items"].as_array().unwrap().iter();
         found
-            .filter(|k| k["kid"] == self.kid.as_str())
+            .find(|k| k["kid"] == self.kid.as_str())
             .cloned()
-            .next()
             .unwrap_or(Value::Null)
     }
 }
