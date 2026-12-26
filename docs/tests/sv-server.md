@@ -240,6 +240,72 @@ Races and stops
 - Y9 An exchanged database stays found: the forwarding goes on with the chain that is there, and "different" is shown until a restore or
   somebody at the console ends it.
 
+## Rows of the collection (authstore.rs, split.rs, people.rs, settings.rs, brand.rs, setup.rs, syslog.rs)
+A row without an end is a lasting row: the core writes a record with its collection, its key and a mark of its content into
+the audit chain, and a recovery switches it off until an owner confirms it, also when the mark fits. A row with an end is in no
+record and is removed by a recovery. So everything short-lived or often changed gets an end, and lasting rows are few.
+
+| Collection | Key | End | Written |
+|---|---|---|---|
+| auth/Session | hash of the token's hash | yes | every use (last seen) |
+| auth/Totp | hash of the person | no | enrolment, reset |
+| auth/Totp.use | the same | 400 days, renewed | every code: last step, wrong and unseen codes |
+| auth/TotpPending, auth/EnrolCode, auth/LinkRequest | hash | yes | enrolment, link |
+| auth/LocalAccount | hash of the user name | no | an administrator changes it |
+| auth/Machine | hash of the id | no | an administrator changes it |
+| auth/Machine.use | the same | 400 days, renewed | at most once a minute per machine in use: last used |
+| auth/MachineIndex | hash of role id or fingerprint | no | with the machine |
+| auth/AwsKey | hash of the key id | no; a session key: yes | a permanent key: rare; a session key: every AssumeRole |
+| auth/PersonLink | hash of the account | no | an administrator links accounts |
+| auth/OidcKeys | hash of the app registration | no | new signing keys of Microsoft, a report of an administrator about them, a decision |
+| people | hash of the account | 400 days, renewed | every sign-in |
+| settings | saml, sso, ldap, microsoft, session, syslog, backup | no | an administrator changes it |
+| settings | microsoft-test | no | an administrator tests the settings with success |
+| brand | look and names of the files | no | an administrator changes it |
+| setup | owner_code | yes | once |
+| withdrawals | hash of the content | 7 days; removed at once when all is done | rights are taken away from an account, a machine or a grant |
+| forwarding | syslog | ten years, renewed | every batch of the forwarding |
+| SamlRequest, SamlAssertion, OidcRequest, Ticket, AwsReplay | - | in memory only | every sign-in, every signed write |
+
+- R1 Every collection and key of a lasting row is a fixed name or a SHA-256 value; no user name, key id, token or code is in one.
+- R2 Ordinary use (sign-ins with wrong and right passwords and codes, machine and AWS requests, step-up) writes no record
+  `collection.write`: the chain does not grow with it. Checked over all tables, so a new table that forgets its end is seen.
+- R3 A code works once, also with the count in a row of its own: two at once, a restart in between, a changed count while the
+  person gets a new factor. A failed write of the count accepts nothing.
+- R4 The count is gone (a recovery removed it): no code of a time step before the store was opened is accepted, the numbers of
+  wrong codes begin again. Rows of an older version, which hold the count inside, go on with it. Bytes that are no JSON object
+  are kept as they are.
+- R5 Taking a record away takes both rows; a second factor that is enrolled again begins without the old count.
+- R6 A signed AWS write from before a recovery is refused after it: the acceptance gives new sign-in services with a new store,
+  and nothing signed before a store was opened is a write.
+
+## Recovery (recovery.rs, console.rs, routes/recovery.rs)
+After the step nothing from the file counts by itself: every grant, account, second factor, link, machine, key and setting is off,
+and every secret has the full protection. It does not matter what the audit chain says about a row.
+- V1 In the recovery state GET /status names the reason in `recovery`, and every sign-in and every session answers 503 `recovery`, not
+  "sealed".
+- V2 The console step: shares, a user name and a password. After it the vault works, the account exists with the role owner and
+  its one-time enrolment code is in the answer. With password and code the first sign-in sets up TOTP and works.
+- V3 Wrong, foreign, repeated or too few shares, a bad name or a bad password: nothing is accepted and no account is made. Sealed: the
+  answer says that the vault has to be opened first.
+- V4 The step again after a stop at any write: it finishes, and only its last code counts. Without a recovery state, and with an owner
+  who can sign in, it is refused, so it is no way round the sign-in.
+- V5 An account of the old file, also the owner's: no sign-in and no session. One with the name of the new owner gives nothing to him; it
+  stays in the list and can only be removed.
+- V6 The socket of the console has mode 0600 in a private folder, and is there when the server says that it runs. The user of the
+  server and root get an answer, nobody else. A request that is too long, no JSON, or slow ends with an error and stops nothing.
+  Nothing of it is in the log. The socket of a server that was stopped hard is replaced; another file of that name is not touched.
+- V7 GET /recovery/unproven: grants, secrets, settings, accounts, second factors, links, machines, keys, colours, each with name,
+  kind and what the audit chain says. Password hashes, seeds, keys and passwords are never in it. Unknown rows are listed too.
+- V8 Confirm and remove take a list of ids from the list shown: only an owner, with a fresh second factor for the call. An empty list or
+  more than 500: refused, nothing changes. An id named twice is done once. Each row has its own result and its own audit record, the call
+  has one before them (without the audit nothing is decided), and a row that is not found or in conflict stops no other. What is confirmed cannot be removed here.
+- V9 A confirmed setting works at once. A removed one is as if it was never set.
+- V10 SAML, LDAP and Microsoft settings that are off: the sign-in with them says 503 `off_after_recovery`, the sign-in page gets their
+  names, and the emergency account works. After confirming or removing it the state is gone. Microsoft stays off as long as the
+  directory is off: without its settings every account of the tenant would come in.
+- V11 A write that a machine signed before the step is refused after it, also when its machine and key are confirmed.
+
 ## Backup and restore (backup.rs)
 - K1 A backup is made, listed with time, size, checksum and person, and downloaded unchanged. No value is readable in it.
 - K2 Restore on a new machine with the setup code: the shares of the backup open it; secrets, grants, accounts and the audit chain

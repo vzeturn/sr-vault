@@ -13,7 +13,7 @@ use crate::opened::{close, or_closed};
 use crate::setup::{self, wait};
 use crate::state::{App, Auth};
 use crate::withdrawals::{settle, taking};
-use crate::{identity, people};
+use crate::{identity, people, settings};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
@@ -309,6 +309,7 @@ fn come_back(app: &App, begun: &SamlStart, page: Option<String>) {
 /// Only for a new sign-in: a link that a stranger sends must never confirm an open session, see [`saml_step_up`].
 fn saml_start(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
+    auth.not_off(settings::SAML)?;
     let browser = dispatch::cookie(&req.headers, BROWSER_COOKIE);
     let browser = browser.as_ref().map(Secret::expose);
     if req.query("step_up").is_some() {
@@ -330,6 +331,7 @@ fn saml_step_up(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         StepUpPurpose::Enrol => Purpose::Enrol,
     };
     let auth = app.auth()?;
+    auth.not_off(settings::SAML)?;
     let (_, token) = req.session()?;
     let browser = dispatch::cookie(&req.headers, BROWSER_COOKIE);
     let browser = browser.as_ref().map(Secret::expose);
@@ -361,6 +363,7 @@ fn saml_finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let browser = dispatch::cookie(&req.headers, BROWSER_COOKIE);
     let browser = browser.as_ref().map_or("", Secret::expose);
     let auth = app.auth()?;
+    auth.not_off(settings::SAML)?;
     let page = app.returns.take(&state, app.now());
     match auth.sign_in.saml_finish(&response, &state, browser) {
         Ok(SamlOutcome::SignedIn {
@@ -410,6 +413,7 @@ fn saml_finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn saml_metadata(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
+    auth.not_off(settings::SAML)?;
     let saml = auth.saml.as_ref().ok_or_else(Fail::not_configured)?;
     let kind = [(header::CONTENT_TYPE, "application/samlmetadata+xml")];
     Ok((kind, saml.metadata_xml()?).into_response())
@@ -420,6 +424,9 @@ fn password(app: &Arc<App>, req: &Req, realm: Realm) -> Result<Response, Fail> {
     let username = std::mem::take(&mut input.username);
     let password = Secret::new(std::mem::take(&mut input.password));
     let auth = app.auth()?;
+    if realm == Realm::Directory {
+        auth.not_off(settings::LDAP)?;
+    }
     let first = wait(auth.sign_in.password(realm, &username, &password, req.ip))
         .map_err(|e| refuse(app, req, "auth.password", Some(&username), e))?;
     let who = &first.principal;

@@ -1,5 +1,5 @@
 //! Findings H1 and M5: rows put back, taken out or damaged by somebody who can write the file.
-use crate::{common::*, seal::FakeTpm};
+use crate::{common::*, review_recovery::read_again, seal::FakeTpm};
 use sv_core::*;
 use sv_types::*;
 
@@ -240,13 +240,16 @@ fn old_rows_with_old_proofs_close_the_vault_until_it_is_accepted() {
     rig.reopen();
     assert_eq!(rig.v().status().recovery.as_deref(), Some("state"));
     let s = texts(&rig.shares);
-    let got = rig.v().accept_state(&sys(), &s[..3], None).unwrap();
+    let boss = role("owner", SystemRole::Owner);
+    let got = rig.v().accept_state(&sys(), &s[..3], Some(&boss)).unwrap();
     assert_eq!(got.status.recovery, None);
-    assert_eq!(rig.read(&id).unwrap(), "x");
     assert_eq!(rig.log("vault.accept_state").len(), 3);
     let grants = rig.v().list_grants(&sys()).unwrap();
     assert!(grants.iter().all(|g| g.subject != "eve"), "off until");
-    assert_eq!(got.unproven[0].id, g.id, "an owner looks at it");
+    let named = got.unproven.iter().any(|u| u.id == g.id);
+    assert!(named, "an owner looks at it");
+    rig.v().delete_grant(&user("owner"), &g.id).unwrap();
+    assert_eq!(read_again(&rig, &id), "x");
     rig.reopen();
     assert_eq!(rig.v().status().recovery, None);
     assert!(rig.check().ok);

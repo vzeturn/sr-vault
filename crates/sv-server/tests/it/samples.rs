@@ -588,8 +588,14 @@ impl World {
                 | "people"
                 | "audit"
                 | "audit/verify"
-                | "settings/microsoft",
+                | "settings/microsoft"
+                | "recovery/unproven",
             ) => (200, Value::Null),
+            // Nothing is off, so it is not found; the call as such is right.
+            ("POST", "recovery/confirm" | "recovery/remove") => (
+                200,
+                json!({ "ids": ["00000000-0000-4000-8000-000000000000"] }),
+            ),
             ("POST", "auth/step-up") => (200, json!({ "code": owner.code(s) })),
             ("POST", "auth/logout") => (204, json!({})),
             ("POST", "auth/enrol-codes") => (200, json!({ "username": "bob" })),

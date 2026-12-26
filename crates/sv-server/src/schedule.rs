@@ -50,7 +50,11 @@ fn last_due(s: &BackupSettings, now: i64) -> i64 {
 /// Makes the backup of the day when it is time and none was made. `None`: nothing to do.
 pub fn look(app: &App) -> Option<Result<BackupInfo, Fail>> {
     let status = app.vault.status();
-    if status.sealed || !status.shares_confirmed || app.backups.replaced() {
+    if status.sealed
+        || status.recovery.is_some()
+        || !status.shares_confirmed
+        || app.backups.replaced()
+    {
         return None;
     }
     let now = app.now();

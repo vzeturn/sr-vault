@@ -202,6 +202,16 @@ impl Drop for Auth {
 }
 
 impl Auth {
+    /// A way in whose settings a recovery has switched off says so, instead of "not switched on".
+    pub fn not_off(&self, way: &str) -> Result<(), Fail> {
+        match self.methods.off_after_recovery.iter().any(|w| w == way) {
+            true => Err(Fail::off_after_recovery()),
+            false => Ok(()),
+        }
+    }
+    pub(crate) fn store(&self) -> &dyn Store {
+        self.store.as_ref()
+    }
     /// When the vault was opened, in milliseconds: used signatures from before are not known any more.
     #[must_use]
     pub fn opened_at(&self) -> i64 {
@@ -335,13 +345,16 @@ impl App {
         LifeGuard(self.accounts.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The sign-in services, or "sealed".
+    /// The sign-in services, or "sealed" or "recovery".
     pub fn auth(&self) -> Result<Arc<Auth>, Fail> {
         self.auth
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .ok_or_else(Fail::sealed)
+            .ok_or_else(|| match self.vault.status().recovery {
+                Some(_) => Fail::recovery(),
+                None => Fail::sealed(),
+            })
     }
 
     fn set_auth(&self, new: Option<Arc<Auth>>) {
@@ -355,7 +368,9 @@ impl App {
 
     /// Makes the sign-in services follow the state of the vault. Call after everything that seals or unseals.
     pub fn sync_auth(&self, _life: &LifeGuard<'_>) {
-        if self.vault.status().sealed {
+        let status = self.vault.status();
+        // Before a recovery is accepted nothing of the file counts, so there is nothing to sign in with.
+        if status.sealed || status.recovery.is_some() {
             self.set_auth(None);
             return;
         }
@@ -402,6 +417,7 @@ impl App {
         // A wrong setting switches off this way in, never the break-glass accounts.
         let saml: Option<SamlSettings> = settings::get(&self.vault, settings::SAML)?;
         let saml = saml.filter(|s| s.enabled);
+        let mut off_after_recovery = crate::recovery::ways_off(&self.vault)?;
         let label = saml.as_ref().map(|s| s.label.clone()).unwrap_or_default();
         let saml = saml.and_then(|s| {
             SamlService::new(&s, Arc::clone(&kept), Arc::clone(&clock))
@@ -422,6 +438,10 @@ impl App {
             }
             _ => None,
         };
+        let ldap_off = off_after_recovery.iter().any(|w| w == settings::LDAP);
+        let directory = directory.filter(|_| !ldap_off);
+        // Whether the directory was on is not known until an owner has looked at its settings.
+        let directory_wanted = directory_wanted || ldap_off;
         let session: Option<SessionSettings> = settings::get(&self.vault, settings::SESSION)?;
         let policy = session.map_or_else(SessionPolicy::default, |s| SessionPolicy {
             idle_ms: i64::from(s.idle_minutes.clamp(1, 1440)) * 60_000,
@@ -451,6 +471,9 @@ impl App {
             // Without a directory every account of the tenant comes in without the link to a directory account.
             tracing::error!("the directory cannot be used; Microsoft stays off");
             wanted.enabled = false;
+            if ldap_off && !off_after_recovery.iter().any(|w| w == settings::MICROSOFT) {
+                off_after_recovery.push(settings::MICROSOFT.into());
+            }
         }
         let alerts: Arc<dyn AlertSink> = Arc::new(AuditAlerts(Arc::clone(&self.vault)));
         let (oidc, trial) = crate::microsoft::services(self, &wanted, &store, &alerts).unzip();
@@ -462,6 +485,7 @@ impl App {
             sso_label: if microsoft { wanted.label } else { label },
             microsoft,
             auto_sign_in: (saml.is_some() || microsoft) && sso.auto_sign_in,
+            off_after_recovery,
         };
         let sign_in = SignIn::new(SignInParts {
             throttle: Throttle::new(ThrottleConfig::default(), Arc::clone(&clock))?,

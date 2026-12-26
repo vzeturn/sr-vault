@@ -52,6 +52,7 @@ fails! {
     audit_unavailable = SERVICE_UNAVAILABLE, "audit_unavailable", "The audit record cannot be written, so nothing is returned.";
     shares_not_confirmed = CONFLICT, "shares_unconfirmed", "Give enough of the new shares back first. Until then no secret can be stored.";
     recovery = SERVICE_UNAVAILABLE, "recovery", "The stored data must be confirmed with recovery shares on the console.";
+    off_after_recovery = SERVICE_UNAVAILABLE, "off_after_recovery", "This sign-in is switched off since a recovery. An owner must confirm its settings.";
     disk_full = SERVICE_UNAVAILABLE, "disk_full", "The disk is almost full. Changes are switched off.";
     sign_in_unavailable = SERVICE_UNAVAILABLE, "sign_in_unavailable", "The sign-in service cannot be reached.";
     not_configured = NOT_FOUND, "not_configured", "This is not switched on.";
@@ -167,6 +168,7 @@ impl From<sv_core::Error> for Fail {
 fn from_store(code: &str) -> Fail {
     match code {
         "sealed" => Fail::sealed(),
+        "recovery" => Fail::recovery(),
         "busy" => Fail::overloaded(),
         "storage" => Fail::audit_unavailable(),
         other => {

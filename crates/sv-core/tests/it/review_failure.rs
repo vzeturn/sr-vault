@@ -118,6 +118,14 @@ impl Stuck {
         self.2.notify_all();
     }
 }
+/// Lets the disk go on when a check fails. Without it the scope waits for ever for the hanging thread, and
+/// the test hangs instead of failing.
+struct LetGo<'a>(&'a Stuck);
+impl Drop for LetGo<'_> {
+    fn drop(&mut self) {
+        self.0.set(How::Works);
+    }
+}
 impl redb::StorageBackend for Stuck {
     fn len(&self) -> std::result::Result<u64, redb::BackendError> {
         self.0.len()
@@ -177,6 +185,7 @@ fn seal_works_while_the_disk_hangs() {
     let v = on(&disk);
     disk.set(How::Hangs);
     std::thread::scope(|s| {
+        let _let_go = LetGo(&disk);
         let v = &v;
         let hangs = s.spawn(move || v.record(&sys(), AuditEvent::new("x", Outcome::Success)));
         std::thread::sleep(Duration::from_millis(200));
@@ -269,6 +278,8 @@ fn a_backup_and_an_export_end_with_the_seal() {
         let (go_on, go) = mpsc::channel();
         let (at, reached) = mpsc::channel();
         std::thread::scope(|s| {
+            // Ours, so that a check that fails here ends the waiting job too.
+            let go_on = go_on;
             let job = s.spawn(move || job(&mut Gate { go, at, n: 0 }));
             reached.recv().unwrap();
             v.seal(&sys()).unwrap();

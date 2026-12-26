@@ -138,7 +138,8 @@ fn save_display(app: &App, ctx: &Context, account: &Stored, display: &str) -> Re
         }
     }
     let event = event("account.display", &account.id, &account.username);
-    app.vault.kv_write(ctx, vec![known.save()?], vec![event])?;
+    app.vault
+        .kv_write(ctx, vec![known.save(app.now())?], vec![event])?;
     Ok(())
 }
 

@@ -80,7 +80,7 @@ impl RowChange {
         matches!(table, T::Grants | T::Secrets).then_some(Self { table, id, plain })
     }
 }
-/// What a record proves about a row: its content after the change, or that it was removed.
+/// What a record holds about a row: a mark of its content after the change, or that it was removed.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct RowMark {
     pub table: u8,

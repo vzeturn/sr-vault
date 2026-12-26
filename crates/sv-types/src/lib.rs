@@ -37,6 +37,7 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,
 pub mod admin;
 pub mod microsoft;
 pub mod readiness;
+pub mod recovery;
 pub mod rotation;
 pub mod services;
 mod wipe;
@@ -173,6 +174,10 @@ dto!(
         shares_given: u8,
         auto_unseal: bool,
         time: TimeMs,
+        /// Set: the state on the disk cannot be proven, so nobody signs in until the people with the shares have accepted
+        /// a recovery on the console. The text is the reason in one word.
+        #[serde(default)]
+        recovery: Option<String>,
     }
 );
 
@@ -315,6 +320,9 @@ dto!(
         /// The page may go to the identity provider without a click; its own rules say when it must not.
         #[serde(default)]
         auto_sign_in: bool,
+        /// Ways that a recovery has switched off: "saml", "ldap", "microsoft". They come back when an owner confirms their settings.
+        #[serde(default)]
+        off_after_recovery: Vec<String>,
     }
 );
 secret_dto!(

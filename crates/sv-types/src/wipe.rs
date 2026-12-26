@@ -46,6 +46,7 @@ nothing_to_wipe!(
     u8,
     u16,
     u32,
+    u64,
     i64,
     AuthMethod,
     CredentialInstance,
@@ -55,6 +56,7 @@ nothing_to_wipe!(
     NetworkPending,
     SecretKind,
     Sensitivity,
+    Status,
     SystemRole,
 );
 

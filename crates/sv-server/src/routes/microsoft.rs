@@ -94,7 +94,9 @@ pub static ROUTES: &[Route] = &[
     .pool(Pool::SignIn)
     .json(TOKEN)
     .before(|app, _| {
-        if app.auth()?.methods.microsoft {
+        let auth = app.auth()?;
+        auth.not_off(MICROSOFT)?;
+        if auth.methods.microsoft {
             Ok(())
         } else {
             Err(Fail::not_configured())
@@ -324,6 +326,7 @@ fn name_of(who: &Principal) -> String {
 
 fn start(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
+    auth.not_off(MICROSOFT)?;
     let browser = browser_of(req);
     let browser = browser.as_ref().map(Secret::expose);
     let to = req.query("return").filter(|p| is_own_page(p));
@@ -345,6 +348,7 @@ fn redeem(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let browser = browser_of(req);
     let browser = browser.as_ref().map_or("", Secret::expose);
     let auth = app.auth()?;
+    auth.not_off(MICROSOFT)?;
     let found = auth.sign_in.oidc_exchange(state.expose(), browser);
     redeemed(app, req, REDEEM, found)
 }
@@ -354,6 +358,7 @@ fn finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let browser = browser_of(req);
     let browser = browser.as_ref().map_or("", Secret::expose);
     let auth = app.auth()?;
+    auth.not_off(MICROSOFT)?;
     let (sign_in, state) = (&auth.sign_in, answer.state.expose());
     let outcome = match &answer.error {
         Some((error, text)) => Err(sign_in.oidc_failed(state, browser, error, text).into()),
@@ -413,6 +418,7 @@ fn link_account(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let browser = browser_of(req);
     let browser = browser.as_ref().map_or("", Secret::expose);
     let auth = app.auth()?;
+    auth.not_off(MICROSOFT)?;
     let first = auth
         .sign_in
         .oidc_link(ticket.expose(), browser, &username, &password, req.ip);

@@ -15,6 +15,9 @@ use sv_core::{Actor, Context, KvOp, SecretBytes, Vault};
 use sv_types::{AuthMethod, SubjectKind, SystemRole};
 
 const COLLECTION: &str = "people";
+/// Each sign-in begins it again. The list changes all day, so with a lasting row every change would be a record of the
+/// audit chain. Without a row the names of the account fall back to its user name.
+const KEEP_MS: i64 = 400 * 86_400_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Known {
@@ -47,12 +50,12 @@ impl Known {
             groups: Some(Vec::new()),
         }
     }
-    pub fn save(&self) -> Result<KvOp, Fail> {
+    pub fn save(&self, now: i64) -> Result<KvOp, Fail> {
         Ok(KvOp::Put {
             collection: COLLECTION.into(),
             key: sha256_hex(self.id.as_bytes()),
             value: SecretBytes::new(serde_json::to_vec(self).map_err(|_| Fail::internal())?),
-            expires_at: None,
+            expires_at: Some(now + KEEP_MS),
             expected: None,
         })
     }
@@ -91,7 +94,7 @@ pub fn seen(app: &App, who: &Principal) -> Result<KvOp, Fail> {
     {
         known.display = old.display;
     }
-    known.save()
+    known.save(app.now())
 }
 
 /// The account as a request of it could look now. Somebody can join a group after the last sign-in, so the stored

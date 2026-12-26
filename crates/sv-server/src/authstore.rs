@@ -4,17 +4,21 @@
 //! in front of the value inside the encrypted part, because `list` has to give it back.
 //!
 //! Open requests to SAML and to Microsoft and tickets between two factors stay in memory. A stranger can create the
-//! first two kinds without signing in, so they must not reach the disk; and an answer to a request that a seal or a restart has forgotten is
-//! refused, so nothing can be used twice.
+//! first two kinds without signing in, so they must not reach the disk; and an answer to a request that a seal or a
+//! restart has forgotten is refused, so nothing can be used twice.
 //!
 //! Used AWS signatures stay in memory as well, one for each write. Here a forgotten one would be accepted again, as
 //! long as its time is good. So the store knows when it began, and [`crate::aws`] refuses every write that could have
 //! been signed before that.
+//!
+//! What ordinary use changes in a lasting record has a row of its own with an end, see [`crate::split`].
 use crate::denials::Denials;
 use crate::error::Fail;
+use crate::split;
 use crate::state::App;
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use sv_auth::store::Bytes;
 use sv_auth::{MemoryStore, Store, StoreError, Table};
 use sv_core::{AuditEvent, Context, Error, KvOp, SecretBytes, Vault};
@@ -136,6 +140,10 @@ fn audited_with<T, E: Into<Fail>>(
 
 pub struct VaultStore {
     vault: Arc<Vault>,
+    /// The time step up to which a code can have been used before this store was opened, one step ahead included.
+    step_at_opening: i64,
+    /// Held while a record of two rows is read and written: a new factor must not get the count of the old one.
+    two_rows: Mutex<()>,
 }
 
 fn broken(e: Error) -> StoreError {
@@ -143,6 +151,10 @@ fn broken(e: Error) -> StoreError {
 }
 pub fn collection(table: Table) -> String {
     format!("auth/{table:?}")
+}
+/// The rows with an end beside the lasting ones of a table.
+fn using(table: Table) -> String {
+    format!("auth/{table:?}.use")
 }
 fn row(key: &str) -> String {
     sv_auth::crypto::sha256_hex(key.as_bytes())
@@ -154,7 +166,7 @@ fn wrap(key: &str, value: &[u8]) -> SecretBytes {
     out.extend(value);
     SecretBytes::new(out)
 }
-fn unwrap(stored: &SecretBytes) -> Result<(String, Bytes), StoreError> {
+pub(crate) fn unwrap(stored: &SecretBytes) -> Result<(String, Bytes), StoreError> {
     let parts = || {
         let (n, rest) = stored.expose().split_first_chunk::<4>()?;
         let (key, value) = rest.split_at_checked(u32::from_be_bytes(*n) as usize)?;
@@ -167,39 +179,127 @@ fn unwrap(stored: &SecretBytes) -> Result<(String, Bytes), StoreError> {
 struct Found {
     revision: u64,
     expires_at: Option<i64>,
+    /// The whole record.
     value: Bytes,
+    /// The lasting part as it is stored.
+    stored: Option<Bytes>,
+    /// Revision of the row beside it.
+    using: Option<u64>,
+}
+
+/// One row of a table that has two for each record.
+fn put(collection: String, key: &str, value: &[u8], end: Option<i64>, was: Option<u64>) -> KvOp {
+    KvOp::Put {
+        collection,
+        key: row(key),
+        value: wrap(key, value),
+        expires_at: end,
+        expected: was,
+    }
 }
 
 impl VaultStore {
     #[must_use]
     pub fn new(vault: Arc<Vault>) -> Self {
-        Self { vault }
+        Self {
+            step_at_opening: vault.now() / 30_000 + 1,
+            two_rows: Mutex::new(()),
+            vault,
+        }
+    }
+
+    fn turn(&self, table: Table) -> Option<MutexGuard<'_, ()>> {
+        split::is_split(table).then(|| self.two_rows.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     fn find(&self, table: Table, key: &str) -> Result<Option<Found>, StoreError> {
-        let item = self.vault.kv_get(&collection(table), &row(key));
-        let Some(item) = item.map_err(broken)? else {
+        let get = |collection: &str| {
+            let item = self.vault.kv_get(collection, &row(key)).map_err(broken)?;
+            let Some(item) = item else {
+                return Ok(None);
+            };
+            let (stored_key, value) = unwrap(&item.value)?;
+            if stored_key != key {
+                return Err(StoreError("integrity"));
+            }
+            Ok(Some((item.revision, item.expires_at, value)))
+        };
+        // The count first: with a new record in between an old count is only too high, never too low.
+        let beside = match split::is_split(table) {
+            true => get(&using(table))?,
+            false => None,
+        };
+        let Some((revision, expires_at, value)) = get(&collection(table))? else {
             return Ok(None);
         };
-        let (stored_key, value) = unwrap(&item.value)?;
-        if stored_key != key {
-            return Err(StoreError("integrity"));
-        }
-        Ok(Some(Found {
-            revision: item.revision,
-            expires_at: item.expires_at,
+        let mut found = Found {
+            revision,
+            expires_at,
+            stored: None,
+            using: beside.as_ref().map(|b| b.0),
             value,
-        }))
+        };
+        if split::is_split(table) {
+            let count = beside.as_ref().map(|b| b.2.as_slice());
+            found.stored = Some(found.value.clone());
+            found.value = split::join(table, found.value, count, self.step_at_opening);
+        }
+        Ok(Some(found))
+    }
+
+    /// The rows of a record. `old` is None for a new one.
+    fn rows(
+        &self,
+        table: Table,
+        key: &str,
+        value: &[u8],
+        end: Option<i64>,
+        old: Option<&Found>,
+    ) -> Vec<KvOp> {
+        let was = Some(old.map_or(0, |o| o.revision));
+        let parts = match end {
+            None => split::split(table, value),
+            Some(_) => None,
+        };
+        let Some((lasting, count)) = parts else {
+            return vec![put(collection(table), key, value, end, was)];
+        };
+        let until = Some(self.vault.now() + split::USE_MS);
+        // A new record may find a count that is not in use any more, so any revision is good then.
+        let beside = put(using(table), key, &count, until, old.and_then(|o| o.using));
+        if old.and_then(|o| o.stored.as_ref()) == Some(&lasting) {
+            return vec![beside];
+        }
+        vec![put(collection(table), key, &lasting, None, was), beside]
+    }
+
+    fn all(&self, collection: &str) -> Result<Vec<(String, Bytes)>, StoreError> {
+        let mut out = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let page = self
+                .vault
+                .kv_list(collection, after.as_deref(), PAGE)
+                .map_err(broken)?;
+            let full = page.len() == PAGE;
+            after = page.last().map(|i| i.key.clone());
+            for item in &page {
+                out.push(unwrap(&item.value)?);
+            }
+            if !full {
+                return Ok(out);
+            }
+        }
     }
 
     /// False: somebody else was faster.
-    fn write(&self, change: Change, op: KvOp) -> Result<bool, StoreError> {
+    fn write(&self, change: Change, ops: Vec<KvOp>) -> Result<bool, StoreError> {
         let attached = ATTACHED.with_borrow_mut(|a| a.take_if(|a| a.to == change));
         let (ctx, events) = match &attached {
             Some(a) => (a.ctx.clone(), vec![a.event.clone()]),
             None => (Context::system("auth"), Vec::new()),
         };
-        let done = self.vault.kv_write(&ctx, vec![op], events);
+        let done = self.vault.kv_write(&ctx, ops, events);
         if done.is_err() && attached.is_some() {
             // Nothing was written, so the audit record waits for the next try.
             ATTACHED.set(attached);
@@ -225,14 +325,9 @@ impl Store for VaultStore {
         expires_at: Option<i64>,
         _now: i64,
     ) -> Result<bool, StoreError> {
-        let op = KvOp::Put {
-            collection: collection(table),
-            key: row(key),
-            value: wrap(key, value),
-            expires_at,
-            expected: Some(0),
-        };
-        self.write(Change::Put(table), op)
+        let _turn = self.turn(table);
+        let ops = self.rows(table, key, value, expires_at, None);
+        self.write(Change::Put(table), ops)
     }
 
     fn replace(
@@ -243,33 +338,31 @@ impl Store for VaultStore {
         value: &[u8],
         _now: i64,
     ) -> Result<bool, StoreError> {
+        let _turn = self.turn(table);
         let Some(old) = self.find(table, key)? else {
             return Ok(false);
         };
         if !sv_auth::crypto::same(&old.value, expected) {
             return Ok(false);
         }
-        let op = KvOp::Put {
-            collection: collection(table),
-            key: row(key),
-            value: wrap(key, value),
-            expires_at: old.expires_at,
-            expected: Some(old.revision),
-        };
-        self.write(Change::Put(table), op)
+        let ops = self.rows(table, key, value, old.expires_at, Some(&old));
+        self.write(Change::Put(table), ops)
     }
 
     fn take(&self, table: Table, key: &str, _now: i64) -> Result<Option<Bytes>, StoreError> {
+        let _turn = self.turn(table);
         for _ in 0..TRIES {
             let Some(old) = self.find(table, key)? else {
                 return Ok(None);
             };
-            let op = KvOp::Delete {
-                collection: collection(table),
+            let delete = |collection: String, was: u64| KvOp::Delete {
+                collection,
                 key: row(key),
-                expected: Some(old.revision),
+                expected: Some(was),
             };
-            if self.write(Change::Delete(table), op)? {
+            let mut ops = vec![delete(collection(table), old.revision)];
+            ops.extend(old.using.map(|was| delete(using(table), was)));
+            if self.write(Change::Delete(table), ops)? {
                 return Ok(Some(old.value));
             }
         }
@@ -277,26 +370,20 @@ impl Store for VaultStore {
     }
 
     fn list(&self, table: Table, _now: i64) -> Result<Vec<(String, Bytes)>, StoreError> {
-        let mut out = Vec::new();
-        let mut after: Option<String> = None;
-        loop {
-            let page = self
-                .vault
-                .kv_list(&collection(table), after.as_deref(), PAGE)
-                .map_err(broken)?;
-            let full = page.len() == PAGE;
-            after = page.last().map(|i| i.key.clone());
-            for item in &page {
-                out.push(unwrap(&item.value)?);
-            }
-            if !full {
-                return Ok(out);
+        let _turn = self.turn(table);
+        let mut out = self.all(&collection(table))?;
+        if split::is_split(table) {
+            let counts: HashMap<_, _> = self.all(&using(table))?.into_iter().collect();
+            for (key, value) in &mut out {
+                let count = counts.get(key).map(|c| c.as_slice());
+                *value = split::join(table, std::mem::take(value), count, self.step_at_opening);
             }
         }
+        Ok(out)
     }
 
     fn count(&self, table: Table) -> Result<usize, StoreError> {
-        Ok(self.list(table, 0)?.len())
+        Ok(self.all(&collection(table))?.len())
     }
 
     fn purge_expired(&self, _now: i64) -> Result<usize, StoreError> {
@@ -309,7 +396,8 @@ impl Store for VaultStore {
 pub struct SplitStore {
     /// Milliseconds. The memory part knows nothing from before.
     pub opened_at: i64,
-    disk: VaultStore,
+    /// Shared too: it has the lock for records of two rows.
+    disk: Arc<VaultStore>,
     memory: Arc<MemoryStore>,
     /// Open requests to Microsoft.
     requests: MemoryStore,
@@ -320,7 +408,7 @@ impl SplitStore {
     pub fn new(vault: Arc<Vault>, opened_at: i64) -> Self {
         Self {
             opened_at,
-            disk: VaultStore::new(vault),
+            disk: Arc::new(VaultStore::new(vault)),
             memory: Arc::default(),
             requests: MemoryStore::default(),
         }
@@ -330,7 +418,7 @@ impl SplitStore {
     pub fn beside(&self) -> Self {
         Self {
             opened_at: self.opened_at,
-            disk: VaultStore::new(Arc::clone(&self.disk.vault)),
+            disk: Arc::clone(&self.disk),
             memory: Arc::clone(&self.memory),
             requests: MemoryStore::default(),
         }
@@ -341,7 +429,7 @@ impl SplitStore {
                 &*self.memory
             }
             Table::OidcRequest => &self.requests,
-            _ => &self.disk,
+            _ => &*self.disk,
         }
     }
 }

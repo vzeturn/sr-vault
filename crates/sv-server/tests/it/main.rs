@@ -26,6 +26,7 @@ mod microsoft_sign_in;
 mod outside;
 mod owners;
 mod people;
+mod recovery;
 mod refusals;
 mod samples;
 mod secrets;
