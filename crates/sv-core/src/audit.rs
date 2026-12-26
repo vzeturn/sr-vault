@@ -67,15 +67,15 @@ pub(crate) fn epoch_of(epochs: &[AuditEpoch], seq: u64) -> Result<&AuditEpoch> {
         .ok_or(Error::Integrity)
 }
 
-/// A grant or secret that a job wrote (its text before encryption) or removed.
+/// A row that a job wrote (its text before encryption) or removed.
 pub(crate) struct RowChange {
     pub table: T,
     pub id: Uuid,
-    pub plain: Option<Vec<u8>>,
+    pub plain: Option<Zeroizing<Vec<u8>>>,
 }
 impl RowChange {
-    /// None for the tables that the chain does not vouch for.
-    pub fn of(table: T, key: &[u8], plain: Option<Vec<u8>>) -> Option<Self> {
+    /// Grants and secrets. The collection adds its own, because only it knows which rows last.
+    pub fn of(table: T, key: &[u8], plain: Option<Zeroizing<Vec<u8>>>) -> Option<Self> {
         let id = Uuid::from_slice(key).ok()?;
         matches!(table, T::Grants | T::Secrets).then_some(Self { table, id, plain })
     }

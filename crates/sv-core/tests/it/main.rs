@@ -8,6 +8,7 @@ mod common;
 mod crash;
 mod props;
 mod review_audit;
+mod review_collection;
 mod review_disk;
 mod review_failure;
 mod review_followup;

@@ -322,7 +322,7 @@ fn o14_starts_are_limited() {
 /// P11, the part with OIDC alone; tests/saml/flow.rs has both together.
 #[tokio::test]
 async fn p11_keys_can_be_prepared_while_it_is_off() {
-    let store = Arc::new(sv_auth::MemoryStore::default());
+    let store = Arc::new(Records::default());
     let off = OidcSettings {
         enabled: false,
         ..settings()
