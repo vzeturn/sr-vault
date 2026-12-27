@@ -6,7 +6,7 @@ Unit tests (`cargo test -p xtask`), no container needed:
 - Attack: no login or rescue unit stays open, no SSH server, compiler, bash, dbus or sudo in the package list.
 - Attack: the signing key is refused inside the repository, also through a link; an existing key is never replaced; a key that others can read is refused.
 - The tools for the browser interface have the versions that the interface names, each with its checksum.
-- SBOM: no package twice, own crates left out, licence expressions in SPDX form.
+- SBOM: no package twice, own crates left out, licence expressions in SPDX form; format, version of the format and a serial number from the content (GitHub attests no list without them).
 
 Checks in every image build:
 - Needed files exist, forbidden programs do not exist, no set-id and no world-writable file, exactly one kernel.

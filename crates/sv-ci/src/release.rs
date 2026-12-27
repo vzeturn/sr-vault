@@ -162,6 +162,12 @@ pub fn collect(repository: &Path, dist: &Path, to: &Path, version: &str, signed:
     if list["bomFormat"] != "CycloneDX" || list["components"].as_array().is_none_or(Vec::is_empty) {
         return Err(format!("{bom} is not a filled CycloneDX list").into());
     }
+    // GitHub refuses to attest a list without them, and that step comes last.
+    for field in ["specVersion", "serialNumber"] {
+        if list[field].as_str().is_none_or(str::is_empty) {
+            return Err(format!("{bom} has no {field}").into());
+        }
+    }
     wanted.insert("SHA256SUMS".into());
     if signed {
         let public = fs::read(repository.join(PUBLIC_KEY))?;

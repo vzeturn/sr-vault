@@ -136,7 +136,7 @@ impl Dist {
         d.put("sr-vault-1.0.0-amd64.iso", "iso");
         d.put(
             "sr-vault-1.0.0-amd64.cdx.json",
-            r#"{"bomFormat":"CycloneDX","components":[{}]}"#,
+            r#"{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:1","components":[{}]}"#,
         );
         if signed {
             d.put("sr-vault-1.0.0.svu", "bundle");
@@ -222,13 +222,25 @@ fn a_wrong_file_stops_the_release() {
     d.sums();
     assert!(d.collect(false).is_err(), "no ISO");
 
-    let d = Dist::new(false);
-    d.put(
-        "sr-vault-1.0.0-amd64.cdx.json",
-        r#"{"bomFormat":"CycloneDX","components":[]}"#,
-    );
-    d.sums();
-    assert!(d.collect(false).is_err(), "an empty list of parts");
+    for (list, why) in [
+        (
+            r#"{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:1","components":[]}"#,
+            "an empty list of parts",
+        ),
+        (
+            r#"{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{}]}"#,
+            "a list without a serial number",
+        ),
+        (
+            r#"{"bomFormat":"CycloneDX","serialNumber":"urn:uuid:1","components":[{}]}"#,
+            "a list without the version of the format",
+        ),
+    ] {
+        let d = Dist::new(false);
+        d.put("sr-vault-1.0.0-amd64.cdx.json", list);
+        d.sums();
+        assert!(d.collect(false).is_err(), "{why}");
+    }
 
     let d = Dist::new(true);
     fs::write(d.0.0.join("dist/SHA256SUMS.sig"), [0; 64]).unwrap();
