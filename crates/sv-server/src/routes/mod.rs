@@ -201,7 +201,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 18] {
+fn tables() -> [&'static [Route]; 19] {
     [
         system::ROUTES,
         recovery::ROUTES,
