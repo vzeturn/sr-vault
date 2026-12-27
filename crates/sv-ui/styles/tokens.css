@@ -61,6 +61,10 @@
   --code: #152b39;
   --code-text: #edf1f3;
   --code-dim: #aebbc3;
+  --code-keyword: #8ecbff;
+  --code-string: #b5e08a;
+  --code-type: #f2c879;
+  --code-number: #f0a6c8;
   --paper: #ffffff;
   --on-paper: #152b39;
   --scrim: rgba(21, 43, 57, 0.6);
@@ -109,6 +113,10 @@
   --code: #0b161d;
   --code-text: #edf1f3;
   --code-dim: #aebbc3;
+  --code-keyword: #8ecbff;
+  --code-string: #b5e08a;
+  --code-type: #f2c879;
+  --code-number: #f0a6c8;
   --paper: #ffffff;
   --on-paper: #152b39;
   --scrim: rgba(6, 12, 16, 0.75);

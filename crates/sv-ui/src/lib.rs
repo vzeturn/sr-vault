@@ -22,7 +22,6 @@ mod outside;
 mod pages;
 pub mod parts;
 pub mod route;
-pub mod samples;
 mod shares;
 mod shell;
 mod signin;

@@ -9,7 +9,7 @@ pub const CASES: &[Case] = &[
     ("parts-links", |run| run.page("parts-links", links)),
 ];
 
-/// An address of each part. The samples have none: they are a section of the page of machines.
+/// An address of each part. The samples have none: they are a section of the panel of a secret.
 fn address(p: Part) -> Option<&'static str> {
     Some(match p {
         Part::Rotation => "#/rotation",
@@ -31,7 +31,7 @@ fn address(p: Part) -> Option<&'static str> {
 /// Sections without an address of their own: the page and a text of the section.
 fn section(p: Part) -> Option<(&'static str, &'static str)> {
     Some(match p {
-        Part::Samples => ("#/machines", "Mã mẫu"),
+        Part::Samples => ("#/secrets/s-1", "Dùng trong mã"),
         Part::Update => ("#/system", "Cập nhật"),
         Part::Backup => ("#/system", "Sao lưu ngay"),
         Part::Restore => ("#/system", "Khôi phục từ bản sao lưu"),

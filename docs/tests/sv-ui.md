@@ -16,7 +16,7 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = the driver 
 | 10 | Address check: IPv4 CIDR, host bits, gateway in the subnet, DNS, VLAN 1 to 4094; the link to the new address is built only from a checked address | host |
 | 11 | Error with an unknown code, an HTML error page or an empty body gives a plain sentence and no raw text | host |
 | 12 | Debug output of types that hold passwords, shares, codes and tokens has no content | host (sv-types, sv-ui) |
-| 13 | Samples: all 12 (6 languages, 2 ways) contain the address and the name, and no credential, also when the name has quotes | host |
+| 13 | "Use in code": the colours keep the code as the server wrote it, every note and every reason has a sentence, the address asked for holds the id and fixed words only (the code itself: docs/tests/sv-samples.md) | host |
 | 14 | Mock API: sign-in, reveal without a reason, approval needed, step-up needed, network change; answers decode into sv-types | host, feature mock |
 | 15 | Mock feature in a release build does not compile; release wasm has no mock data | build |
 | 16 | No inline script, inline style, event attribute or outside address in the built files | host (sv-ui-dist) + build |

@@ -148,6 +148,7 @@ pub const CALLS: &[Call] = &[
     part(Get, "/readiness/runs/{}", Part::Readiness),
     part(Post, "/readiness/apply", Part::Readiness),
     part(Post, "/readiness/browser", Part::Readiness),
+    part(Get, "/secrets/{}/sample", Part::Samples),
     part(Get, "/secrets/{}/rotation", Part::Rotation),
     part(Put, "/secrets/{}/rotation", Part::Rotation),
     part(Post, "/secrets/{}/rotate", Part::Rotation),

@@ -4,6 +4,7 @@ use crate::api::Verb::{self, Delete, Get, Post, Put};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use sv_samples::{Engine, Lang, Way};
 use sv_types::admin::BackupInfo;
 use sv_types::*;
 
@@ -460,6 +461,28 @@ impl Store {
                     (Post, ["restore"]) => {
                         self.secrets[i].deleted_at = None;
                         ok(&self.secrets[i])
+                    }
+                    (Get, ["sample"]) => {
+                        let m = &self.secrets[i];
+                        let fields: Vec<&str> = m.fields.iter().map(String::as_str).collect();
+                        let engine = m.rotation.as_ref().and_then(|r| Engine::of(r.driver));
+                        let made = sv_samples::sample(&sv_samples::Request {
+                            lang: Lang::from_key(q("lang")).ok_or((400, "invalid"))?,
+                            way: Way::from_key(q("way")).ok_or((400, "invalid"))?,
+                            kind: m.kind,
+                            engine: engine.or(Engine::from_key(q("engine"))),
+                            origin: "https://vault.corp.example",
+                            name: &m.name,
+                            fields: &fields,
+                            rotating: m.rotation.is_some(),
+                        })
+                        .map_err(|why| (409, why.key()))?;
+                        ok(&SecretSample {
+                            file: made.file,
+                            code: made.code,
+                            install: made.install,
+                            notes: made.notes.iter().map(|n| n.key().to_owned()).collect(),
+                        })
                     }
                     (Get, ["versions"]) => {
                         let top = self.secrets[i].current_version;

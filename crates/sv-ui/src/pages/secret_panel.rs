@@ -3,7 +3,7 @@ use crate::api::{self, Verb};
 use crate::i18n::{fill, tx};
 use crate::icons::Icon;
 use crate::labels;
-use crate::pages::{changes, reveal, rotation_edit, secret_edit};
+use crate::pages::{changes, reveal, rotation_edit, secret_edit, use_in_code};
 use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::state::{app, may};
@@ -105,6 +105,7 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
                 {m.tags.iter().map(|(k, v)| view! { <dt>{k.clone()}</dt><dd>{v.clone()}</dd> }).collect_view()}
             </dl>
         </section>
+        {(on(Part::Samples) && m.deleted_at.is_none()).then(|| use_in_code::section(&m))}
         {on(Part::Rotation).then(|| rotation(&m, rotating))}
         <section>
             <h3>{t!(versions)}</h3>

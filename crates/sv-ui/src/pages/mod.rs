@@ -24,6 +24,7 @@ pub mod secrets;
 pub mod settings;
 pub mod system;
 pub mod tls;
+pub mod use_in_code;
 
 use crate::icons::Icon;
 use crate::ui::{blank, page_head};

@@ -71,12 +71,7 @@ fn a_call_without_a_route_is_found() {
 #[test]
 fn a_part_that_the_server_has_is_on() {
     let routes = routes();
-    let on_purpose = [
-        Part::Rotation,
-        Part::Services,
-        Part::Samples,
-        Part::Readiness,
-    ];
+    let on_purpose = [Part::Rotation, Part::Services, Part::Readiness];
     for part in ALL
         .into_iter()
         .filter(|p| !released(*p) && !on_purpose.contains(p))
@@ -151,7 +146,7 @@ fn every_path_in_the_pages_is_in_the_list() -> Out {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut all = vec![];
     files(&src, &mut all)?;
-    let skip = ["mock", "bin", "calls.rs", "samples.rs"];
+    let skip = ["mock", "bin", "calls.rs"];
     let mut seen = 0;
     let mut unknown = vec![];
     for file in all {
