@@ -317,6 +317,11 @@ impl World {
             .replace("{*name}", "erp/db")
             .replace("{*file}", "logo-light.svg")
             .replace("{slot}", "logo-light")
+            + if route.ends_with("/sample") {
+                "?lang=python&way=rest"
+            } else {
+                ""
+            }
     }
 
     /// The call of a route that has to succeed. It does everything that has to happen before.
@@ -597,6 +602,7 @@ impl World {
                 | "tls/ca"
                 | "secrets"
                 | "secrets/{id}"
+                | "secrets/{id}/sample"
                 | "secrets/{id}/versions"
                 | "folders"
                 | "approvals"

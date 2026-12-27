@@ -1,0 +1,25 @@
+#!/bin/sh
+# .NET Framework 4.8 does not run on Linux: every case is compiled for it, and the same text for .NET 8 too, to run.
+# Compiles every case with one project. The first one alone copies the packages, the others follow at the same time.
+set -e
+cases=$PWD
+cd /app
+{
+  echo '<Project><Target Name="All">'
+  for framework in net48 net8.0; do
+    parallel=false
+    for id in $(ls "$cases"); do
+      if [ $parallel = false ]; then
+        echo "<MSBuild Projects=\"Case.csproj\" Properties=\"Cases=$cases;TargetFramework=$framework;CaseId=$id\" />"
+        echo '<ItemGroup>'
+        parallel=true
+      else
+        echo "<Case Include=\"Case.csproj\"><Properties>Cases=$cases;TargetFramework=$framework;CaseId=$id</Properties></Case>"
+      fi
+    done
+    echo '</ItemGroup><MSBuild Projects="@(Case)" BuildInParallel="true" />'
+    echo '<ItemGroup><Case Remove="@(Case)" /></ItemGroup>'
+  done
+  echo '</Target></Project>'
+} >all.proj
+exec dotnet msbuild all.proj -target:All -maxCpuCount -nodeReuse:false -nologo -verbosity:quiet -consoleLoggerParameters:NoSummary

@@ -1,0 +1,4 @@
+#!/bin/sh
+ln -sfn /app/vendor vendor
+# pdo_odbc keeps closed connections, those of pdo_sqlsrv too, for about a second: the old password would go on for as long.
+exec php -d pdo_odbc.connection_pooling=off -d error_reporting=-1 -d display_errors=stderr main.php

@@ -25,6 +25,7 @@ pub mod secrets;
 pub mod settings;
 pub mod system;
 pub mod tls;
+pub mod use_in_code;
 
 /// Who may call. The text says why nothing more is asked here; every other check is in the handler or in `sv-core`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +207,7 @@ fn tables() -> [&'static [Route]; 18] {
         recovery::ROUTES,
         auth::ROUTES,
         secrets::ROUTES,
+        use_in_code::ROUTES,
         app::ROUTES,
         approvals::ROUTES,
         grants::ROUTES,

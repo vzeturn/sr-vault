@@ -1,0 +1,5 @@
+#!/bin/sh
+# Node runs the files as they are; the compiler checks the types of all of them.
+set -e
+mkdir -p /app/cases && cp -r . /app/cases/
+cd /app && npx tsc -p .

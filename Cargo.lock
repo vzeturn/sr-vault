@@ -251,6 +251,8 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "itoa",
  "matchit",
  "memchr",
@@ -261,6 +263,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sync_wrapper",
+ "tokio",
  "tower",
  "tower-layer",
  "tower-service",
@@ -1607,6 +1610,7 @@ dependencies = [
  "hyper",
  "pin-project-lite",
  "tokio",
+ "tower-service",
 ]
 
 [[package]]
@@ -4024,6 +4028,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sv-samples"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "sv-types",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "sv-server"
 version = "0.1.0"
 dependencies = [
@@ -4559,6 +4579,7 @@ dependencies = [
  "futures-util",
  "pin-project-lite",
  "sync_wrapper",
+ "tokio",
  "tower-layer",
  "tower-service",
 ]

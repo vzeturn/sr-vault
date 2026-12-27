@@ -247,6 +247,18 @@ secret_dto!(
 );
 shown!(Revealed, version);
 dto!(
+    /// The code of "Use in code" for one secret. It holds names and the address of the vault, never a value.
+    pub struct SecretSample {
+        /// File name for the download.
+        file: String,
+        code: String,
+        /// What installs the packages. Empty: nothing to install.
+        install: String,
+        /// Keys of the sentences beside the code.
+        notes: Vec<String>,
+    }
+);
+dto!(
     pub struct VersionInfo {
         version: u32,
         created_at: TimeMs,
