@@ -323,12 +323,10 @@ fn wrap<R: Send + 'static>(
         let result = t.and_then(f);
         let error = result.as_ref().err().copied();
         let finish: Finish = Box::new(move |failure| {
-            // The caller may be gone; then the result is dropped and wiped.
-            let _ = tx.send(match failure {
-                None => result,
-                Some(e) => Err(e),
-            });
+            // Before the answer: whoever has it may send the same number of bytes again.
             drop(waiting);
+            // The caller may be gone; then the result is dropped and wiped.
+            let _ = tx.send(failure.map_or(result, Err));
         });
         (error, finish)
     });
@@ -798,3 +796,5 @@ impl Drop for Writer {
         }
     }
 }
+#[cfg(test)]
+mod tests;
