@@ -4068,6 +4068,7 @@ dependencies = [
  "sv-appliance",
  "sv-auth",
  "sv-core",
+ "sv-samples",
  "sv-types",
  "tempfile",
  "thiserror 2.0.24",
