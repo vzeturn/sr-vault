@@ -9,7 +9,7 @@ use crate::parts::{Part, has, on};
 use crate::route::Route;
 use crate::shell::admin_only;
 use crate::state::app;
-use crate::ui::{Job, fetch, notice, page_head, show, submit};
+use crate::ui::{Job, fetch, notice, page_head, show};
 use crate::util::lines;
 use crate::{k, t};
 use leptos::prelude::*;
@@ -166,7 +166,7 @@ pub fn form_then<T: Serialize + 'static>(
                 {can_test.then(|| view! {
                     <button type="button" class="btn" disabled=move || probe.busy.get() on:click=move |_| try_it()>{t!(test)}</button>
                 })}
-                {submit("btn primary", k!(save), job)}
+                {crate::ui::submit_when("btn primary", k!(save), job, valid)}
             </footer>
         </form>
     }

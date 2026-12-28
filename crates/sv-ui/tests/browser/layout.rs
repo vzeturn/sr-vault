@@ -72,6 +72,12 @@ macro_rules! screens { ($($name:literal, $address:literal $(, $steps:expr)?;)*) 
     }
 }; }
 
+fn open_help(p: &mut Page) -> Out {
+    p.appears(".lost summary")?;
+    p.eval("document.querySelectorAll('.lost details').forEach(d => d.open = true)")?;
+    Ok(())
+}
+
 /// Faults put into a good page on purpose: a measurement that finds nothing proves nothing.
 fn planted(p: &mut Page) -> Out {
     const FAULTS: &str = "(() => {
@@ -121,7 +127,7 @@ screens! {
     "unseal", "/?mock=sealed";
     "signin", "/?mock=signin";
     "ssofailed", "/?mock=signin#/signin-failed";
-    "emergency", "/?mock=signin", |p| p.press("Truy cập khẩn cấp");
+    "emergency", "/?mock=signin", |p| p.press("Đăng nhập bằng tài khoản nội bộ");
     "onlysso", "/signin?manual=1&mock=onlysso";
     "manual", "/signin?manual=1&mock=auto";
     "slow", "/?mock=auto", |p| {
@@ -176,6 +182,55 @@ screens! {
         let done = p.sees("Đã gửi kết quả về kho");
         p.ok("the check ends", done);
         Ok(())
+    };
+    "guidefactor", "/?mock=factor";
+    "guiderestart", "/?mock=restart";
+    "guidebyhand", "/?mock=byhand";
+    "guidereopen", "/?mock=reopen";
+    "guideagain", "/?mock=again";
+    "guidefinish", "/?mock=finish";
+    "guideclock", "/?mock=clock";
+    "guide-en", "/?mock=setup", |p| p.press("EN, English");
+    "guidefinish-en", "/?mock=finish", |p| p.press("EN, English");
+    "ownerreset", "/?mock=factor", |p| {
+        p.press("Quên mật khẩu hoặc mất điện thoại?")?;
+        p.appears("dialog[open] input")
+    };
+    "startagain", "/?mock=factor", |p| {
+        p.press("Làm lại từ đầu")?;
+        p.appears("dialog[open] input")
+    };
+    "restorenew", "/?mock=setup#/restore", |p| p.appears("#restore-file");
+    "restoreshares", "/?mock=restoringnew#/restore", |p| p.appears("form input");
+    "restorerunning", "/?mock=restoring#/restore", |p| p.appears("form input");
+    "help-onlylocal", "/?mock=onlylocal", open_help;
+    "help-lost", "/?mock=signin", open_help;
+    "help-lost-en", "/?mock=signin", |p| {
+        p.press("EN, English")?;
+        open_help(p)
+    };
+    "help-enrolask", "/?mock=signin", |p| {
+        p.fill("user", "moi")?;
+        p.fill("pass", "mat khau dai")?;
+        p.press("Tiếp tục")?;
+        p.appears("#enrol-code")
+    };
+    "help-newaccount", "/#/access", |p| {
+        p.press("Tài khoản nội bộ")?;
+        p.press("Thêm tài khoản")?;
+        p.fill("a-user", "binh.le")?;
+        p.fill("a-shown", "Bình Lê")?;
+        p.fill("a-pass", "mot cau dai de nho")?;
+        p.press("Lưu")?;
+        if p.count("#step-up-code")? > 0 {
+            step_up(p)?;
+        }
+        p.appears("dialog[open] code")
+    };
+    "help-code", "/#/access", |p| {
+        p.press("Tài khoản nội bộ")?;
+        p.press("Tạo mã đăng ký")?;
+        p.appears("#e-user")
     };
     "dashboard", "/";
     "secrets", "/#/secrets";

@@ -11,10 +11,13 @@ macro_rules! catalogue { ([$($m:ident)*] $($k:ident: $vi:literal | $en:literal;)
 }; }
 
 mod bak;
+mod help;
 mod live;
 mod ms;
+mod place;
 mod ready;
 mod rec;
+mod setup;
 mod texts;
 pub use texts::{EN, Texts, VI};
 
@@ -25,10 +28,13 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
         [
             texts::ALL,
             bak::ALL,
+            help::ALL,
             live::ALL,
             ms::ALL,
+            place::ALL,
             ready::ALL,
             rec::ALL,
+            setup::ALL,
         ]
         .concat()
     })
@@ -106,4 +112,73 @@ macro_rules! k {
     ($($k:ident).+) => {
         (|x: &'static $crate::i18n::Texts| x.$($k).+) as $crate::i18n::L
     };
+}
+
+#[cfg(test)]
+mod place_tests {
+    /// Another form of the product has no console screen: only `place.*` says where a code or the recovery is found,
+    /// or names what to choose on that screen.
+    #[test]
+    fn only_the_place_texts_send_a_person_to_the_screen_of_the_server_for_a_code_or_the_recovery() {
+        let elsewhere: Vec<_> = super::all_texts()
+            .iter()
+            .filter(|(_, vi, _)| {
+                let low = vi.to_lowercase();
+                low.contains("màn hình của máy chủ")
+                    && ["mã", "khôi phục", "đổi mạng"]
+                        .iter()
+                        .any(|w| low.contains(w))
+                    && !super::place::ALL.iter().any(|(_, own, _)| own == vi)
+            })
+            .collect();
+        assert!(elsewhere.is_empty(), "{elsewhere:?}");
+    }
+
+    /// A text that names a way through the pages uses the names the pages show.
+    #[test]
+    fn the_ways_named_in_the_help_are_the_names_on_the_pages() {
+        for x in [&super::VI, &super::EN] {
+            for name in [x.nav_access, x.people, x.enrol_make] {
+                assert!(x.help.enrol_who.contains(name), "{name}");
+            }
+            for name in [x.nav_access, x.local_accounts] {
+                assert!(x.help.password_local.contains(name), "{name}");
+            }
+            // The way in with a local account has one name: the link, the title behind it and every text
+            // that sends a person there.
+            assert_eq!(x.emergency_title, x.emergency_link);
+            for text in [x.help.send_text, x.ms.back_2] {
+                assert!(text.contains(x.emergency_link), "{text}");
+            }
+        }
+    }
+
+    /// The account the vault holds itself has one name, the local account.
+    #[test]
+    fn the_local_account_has_one_name() {
+        for (key, vi, en) in super::all_texts() {
+            for other in ["tài khoản khẩn cấp", "truy cập khẩn cấp"] {
+                assert!(!vi.to_lowercase().contains(other), "{key}");
+            }
+            for other in ["emergency account", "emergency access"] {
+                assert!(!en.to_lowercase().contains(other), "{key}");
+            }
+        }
+    }
+
+    /// The text for a new person has the address, the name, the code and its end, and no password value.
+    #[test]
+    fn the_text_for_a_new_person_has_no_place_for_a_password() {
+        for x in [&super::VI, &super::EN] {
+            let mut marks: Vec<_> = x
+                .help
+                .send_text
+                .split('{')
+                .skip(1)
+                .filter_map(|p| p.split_once('}').map(|(m, _)| m))
+                .collect();
+            marks.sort_unstable();
+            assert_eq!(marks, ["address", "code", "name", "time"]);
+        }
+    }
 }

@@ -3,11 +3,11 @@
 //! list from which that owner takes back what is right.
 use crate::authstore::{self, Change, audited, collection};
 use crate::error::{Fail, admin_fail};
-use crate::identity::LOCAL;
-use crate::people::{self, Known};
+use crate::people::Known;
 use crate::setup::wait;
-use crate::state::{App, Auth};
-use crate::{brand, identity, settings};
+use crate::state::App;
+use crate::ways_back::{self, whole};
+use crate::{brand, identity, phase, settings};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -34,18 +34,9 @@ pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
     let shares: Vec<_> = shares.into_iter().map(Zeroizing::new).collect();
     let password = Secret::new(std::mem::take(&mut input.owner_password));
     let life = app.life();
-    if app.backups.replaced() {
-        return Err(Fail::restarting());
-    }
-    let status = app.vault.status();
-    if !status.initialised {
-        return Err(Fail::not_initialised());
-    }
-    if status.sealed {
-        return Err(Fail::sealed());
-    }
+    // Switches everything off, so it is not for a vault in use.
     let system = Context::system("console");
-    if status.recovery.is_none() && owner_can_sign_in(app, &system)? {
+    if !ways_back::open(app)?.recover {
         return Err(Fail::conflict_because(
             "The vault needs no recovery: an owner can sign in.",
         ));
@@ -80,6 +71,8 @@ pub fn accept(app: &App, mut input: RecoverRequest) -> Result<Recovered, Fail> {
     let now = app.now();
     let made = trial.list(Table::LocalAccount, now).map_err(failed)?;
     make_room(app, &system, &made)?;
+    // A vault that was recovered is never one that is still set up.
+    phase::close(&app.vault, &system)?;
     let event = AuditEvent::new("account.create", Outcome::Success)
         .target(&known.id, Some(&owner.username));
     let to = Change::Put(Table::LocalAccount);
@@ -121,6 +114,7 @@ fn make_room(app: &App, system: &Context, made: &[(String, Bytes)]) -> Result<()
     rows.retain(|r| {
         made.iter()
             .any(|(key, _)| authstore::may_be_lost(r, Table::LocalAccount, key))
+            || r.collection == phase::COLLECTION
     });
     if rows.iter().any(|r| r.collection.is_empty()) {
         let event = AuditEvent::new("recovery.may_be_lost", Outcome::Success);
@@ -144,94 +138,6 @@ pub fn may_be_lost(vault: &Vault) -> Result<bool, Fail> {
 
 fn failed(e: sv_auth::StoreError) -> Fail {
     sv_auth::AuthError::from(e).into()
-}
-
-/// What was found, or nothing when a record of it is lost. Only for a look: whoever decides on it has to refuse then.
-fn whole<T: Default>(found: Result<T, sv_auth::AuthError>) -> Result<T, Fail> {
-    match found.map_err(Fail::from) {
-        Err(f) if f.damaged() => Ok(T::default()),
-        other => other,
-    }
-}
-
-/// Accepting switches everything off, so it is not for a vault in use. An owner who comes from elsewhere counts too, but
-/// only while the way of this owner is on: otherwise nobody could sign in, and the shares would be refused for good.
-fn owner_can_sign_in(app: &App, system: &Context) -> Result<bool, Fail> {
-    let auth = app.auth()?;
-    // The record of one account may be lost, and the list with it. Each owner is looked up by name, so that the lost
-    // record of somebody else says nothing about this one. A lost one of his own does not count: then the shares decide.
-    let enabled = |g: &Grant| -> Result<bool, Fail> {
-        let known = match people::get(&app.vault, &g.subject) {
-            Err(f) if f.damaged() => None,
-            other => other?,
-        };
-        let names = known.map(|k| k.login).into_iter();
-        for name in names.chain([g.subject_display.clone()]) {
-            let account = whole(auth.local.of_identity(&g.subject, &name))?;
-            if account.is_some_and(|a| a.enabled) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
-    // The list of the grants holds those that are off too.
-    let off: BTreeSet<_> = app
-        .vault
-        .unproven(system)?
-        .into_iter()
-        .map(|u| u.id)
-        .collect();
-    for g in app.vault.list_grants(system)? {
-        if off.contains(&g.id)
-            || g.system_role != Some(SystemRole::Owner)
-            || g.expires_at.is_some_and(|t| t <= app.now())
-        {
-            continue;
-        }
-        if !g.subject.starts_with(LOCAL) {
-            if comes_from_elsewhere(&auth, &g)? {
-                return Ok(true);
-            }
-            continue;
-        }
-        if enabled(&g)? && whole(auth.sign_in.totp().is_enrolled(&g.subject))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether the way of an owner without an account of the vault is on at this moment. Two names of one person do not
-/// count for each other: when in doubt, the shares decide.
-fn comes_from_elsewhere(auth: &Auth, g: &Grant) -> Result<bool, Fail> {
-    let on = &auth.methods;
-    let (way, is_on) = match g.subject_kind {
-        SubjectKind::SamlGroup => (settings::SAML, on.saml),
-        SubjectKind::LdapGroup => (settings::LDAP, on.ldap),
-        SubjectKind::Machine => return Ok(false),
-        SubjectKind::User if g.subject.starts_with("saml:") => (settings::SAML, on.saml),
-        SubjectKind::User if g.subject.starts_with("ldap:") => (settings::LDAP, on.ldap),
-        SubjectKind::User if g.subject.starts_with("oidc:") => (settings::MICROSOFT, on.microsoft),
-        SubjectKind::User => return Ok(false),
-    };
-    if !is_on || on.off_after_recovery.iter().any(|w| w == way) {
-        return Ok(false);
-    }
-    // Somebody of an earlier provider or tenant cannot come in, and nobody comes from Microsoft without a signing key.
-    let named = g.subject_kind == SubjectKind::User && way != settings::LDAP;
-    if named && !whole(auth.sign_in.takes_from_source_of(&g.subject))? {
-        return Ok(false);
-    }
-    // Never enrolled is no hindrance, a lost factor is one.
-    match auth
-        .sign_in
-        .totp()
-        .is_enrolled(&g.subject)
-        .map_err(Fail::from)
-    {
-        Err(f) if f.damaged() => Ok(false),
-        other => other.map(|_| true),
-    }
 }
 
 /// Sign-in ways whose settings are off or damaged, until an owner confirms or removes them or saves new ones.

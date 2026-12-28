@@ -420,7 +420,7 @@ fn the_tables_without_an_end_are_named_to_the_vault() {
     for t in LASTING {
         assert_eq!(named.iter().filter(|c| **c == collection(t)).count(), 1);
     }
-    assert_eq!(named.len(), LASTING.len() + 4);
+    assert_eq!(named.len(), LASTING.len() + 5);
 }
 
 /// Every test that writes such a record would show a table that somebody forgot to name.

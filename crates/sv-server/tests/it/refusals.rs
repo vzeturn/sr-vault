@@ -280,7 +280,8 @@ async fn every_change_is_written_with_its_record() {
         ("machine.delete", 1),
         ("person.link", 1),
         ("person.unlink", 1),
-        ("auth.enrol_code", 1),
+        // Two of them with the accounts that were made.
+        ("auth.enrol_code", 3),
         ("auth.factor_reset", 1),
     ] {
         let all = w.s.audit(action);

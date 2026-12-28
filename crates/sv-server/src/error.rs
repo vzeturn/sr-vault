@@ -38,6 +38,7 @@ fails! {
     second_person = FORBIDDEN, "second_person_required", "Less protection needs the approval of a second person.";
     own_request = FORBIDDEN, "own_request", "Nobody decides about their own request.";
     bad_setup_code = FORBIDDEN, "bad_setup_code", "The setup code is wrong.";
+    owner_not_proven = FORBIDDEN, "owner_not_proven", "The shares or the name of the owner are not right. Nothing was changed.";
     not_found = NOT_FOUND, "not_found", "Not found.";
     wrong_method = METHOD_NOT_ALLOWED, "wrong_method", "This address does not know this method.";
     conflict = CONFLICT, "conflict", "The record was changed or is in use.";
@@ -48,7 +49,7 @@ fails! {
     wrong_type = UNSUPPORTED_MEDIA_TYPE, "wrong_type", "Content-Type must be application/json.";
     too_slow = REQUEST_TIMEOUT, "too_slow", "The request took too long.";
     sealed = SERVICE_UNAVAILABLE, "sealed", "The vault is sealed.";
-    restarting = SERVICE_UNAVAILABLE, "restarting", "A backup was restored. The server starts again.";
+    restarting = SERVICE_UNAVAILABLE, "restarting", "Another vault takes the place of this one. The server starts again.";
     not_initialised = SERVICE_UNAVAILABLE, "not_initialised", "The vault is not set up yet.";
     audit_unavailable = SERVICE_UNAVAILABLE, "audit_unavailable", "The audit record cannot be written, so nothing is returned.";
     shares_not_confirmed = CONFLICT, "shares_unconfirmed", "Give enough of the new shares back first. Until then no secret can be stored.";
@@ -57,6 +58,7 @@ fails! {
     disk_full = SERVICE_UNAVAILABLE, "disk_full", "The disk is almost full. Changes are switched off.";
     sign_in_unavailable = SERVICE_UNAVAILABLE, "sign_in_unavailable", "The sign-in service cannot be reached.";
     not_configured = NOT_FOUND, "not_configured", "This is not switched on.";
+    setup_not_finished = CONFLICT, "setup_not_finished", "The vault is being set up. The owner has to finish that first.";
     internal = INTERNAL_SERVER_ERROR, "internal", "Internal error.";
 }
 
@@ -84,6 +86,23 @@ impl Fail {
     #[must_use]
     pub const fn conflict_because(message: &'static str) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", message)
+    }
+    /// The finish of a setup in which `step` is missing.
+    #[must_use]
+    pub fn setup_step(step: &str) -> Self {
+        let mut f = Self::setup_not_finished();
+        f.message = format!("This step of the setup is missing: {step}.").into();
+        f
+    }
+    /// The six digits are right for another time. `seconds`: how much later it is on the phone than here.
+    #[must_use]
+    pub fn clock_differs(seconds: i64) -> Self {
+        let text = "The clock of the server or of the phone is wrong.";
+        let mut f = Self::new(StatusCode::CONFLICT, "clock_differs", text);
+        f.message =
+            format!("The six digits fit a time {seconds:+} seconds from the clock of the server.")
+                .into();
+        f
     }
     /// For what the role of an administrator allows in general, but not here.
     #[must_use]

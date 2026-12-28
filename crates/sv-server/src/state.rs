@@ -4,11 +4,14 @@ use crate::config::{Config, ConfigError};
 use crate::denials::Denials;
 use crate::error::Fail;
 use crate::limits::Limiter;
+use crate::machine::Machine;
 use crate::machine_tries::MachineTries;
 use crate::microsoft::Trial;
 use crate::temp::Temp;
 use crate::tls::{TlsError, TlsState};
-use crate::{authstore, authstore::SplitStore, brand, restore, settings, setup, withdrawals};
+use crate::{
+    authstore, authstore::SplitStore, brand, phase, restore, settings, setup, withdrawals,
+};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
@@ -42,6 +45,8 @@ pub struct Hooks {
     /// Instead of the directory of the LDAP settings.
     pub directory: Option<Arc<dyn PasswordDirectory>>,
     pub auto_unseal: Option<Arc<dyn AutoUnseal>>,
+    /// Restart and clock of the machine. None: a person does it by hand.
+    pub machine: Option<Arc<dyn Machine>>,
     pub rotate: Option<Arc<RotateNow>>,
     pub outside_copy: Option<Arc<OutsideCopy>>,
     pub hash_cost: HashCost,
@@ -53,6 +58,7 @@ impl Default for Hooks {
             clock: Arc::new(SystemClock),
             directory: None,
             auto_unseal: None,
+            machine: None,
             rotate: None,
             outside_copy: None,
             hash_cost: HashCost::default(),
@@ -146,6 +152,7 @@ impl AlertSink for AuditAlerts {
                 .detail("by", by.join(", ")),
             Alert::SigningKeyUnknown { kid } => event.detail("kid", kid),
             Alert::SigningKeysUnknown => event,
+            Alert::OwnerReset { account } => event.target(account, None),
             // A new kind of alert is still recorded with its code, and the log says that details are missing.
             other => {
                 tracing::error!(alert = other.code(), "this alert has no details here yet");
@@ -260,6 +267,7 @@ pub struct App {
     changes: Mutex<()>,
     /// Lost notes for which everything has ended already, see withdrawals.rs.
     withdrawals: Mutex<BTreeSet<String>>,
+    pub(crate) setup: phase::Watch,
 }
 
 pub struct LifeGuard<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
@@ -273,6 +281,7 @@ pub fn lasting() -> Vec<String> {
         brand::COLLECTION,
         withdrawals::COLLECTION,
         restore::REVIEW.0,
+        phase::COLLECTION,
     ];
     let own = own.map(str::to_owned).into_iter();
     own.chain(authstore::LASTING.map(authstore::collection))
@@ -318,6 +327,7 @@ impl App {
             life: Mutex::new(()),
             accounts: Mutex::new(()),
             withdrawals: Mutex::default(),
+            setup: phase::Watch::default(),
             config,
         };
         crate::brand::load(&app);
@@ -382,23 +392,47 @@ impl App {
         drop(old);
     }
 
+    /// Whether the vault is still being set up: then only the routes of the setup answer (ADR 0006).
+    #[must_use]
+    pub fn setup_is_open(&self) -> bool {
+        self.setup.is_open()
+    }
+
     /// Makes the sign-in services follow the state of the vault. Call after everything that seals or unseals.
     pub fn sync_auth(&self, _life: &LifeGuard<'_>) {
         let status = self.vault.status();
         // Before a recovery is accepted nothing of the file counts, so there is nothing to sign in with.
-        if status.sealed || status.recovery.is_some() {
+        let shut = status.sealed || status.recovery.is_some();
+        if shut {
             self.set_auth(None);
+        }
+        let first = !shut && self.auth().is_err();
+        // What a restored backup brings along goes before anybody asks for the state of its setup.
+        let ready = if first {
+            restore::forget_sessions(self)
+        } else {
+            Ok(())
+        };
+        let state = setup::follow(self);
+        if !first {
             return;
         }
-        if self.auth().is_err() {
-            // Without this step nobody may sign in.
-            match crate::restore::forget_sessions(self).and_then(|()| self.build_auth(None)) {
-                Ok(a) => {
-                    self.set_auth(Some(a));
-                    crate::brand::sync(self);
+        let services = ready
+            .and_then(|()| match state {
+                // During the setup a session of before a restart shows nothing.
+                phase::State::Open(_) => {
+                    restore::empty(&self.vault, &authstore::collection(sv_auth::Table::Session))
                 }
-                Err(f) => tracing::error!(code = f.code, "the sign-in services cannot start"),
+                _ => Ok(()),
+            })
+            .and_then(|()| self.build_auth(None));
+        match services {
+            Ok(a) => {
+                self.set_auth(Some(a));
+                brand::sync(self);
             }
+            // Without this step nobody may sign in.
+            Err(f) => tracing::error!(code = f.code, "the sign-in services cannot start"),
         }
     }
 
@@ -640,6 +674,9 @@ mod tests {
             },
             Alert::SigningKeyUnknown { kid: kid() },
             Alert::SigningKeysUnknown,
+            Alert::OwnerReset {
+                account: identity(),
+            },
         ];
         // A new alert in sv-auth makes this list too short.
         let source = include_str!("../../sv-auth/src/alert.rs");

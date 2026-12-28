@@ -55,6 +55,13 @@ pub fn rename(address: &str) {
     }
 }
 /// Loads a page of this vault instead of the one that is shown. Anything else leads to the first page.
+/// The same address once more, as a new certificate asks for it.
+pub fn reload() {
+    if window().is_none_or(|w| w.location().reload().is_err()) {
+        leptos::logging::warn!("the page could not be reloaded");
+    }
+}
+
 pub fn load(page: &str) {
     let page = if crate::entra::own_page(page) {
         page

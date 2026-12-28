@@ -1,7 +1,7 @@
 //! All texts. One line per key: Vietnamese | English. "{name}" marks are filled in by `fill`.
 
 catalogue! {
-    [bak live ms ready rec]
+    [bak help live ms place ready rec setup]
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";
@@ -37,6 +37,7 @@ catalogue! {
     copy: "Chép" | "Copy";
     copied: "Đã chép. Bộ nhớ tạm sẽ được xóa sau 30 giây." | "Copied. The clipboard is cleared after 30 seconds.";
     copied_plain: "Đã chép." | "Copied.";
+    copied_short: "Đã chép" | "Copied";
     copy_failed: "Trình duyệt không cho chép. Hãy hiện giá trị rồi chép bằng tay." | "The browser did not allow copying. Show the value and copy it by hand.";
     clip_chip: "Xóa bộ nhớ tạm sau {n} giây" | "Clipboard cleared in {n} s";
     clip_cleared: "Đã xóa bộ nhớ tạm." | "The clipboard is cleared.";
@@ -76,7 +77,6 @@ catalogue! {
     err_bad_credentials: "Tên đăng nhập hoặc mật khẩu không đúng." | "The user name or the password is wrong.";
     err_bad_code: "Mã không đúng hoặc đã hết hạn. Hãy nhập mã mới." | "The code is wrong or has expired. Enter a new one.";
     err_bad_share: "Mảnh khóa không đúng, hoặc đã được nhập rồi." | "This key share is wrong or was entered before.";
-    err_bad_setup_code: "Mã thiết lập không đúng. Hãy xem lại trên màn hình của máy chủ." | "The setup code is wrong. Look at the server console again.";
     err_forbidden: "Bạn không có quyền làm việc này." | "You are not allowed to do this.";
     err_not_found: "Mục này không còn nữa." | "This item no longer exists.";
     err_conflict: "Tên này đã có, hoặc người khác vừa sửa mục này. Hãy tải lại rồi thử lại." | "The name is taken, or someone else has just changed this item. Reload and try again.";
@@ -111,12 +111,11 @@ catalogue! {
     setup_side_title: "Một khóa, nhiều người giữ" | "One key, several holders";
     setup_side_text: "Khóa gốc được chia thành nhiều mảnh. Không ai mở được kho một mình. Hãy mời đủ người giữ khóa trước khi bắt đầu." | "The root key is split into shares, so nobody can open the vault alone. Have all key holders ready before you start.";
     setup_code: "Mã thiết lập" | "Setup code";
-    setup_code_hint: "Mã này hiện trên màn hình của máy chủ, để chỉ người có mặt tại máy mới thiết lập được." | "It is shown on the server console, so only someone at the machine can do the setup.";
     setup_shares: "Tổng số mảnh khóa" | "Number of shares";
     setup_threshold: "Số mảnh cần để mở" | "Shares needed to unseal";
     setup_counts_bad: "Tổng số mảnh từ 2 đến 16. Số mảnh cần để mở từ 2 đến tổng số mảnh." | "Use 2 to 16 shares, and need at least 2 and at most all of them.";
     setup_auto: "Tự mở khi máy chủ khởi động lại (cần TPM)" | "Unseal by itself after a restart (needs a TPM)";
-    setup_auto_hint: "Tiện khi máy khởi động lại ban đêm. Bù lại, người lấy được cả máy ảo và TPM có thể mở kho." | "Useful for restarts at night. In return, someone who takes both the virtual machine and its TPM can open the vault.";
+    setup_auto_hint: "Tiện khi máy khởi động lại ban đêm. Đổi lại, ai lấy được cả máy ảo lẫn TPM thì mở được kho." | "Useful for restarts at night. In return, someone who takes both the virtual machine and its TPM can open the vault.";
     setup_owner: "Tài khoản chủ sở hữu" | "Owner account";
     setup_owner_hint: "Tài khoản này nằm trong kho, dùng cho lần đăng nhập đầu tiên và khi khẩn cấp." | "This account lives in the vault. Use it for the first sign-in and in an emergency.";
     setup_send: "Tạo khóa và mở kho" | "Create the key and open the vault";
@@ -138,20 +137,20 @@ catalogue! {
     password: "Mật khẩu" | "Password";
     sso_failed_ldap: "Đăng nhập một lần chưa thành công: hãy dùng tài khoản và mật khẩu Windows của bạn ở bên dưới, cách này không cần internet." | "Single sign-on did not work: use your Windows account and password below, which needs no internet.";
     sso_failed_no_ldap: "Đăng nhập một lần chưa thành công. Hãy thử lại, hoặc liên hệ quản trị viên." | "Single sign-on did not work. Try again, or contact an administrator.";
-    no_methods: "Chưa cài đặt cách đăng nhập nào ngoài truy cập khẩn cấp." | "No sign-in method is set up except emergency access.";
-    emergency_link: "Truy cập khẩn cấp" | "Emergency access";
-    emergency_title: "Truy cập khẩn cấp" | "Emergency access";
-    emergency_text: "Chỉ dùng tài khoản nội bộ khi các cách khác đều hỏng. Mỗi lần dùng đều gửi cảnh báo cho quản trị viên." | "Use a local account only when the other ways do not work. Every use alerts the administrators.";
+    no_methods: "Chưa cài đặt cách đăng nhập nào ngoài tài khoản nội bộ." | "No sign-in method is set up except local accounts.";
+    emergency_link: "Đăng nhập bằng tài khoản nội bộ" | "Sign in with a local account";
+    emergency_title: "Đăng nhập bằng tài khoản nội bộ" | "Sign in with a local account";
+    emergency_text: "Chỉ dùng tài khoản nội bộ khi các cách khác đều hỏng. Mọi lần đăng nhập đều được ghi vào nhật ký." | "Use a local account only when the other ways do not work. Every sign-in is written to the audit log.";
     back_to_signin: "Quay lại các cách đăng nhập" | "Back to the sign-in options";
     totp_title: "Xác nhận bằng mã" | "Confirm with a code";
-    totp_text: "Mở ứng dụng xác thực trên điện thoại và nhập mã 6 số." | "Open the authenticator app on your phone and enter the 6 digits.";
+    totp_text: "Mở ứng dụng xác thực trên điện thoại và nhập Mã 6 số của Kho." | "Open the authenticator app on your phone and enter the 6-digit code of the vault.";
     totp_code: "Mã 6 số" | "6-digit code";
-    enrol_title: "Đăng ký ứng dụng xác thực" | "Set up your authenticator app";
-    enrol_text: "Tài khoản này chưa có ứng dụng xác thực. Hãy nhập mã dùng một lần do quản trị viên cấp." | "This account has no authenticator app yet. Enter the one-time code from an administrator.";
-    enrol_code: "Mã dùng một lần" | "One-time code";
-    enrol_code_hint: "Nhờ mã này, người lấy được mật khẩu của bạn cũng không thể đăng ký thay bạn." | "With this code, someone who has only your password cannot register in your place.";
+    enrol_title: "Cài Mã 6 số trên điện thoại" | "Set up the 6-digit code on your phone";
+    enrol_text: "Tài khoản này chưa cài Mã 6 số. Hãy nhập Mã đăng ký." | "This account has no 6-digit code yet. Enter the enrolment code.";
+    enrol_code: "Mã đăng ký" | "Enrolment code";
+    enrol_code_hint: "Nhờ mã này, người lấy được mật khẩu của bạn cũng không thể cài Mã 6 số thay bạn." | "With this code, someone who has only your password cannot set up the 6-digit code in your place.";
     enrol_scan: "Quét mã này" | "Scan this code";
-    enrol_scan_text: "Dùng ứng dụng xác thực trên điện thoại để quét." | "Use the authenticator app on your phone.";
+    enrol_scan_text: "Quét bằng ứng dụng xác thực, ví dụ Google Authenticator hoặc Microsoft Authenticator. Chưa có thì cài trước." | "Scan it with an authenticator app, for example Google Authenticator or Microsoft Authenticator. Install one first if you have none.";
     enrol_qr: "Mã QR cho ứng dụng xác thực" | "QR code for the authenticator app";
     enrol_by_hand: "Không quét được? Nhập khóa bằng tay" | "Cannot scan? Type the key";
     enrol_check: "Nhập mã đang hiện trong ứng dụng" | "Enter the code the app shows now";
@@ -457,7 +456,7 @@ catalogue! {
     act_export: "Xuất nhật ký" | "Exported the log";
     auth_saml: "Đăng nhập một lần" | "Single sign-on";
     auth_ldap: "Tài khoản miền" | "Domain account";
-    auth_break_glass: "Truy cập khẩn cấp" | "Emergency access";
+    auth_break_glass: "Tài khoản nội bộ" | "Local account";
     auth_machine_secret: "Mật mã của máy" | "Machine secret";
     auth_machine_cert: "Chứng chỉ của máy" | "Machine certificate";
     auth_sigv4: "Chữ ký AWS" | "AWS signature";
@@ -492,7 +491,7 @@ catalogue! {
     role_admin: "Quản trị viên" | "Administrator";
     role_operator: "Vận hành" | "Operator";
     role_auditor: "Kiểm toán" | "Auditor";
-    role_owner_text: "Làm được mọi việc, gồm cả truy cập khẩn cấp và khôi phục." | "Can do everything, including emergency access and restore.";
+    role_owner_text: "Làm được mọi việc, gồm cả quản lý tài khoản nội bộ và khôi phục." | "Can do everything, including local accounts and restore.";
     role_admin_text: "Cài đặt hệ thống và cấp quyền. Không xem được giá trị nếu chưa được cấp quyền." | "Sets up the system and gives access. Cannot view values without a grant.";
     role_operator_text: "Theo dõi, sao lưu và đổi mật khẩu." | "Watches the system, makes backups and rotates passwords.";
     role_auditor_text: "Chỉ đọc nhật ký." | "Reads the audit log only.";
@@ -517,8 +516,8 @@ catalogue! {
     password_rule: "Ít nhất 14 ký tự. Một câu dài dễ nhớ hơn ký tự lạ." | "At least 14 characters. A long phrase is easier than odd characters.";
     password_short: "Mật khẩu cần ít nhất 14 ký tự." | "The password needs at least 14 characters.";
     password_differs: "Hai mật khẩu không giống nhau." | "The two passwords differ.";
-    enrol_make: "Cấp mã đăng ký" | "Enrolment code";
-    enrol_make_text: "Mã dùng một lần để một người đăng ký ứng dụng xác thực." | "A one-time code that lets a person set up an authenticator app.";
+    enrol_make: "Tạo mã đăng ký" | "Create enrolment code";
+    enrol_make_text: "Mã đăng ký dùng một lần, để một người cài Mã 6 số trên điện thoại." | "An enrolment code is used once: it lets a person set up the 6-digit code on the phone.";
     enrol_make_send: "Tạo mã" | "Create code";
     enrol_made_text: "Hãy trao mã này trực tiếp hoặc qua điện thoại, không gửi cùng nơi với mật khẩu." | "Hand this over in person or by phone, not over the same channel as the password.";
 
@@ -707,7 +706,7 @@ catalogue! {
     backups_none_text: "Hãy tạo bản đầu tiên và cất ở một máy khác." | "Make the first one and keep it on another machine.";
     sha256: "SHA-256" | "SHA-256";
     restore_title: "Khôi phục từ bản sao lưu" | "Restore from a backup";
-    restore_text: "Toàn bộ dữ liệu hiện tại sẽ được thay bằng dữ liệu trong bản sao lưu." | "All current data is replaced by the data of the backup.";
+    restore_text: "Toàn bộ dữ liệu hiện tại sẽ được thay bằng dữ liệu trong bản sao lưu. Chỉ thay khi đủ người giữ mảnh khóa nhập mảnh; sau đó Kho khởi động lại và được mở bằng các mảnh đó." | "All current data is replaced by the data of the backup. It happens only when enough holders of key shares have entered theirs; then the vault starts again and is opened with those shares.";
     restore_type: "Gõ KHÔI PHỤC để tiếp tục" | "Type RESTORE to continue";
     restore_word: "KHÔI PHỤC" | "RESTORE";
     restore_word_bad: "Hãy gõ đúng chữ này, viết hoa." | "Type exactly this word, in capitals.";

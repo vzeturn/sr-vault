@@ -1,6 +1,7 @@
-//! The recovery on the console (docs/tests/sv-appliance.md): the shares and the new emergency account go to the server,
+//! The recovery on the console (docs/tests/sv-appliance.md): the shares and the new local account go to the server,
 //! and the code of that account is shown once. Nothing of it is logged or kept.
 use crate::console::Backend;
+use crate::owner_reset;
 use crate::ui::{Lang, Ui};
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
@@ -41,7 +42,7 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
     let title = l.t("Khôi phục", "Recovery");
     let Ok(now) = b.recovery(&ConsoleRequest::default()) else {
         let text = l.t(
-            "! Không liên lạc được với két. Chưa có gì thay đổi.",
+            "! Không liên lạc được với Kho. Chưa có gì thay đổi.",
             "! The vault cannot be reached. Nothing was changed.",
         );
         return ui.message(title, &[text.into()]);
@@ -52,7 +53,7 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
     if now.status.sealed {
         return ui.message(title, &[refusal(l, "sealed").into()]);
     }
-    let warning = warning(l, now.status.recovery.as_deref());
+    let warning = warning(l, &now);
     let choice = [
         l.t("Không, quay lại", "No, go back").into(),
         l.t("Tiếp tục", "Go on").into(),
@@ -60,11 +61,17 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
     if ui.menu(title, &mut || warning.clone(), &choice)? != 1 {
         return Ok(());
     }
-    let Some(recover) = ask_all(ui, l, now.status.shares_needed.max(1))? else {
+    let hint = l.t(
+        "Tên đăng nhập của tài khoản nội bộ mới",
+        "Sign-in name of the new local account",
+    );
+    let shares = now.status.shares_needed.max(1);
+    let Some(recover) = ask_all(ui, l, title, hint, shares)? else {
         return Ok(());
     };
     let ask = ConsoleRequest {
         recover: Some(recover),
+        reset_owner: None,
     };
     let answer = b.recovery(&ask);
     drop(ask);
@@ -85,7 +92,7 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
                     format!("{}: {}", l.t("Mã đăng ký, chỉ hiện một lần", "Enrolment code, shown only once"), done.enrol_code),
                     format!("{}: {}", l.t("Số mục đã bị tắt", "Entries switched off"), done.off),
                     l.t(
-                        "Mở trang của két, đăng nhập bằng tên và mật khẩu này, nhập mã, rồi cài yếu tố thứ hai.",
+                        "Mở trang của Kho, đăng nhập bằng tên và mật khẩu này, nhập mã, rồi cài yếu tố thứ hai.",
                         "Open the page of the vault, sign in with this name and password, type the code, set up the second factor.",
                     )
                     .into(),
@@ -111,18 +118,36 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
 }
 
 /// What a person reads before the step.
-fn warning(l: Lang, reason: Option<&str>) -> Vec<String> {
-    let why = match reason {
-        Some(r) => format!("{}: {r}", l.t("Két cần khôi phục", "The vault needs recovery")),
-        None => l
-            .t(
-                "Két không báo lỗi. Chỉ tiếp tục nếu mã của lần khôi phục trước bị mất.",
-                "The vault reports no problem. Go on only if the code of an earlier recovery was lost.",
+fn warning(l: Lang, now: &ConsoleAnswer) -> Vec<String> {
+    let mut why = Vec::new();
+    if let Some(r) = &now.status.recovery {
+        why.push(format!(
+            "{}: {r}",
+            l.t("Kho cần khôi phục", "The vault needs recovery")
+        ));
+    } else {
+        why.push(
+            l.t(
+                "Không chủ sở hữu nào đăng nhập được bằng tài khoản nội bộ của Kho.",
+                "No owner can sign in with a local account of the vault.",
             )
-            .into(),
-    };
-    vec![
-        why,
+            .to_owned(),
+        );
+        // This step switches everything off, so whatever does less goes first.
+        why.push(match (now.ways.reset_owner, l) {
+            (true, Lang::Vi) => format!(
+                "Nếu biết tên đăng nhập của chủ sở hữu, hãy quay lại và chọn \"{}\": bước đó không tắt gì khác.",
+                owner_reset::name(l)
+            ),
+            (true, Lang::En) => format!(
+                "If you know the sign-in name of the owner, go back and choose \"{}\": that step switches nothing else off.",
+                owner_reset::name(l)
+            ),
+            (false, Lang::Vi) => "Nếu chủ sở hữu còn vào được bằng cách khác (SAML, LDAP, Microsoft), hãy dùng cách đó. Nếu không, đây là cách duy nhất.".into(),
+            (false, Lang::En) => "If an owner still comes in another way (SAML, LDAP, Microsoft), use that. If not, this is the only way.".into(),
+        });
+    }
+    why.extend([
         l.t(
             "! Sau bước này mọi thứ lấy từ tệp dữ liệu đều bị TẮT.",
             "! After this step everything from the file is OFF.",
@@ -133,43 +158,44 @@ fn warning(l: Lang, reason: Option<&str>) -> Vec<String> {
             "! The person named here is the ONLY owner.",
         )
         .into(),
-    ]
+    ]);
+    why
 }
 
 /// The words for a code of the server. An unknown code is a refusal like the others.
 fn refusal(l: Lang, code: &str) -> &'static str {
     let (vi, en) = match code {
         "invalid" => (
-            "! Tên hoặc mật khẩu không được chấp nhận. Chưa có gì thay đổi.",
-            "! The name or the password was not accepted. Nothing was changed.",
+            "! Tên hoặc mật khẩu không được chấp nhận. Làm lại với tên khác hoặc mật khẩu dài hơn. Chưa có gì thay đổi.",
+            "! The name or the password was not accepted. Do it again with another name or a longer password. Nothing was changed.",
         ),
         "too_large" => (
-            "! Dữ liệu nhập quá dài. Chưa có gì thay đổi.",
-            "! What was typed is too long. Nothing was changed.",
+            "! Dữ liệu nhập quá dài. Làm lại và nhập ngắn hơn. Chưa có gì thay đổi.",
+            "! What was typed is too long. Do it again with less. Nothing was changed.",
         ),
         "not_initialised" => (
-            "! Két chưa được thiết lập. Chưa có gì thay đổi.",
-            "! The vault is not set up. Nothing was changed.",
+            "! Kho chưa được thiết lập: mở trang của Kho để thiết lập. Chưa có gì thay đổi.",
+            "! The vault is not set up: open its page to set it up. Nothing was changed.",
         ),
         "sealed" => (
-            "! Két đang niêm phong: hãy mở bằng mảnh khóa trước. Chưa có gì thay đổi.",
+            "! Kho đang niêm phong: hãy mở bằng mảnh khóa trước. Chưa có gì thay đổi.",
             "! The vault is sealed: open it with the shares first. Nothing was changed.",
         ),
         "conflict" => (
-            "! Một chủ sở hữu vẫn đăng nhập được: không cần khôi phục. Chưa có gì thay đổi.",
-            "! An owner can sign in: no recovery is needed. Nothing was changed.",
+            "! Một chủ sở hữu vẫn đăng nhập được: không cần khôi phục. Nếu mất điện thoại hoặc quên mật khẩu, chọn mục dành cho chủ sở hữu. Chưa có gì thay đổi.",
+            "! An owner can sign in: no recovery is needed. For a lost phone or password choose the line for the owner. Nothing was changed.",
         ),
         "restarting" => (
-            "! Két đang khởi động lại sau khi nạp bản sao lưu: chờ rồi làm lại. Chưa có gì thay đổi.",
+            "! Kho đang khởi động lại sau khi nạp bản sao lưu: chờ rồi làm lại. Chưa có gì thay đổi.",
             "! The vault is restarting on a backup: wait and do it again. Nothing was changed.",
         ),
         "bad_share" => (
-            "! Mảnh khóa sai, thiếu, hoặc của két khác. Chưa có gì thay đổi.",
-            "! A share is wrong, of another vault, or there are too few. Nothing was changed.",
+            "! Mảnh khóa sai, thiếu, hoặc của Kho khác. Kiểm tra từng mảnh rồi làm lại. Chưa có gì thay đổi.",
+            "! A share is wrong, of another vault, or there are too few. Check each one and do it again. Nothing was changed.",
         ),
         _ => (
-            "! Két đã từ chối. Chưa có gì thay đổi.",
-            "! The vault refused. Nothing was changed.",
+            "! Kho đã từ chối. Chọn xem lại trạng thái rồi làm lại. Chưa có gì thay đổi.",
+            "! The vault refused. Show the state again, then try again. Nothing was changed.",
         ),
     };
     match l {
@@ -179,7 +205,7 @@ fn refusal(l: Lang, code: &str) -> &'static str {
 }
 
 /// Asks until the text is not empty. None: the person went back.
-fn filled(
+pub(crate) fn filled(
     ui: &mut dyn Ui,
     title: &str,
     hint: &str,
@@ -197,8 +223,13 @@ fn filled(
 }
 
 /// The shares, the name and the password twice. What was typed is wiped when the person goes back.
-fn ask_all(ui: &mut dyn Ui, l: Lang, shares: u8) -> io::Result<Option<RecoverRequest>> {
-    let title = l.t("Khôi phục", "Recovery");
+pub(crate) fn ask_all(
+    ui: &mut dyn Ui,
+    l: Lang,
+    title: &str,
+    name_hint: &str,
+    shares: u8,
+) -> io::Result<Option<RecoverRequest>> {
     // It wipes itself when it is dropped.
     let mut r = RecoverRequest {
         shares: Vec::with_capacity(shares.into()),
@@ -212,11 +243,7 @@ fn ask_all(ui: &mut dyn Ui, l: Lang, shares: u8) -> io::Result<Option<RecoverReq
         };
         r.shares.push(share.trim().to_owned());
     }
-    let hint = l.t(
-        "Tên đăng nhập của tài khoản khẩn cấp mới",
-        "User name of the new emergency account",
-    );
-    let Some(name) = filled(ui, title, hint, false)? else {
+    let Some(name) = filled(ui, title, name_hint, false)? else {
         return Ok(None);
     };
     r.owner_username = name.trim().to_owned();

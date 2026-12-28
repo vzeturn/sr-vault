@@ -79,6 +79,9 @@ secret_dto!(
     pub struct ConsoleRequest {
         #[serde(default)]
         recover: Option<RecoverRequest>,
+        /// An owner lost the phone or the password. The answer is in `recovered` too, with `off` 0.
+        #[serde(default)]
+        reset_owner: Option<ResetOwnerRequest>,
     }
 );
 shown!(ConsoleRequest);
@@ -92,6 +95,16 @@ secret_dto!(
 );
 shown!(RecoverRequest);
 secret_dto!(
+    /// Gives an existing emergency account with the role owner a new password and ends its second factor and sessions.
+    /// Nothing else changes.
+    pub struct ResetOwnerRequest {
+        shares: Vec<String>,
+        owner_username: String,
+        owner_password: String,
+    }
+);
+shown!(ResetOwnerRequest);
+secret_dto!(
     /// The console shows the code once. With name, password and code the owner sets up the second factor on the
     /// normal sign-in page.
     pub struct Recovered {
@@ -102,10 +115,23 @@ secret_dto!(
     }
 );
 shown!(Recovered, off);
+dto!(
+    /// Which way back the server would accept with enough shares. Both false: none, as when the vault is sealed or was
+    /// never set up. Only the socket of the console says it.
+    #[derive(Default, Copy, Eq)]
+    pub struct WaysBack {
+        /// A new local account with the role owner (ADR 0005).
+        recover: bool,
+        /// A new password for an owner who has an emergency account (ADR 0006).
+        reset_owner: bool,
+    }
+);
 secret_dto!(
     /// The answer on the socket, one line of JSON.
     pub struct ConsoleAnswer {
         status: Status,
+        #[serde(default)]
+        ways: WaysBack,
         #[serde(default)]
         recovered: Option<Recovered>,
         /// Code and text when something was refused.
@@ -115,4 +141,4 @@ secret_dto!(
         message: Option<String>,
     }
 );
-shown!(ConsoleAnswer, status, code);
+shown!(ConsoleAnswer, status, ways, code);

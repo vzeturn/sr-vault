@@ -107,7 +107,7 @@ fn seal() -> impl IntoView {
             move |s| {
                 asking.set(false);
                 app().me.set(None);
-                app().status.set(Some(s));
+                app().learned(s);
             },
         );
     });

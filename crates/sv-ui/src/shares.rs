@@ -1,10 +1,10 @@
 //! Recovery key shares: shown once, then entered back to prove that they were kept.
 use crate::api;
 use crate::forms::{check, field};
-use crate::i18n::{fill, tx};
-use crate::icons::Icon;
+use crate::i18n::{L, fill, t, tx};
+use crate::icons::{Icon, icon};
 use crate::state::app;
-use crate::ui::{Job, icon_text, notice, submit};
+use crate::ui::{Job, notice, submit};
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use sv_types::*;
@@ -44,14 +44,22 @@ impl Counts {
 /// The new shares, once. `next` is reached only after the people said that they kept them.
 pub fn shown(list: Vec<String>, next: Callback<()>) -> impl IntoView {
     let kept = RwSignal::new(false);
+    // The row copied last says so.
+    let last = RwSignal::new(None::<usize>);
     view! {
         <p class="lead">{t!(shares_text)}</p>
         {notice("warn", t!(shares_once))}
         <ol class="shares">
-            {list.into_iter().map(|s| {
+            {list.into_iter().enumerate().map(|(i, s)| {
                 let value = StoredValue::new(s.clone());
                 on_cleanup(move || { value.try_update_value(|v| v.zeroize()); });
-                view! { <li><code>{s}</code>{icon_text("btn small", Icon::Copy, k!(copy), move || value.with_value(|v| app().copy(v)))}</li> }
+                let copy = move |_| {
+                    value.with_value(|v| app().copy_then(v, move || { last.try_set(Some(i)); }));
+                };
+                let label = move || -> L {
+                    if last.get() == Some(i) { k!(copied_short) } else { k!(copy) }
+                };
+                view! { <li><code>{s}</code><button type="button" class="btn small" on:click=copy>{icon(Icon::Copy)}<span>{move || t(label())}</span></button></li> }
             }).collect_view()}
         </ol>
         {check("kept", k!(shares_kept), kept, None)}

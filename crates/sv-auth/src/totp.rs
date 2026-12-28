@@ -10,11 +10,14 @@ use std::sync::Arc;
 use totp_rs::{Algorithm, Builder, Totp};
 use zeroize::Zeroizing;
 
+mod clock;
+
 const STEP_SECS: i64 = 30;
 /// Steps accepted before and after the current one.
 const SKEW: i64 = 1;
 const PENDING_TTL_MS: i64 = 10 * 60_000;
-const ENROL_CODE_TTL_MS: i64 = 24 * 60 * 60_000;
+/// How long an enrolment code of an administrator is good.
+pub const ENROL_CODE_TTL_MS: i64 = 24 * 60 * 60_000;
 
 #[derive(Serialize, Deserialize)]
 struct Record {

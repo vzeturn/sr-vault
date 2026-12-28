@@ -7,12 +7,17 @@ use std::time::Duration;
 
 const OTHER_WAY: &str = "Đăng nhập cách khác";
 /// Only on the page with all ways in.
-const ALL_WAYS: &str = "Truy cập khẩn cấp";
+const ALL_WAYS: &str = "Đăng nhập bằng tài khoản nội bộ";
 /// Longer than the page waits before it goes to the identity provider.
 const LONG_ENOUGH: u64 = 1500;
 
 pub const CASES: &[Case] = &[
     ("signin", |run| run.page("signin", domain_account)),
+    ("late-clock", |run| run.page("late-clock", late_clock)),
+    ("next-person", |run| {
+        run.page("next-person", next_person)?;
+        run.page("finish-again", finish_again)
+    }),
     ("codes", |run| {
         run.page("codes", codes)?;
         run.page("codes-out", |p| {
@@ -154,6 +159,8 @@ pub const CASES: &[Case] = &[
         ] {
             run.page("emergency", |p| {
                 p.open(address)?;
+                // Microsoft first tries by itself and offers the other ways only when it gives up.
+                p.within(Duration::from_secs(15), &mut |p| p.has(ALL_WAYS));
                 p.press(ALL_WAYS)?;
                 p.appears("#pass")?;
                 p.ok(&format!("the emergency way is there: {address}"), true);
@@ -162,8 +169,30 @@ pub const CASES: &[Case] = &[
         }
         Ok(())
     }),
+    ("onlylocal", |run| run.page("onlylocal", only_local)),
     ("ms-keys", |run| run.page("ms-keys", daily_report)),
 ];
+
+/// A vault with local accounts only, used by the keyboard alone.
+fn only_local(p: &mut Page) -> Out {
+    p.open("/?mock=onlylocal")?;
+    p.appears("#pass")?;
+    let one = !p.texts("button.link")?.iter().any(|t| t == ALL_WAYS);
+    p.ok("no second way that does not exist", one);
+    p.appears(".lost summary")?;
+    p.eval("document.querySelector('.lost summary').focus()")?;
+    p.key("Enter", 0)?;
+    let opened = p.until(|p| Ok(p.count(".lost details[open]")? == 1));
+    p.ok("lost help opens with the keyboard", opened);
+    p.fill("user", "minh.anh")?;
+    p.fill("pass", "mat khau dai")?;
+    p.eval("document.getElementById('pass').focus()")?;
+    p.key("Enter", 0)?;
+    p.appears("#totp")?;
+    let there = p.until(|p| Ok(p.eval_text("document.activeElement.id")? == "totp"));
+    p.ok("Enter sends and the code field has the focus", there);
+    Ok(())
+}
 
 fn domain_account(p: &mut Page) -> Out {
     p.open("/?mock=signin#/signin-failed")?;
@@ -180,6 +209,14 @@ fn domain_account(p: &mut Page) -> Out {
     p.fill("user", "moi")?;
     p.fill("pass", "mat khau dai")?;
     p.press("Tiếp tục")?;
+    p.appears("#enrol-code")?;
+    // Without a code there is a way back, and the sign-in starts over.
+    p.press("Quay lại các cách đăng nhập")?;
+    let out = p.appears("#pass").is_ok() && p.count("#enrol-code")? == 0;
+    p.ok("back from the code page without a code", out);
+    p.fill("user", "moi")?;
+    p.fill("pass", "mat khau dai")?;
+    p.press("Tiếp tục")?;
     p.fill("enrol-code", "abc123")?;
     p.press("Tiếp tục")?;
     p.appears("svg[role=img]")?;
@@ -190,15 +227,77 @@ fn domain_account(p: &mut Page) -> Out {
     Ok(())
 }
 
+/// Whoever signs in next in the same tab is not left on a page that is not theirs.
+fn next_person(p: &mut Page) -> Out {
+    p.open("/?mock=signin")?;
+    sign_in(p, "123456", None)?;
+    p.go("#/access")?;
+    p.press("Đăng xuất")?;
+    p.appears("#pass")?;
+    p.go("#/access")?;
+    sign_in(p, "123456", None)?;
+    let back = p.address()?.ends_with("#/access");
+    p.ok("the same person is back on their page", back);
+    p.press("Đăng xuất")?;
+    p.appears("#pass")?;
+    p.go("#/access")?;
+    p.fill("user", "vanhanh")?;
+    p.fill("pass", "mat khau dai")?;
+    p.press("Tiếp tục")?;
+    p.appears("#totp")?;
+    p.code("totp", "123456")?;
+    let inside = p.vanishes("#totp");
+    p.rest()?;
+    let first = inside && p.address()?.ends_with("#/") && !p.has("Bạn chưa có quyền")?;
+    p.ok("another person starts on their own first page", first);
+    Ok(())
+}
+
+/// The last step of the setup after the browser was closed: it asks to sign in, and says why.
+fn finish_again(p: &mut Page) -> Out {
+    p.open("/?mock=finishout")?;
+    let titled = p.sees("Đăng nhập lại để hoàn tất") && !p.has("mà bạn vừa tạo")?;
+    p.ok("the last step asks to sign in again", titled);
+    p.audit("guide-finish-again")
+}
+
+/// The server only says that the code is wrong, so the page compares the clocks itself.
+fn late_clock(p: &mut Page) -> Out {
+    p.open("/?mock=lateclock")?;
+    p.fill("user", "minh.anh")?;
+    p.fill("pass", "mat khau dai")?;
+    p.press("Tiếp tục")?;
+    p.appears("#totp")?;
+    let before = !p.has("Đồng hồ của máy chủ bị lệch")?;
+    p.ok("nothing about the clock before a refusal", before);
+    p.code("totp", "000000")?;
+    let said = p.sees("Đồng hồ của máy chủ bị lệch");
+    let how = p.has("Đổi mạng")? && p.has("Máy chủ giờ (NTP)")?;
+    let still = p.count("#totp")? == 1;
+    p.ok(
+        "the clock is named beside the refusal",
+        said && how && still,
+    );
+    p.audit("signin-clock")
+}
+
 fn codes(p: &mut Page) -> Out {
     p.open("/?mock=signin")?;
     p.fill("user", "minh.anh")?;
     p.fill("pass", "mat khau dai")?;
     p.press("Tiếp tục")?;
     p.appears("#totp")?;
+    p.eval("document.querySelectorAll('.lost details').forEach(d => d.open = true)")?;
+    let own = p.sees("Tài khoản Microsoft") && p.has("trang đăng nhập của Microsoft")?;
+    p.ok(
+        "the single sign-on account has its own lost-password line",
+        own,
+    );
     p.code("totp", "000000")?;
     let empty = p.until(|p| Ok(p.value("totp")?.is_empty()));
     p.ok("a wrong code empties the field", empty);
+    let quiet = !p.has("Đồng hồ của máy chủ bị lệch")?;
+    p.ok("clocks that agree are not mentioned", quiet);
     let one = p.count("#totp-next")? == 0;
     p.ok("one field as long as one is enough", one);
     p.code("totp", "111111")?;

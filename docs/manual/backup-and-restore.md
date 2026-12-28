@@ -65,6 +65,17 @@ The dashboard says so until an owner confirms, with a fresh second factor, that 
 
 The vault that was there before stays on the data partition as `vault.redb.before-restore-…`. It needs room and holds the old secrets, encrypted. The vault never removes it by itself, and there is no page for it yet: plan the room for one more copy per restore.
 
+### Bring back the vault that was put aside
+A restore puts the vault of before aside, and so does "start again" during the setup. It lies in `/data/vault` on the data partition as `vault.redb.before-restore-<number>`; the number is a time in seconds since 1970, so the highest one is normally the newest. The file is complete. It opens with the key shares that belonged to it, not with those of the vault that took its place.
+
+First ask: is there a backup of that vault? Then restore the backup, this needs no work on the disk. Without one, somebody who manages the machine does this, with the recovery key of the disk. There is no menu entry for it.
+1. Shut the machine down and take a snapshot or a copy of its disk.
+2. Start the machine from a Linux rescue system. Open the data partition with the recovery key: `cryptsetup open /dev/disk/by-partlabel/sv-data sv-data`, then `mount /dev/mapper/sv-data /mnt`.
+3. In `/mnt/vault`, rename the file: `mv vault.redb.before-restore-<number> vault.redb.restored`. Rename nothing else and delete nothing. Renaming keeps the owner and the rights of the file; copying does not.
+4. `umount /mnt`, `cryptsetup close sv-data`, and start the machine normally.
+
+At the start the vault takes its place again, and the one that was there is put aside in turn. Then open it with its own key shares and go through the list above, as after every restore. If the vault was put aside and nobody of you did it, treat it as an attack: somebody had access to the disk of the machine.
+
 ## When the audit log says "different"
 If the forwarding of the audit is on, the vault compares its chain with the last record that the log server confirmed. A dashboard that says the chain is different means: the database was exchanged for another one, outside of the restore described here. Going back to a snapshot of the virtual machine does this too. Compare with the records on the log server first. The warning stays on purpose, also after a restart. It ends with a restore: when the reason is known, download a new backup and restore it.
 
@@ -138,6 +149,17 @@ Mọi thứ trở về đúng **lúc tạo bản sao lưu**:
 Trang tổng quan giữ thông báo này cho đến khi một chủ sở hữu vừa xác nhận yếu tố thứ hai xác nhận rằng đã rà soát hết. Dù mất bao lâu, thông báo cũng không tự biến mất. Việc xác nhận được ghi vào nhật ký, và lần khôi phục sau sẽ mở một thông báo mới.
 
 Kho cũ vẫn nằm trên phân vùng dữ liệu với tên `vault.redb.before-restore-…`. Tệp này chiếm chỗ và chứa các bí mật cũ ở dạng mã hóa. Kho không bao giờ tự xóa tệp và hiện chưa có trang để xóa: hãy dự trù thêm chỗ cho một bản sao sau mỗi lần khôi phục.
+
+### Lấy lại kho đã được cất sang bên
+Khi khôi phục, kho cũ được cất sang bên; khi chọn "làm lại từ đầu" trong lúc thiết lập cũng vậy. Kho đó nằm trong `/data/vault` trên phân vùng dữ liệu với tên `vault.redb.before-restore-<số>`; số này là thời điểm tính bằng giây từ năm 1970, nên thường số lớn nhất là bản mới nhất. Tệp còn nguyên vẹn. Kho mở bằng các mảnh khóa của chính nó, không phải mảnh khóa của kho đã thay chỗ.
+
+Trước hết hãy hỏi: có bản sao lưu của kho đó không? Nếu có, hãy khôi phục từ bản sao lưu, không cần đụng đến ổ đĩa. Nếu không, người quản lý máy làm các bước sau, cần khóa khôi phục của ổ đĩa. Bảng điều khiển của máy không có mục cho việc này.
+1. Tắt máy và tạo snapshot hoặc một bản sao của ổ đĩa.
+2. Khởi động máy từ một hệ thống Linux cứu hộ. Mở phân vùng dữ liệu bằng khóa khôi phục: `cryptsetup open /dev/disk/by-partlabel/sv-data sv-data`, rồi `mount /dev/mapper/sv-data /mnt`.
+3. Trong `/mnt/vault`, đổi tên tệp: `mv vault.redb.before-restore-<số> vault.redb.restored`. Không đổi tên tệp nào khác và không xóa gì. Đổi tên giữ nguyên chủ sở hữu và quyền của tệp; sao chép thì không.
+4. `umount /mnt`, `cryptsetup close sv-data`, rồi khởi động máy bình thường.
+
+Khi khởi động, kho đó trở lại chỗ của mình, còn kho đang ở đó được cất sang bên. Sau đó hãy mở kho bằng các mảnh khóa của nó và xem lại danh sách ở trên, như sau mọi lần khôi phục. Nếu kho bị cất sang bên mà không ai trong các bạn làm việc đó, hãy coi là một cuộc tấn công: có người đã truy cập ổ đĩa của máy.
 
 ## Khi nhật ký báo "khác nhau"
 Nếu bật chuyển tiếp nhật ký, kho so chuỗi nhật ký của mình với bản ghi cuối cùng mà máy chủ log đã xác nhận. Cảnh báo chuỗi khác nhau nghĩa là cơ sở dữ liệu đã bị thay bằng một bản khác, không qua cách khôi phục ở trên. Quay lại snapshot của máy ảo cũng gây ra cảnh báo này. Trước hết hãy đối chiếu với máy chủ log. Cảnh báo được giữ lại có chủ ý, kể cả sau khi khởi động lại, và chỉ hết sau một lần khôi phục: khi đã rõ nguyên nhân, hãy tải một bản sao lưu mới rồi khôi phục bản đó.

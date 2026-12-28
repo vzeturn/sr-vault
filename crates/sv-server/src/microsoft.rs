@@ -140,7 +140,7 @@ pub fn may_be_on(
     }
     if !way_back(app, auth)? {
         return Err(Fail::conflict_because(
-            "There is no way back yet: an emergency account with the role owner or administrator has to sign in once with \
+            "There is no way back yet: a local account with the role owner or administrator has to sign in once with \
              a second factor.",
         ));
     }

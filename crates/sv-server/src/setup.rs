@@ -5,23 +5,20 @@
 use crate::error::{Fail, admin_fail};
 use crate::state::{App, StartError};
 use crate::tls::write_private;
-use crate::{identity, people::Known, state::Hooks};
-use serde::{Deserialize, Serialize};
+use crate::{
+    identity, people::Known, phase, phase::Phase, phase::State, state::Auth, state::Hooks,
+};
 use std::fs;
 use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use sv_auth::crypto::{random, same, sha256_hex};
+use sv_auth::crypto::{random, same};
 use sv_auth::local::LocalAccounts;
-use sv_auth::{MemoryStore, Principal, Secret};
-use sv_core::{AuditEvent, Context, KvOp, Options, SecretBytes, ShareOptions, Vault};
+use sv_auth::{MemoryStore, Secret};
+use sv_core::{AuditEvent, Context, Options, ShareOptions, Vault};
 use sv_types::{Grant, InitRequest, InitResult, Outcome, SubjectKind, SystemRole};
 use zeroize::Zeroizing;
-
-const COLLECTION: &str = "setup";
-const OWNER_CODE: &str = "owner_code";
-const OWNER_CODE_TTL_MS: i64 = 24 * 3_600_000;
 
 pub fn vault_file(dir: &Path) -> PathBuf {
     dir.join("vault.redb")
@@ -42,6 +39,10 @@ pub fn waiting_file(dir: &Path) -> PathBuf {
 pub fn restored_mark(dir: &Path) -> PathBuf {
     dir.join("restored")
 }
+/// The setup starts again from nothing. The next start puts the vault aside.
+fn again_mark(dir: &Path) -> PathBuf {
+    dir.join("start-again")
+}
 /// The console tool shows the content of this file.
 #[must_use]
 pub fn code_file(dir: &Path) -> PathBuf {
@@ -53,6 +54,21 @@ pub fn remove(path: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
         _ => fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all(),
     }
+}
+
+/// The code is worth nothing from here on. Where the file cannot go, for example because the folder cannot be written, it
+/// is emptied in its place: an empty one opens nothing, in this process and in every one after it.
+pub fn forget_code(dir: &Path) -> std::io::Result<()> {
+    let file = code_file(dir);
+    let Err(e) = remove(&file) else {
+        return Ok(());
+    };
+    tracing::error!(kind = %e.kind(), "the file of the setup code cannot be removed, so it is emptied");
+    let emptied = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&file);
+    emptied.map_err(|_| e)?.sync_all()
 }
 
 /// Ends a restore: the restored vault takes the place of the old one, which stays beside it. Every step may be the last
@@ -69,6 +85,7 @@ fn put_in_place(dir: &Path) -> std::io::Result<()> {
     remove(&fresh_file(dir))?;
     // The name under which the core writes it.
     remove(&dir.join("vault.redb.new.restoring"))?;
+    set_aside(dir)?;
     let (now, next) = (vault_file(dir), next_file(dir));
     let new = match fs::metadata(&next) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
@@ -80,10 +97,42 @@ fn put_in_place(dir: &Path) -> std::io::Result<()> {
     // What was forwarded belongs to the chain of the old vault.
     remove(&dir.join(crate::syslog::BESIDE))?;
     remove(&dir.join(crate::syslog::DIFFERED))?;
+    // It belongs to the vault that was here. The new one brings its own phase.
+    forget_code(dir)?;
     write_private(&restored_mark(dir), b"")?;
     fs::rename(&next, &now)?;
     fs::File::open(dir)?.sync_all()?;
     tracing::info!("the restored vault is in place; the old one is kept beside it");
+    Ok(())
+}
+
+/// From here on the vault in the folder is the old one, whatever stops the rest.
+pub fn start_again(dir: &Path) -> Result<(), Fail> {
+    let mark = again_mark(dir);
+    if !mark.try_exists().map_err(broken)? {
+        write_private(&mark, b"").map_err(broken)?;
+    }
+    forget_code(dir).map_err(broken)
+}
+
+/// Starts again from nothing: the vault of a setup that went wrong gets another name, and an empty one is made. The mark
+/// goes last, so that after a stop the next start does the rest.
+fn set_aside(dir: &Path) -> std::io::Result<()> {
+    let mark = again_mark(dir);
+    let made = match fs::metadata(&mark) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        other => other?.modified()?,
+    };
+    let made = made.duration_since(std::time::UNIX_EPOCH);
+    let now = vault_file(dir);
+    keep_old(dir, &now, made.map_or(0, |d| d.as_secs()))?;
+    remove(&dir.join(crate::syslog::BESIDE))?;
+    remove(&dir.join(crate::syslog::DIFFERED))?;
+    remove(&restored_mark(dir))?;
+    forget_code(dir)?;
+    remove(&now)?;
+    remove(&mark)?;
+    tracing::info!("the setup starts again; the old vault is kept beside the new one");
     Ok(())
 }
 
@@ -122,7 +171,7 @@ pub(crate) const UPLOAD: &str = "upload-";
 pub fn open_vault(dir: &Path, options: Options) -> Result<Vault, StartError> {
     put_in_place(dir)?;
     let vault = Vault::open(&vault_file(dir), options)?;
-    prepare_code(dir, &vault)?;
+    prepare_code(dir, &vault).1?;
     Ok(vault)
 }
 
@@ -145,27 +194,62 @@ fn plain_code(text: &str) -> Zeroizing<String> {
     Zeroizing::new(letters.map(|c| c.to_ascii_uppercase()).collect())
 }
 
-/// A setup code exists until the shares are confirmed, and not longer. Call after everything that may confirm them.
-pub fn prepare_code(dir: &Path, vault: &Vault) -> Result<(), StartError> {
-    let path = code_file(dir);
-    if vault.status().shares_confirmed {
-        if path.try_exists()? {
-            remove(&path)?;
-        }
-    } else if !path.try_exists()? {
-        write_private(&path, new_code()?.as_bytes())?;
+/// The setup code is there while the vault is set up, and not longer. Call after everything that may change that.
+///
+/// A sealed vault does not say in which phase it is. Then the file stays as it is: a vault in use has none.
+pub fn prepare_code(dir: &Path, vault: &Vault) -> (State, Result<(), StartError>) {
+    let state = phase::read(vault);
+    let done = match state {
+        State::Before | State::Open(_) => make_code(dir),
+        State::Sealed => Ok(()),
+        State::Closed => forget_code(dir).map_err(StartError::from),
+    };
+    (state, done)
+}
+
+fn make_code(dir: &Path) -> Result<(), StartError> {
+    if stored_code(dir)?.len() != CODE_LETTERS {
+        write_private(&code_file(dir), new_code()?.as_bytes())?;
         tracing::info!("the vault is not set up; the setup code is on the console");
     }
     Ok(())
 }
 
-pub fn code_is_right(dir: &Path, given: &str) -> Result<bool, Fail> {
-    let stored = fs::read_to_string(code_file(dir)).map_err(broken)?;
-    let (stored, given) = (plain_code(&stored), plain_code(given));
-    Ok(stored.len() == 20 && same(stored.as_bytes(), given.as_bytes()))
+/// Brings the setup code and the gate of the server in line with the vault. Call with `life` in hand after the vault was
+/// opened, sealed or changed by a step of the setup.
+pub fn follow(app: &App) -> State {
+    let dir = &app.config.data_dir;
+    let (state, done) = prepare_code(dir, &app.vault);
+    if let Err(e) = done {
+        tracing::error!(error = %e, "the file of the setup code cannot be brought up to date");
+    }
+    let has_code = || stored_code(dir).is_ok_and(|c| c.len() == CODE_LETTERS);
+    app.setup.follow(&state, has_code);
+    if let Err(f) = app.setup.opened(app.vault.status().sealed) {
+        tracing::error!(
+            code = f.code,
+            "no random number for this opening of the vault"
+        );
+    }
+    state
 }
 
-fn broken(e: std::io::Error) -> Fail {
+const CODE_LETTERS: usize = 20;
+
+/// Empty when there is none.
+fn stored_code(dir: &Path) -> std::io::Result<Zeroizing<String>> {
+    match fs::read_to_string(code_file(dir)) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Zeroizing::default()),
+        other => Ok(plain_code(&Zeroizing::new(other?))),
+    }
+}
+
+pub fn code_is_right(dir: &Path, given: &str) -> Result<bool, Fail> {
+    let (stored, given) = (stored_code(dir).map_err(broken)?, plain_code(given));
+    Ok(stored.len() == CODE_LETTERS && same(stored.as_bytes(), given.as_bytes()))
+}
+
+pub(crate) fn broken(e: std::io::Error) -> Fail {
     tracing::error!(kind = %e.kind(), "a file of the setup cannot be used");
     Fail::internal()
 }
@@ -175,22 +259,16 @@ pub fn wait<F: Future>(f: F) -> F::Output {
     tokio::runtime::Handle::current().block_on(f)
 }
 
-#[derive(Serialize, Deserialize)]
-struct OwnerCode {
-    hash: String,
-    identity: String,
-}
-
 /// Rules of names and passwords are known only to the account list, so an empty one tries them first.
-fn try_owner(hooks: &Hooks, input: &InitRequest) -> Result<(), Fail> {
+pub fn try_owner(hooks: &Hooks, username: &str, password: Secret) -> Result<(), Fail> {
     let store = Arc::new(MemoryStore::default());
     let trial = LocalAccounts::new(store, Arc::clone(&hooks.clock), hooks.hash_cost)?;
-    let password = Secret::new(input.owner_password.clone());
-    wait(trial.create(&input.owner_username, password)).map_err(admin_fail)?;
+    wait(trial.create(username, password)).map_err(admin_fail)?;
     Ok(())
 }
 
 pub fn init(app: &App, ctx: &Context, ip: IpAddr, input: &InitRequest) -> Result<InitResult, Fail> {
+    let _turn = app.accounts();
     let life = app.life();
     if app.backups.replaced() {
         return Err(Fail::restarting());
@@ -200,7 +278,8 @@ pub fn init(app: &App, ctx: &Context, ip: IpAddr, input: &InitRequest) -> Result
     }
     let dir = &app.config.data_dir;
     if !code_is_right(dir, &input.setup_code)? {
-        app.denials.add(ip, "vault.init", "bad_setup_code");
+        app.denials
+            .add(app.limiter.caller(ip), "vault.init", "bad_setup_code");
         return Err(Fail::bad_setup_code());
     }
     let shares = ShareOptions {
@@ -217,7 +296,8 @@ pub fn init(app: &App, ctx: &Context, ip: IpAddr, input: &InitRequest) -> Result
             "This machine has no TPM, so it cannot open the vault by itself.",
         ));
     }
-    try_owner(&app.hooks, input)?;
+    let password = Secret::new(input.owner_password.clone());
+    try_owner(&app.hooks, &input.owner_username, password)?;
 
     let done = run_init(app, ctx, input, shares, &life);
     if done.is_err() {
@@ -240,37 +320,14 @@ fn run_init(
     app.renew_auth(life);
     let auth = app.auth()?;
     let password = Secret::new(input.owner_password.clone());
-    let owner = wait(auth.local.create(&input.owner_username, password)).map_err(admin_fail)?;
-    let known = Known::local(&owner, "");
-    let subject = known.id.clone();
-    vault.put_grant(
+    make_owner(
+        app,
+        &auth,
         &system,
-        Grant {
-            id: String::new(),
-            subject_kind: SubjectKind::User,
-            subject: subject.clone(),
-            subject_display: owner.username.clone(),
-            folder: String::new(),
-            capabilities: Vec::new(),
-            system_role: Some(SystemRole::Owner),
-            expires_at: None,
-        },
+        &input.owner_username,
+        password,
+        String::new(),
     )?;
-    let code = OwnerCode {
-        hash: sha256_hex(plain_code(&input.setup_code).as_bytes()),
-        identity: subject.clone(),
-    };
-    let value = serde_json::to_vec(&code).map_err(|_| Fail::internal())?;
-    let op = KvOp::Put {
-        collection: COLLECTION.into(),
-        key: OWNER_CODE.into(),
-        value: SecretBytes::new(value),
-        expires_at: Some(app.vault.now() + OWNER_CODE_TTL_MS),
-        expected: None,
-    };
-    let event =
-        AuditEvent::new("account.create", Outcome::Success).target(&subject, Some(&owner.username));
-    vault.kv_write(&system, vec![op, known.save(app.now())?], vec![event])?;
     if input.auto_unseal
         && let Some(auto) = &app.hooks.auto_unseal
     {
@@ -281,36 +338,47 @@ fn run_init(
     })
 }
 
-/// For one day the setup code is also the code with which the first owner sets up TOTP. Gives a normal enrolment
-/// code when it fits, so the guard against guessing and "use once" stay with the sign-in part.
-pub fn owner_enrol_code(app: &App, given: &str) -> Result<Option<Secret>, Fail> {
-    let Some(item) = app.vault.kv_get(COLLECTION, OWNER_CODE)? else {
-        return Ok(None);
+/// Makes the account of the first owner. Until the last write the phase has no owner, and the step can be repeated.
+///
+/// `right`: the grant of the owner before, which the new one takes over, or empty.
+pub fn make_owner(
+    app: &App,
+    auth: &Auth,
+    system: &Context,
+    username: &str,
+    password: Secret,
+    right: String,
+) -> Result<(), Fail> {
+    let vault = &app.vault;
+    let owner = wait(auth.local.create(username, password)).map_err(admin_fail)?;
+    let known = Known::local(&owner, "");
+    let subject = known.id.clone();
+    vault.put_grant(
+        system,
+        Grant {
+            id: right,
+            subject_kind: SubjectKind::User,
+            subject: subject.clone(),
+            subject_display: owner.username.clone(),
+            folder: String::new(),
+            capabilities: Vec::new(),
+            system_role: Some(SystemRole::Owner),
+            expires_at: None,
+        },
+    )?;
+    let revision = phase::row(vault)?.map_or(0, |(_, revision)| revision);
+    let phase = Phase {
+        open: true,
+        owner: Some(subject.clone()),
+        ..Phase::default()
     };
-    let code: OwnerCode =
-        serde_json::from_slice(item.value.expose()).map_err(|_| Fail::internal())?;
-    let hash = sha256_hex(plain_code(given).as_bytes());
-    if !same(hash.as_bytes(), code.hash.as_bytes()) {
-        return Ok(None);
-    }
-    Ok(Some(app.auth()?.sign_in.issue_enrol_code(&code.identity)?))
-}
-
-/// Call after the enrolment of a person: the setup code is used up.
-pub fn owner_enrolled(app: &App, ctx: &Context, who: &Principal) -> Result<(), Fail> {
-    let Some(item) = app.vault.kv_get(COLLECTION, OWNER_CODE)? else {
-        return Ok(());
-    };
-    let code: OwnerCode =
-        serde_json::from_slice(item.value.expose()).map_err(|_| Fail::internal())?;
-    if code.identity == who.id {
-        let op = KvOp::Delete {
-            collection: COLLECTION.into(),
-            key: OWNER_CODE.into(),
-            expected: None,
-        };
-        app.vault.kv_write(ctx, vec![op], Vec::new())?;
-    }
+    let event =
+        AuditEvent::new("account.create", Outcome::Success).target(&subject, Some(&owner.username));
+    vault.kv_write(
+        system,
+        vec![phase::op(&phase, revision)?, known.save(app.now())?],
+        vec![event, phase::event("owner")],
+    )?;
     Ok(())
 }
 
@@ -325,7 +393,7 @@ mod tests {
         let v = open_vault(dir.path(), Options::default()).unwrap();
         let code = fs::read_to_string(code_file(dir.path())).unwrap();
         assert_eq!(code.len(), 23);
-        prepare_code(dir.path(), &v).unwrap();
+        prepare_code(dir.path(), &v).1.unwrap();
         assert_eq!(fs::read_to_string(code_file(dir.path())).unwrap(), code);
         let typed = code.to_lowercase().replace('-', " ");
         assert!(code_is_right(dir.path(), &typed).unwrap());
@@ -348,6 +416,7 @@ mod tests {
             fs::write(d.join(crate::syslog::BESIDE), "mark").unwrap();
             fs::write(waiting_file(d), "file").unwrap();
             fs::write(d.join("upload-x"), "file").unwrap();
+            fs::write(code_file(d), "AAAAA-AAAAA-AAAAA-AAAAA").unwrap();
             fs::write(fresh_file(d), if steps == 0 { "ne" } else { "new" }).unwrap();
             if steps >= 1 {
                 fs::rename(fresh_file(d), next_file(d)).unwrap();
@@ -365,13 +434,16 @@ mod tests {
                 remove(&d.join(crate::syslog::BESIDE)).unwrap();
             }
             if steps >= 4 {
+                remove(&code_file(d)).unwrap();
                 fs::write(restored_mark(d), "").unwrap();
             }
             if steps >= 5 {
                 fs::rename(next_file(d), vault_file(d)).unwrap();
             }
             put_in_place(d).unwrap();
-            let (want, files) = if steps == 0 { ("old", 2) } else { ("new", 3) };
+            // The setup code belongs to the vault that went away.
+            assert_eq!(code_file(d).exists(), steps == 0);
+            let (want, files) = if steps == 0 { ("old", 3) } else { ("new", 3) };
             assert_eq!(read(vault_file(d)), want, "{steps}");
             assert_eq!(fs::read_dir(d).unwrap().count(), files, "{steps}");
             assert_eq!(restored_mark(d).exists(), steps > 0);
@@ -382,6 +454,56 @@ mod tests {
             // Once more: nothing is left to do.
             put_in_place(d).unwrap();
             assert_eq!(read(vault_file(d)), want);
+        }
+    }
+
+    /// P5: the next start does the rest of a new start that was stopped after any of its steps.
+    #[test]
+    fn a_new_start_that_was_stopped_goes_on_at_the_next_start() {
+        let read = |p: PathBuf| fs::read_to_string(p).unwrap();
+        for steps in 0..=6 {
+            let dir = tempfile::tempdir().unwrap();
+            let d = dir.path();
+            fs::write(vault_file(d), "old").unwrap();
+            fs::write(code_file(d), "CODE").unwrap();
+            fs::write(d.join(crate::syslog::BESIDE), "a place in the old chain").unwrap();
+            if steps >= 1 {
+                write_private(&again_mark(d), b"").unwrap();
+            }
+            if steps >= 2 {
+                remove(&code_file(d)).unwrap();
+            }
+            if steps >= 3 {
+                let made = fs::metadata(vault_file(d)).unwrap().modified().unwrap();
+                let made = made.duration_since(std::time::UNIX_EPOCH).unwrap();
+                let old = format!("vault.redb.before-restore-{}", made.as_secs());
+                fs::hard_link(vault_file(d), d.join(old)).unwrap();
+            }
+            if steps >= 4 {
+                remove(&d.join(crate::syslog::BESIDE)).unwrap();
+            }
+            if steps >= 5 {
+                remove(&vault_file(d)).unwrap();
+            }
+            if steps >= 6 {
+                remove(&again_mark(d)).unwrap();
+            }
+            for _ in 0..2 {
+                put_in_place(d).unwrap();
+                let names = fs::read_dir(d).unwrap().map(|e| e.unwrap().path());
+                let kept: Vec<_> = names
+                    .filter(|p| p.to_string_lossy().contains("before-restore"))
+                    .collect();
+                if steps == 0 {
+                    // Nobody asked for it.
+                    assert_eq!(read(vault_file(d)), "old");
+                    assert_eq!((kept.len(), code_file(d).exists()), (0, true));
+                    continue;
+                }
+                assert_eq!(kept.len(), 1, "{steps}");
+                assert_eq!(read(kept[0].clone()), "old");
+                assert_eq!(fs::read_dir(d).unwrap().count(), 1, "{steps}");
+            }
         }
     }
 
@@ -415,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn the_setup_is_open_until_the_shares_are_confirmed() {
+    fn the_setup_code_stays_while_the_shares_are_missing_and_while_the_vault_is_sealed() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = Context::system("test");
         let v = open_vault(dir.path(), Options::default()).unwrap();
@@ -433,6 +555,6 @@ mod tests {
         drop(v);
         let v = open_vault(dir.path(), Options::default()).unwrap();
         assert!(v.status().shares_confirmed && v.status().sealed);
-        assert!(!code_file(dir.path()).exists());
+        assert!(code_file(dir.path()).exists());
     }
 }

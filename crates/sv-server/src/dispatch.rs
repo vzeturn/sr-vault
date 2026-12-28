@@ -314,7 +314,7 @@ pub async fn entry(app: &Arc<App>, router: Router, peer: Peer, mut req: Request)
             }
         }
         Err(wait) => {
-            let who = app.limiter.caller(ip).address();
+            let who = app.limiter.caller(ip);
             app.denials.add(who, "http.refused", "rate_limited");
             let fail = Fail::rate_limited(wait);
             if method == Method::POST && req.uri().path() == "/" {
@@ -439,6 +439,9 @@ async fn serve(
             return Err(Fail::recovery());
         }
     }
+    if !route.in_setup && app.setup_is_open() {
+        return Err(Fail::setup_not_finished());
+    }
     let ip = call.ip;
     let tries = match route.pool {
         Pool::SignIn => Some(&app.limiter.sign_ins),
@@ -448,7 +451,7 @@ async fn serve(
     if let Some(tries) = tries
         && let Err(wait) = app.limiter.take(tries, ip, Instant::now())
     {
-        let who = app.limiter.caller(ip).address();
+        let who = app.limiter.caller(ip);
         app.denials.add(who, "http.refused", "sign_in_rate");
         return Err(Fail::rate_limited(wait));
     }
@@ -616,13 +619,13 @@ async fn spool(mut file: Temporary, mut body: Body, max: u64) -> Result<Temporar
 
 /// Finds out who calls and whether the route lets them in.
 fn identify(app: &Arc<App>, route: &Route, req: &mut Req) -> Result<(), Fail> {
-    let ip = app.limiter.caller(req.ip).address();
+    let who = app.limiter.caller(req.ip);
     match route.access {
         Access::Open(_) | Access::Signed(_) => return Ok(()),
         Access::Machine(_) => {
             let auth = app.auth()?;
             let refuse = || {
-                app.denials.add(ip, "http.refused", "no_token");
+                app.denials.add(who, "http.refused", "no_token");
                 Fail::unauthenticated()
             };
             let token = bearer(&req.headers).ok_or_else(refuse)?;
@@ -678,7 +681,7 @@ fn identify(app: &Arc<App>, route: &Route, req: &mut Req) -> Result<(), Fail> {
 pub fn person(app: &App, req: &Req, touch: bool) -> Result<(Session, Secret), Fail> {
     let auth = app.auth()?;
     let refuse = || {
-        let who = app.limiter.caller(req.ip).address();
+        let who = app.limiter.caller(req.ip);
         app.denials.add(who, "http.refused", "no_session");
         Fail::unauthenticated()
     };

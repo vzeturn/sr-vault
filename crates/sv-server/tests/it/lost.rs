@@ -14,19 +14,19 @@ use sv_core::{AuditEvent, Context, KvOp, SecretBytes};
 use sv_server::authstore::collection;
 use sv_types::{Outcome, SystemRole};
 
-const KV: redb::TableDefinition<&[u8], &[u8]> = redb::TableDefinition::new("kv");
+pub const KV: redb::TableDefinition<&[u8], &[u8]> = redb::TableDefinition::new("kv");
 const SAML: &str = "/api/v1/settings/saml";
 const SESSION: &str = "/api/v1/settings/session";
 const SYSLOG: &str = "/api/v1/settings/syslog";
 const FIRST_PAGE: &str = "/api/v1/dashboard";
 const ME: &str = "/api/v1/auth/me";
 
-fn open(disk: &Disk) -> redb::Database {
+pub fn open(disk: &Disk) -> redb::Database {
     redb::Database::builder()
         .create_with_backend(disk.clone())
         .unwrap()
 }
-fn rows(disk: &Disk) -> BTreeMap<Vec<u8>, Vec<u8>> {
+pub fn rows(disk: &Disk) -> BTreeMap<Vec<u8>, Vec<u8>> {
     use redb::{ReadableDatabase as _, ReadableTable as _};
     let db = open(disk);
     let tx = db.begin_read().unwrap();
@@ -39,7 +39,13 @@ fn rows(disk: &Disk) -> BTreeMap<Vec<u8>, Vec<u8>> {
 }
 
 /// The lasting row is taken out of the file, or one bit of it is wrong. The vault is open again after it.
-async fn lose(s: Server, disk: &Disk, shares: &[String], row: (&str, &str), gone: bool) -> Server {
+pub async fn lose(
+    s: Server,
+    disk: &Disk,
+    shares: &[String],
+    row: (&str, &str),
+    gone: bool,
+) -> Server {
     let (collection, key) = row;
     let now = s.now();
     let old = s.app().vault.kv_get(collection, key).unwrap();

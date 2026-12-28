@@ -3,9 +3,9 @@
 //!
 //! One line of JSON in, one line out, see `sv_types::recovery::ConsoleRequest`. The log gets the codes of refusals only.
 use crate::error::Fail;
-use crate::recovery;
 use crate::routes::system::state_of;
 use crate::state::App;
+use crate::{recovery, reset_owner, ways_back};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -128,11 +128,12 @@ fn answer(app: &App, line: Option<Zeroizing<Vec<u8>>>) -> Zeroizing<Vec<u8>> {
         let line = line.ok_or_else(Fail::too_large)?;
         let mut request: ConsoleRequest =
             serde_json::from_slice(&line).map_err(|_| Fail::invalid())?;
-        request
-            .recover
-            .take()
-            .map(|r| recovery::accept(app, r))
-            .transpose()
+        match (request.recover.take(), request.reset_owner.take()) {
+            (None, None) => Ok(None),
+            (Some(r), None) => recovery::accept(app, r).map(Some),
+            (None, Some(r)) => reset_owner::accept(app, r).map(Some),
+            (Some(_), Some(_)) => Err(Fail::invalid()),
+        }
     };
     let (recovered, fail) = match done() {
         Ok(r) => (r, None),
@@ -143,6 +144,8 @@ fn answer(app: &App, line: Option<Zeroizing<Vec<u8>>>) -> Zeroizing<Vec<u8>> {
     };
     let answer = ConsoleAnswer {
         status: state_of(app, &app.vault.status()),
+        // After the step, so that it says what is open now.
+        ways: ways_back::for_console(app),
         recovered,
         code: fail.as_ref().map(|f| f.code.to_owned()),
         message: fail.map(|f| f.message.to_string()),

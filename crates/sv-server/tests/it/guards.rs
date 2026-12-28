@@ -123,10 +123,14 @@ async fn a_sign_in_that_fails_at_its_end_leaves_no_session() {
             .unwrap()
             .len()
     };
+    // What the server knows of the owner as a person. The sign-in writes it with its own time in it, after it has opened
+    // the session. Here the row is as long as a row can be, so that nothing more has room.
+    let owner = s.app().auth().unwrap().local.list().unwrap()[0].id.clone();
+    let owner = sv_server::identity::local_id(&owner);
     let row = |value: &[u8]| {
         let op = KvOp::Put {
-            collection: "setup".into(),
-            key: "owner_code".into(),
+            collection: "people".into(),
+            key: sv_auth::crypto::sha256_hex(owner.as_bytes()),
             value: SecretBytes::new(value.to_vec()),
             expires_at: None,
             expected: None,
@@ -138,16 +142,32 @@ async fn a_sign_in_that_fails_at_its_end_leaves_no_session() {
     };
     let c = s.client();
     let first = s.password("local", OWNER, PASSWORD).await.is(200).json();
+    let code = s.code_for(OWNER, &code);
     let body = json!({ "ticket": first["ticket"], "enrol_code": code });
     let r = c.post("/api/v1/auth/totp/enrol", &body).await;
     let begun = r.is(200).json();
     let secret = begun["secret_base32"].as_str().unwrap();
-    row(b"not what the server wrote");
+    let known = |display: &str| {
+        let known = json!({ "id": owner, "login": OWNER, "display": display, "method": "break_glass",
+            "last_seen": null, "groups": [] });
+        serde_json::to_vec(&known).unwrap()
+    };
+    let room = (1 << 20) - known("").len();
+    row(&known(&"x".repeat(room)));
     let typed = sv_auth::totp::code_for_tests(secret, s.now()).unwrap();
     let body = json!({ "ticket": begun["ticket"], "code": typed });
     let r = c.post("/api/v1/auth/totp", &body).await;
-    r.fails(500, "internal");
+    assert_ne!(r.status, 200);
+    assert_eq!(r.header("set-cookie"), "");
     assert_eq!(sessions(), 0);
+    // It was this step and nothing before it.
+    row(&known("Made Up"));
+    s.clock.advance(60_000);
+    let first = s.password("local", OWNER, PASSWORD).await.is(200).json();
+    let typed = sv_auth::totp::code_for_tests(secret, s.now()).unwrap();
+    let body = json!({ "ticket": first["ticket"], "code": typed });
+    c.post("/api/v1/auth/totp", &body).await.is(200);
+    assert_eq!(sessions(), 1);
 }
 
 /// R7. The enrolment from a session is on an open route, so it has to look for the token of the page itself.

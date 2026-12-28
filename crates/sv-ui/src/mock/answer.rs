@@ -1,10 +1,10 @@
 //! The routes of the made-up API.
-use super::data::{DAY, MINUTE, Store, hash};
+use super::data::{DAY, HOUR, MINUTE, Store, hash};
 use crate::api::Verb::{self, Delete, Get, Post, Put};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use sv_types::admin::BackupInfo;
+use sv_types::admin::{BackupInfo, LocalAccountMade, RestoreState};
 use sv_types::*;
 
 pub type Out = Result<String, (u16, &'static str)>;
@@ -63,7 +63,7 @@ impl Store {
             .filter_map(|p| p.split_once('='))
             .map(|(k, v)| (k.to_owned(), plain(v)))
             .collect();
-        match self.allowed(&parts).and_then(|()| self.route(verb, &parts, &query, json, now)) {
+        match self.allowed(verb, &parts).and_then(|()| self.route(verb, &parts, &query, json, now)) {
             Ok(text) => (200, text),
             Err((status, code)) => {
                 (status, json!({ "code": code, "message": "made up", "request_id": format!("r-{:06}", self.number() % 1_000_000) }).to_string())
@@ -80,14 +80,22 @@ impl Store {
         }
     }
 
-    fn allowed(&self, parts: &[&str]) -> Result<(), (u16, &'static str)> {
-        if self.second.blocked && !matches!(parts[0], "status" | "brand" | "init") {
+    fn allowed(&self, verb: Verb, parts: &[&str]) -> Result<(), (u16, &'static str)> {
+        if self.second.blocked && !matches!(parts[0], "status" | "brand" | "init" | "setup") {
             return Err((409, "shares_unconfirmed"));
         }
-        let open = matches!(parts[0], "status" | "brand" | "init" | "unseal" | "auth")
-            || parts.last() == Some(&"confirm");
+        let open = matches!(
+            parts[0],
+            "status" | "brand" | "init" | "unseal" | "auth" | "setup"
+        ) || parts.last() == Some(&"confirm")
+            // As the server: how far a restore is can be asked before anybody is signed in.
+            || (matches!(verb, Get) && parts == ["restore"])
+            || (matches!(verb, Post) && matches!(parts, ["restore", "new" | "shares"]));
         if open {
             return Ok(());
+        }
+        if self.second.setup.open {
+            return Err((409, "setup_not_finished"));
         }
         if self.sealed {
             return Err((503, "sealed"));
@@ -110,8 +118,25 @@ impl Store {
             shares_needed: 3,
             shares_given: self.shares_given,
             auto_unseal: false,
-            time: now,
+            time: now + self.second.setup.skew,
             recovery: None,
+            setup_open: self.second.setup.open,
+        }
+    }
+
+    /// The last share: the vault of the backup takes the place of this one and the server starts again.
+    fn restored(&mut self, away: u8) {
+        (self.restore, self.me) = (None, None);
+        (self.initialised, self.sealed, self.shares_given) = (true, true, 0);
+        self.second.setup.open = false;
+        (self.second.blocked, self.second.away) = (false, away);
+    }
+
+    fn restore_state(&self) -> RestoreState {
+        RestoreState {
+            waiting: self.restore.is_some(),
+            given: self.restore.unwrap_or(0),
+            done: self.second.away > 0,
         }
     }
 
@@ -125,6 +150,7 @@ impl Store {
     ) -> Out {
         match (verb, parts) {
             (Get, ["status"]) => ok(&self.status(now)),
+            (_, ["setup", rest @ ..]) => self.setup_routes(verb, rest, json, now),
             (Get, ["brand"]) => ok(&self.brand),
             (Post, ["init"]) => {
                 let r: InitRequest = body(json)?;
@@ -153,6 +179,7 @@ impl Store {
                 self.shares_given += 1;
                 if self.shares_given >= 3 {
                     (self.sealed, self.shares_given) = (false, 0);
+                    self.setup_opened();
                 }
                 ok(&self.status(now))
             }
@@ -250,11 +277,17 @@ impl Store {
                     json,
                     json!({ "id": id, "totp_enrolled": totp, "last_used": used }),
                 )?;
-                match place {
-                    Some(i) => self.accounts[i] = new.clone(),
-                    None => self.accounts.push(new.clone()),
+                if let Some(i) = place {
+                    self.accounts[i] = new.clone();
+                    return ok(&new);
                 }
-                ok(&new)
+                self.accounts.push(new.clone());
+                ok(&LocalAccountMade {
+                    id: new.id,
+                    username: new.username,
+                    enrol_code: self.made_up(12),
+                    expires_at: now + 24 * HOUR,
+                })
             }
             (Delete, ["local-accounts", id]) => {
                 let i = at(&mut self.accounts, id, |a| &a.id)?;
@@ -294,6 +327,20 @@ impl Store {
                 ok(&self.update)
             }
             (Post, ["restore"]) => NONE,
+            (Get, ["restore"]) => ok(&self.restore_state()),
+            (Post, ["restore", "new"]) => {
+                self.restore = Some(0);
+                ok(&self.restore_state())
+            }
+            (Post, ["restore", "shares"]) => {
+                self.restore = Some(self.restore.ok_or(MISSING)?.saturating_add(1));
+                if json.contains("the-last-share") {
+                    self.restored(super::second::AWAY);
+                } else if json.contains("the-lost-share") {
+                    self.restored(u8::MAX);
+                }
+                ok(&self.restore_state())
+            }
             _ => Err(MISSING),
         }
     }

@@ -1,9 +1,10 @@
 //! Walks through the route table: the same questions to every route (docs/tests/sv-server.md, T1 to T9).
 use crate::people::Person;
 use crate::samples::{Disk, VALUE, World, on_disk};
+use crate::setting_up;
 use crate::support::{OWNER, PASSWORD, Reply};
 use hyper::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use sv_core::{AuditFilter, Context};
@@ -14,7 +15,9 @@ use tokio::task::JoinSet;
 /// The steps of the setup need a vault that is not set up yet.
 fn setup(r: &Route) -> bool {
     r.method == Method::POST
-        && (r.path.starts_with("/api/v1/init") || r.path == "/api/v1/restore/new")
+        && (r.path.starts_with("/api/v1/init")
+            || r.path.starts_with("/api/v1/setup/")
+            || r.path == "/api/v1/restore/new")
 }
 fn name(r: &Route) -> String {
     format!("{} {}", r.method, r.path)
@@ -35,15 +38,20 @@ async fn plain(w: &World, p: &Person, r: &Route) -> Reply {
 }
 
 /// The code of a refusal. The AWS endpoint has one name for all that is wrong with the server, and says more in the text.
-fn code(r: &Route, reply: &Reply) -> String {
+pub fn code(r: &Route, reply: &Reply) -> String {
     if !matches!(r.access, Access::Signed(_)) {
         return reply.code();
     }
     let json = reply.json();
-    assert_eq!(json["__type"], "InternalServiceError");
-    match json["Message"].as_str() {
-        Some("The vault is sealed.") => "sealed".into(),
-        Some("The vault is not set up yet.") => "not_initialised".into(),
+    match (json["__type"].as_str(), json["Message"].as_str()) {
+        (Some("InternalServiceError"), Some("The vault is sealed.")) => "sealed".into(),
+        (Some("InternalServiceError"), Some("The vault is not set up yet.")) => {
+            "not_initialised".into()
+        }
+        (
+            Some("InvalidRequestException"),
+            Some("The vault is being set up. The owner has to finish that first."),
+        ) => "setup_not_finished".into(),
         other => format!("{other:?}"),
     }
 }
@@ -344,6 +352,8 @@ async fn every_success_is_recorded_and_nothing_secret_is_logged() {
         }
     })
     .await;
+    let of_a_setup = crate::owner_attacks::a_whole_setup().await;
+    planted.lock().unwrap().extend(of_a_setup);
     let log = log.0.lock().unwrap();
     let text = String::from_utf8_lossy(&log);
     // The capture works, also at the most talkative level.
@@ -367,15 +377,25 @@ async fn without_the_audit_nothing_leaves() {
         }
         let reply = if setup(r) {
             let disk = Disk::default();
-            let s = on_disk(&disk).await;
-            let body = json!({ "setup_code": s.setup_code(), "shares": 5, "threshold": 3,
-                "auto_unseal": false, "owner_username": OWNER, "owner_password": PASSWORD });
-            let body = match r.path {
-                "/api/v1/init" => body,
-                _ => json!({ "share": s.init().await[0] }),
-            };
-            disk.fail();
-            s.client().post(r.path, &body).await
+            if r.path == setting_up::FINISH {
+                let (_s, owner, _) = setting_up::ready_on(&disk).await;
+                disk.fail();
+                owner.post(r.path, &Value::Null).await
+            } else {
+                let s = on_disk(&disk).await;
+                let body = match r.path {
+                    "/api/v1/init" => json!({ "setup_code": s.setup_code(), "shares": 5,
+                        "threshold": 3, "auto_unseal": false, "owner_username": OWNER,
+                        "owner_password": PASSWORD }),
+                    "/api/v1/init/confirm" => json!({ "share": s.init().await[0] }),
+                    _ => {
+                        s.set_up_open().await;
+                        setting_up::body_of(r.path, &s.setup_code(), s.now())
+                    }
+                };
+                disk.fail();
+                s.client().post(r.path, &body).await
+            }
         } else {
             let w = World::new().await;
             let call = w.sample(&r.method, r.path).await.unwrap();

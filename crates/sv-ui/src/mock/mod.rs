@@ -1,5 +1,5 @@
 //! In-memory API with made-up data, for work on the screens and for screenshots. Never part of a release build.
-//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared | auto | autosaml | onlysso | mslink | mskey | msoff | mstested | msfail | msnoway in the address chooses the situation.
+//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared | auto | autosaml | onlysso | mslink | mskey | onlylocal | msoff | mstested | msfail | msnoway | lateclock | slowrestart in the address chooses the situation.
 mod answer;
 mod auth;
 mod data;
@@ -7,6 +7,7 @@ mod extra;
 mod probe;
 mod ready;
 mod second;
+mod setup;
 
 use crate::api::{Answer, Fail, Verb};
 use data::Store;
@@ -86,6 +87,17 @@ pub async fn exchange(verb: Verb, path: &str, json: &str) -> Answer {
         let store = s.get_or_insert_with(|| Store::new(&scene(), now));
         if store.scene == "offline" {
             return Err(Fail::new("offline"));
+        }
+        // The server ends: asked about the restore, the old one says once that it is done; then nothing answers for
+        // a moment, then the new one does.
+        if store.second.away > 0 {
+            if !(matches!(verb, Verb::Get) && path.ends_with("/restore")) {
+                return Err(Fail::new("offline"));
+            }
+            store.second.away = store.second.away.saturating_sub(1);
+            if store.second.away < second::AWAY - 1 && store.second.away > 0 {
+                return Err(Fail::new("offline"));
+            }
         }
         let (status, body) = store.handle(verb, path, json, now);
         Ok((status, Zeroizing::new(body.into_bytes())))

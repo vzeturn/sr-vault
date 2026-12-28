@@ -2,9 +2,9 @@
 catalogue! {
     []
     wait_title: "Nhập mảnh khóa của bản sao lưu" | "Enter the key shares of the backup";
-    wait_text: "Kho đã nhận {given} mảnh từ trình duyệt này. Cần đủ số mảnh đã đặt khi tạo bản sao lưu." | "The vault has {given} shares from this browser. It needs as many as were set when the backup was made.";
+    wait_text: "Kho đã nhận {given} mảnh từ trình duyệt này. Cần đủ số mảnh đã đặt khi tạo bản sao lưu." | "Shares received from this browser: {given}. It needs as many as were set when the backup was made.";
     wait_one: "Mọi người giữ mảnh khóa nhập trên chính trình duyệt này, và giữa hai mảnh không quá 15 phút." | "All holders enter their shares in this same browser, with no more than 15 minutes between two shares.";
-    send: "Gửi mảnh khóa" | "Give this share";
+    send: "Gửi mảnh khóa" | "Send share";
     again: "Có mảnh không thuộc bản sao lưu này. Hãy nhập lại tất cả các mảnh." | "One of the shares does not belong to this backup. Enter all of them again.";
     damaged: "Bản sao lưu bị hỏng nên kho đã bỏ nó. Kho hiện tại không thay đổi." | "The backup is damaged, so the vault dropped it. Nothing was changed.";
     gone: "Không còn bản sao lưu nào chờ mảnh khóa. Kho chỉ giữ tệp trong một giờ." | "No backup is waiting for shares any more. The vault keeps the file for one hour only.";
@@ -15,6 +15,7 @@ catalogue! {
     to_start: "Về trang đầu" | "Go to the first page";
     side_title: "Khôi phục kho" | "Bringing a vault back";
     side_text: "Mọi thứ sẽ trở lại như lúc tạo bản sao lưu. Chưa có gì thay đổi cho đến khi đủ mảnh khóa." | "Everything becomes as it was when the backup was made. Nothing changes until there are enough shares.";
+    other_file: "Gửi tệp sao lưu khác" | "Send a different backup file";
     to_cancel: "Chủ sở hữu có thể hủy ở trang Hệ thống." | "An owner can cancel this on the System page.";
     cancel: "Hủy khôi phục" | "Cancel the restore";
     stopped: "Đã hủy khôi phục. Kho không thay đổi." | "The restore is cancelled. Nothing was changed.";

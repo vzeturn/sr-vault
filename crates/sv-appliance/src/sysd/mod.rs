@@ -1,4 +1,5 @@
 //! Root helper: starts, opens the data partition, applies the settings, then answers typed requests on a socket.
+mod clock;
 mod core;
 mod events;
 mod host;

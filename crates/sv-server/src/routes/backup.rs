@@ -51,6 +51,7 @@ pub static ROUTES: &[Route] = &[
         Access::Open("says how many shares this browser gave, never which"),
         state,
     )
+    .in_setup()
     .pool(Pool::Open)
     .while_sealed(),
     Route::post("/api/v1/restore", OWNER, RESTORE, over)
@@ -64,6 +65,7 @@ pub static ROUTES: &[Route] = &[
         RESTORE,
         fresh,
     )
+    .in_setup()
     .pool(Pool::SignIn)
     .restore(MAX)
     .before(setup_code)
@@ -74,6 +76,7 @@ pub static ROUTES: &[Route] = &[
         "backup.restore_share",
         share,
     )
+    .in_setup()
     .pool(Pool::SignIn)
     .json(SMALL)
     .slow()
@@ -156,8 +159,8 @@ fn setup_code(app: &App, req: &Req) -> Result<(), Fail> {
     }
     let given = req.header(CODE_HEADER).unwrap_or_default();
     if !setup::code_is_right(&app.config.data_dir, given)? {
-        let source = app.limiter.caller(req.ip).address();
-        app.denials.add(source, RESTORE, "bad_setup_code");
+        app.denials
+            .add(app.limiter.caller(req.ip), RESTORE, "bad_setup_code");
         return Err(Fail::bad_setup_code());
     }
     Ok(())
@@ -181,8 +184,8 @@ fn share(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let input: UnsealRequest = req.json()?;
     let (ctx, set) = share_set(req)?;
     let id = set_of(&ctx).to_owned();
-    let source = app.limiter.caller(req.ip).address();
-    let given = restore::give(app, &ctx, source, &id, &input.share);
+    let source = app.limiter.caller(req.ip);
+    let given = restore::give(app, &ctx, source.address(), &id, &input.share);
     let given = given.inspect_err(|f| {
         if f.code == "bad_share" {
             app.denials.add(source, "backup.restore_share", "bad_share");

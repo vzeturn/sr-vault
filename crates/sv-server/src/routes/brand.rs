@@ -21,14 +21,16 @@ pub static ROUTES: &[Route] = &[
         |app, _| ok(&app.look.get().brand),
     )
     .pool(Pool::Open)
-    .while_sealed(),
+    .while_sealed()
+    .in_setup(),
     Route::get(
         "/brand/{*file}",
         Access::Open("logo and fonts of the page before the sign-in"),
         file,
     )
     .pool(Pool::Open)
-    .while_sealed(),
+    .while_sealed()
+    .in_setup(),
     Route::put("/api/v1/settings/brand", SETTERS, ACTION, |app, req| {
         ok(&brand::change(app, &req.ctx, req.json()?)?)
     })

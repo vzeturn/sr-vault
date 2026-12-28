@@ -1,4 +1,5 @@
 //! Grants, machines, break-glass accounts, linked accounts and the audit.
+use crate::connections::eventually;
 use crate::people::Person;
 use crate::samples::{VALUE, World, input, machine_input};
 use crate::support::{OWNER, PASSWORD};
@@ -266,6 +267,12 @@ async fn an_emergency_owner_may_go_while_another_stays() {
     let mut accounts = accounts["items"].as_array().unwrap().iter();
     let second = id(accounts.find(|a| a["username"] == "second.owner").unwrap());
     let second_id = format!("local:{second}");
+    // An emergency owner without a second factor cannot sign in, and is no way in.
+    let sign_in = &w.s.app().auth().unwrap().sign_in;
+    let code = sign_in.issue_enrol_code(&second_id).unwrap();
+    let password = "another made up password";
+    w.s.enrol("local", "second.owner", password, code.expose())
+        .await;
     let role_of = async |subject: &str| {
         let all = o.get(GRANTS).await.is(200).json();
         let mut all = all["items"].as_array().unwrap().iter();
@@ -526,6 +533,8 @@ async fn the_audit_can_be_searched_checked_and_taken_out() {
         lines.len() as u64,
         lines[lines.len() - 1]["records"].as_u64().unwrap() + 2
     );
+    // A person gets one file at a time, and the server gives the place back a moment after the last byte.
+    eventually(|| w.s.app().temp.used() == 0).await;
     let filter = json!({ "actor": "bob", "action": "secret.reveal" });
     let r = a.post("/api/v1/audit/export", &filter).await.is(200);
     assert_eq!(r.text().lines().count(), 1);

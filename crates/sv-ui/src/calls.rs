@@ -29,6 +29,12 @@ const fn part(verb: Verb, path: &'static str, part: Part) -> Call {
 pub const CALLS: &[Call] = &[
     call(Get, "/status"),
     call(Post, "/init"),
+    call(Get, "/setup/progress"),
+    call(Post, "/setup/owner"),
+    call(Post, "/setup/clock"),
+    call(Post, "/setup/again"),
+    call(Post, "/setup/restart"),
+    call(Post, "/setup/finish"),
     call(Get, "/init/confirm"),
     call(Post, "/init/confirm"),
     call(Post, "/unseal"),

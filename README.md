@@ -5,7 +5,7 @@ An on-prem secrets vault for IT and development teams and their applications: on
 
 Planned for version 1:
 - Credentials, service accounts, connection strings, API keys, certificates
-- Sign-in with SAML 2.0 (Microsoft Entra ID), LDAPS with TOTP as the fallback, and local emergency accounts
+- Sign-in with SAML 2.0 (Microsoft Entra ID), LDAPS with TOTP as the fallback, and local accounts
 - REST API and an endpoint compatible with AWS Secrets Manager
 - Password rotation: SQL Server first, then PostgreSQL, MySQL, Active Directory, Linux, webhooks
 - Tamper-evident audit log designed after NIST SP 800-53 and SP 800-92 (no certification is claimed)

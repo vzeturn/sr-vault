@@ -1,4 +1,5 @@
 //! People and the accounts that belong to them. Names never decide that two accounts are one person.
+use super::handover::enrol_code;
 use crate::api;
 use crate::forms::{dialog_end, problem};
 use crate::i18n::{L, t};
@@ -13,6 +14,7 @@ use sv_types::*;
 pub fn list() -> impl IntoView {
     let list = fetch::<Page<Person>>(|| "/people".into());
     let linking = RwSignal::new(false);
+    let enrolling = RwSignal::new(false);
     let ending = RwSignal::new(None::<Id>);
     let job = Job::new();
     let unlink = Callback::new(move |()| {
@@ -37,7 +39,12 @@ pub fn list() -> impl IntoView {
         {super::links::waiting()}
         <div class="section-head">
             <p class="hint">{t!(people_text)}</p>
-            {move || app().is_admin().then(|| icon_text("btn primary", Icon::Plus, k!(link), move || linking.set(true)))}
+            {move || app().is_admin().then(|| view! {
+                <span class="actions">
+                    {icon_text("btn", Icon::Clock, k!(enrol_make), move || enrolling.set(true))}
+                    {icon_text("btn primary", Icon::Plus, k!(link), move || linking.set(true))}
+                </span>
+            })}
         </div>
         {show(list, move |p: Page<Person>| {
             if p.items.is_empty() {
@@ -54,6 +61,7 @@ pub fn list() -> impl IntoView {
         })}
         {move || ending.get().map(|_| confirm(k!(unlink_title), k!(unlink_text), k!(unlink), job,
             Callback::new(move |()| ending.set(None)), unlink))}
+        {move || enrolling.get().then(|| enrol_code(Callback::new(move |()| enrolling.set(false))))}
     }
 }
 

@@ -7,6 +7,9 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 ## Start and life cycle (foundation.rs, setup.rs, tls.rs, config.rs)
 - F1 First start: CA and certificate are made, setup code exists, health works, status says "not set up", placeholder page.
 - F2 Second start: same CA and certificate. New name: new certificate of the same CA.
+- F2a First start with a clock that was two days ahead, then a start with the right time: the self-made certificate and its CA are
+  dated anew, with the same key and name of the CA. Not in the running server. A stop between the two files: the next start does the rest.
+  A certificate that was brought in stays, also when it is not valid yet.
 - F3 Key file readable for others, broken configuration, limit of 0: no start.
 - F4 Setup: wrong or empty code, bad share numbers, weak password, name in the password, TPM asked for but missing: refused, and
   nothing is left over that stops the next try.
@@ -358,6 +361,9 @@ and every secret has the full protection. It does not matter what the audit chai
   when the record is there. A second confirmation finds nothing to confirm and records nothing as done.
 - K22 The next restore opens the notice again, also from a backup whose own notice was confirmed.
 - K23 A download of a backup needs a fresh second factor.
+- K24 On a new machine a second file is taken while one waits, so a person who sent the wrong file is not held for the hour. It takes
+  the place of the first: the shares given so far are gone, and the shares of the second file open the machine. A file that is not a
+  backup changes nothing, the first one stays.
 
 ## Certificate of the server (certificate.rs, routes/tls.rs)
 - Q1 The internal certificate, its names and end, and the CA to install are shown. No private key is in any answer, record or log.
@@ -477,13 +483,30 @@ is a file that was really damaged.
   counts as damaged, the entry cannot be confirmed, and after the owner removes it a setting that is not there was never set.
 - Reader tests: a lost setting leaves the break-glass way and the recovery; an only owner without account or factor needs the shares.
 
+## Which way back is open (ways_back.rs, console.rs; tests ways_back.rs)
+One rule says it. The two steps ask it before they accept, and the answer on the socket of the console carries it in `ways`
+(`recover`, `reset_owner`), so the console offers what the server accepts. "Step" below: tried with enough shares.
+- WB1 For each state of the vault: `ways` says what the two steps then do, and outside the setup at least one of them is accepted.
+  States: nothing wrong; second factor gone, never set up; account of the only owner damaged; its second factor damaged; both;
+  name of the person damaged; account switched off; role with an end date (P12); no emergency owner but one who comes from
+  elsewhere; a second emergency owner beside a damaged one; the vault names a recovery; the recovery stopped at each disk write.
+- WB2 The state changes between the answer and the step: the step asks the rule again itself and refuses.
+- WB3 Setup open: the owner step is closed (the setup code is the way). Not set up or sealed: both are false.
+- WB4 The vault was replaced and waits for the restart (start again, restore): both are false, nothing of the error is in the answer.
+- WB5 GET /status and /health have the same fields as before and no word about the ways.
+- WB6 Asking changes nothing: no audit record, the same answer again.
+- WB7 A name that is no usable owner, among them an owner whose own record is damaged: the one refusal of PA8, no second wording.
+
 ## Browser (browser.rs, run by hand)
 The built interface in a Chromium against `sr-vaultd` as a process of its own:
 `SV_UI_DIST=<dist> SV_TEST_BROWSER=<chromium> cargo test -p sv-server --test it browser:: -- --ignored --nocapture`.
-- B1 Setup with the code of the console: five shares shown once, three typed back.
-- B2 Restart: the vault is sealed, three shares open it.
-- B3 Emergency access: the setup code lets the owner enrol TOTP; signed out and in again with password and code, a wrong code is
-  refused.
+The guide is walked in Vietnamese, the language of a new browser; after the finish the walk goes on in English.
+- B1 Guide, steps 1 and 2: a wrong setup code creates nothing; five shares shown once; a wrong share typed back is refused;
+  three of them are accepted.
+- B2 Guide, steps 3 and 4: the owner sets up the six-digit code, the setup code stays on the console; the restart is done at the
+  machine (no helper here: the page says so and goes on by itself when the server is back), sealed, three shares open it.
+- B3 Guide, steps 5 and 6: signed in again with password and code, no setup code asked for; a wrong six-digit code is refused;
+  "Hoàn tất cài đặt" closes the setup, the setup code is gone from the console and none comes back, also not after a restore.
 - B4 The owner has no right on a folder until one is given, and gives it on the page for access.
 - B5 Secret made; its value is not on the page before it is asked for with a reason, then it is shown unchanged.
 - B6 Both are in the audit log with person, name and reason, without the value.
@@ -491,6 +514,20 @@ The built interface in a Chromium against `sr-vaultd` as a process of its own:
 - B8 A backup is made on the page of the system; the page of the daily backup shows the stored settings.
 - B9 The backup is put back over the vault in use with its shares; the server comes back sealed, the secret is there, and an owner
   confirms the warning about the restore.
+- B10 The browser is closed and opened anew (empty profile) after step 1, after step 3, while the server is sealed in step 4,
+  after the shares of step 4 and after step 5: the guide goes on at that step each time and ends. The restart button of step 4
+  asks the root helper (a stand-in on a socket here) for the restart.
+- B11 "Làm lại từ đầu": browser closed with the shares on the screen, and a second time in step 3. A new setup code each time,
+  the old one is refused, the walk ends.
+  The page goes on by itself once the server is back. The walk presses nothing meanwhile, and fails when the page "cannot
+  reach the server" is shown.
+- B12 Phone lost before the finish (step 5): the owner is made anew with the setup code; the old password and the old key give
+  nothing, a new key is shown, the walk ends.
+- B13 After the finish a person is made on the page: the enrolment code is there at once. The password alone is answered with what
+  to do; the old setup code is refused; with the enrolment code the person sets up the six-digit code and is signed in; the next
+  sign-in asks for password and code only.
+
+B1 to B13 are one test with three walks side by side (own server, data folder and browser each).
 
 ## Load (flood.rs, run by hand)
 An application reads its secret from a second address, with a token over an open connection and as an AWS client with a new
@@ -500,3 +537,43 @@ its own on real files with the limits of an installation.
 - L2 Sign-in flood from a new address with every request.
 - L3 L1 with idle connections, slow headers and slow bodies.
 - L4 HTTP/2 streams that are reset at once.
+
+## Setting up first, then strict (ADR 0006; first_owner.rs, phase.rs)
+Way on:
+- P1 Setup, shares back, owner with password and setup code, second factor, restart, sign-in, finish: each step appears in GET /setup/progress as done, in this order, and no code of an administrator is asked for.
+- P2 The setup code opens the second factor after 25 hours, after 30 days, after a restart and a second time.
+- P3 Browser closed at each step: the progress names the next step, and it can be done from another browser.
+- P4 Forgotten password, lost phone or a wrong name in phase 1: POST /setup/owner makes the owner anew; the old account, its factor and its sessions give nothing any more. Exactly one owner stays.
+- P5 Start again from nothing, open and sealed: the old file stays beside, a new setup code is there, the setup works. A stop at any write leaves the old vault or an empty one, never none.
+- P6 A clock that is hours wrong: the right six digits of the phone answer `clock_differs` with the difference, never a session, but only in the call that completes an enrolment; every other wrong code, single or as a pair, gets the plain refusal, and for the honest case the pages compare the time of GET /status with the clock of the browser. POST /setup/clock repairs it, forwards and backwards, and the next digits work.
+- P7 Finish with a missing step: refused with its name. Finish twice: the second is refused and changes nothing.
+- P8 After the finish: code file gone, progress says closed, a further account gets its enrolment code in the answer of its creation.
+- P9 Vault of 0.1.0-rc.2 with an owner who never signed in, 1 hour and 25 hours old: the setup code is on the console again and opens the way; nothing is lost. After an update of a vault in use nothing changes.
+- P10 Only owner with a lost phone or password in phase 2: shares on the console, new password, code, sign-in. Grants, accounts, machines, settings and secrets stay on.
+- P11 A new account: the code is in the answer; a second code ends the first one.
+- P12 Only owner whose role has an end date (possible in an earlier version): does not count as somebody who can sign in, so the shares
+  open the way of P10 and the full recovery.
+- P13 A vault that was put aside comes back as the manual says: under the name `vault.redb.restored`, with its own shares, closed.
+
+Attacks:
+- PA1 The password of the owner alone, in both phases: no second factor, no session.
+- PA2 A wrong, empty, old or shortened setup code at every route of the setup: refused, counted, nothing changed. The code of before a new start: refused.
+- PA3 Every route that is not part of the setup, in phase 1, as owner, as machine and over the AWS endpoint: `setup_not_finished`. The list of routes comes from the router, so a new route is in the test by itself.
+- PA4 The setup code after the finish at every route: refused, also when somebody puts the file back while the server runs, open or sealed.
+- PA5 The row of the phase removed, damaged, exchanged for an older one or switched off by a recovery: phase 2.
+- PA6 A row that says phase 1 in a vault with one secret, one further grant, account, machine or setting: phase 2.
+- PA7 Vault of an earlier version with a secret, or whose owner once had a second factor: no setup code.
+- PA8 Step for the owner on the console: too few, wrong, foreign or repeated shares, the name of an administrator, of a directory person, of nobody: refused with the same words, recorded, nothing changed. Sealed: says that it has to be opened first.
+- PA9 Two calls at once: finish and new owner, finish and start again, two new owners: one wins, the state fits.
+- PA10 Setup code, password, shares and enrolment code are in no log, audit record, error or Debug text.
+- PA11 Finish without a fresh second factor, without the token of the page, with a session from before the restart only: refused.
+- PA12 The last owner who can sign in: switching off, removing, taking the role, an end date, taking the second factor: refused.
+- PA13 POST /setup/clock in phase 2, or with an absurd time: refused.
+- PA14 A backup restored in place of a vault in phase 1: no setup code of the machine works on it.
+- PA15 Somebody with the password of an enrolled owner guesses single codes and pairs that fit another hour, in both phases: never
+  `clock_differs`, and the same answer in every byte as for a code that fits no hour. A ticket for an enrolment gets it only while the setup is open.
+- PA16 The last owner with a second factor goes, while another owner has none: refused. An owner without a second factor is no way in.
+- PA17 The code file cannot be removed at the finish: it is emptied, the setup is closed in this process whatever the file says then,
+  and an empty file opens nothing in the next process.
+- PA18 A new account whose roles, display name or code cannot be written: no account, no grant and no code stay, and the name is free.
+- PA19 Wrong setup codes at POST /init and at the other calls of the setup from one network (IPv6 /64): counted together.

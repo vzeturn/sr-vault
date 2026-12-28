@@ -2,14 +2,14 @@
 use crate::backup::{
     HOUR, NEW, RESTORE, SHARES, codes, finish, later, make, send, state, with_secret,
 };
-use crate::people::{DIRECTORY_PASSWORD, Directory, Person};
+use crate::people::{DIRECTORY_PASSWORD, Directory, Person, cookie};
 use crate::samples::{Disk, on_disk, open_notice};
 use crate::support::{OWNER, PASSWORD, Reply, Server, hooks};
 use hyper::body::Bytes;
 use serde_json::json;
 use std::sync::Arc;
 use sv_core::{Context, ShareOptions};
-use sv_types::{Dashboard, Outcome, SystemRole};
+use sv_types::{Dashboard, Outcome, RestoreState, SystemRole};
 
 const REVIEWED: &str = "/api/v1/restore/reviewed";
 const DONE: &str = "backup.restore_reviewed";
@@ -110,6 +110,34 @@ async fn a_forged_head_does_not_replace_the_vault() {
         .await;
     assert_ne!(r.status, 200);
     assert!(!s.app().vault.status().sealed);
+}
+
+/// K24.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_file_takes_the_place_of_the_waiting_one() {
+    let (a, shares_a, owner_a, _) = with_secret().await;
+    let (_, wrong) = make(&a, &owner_a).await;
+    let (b, shares_b, owner_b, _) = with_secret().await;
+    let (_, right) = make(&b, &owner_b).await;
+    let n = Server::start().await;
+    let code = n.setup_code();
+    let setup = n.client().with("x-setup-code", code.trim());
+    send(&setup, NEW, &wrong).await.is(200);
+    let one = json!({ "share": shares_a[0] });
+    let r = n.client().post(SHARES, &one).await.is(200);
+    let browser = n.client().with("cookie", &cookie(&r));
+    let given = || async { browser.get(RESTORE).await.is(200).to::<RestoreState>() };
+    assert_eq!(given().await.given, 1);
+    send(&setup, NEW, &Bytes::from_static(b"no backup"))
+        .await
+        .fails(400, "invalid");
+    assert_eq!(given().await.given, 1, "junk changes nothing");
+
+    send(&setup, NEW, &right).await.is(200);
+    let now = given().await;
+    assert!(now.waiting && now.given == 0);
+    let n = finish(n, &shares_b[..3]).await;
+    n.shares("/api/v1/unseal", &shares_b[..3]).await;
 }
 
 /// K19.

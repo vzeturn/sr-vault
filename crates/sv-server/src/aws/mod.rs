@@ -170,7 +170,7 @@ impl From<&Fail> for AwsFail {
             "forbidden" => "AccessDeniedException",
             "not_found" => return Self::not_found(),
             "rate_limited" => "ThrottlingException",
-            "conflict" | "shares_unconfirmed" => "InvalidRequestException",
+            "conflict" | "shares_unconfirmed" | "setup_not_finished" => "InvalidRequestException",
             _ if f.status.is_server_error() => "InternalServiceError",
             _ => "InvalidParameterException",
         };

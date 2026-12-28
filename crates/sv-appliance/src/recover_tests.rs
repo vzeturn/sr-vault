@@ -28,10 +28,17 @@ fn status(sealed: bool, recovery: Option<&str>) -> Value {
         "shares_given": 0, "auto_unseal": false, "time": 0, "recovery": recovery })
 }
 
+/// The setup is not over.
+fn setting_up() -> Value {
+    let mut s = status(false, None);
+    s["setup_open"] = true.into();
+    s
+}
+
 fn answer(recovered: Value, code: Option<&str>) -> io::Result<ConsoleAnswer> {
     let message = code.map(|_| "words of the server");
     let all = json!({ "status": status(false, Some("audit_head")), "recovered": recovered,
-        "code": code, "message": message });
+        "code": code, "message": message, "ways": { "recover": true, "reset_owner": false } });
     Ok(serde_json::from_value(all).unwrap())
 }
 
@@ -49,7 +56,9 @@ struct Vault {
     /// The status of the server. None: it does not answer.
     state: Option<Value>,
     answers: VecDeque<io::Result<ConsoleAnswer>>,
-    /// Set: the calls go to this socket.
+    /// `recover` and `reset_owner`, said when no answer is left. None: the socket is silent.
+    ways: Option<(bool, bool)>,
+    /// Set: the calls go to this socket, and the status comes from there.
     socket: Option<PathBuf>,
     sent: Vec<String>,
 }
@@ -59,6 +68,7 @@ fn vault(answers: Vec<io::Result<ConsoleAnswer>>) -> Vault {
         machine: fake(DataState::Open),
         state: Some(status(false, Some("audit_head"))),
         answers: answers.into(),
+        ways: None,
         socket: None,
         sent: vec![],
     }
@@ -69,6 +79,10 @@ impl Backend for Vault {
         self.machine.call(r)
     }
     fn vault(&mut self) -> io::Result<(sv_types::Status, String)> {
+        if let Some(path) = &self.socket {
+            let now = super::call(path, &ConsoleRequest::default())?;
+            return Ok((now.status.clone(), "AA:BB".into()));
+        }
         let s = self.state.clone().ok_or(ErrorKind::ConnectionRefused)?;
         Ok((serde_json::from_value(s)?, "AA:BB".into()))
     }
@@ -77,10 +91,17 @@ impl Backend for Vault {
     }
     fn recovery(&mut self, r: &ConsoleRequest) -> io::Result<ConsoleAnswer> {
         self.sent.push(serde_json::to_string(r)?);
-        match &self.socket {
-            Some(path) => super::call(path, r),
-            None => self.answers.pop_front().unwrap(),
+        if let Some(path) = &self.socket {
+            return super::call(path, r);
         }
+        if let Some(a) = self.answers.pop_front() {
+            return a;
+        }
+        let (recover, reset_owner) = self.ways.ok_or(ErrorKind::ConnectionRefused)?;
+        let ways = json!({ "recover": recover, "reset_owner": reset_owner });
+        Ok(serde_json::from_value(
+            json!({ "status": self.state, "ways": ways }),
+        )?)
     }
 }
 
@@ -91,30 +112,131 @@ fn screens(b: &mut Vault, l: Lang, answers: &[&str]) -> Vec<String> {
     ui.seen
 }
 
+/// The menu of this moment: the lines above it and the entries.
+fn menu(b: &mut Vault) -> String {
+    let mut ui = Script::new(&["0"]);
+    console::round(&mut ui, b).unwrap();
+    ui.seen.remove(0)
+}
+
+const FIRST: &str = "|Show the state again";
+const RECOVERY: &str = "|Recovery: make a new local account";
+const RESET: &str = "|Owner lost the phone or the password";
+
+/// What the server says in each state is tested there (tests/it/ways_back.rs); the same rows meet the menu here.
 #[test]
 fn the_menu_offers_it_as_the_vault_says() {
-    let items = |state: Option<Value>| {
+    let recover = (true, false);
+    let reset = (false, true);
+    let both = (true, true);
+    let states = [
+        ("nothing is wrong", None, reset),
+        ("the second factor was never set up", None, both),
+        ("the record of the account is damaged", None, recover),
+        ("the record of the second factor is damaged", None, recover),
+        ("both records are damaged", None, recover),
+        ("the row of the person is damaged", None, reset),
+        ("the first of two owners is damaged", None, reset),
+        ("the account is switched off", None, recover),
+        ("the role of the only owner ends", None, recover),
+        ("the owners come only from elsewhere", None, recover),
+        ("a recovery stopped at write 1 to 5", None, recover),
+        ("a recovery stopped at write 6 to 8", None, both),
+        ("the vault asks for it", Some("audit_head"), recover),
+    ];
+    for (state, asks, ways) in states {
         let mut b = vault(vec![]);
-        b.state = state;
-        let mut ui = Script::new(&["0"]);
-        console::round(&mut ui, &mut b).unwrap();
-        ui.seen.remove(0)
-    };
-    let needed = items(Some(status(false, Some("audit_head"))));
-    assert!(
-        needed.contains("! The vault needs recovery: audit_head"),
-        "{needed}"
-    );
-    assert!(needed.contains("|Show the state again|Recovery: make a new emergency account|"));
-    let fine = items(Some(status(false, None)));
-    assert!(!fine.contains("Recovery: make") && !fine.contains("needs recovery"));
-    assert!(
-        fine.ends_with("|Lost the recovery code? Do the recovery again"),
-        "{fine}"
-    );
-    for state in [None, Some(status(true, None))] {
-        let shown = items(state);
-        assert!(!shown.contains("Recovery: make") && !shown.contains("Lost the recovery"));
+        b.state = Some(status(false, asks));
+        b.ways = Some(ways);
+        let shown = menu(&mut b);
+        let here = |what: String| shown.contains(&what);
+        assert_eq!(here("needs recovery".into()), asks.is_some(), "{shown}");
+        match ways {
+            // The only way is the first thing after the state.
+            (true, false) => assert!(here(format!("{FIRST}{RECOVERY}|")), "{state}: {shown}"),
+            // Nothing else is switched off by the first of the two.
+            (true, true) => assert!(
+                shown.ends_with(&format!("{RESET}{RECOVERY}")),
+                "{state}: {shown}"
+            ),
+            _ => assert!(shown.ends_with(RESET), "{state}: {shown}"),
+        }
+        assert_eq!(here(RESET.into()), ways.1, "{state}: {shown}");
+        assert_eq!(here(RECOVERY.into()), ways.0, "{state}: {shown}");
+    }
+}
+
+#[test]
+fn no_way_back_is_offered_that_the_vault_did_not_open() {
+    let fine = Some(status(false, None));
+    for (what, state, ways) in [
+        ("silent", None, Some((true, true))),
+        ("the socket is silent", fine.clone(), None),
+        ("sealed", Some(status(true, None)), Some((false, false))),
+        ("neither", fine, Some((false, false))),
+        ("setting up", Some(setting_up()), Some((true, false))),
+    ] {
+        let mut b = vault(vec![]);
+        (b.state, b.ways) = (state, ways);
+        let shown = menu(&mut b);
+        assert!(shown.contains(FIRST), "{what}: {shown}");
+        assert!(
+            !shown.contains(RECOVERY) && !shown.contains(RESET),
+            "{what}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn the_server_says_whether_the_setup_is_open_and_the_file_only_without_it() {
+    // (the file with the code is there, what the server says) -> (the code is shown, the ways back are offered)
+    for (file, state, (code, ways)) in [
+        // The file came back after the finish, with an old copy of the folder.
+        (true, Some(status(false, None)), (false, true)),
+        (false, Some(status(false, None)), (false, true)),
+        (true, Some(setting_up()), (true, false)),
+        (false, Some(setting_up()), (false, false)),
+        (true, None, (true, false)),
+        (false, None, (false, false)),
+    ] {
+        let mut b = vault(vec![]);
+        b.machine.status.setup_open = file;
+        b.ways = Some((true, true));
+        b.state = state.clone();
+        let shown = menu(&mut b);
+        assert_eq!(shown.contains("Setup code"), code, "{state:?}: {shown}");
+        assert_eq!(
+            shown.contains(&format!("{RESET}{RECOVERY}")),
+            ways,
+            "{state:?}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn the_step_says_why_it_is_offered_when_the_vault_asks_for_nothing() {
+    let no_owner = [
+        "No owner can sign in with a local account of the vault.",
+        "Không chủ sở hữu nào đăng nhập được bằng tài khoản nội bộ của Kho.",
+    ];
+    for (l, no_owner) in [Lang::En, Lang::Vi].into_iter().zip(no_owner) {
+        for reset in [true, false] {
+            let mut b = vault(vec![]);
+            b.state = Some(status(false, None));
+            b.ways = Some((true, reset));
+            let shown = screens(&mut b, l, &["0"]).remove(0);
+            assert!(shown.contains(no_owner), "{shown}");
+            // The entry that does less is named when it is open, and never when it would be refused.
+            let other = crate::owner_reset::name(l);
+            assert_eq!(shown.contains(other), reset, "{shown}");
+            assert_eq!(shown.contains("SAML"), !reset, "{shown}");
+            for no in ["needs recovery", "cần khôi phục", "null", "None"] {
+                assert!(!shown.contains(no), "{no}: {shown}");
+            }
+        }
+        let mut b = vault(vec![asked()]);
+        let shown = screens(&mut b, l, &["0"]).remove(0);
+        assert!(shown.contains(": audit_head") && !shown.contains(no_owner));
     }
 }
 
@@ -134,7 +256,7 @@ fn the_step_shows_the_code_once_and_clears_the_screen() {
         assert_eq!(seen.last().unwrap(), "clear");
         let all = seen.join("\n");
         assert!(SHARES.iter().all(|s| !all.contains(s)) && !all.contains(PASSWORD));
-        assert_eq!(b.sent[0], "{\"recover\":null}");
+        assert_eq!(b.sent[0], "{\"recover\":null,\"reset_owner\":null}");
         for s in SHARES {
             assert!(b.sent[1].contains(s));
         }
@@ -348,4 +470,199 @@ fn against_the_console_socket_of_the_real_server() {
     // The server is gone: said at once, nothing is asked.
     let seen = screens(&mut b, Lang::En, &[]);
     assert!(seen[0].contains("cannot be reached"), "{seen:?}");
+}
+
+impl Real {
+    /// The shares are confirmed and the setup is over.
+    fn finish(&self) {
+        let mut set = None;
+        for share in &self.shares[..3] {
+            let body = json!({ "share": share }).to_string();
+            let port = self.running.address.port();
+            let path = "/api/v1/init/confirm";
+            let a = crate::https::call(port, "POST", path, set.as_ref(), body.as_bytes()).unwrap();
+            assert_eq!(a.status, 200);
+            set = a.share_set;
+        }
+        sv_server::first_owner::end(&self.running.app, &sv_core::Context::system("tests")).unwrap();
+    }
+    /// The only owner gets an end date. The core wants one owner without: here a group of a way that is not set up.
+    fn end_the_role(&self) {
+        let (vault, by) = (&self.running.app.vault, sv_core::Context::system("tests"));
+        let mut role = vault.list_grants(&by).unwrap().remove(0);
+        let mut group = role.clone();
+        group.id = String::new();
+        group.subject_kind = sv_types::SubjectKind::SamlGroup;
+        group.subject = "vault-admins".into();
+        vault.put_grant(&by, group).unwrap();
+        role.expires_at = Some(i64::MAX);
+        vault.put_grant(&by, role).unwrap();
+    }
+}
+
+/// From the menu to the new owner, against the real server: the entry that is shown is the one that is accepted.
+#[test]
+fn the_entry_of_the_menu_leads_to_the_accepted_recovery() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for (state, reset) in [
+        ("no second factor", true),
+        ("switched off", false),
+        ("the role ends", false),
+    ] {
+        let here = real(&rt);
+        here.finish();
+        let auth = here.running.app.auth().ok().unwrap();
+        match state {
+            "switched off" => auth
+                .sign_in
+                .set_local_enabled("first.owner", false)
+                .unwrap(),
+            "the role ends" => here.end_the_role(),
+            _ => {}
+        }
+        let mut b = vault(vec![]);
+        b.socket = Some(sv_server::console::socket(&here.dir.path().join("data")));
+        let shown = menu(&mut b);
+        assert_eq!(shown.contains(RESET), reset, "{state}: {shown}");
+        // The number of the entry, counted from the first one.
+        let entries = &shown[shown.rfind(FIRST).unwrap() + 1..];
+        let number = entries
+            .split('|')
+            .position(|e| RECOVERY.ends_with(e))
+            .unwrap_or_else(|| panic!("{state}: {shown}"))
+            .to_string();
+        let [one, two, three, ..] = here.shares.as_slice() else {
+            panic!("shares")
+        };
+        let mut answers = vec![number.as_str()];
+        answers.extend(typed([one, two, three]));
+        let mut ui = Script::new(&answers);
+        console::round(&mut ui, &mut b).unwrap();
+        let seen = ui.seen;
+        assert!(
+            seen[1].contains("No owner can sign in with a local account of the vault."),
+            "{state}: {}",
+            seen[1]
+        );
+        assert!(
+            seen[seen.len() - 2].contains("Account: new.owner|Enrolment code"),
+            "{state}: {}",
+            seen[seen.len() - 2]
+        );
+        rt.block_on(here.running.stop());
+    }
+}
+
+/// Go on, three shares, the name of the owner, the password twice.
+fn reset_screens(b: &mut Vault, l: Lang, answers: &[&str]) -> Vec<String> {
+    let mut ui = Script::new(answers);
+    crate::owner_reset::run(&mut ui, b, l).unwrap();
+    assert!(ui.answers.is_empty(), "not all was asked: {:?}", ui.seen);
+    ui.seen
+}
+
+#[test]
+fn during_the_setup_the_console_shows_the_code_and_no_recovery() {
+    let mut b = vault(vec![]);
+    b.machine.status.setup_open = true;
+    b.state = Some(setting_up());
+    let mut ui = Script::new(&["0"]);
+    console::round(&mut ui, &mut b).unwrap();
+    let shown = &ui.seen[0];
+    assert!(shown.contains("Setup code: "), "{shown}");
+    assert!(
+        shown.contains("Open https://10.0.0.20/ and type this code."),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("good until the setup is finished"),
+        "{shown}"
+    );
+    for gone in ["needs recovery", "Recovery: make", "Owner lost"] {
+        assert!(!shown.contains(gone), "{gone}: {shown}");
+    }
+}
+
+#[test]
+fn a_reset_of_the_owner_sends_its_own_request_and_shows_the_code_once() {
+    let mut b = vault(vec![asked(), done()]);
+    let seen = reset_screens(&mut b, Lang::En, &ALL);
+    let shown = &seen[seen.len() - 2];
+    assert!(
+        shown.contains("Account: new.owner|Enrolment code, shown only once: MADE-UP-CODE"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("sign in with this name and the new password"),
+        "{shown}"
+    );
+    assert_eq!(
+        seen.iter().filter(|s| s.contains("MADE-UP-CODE")).count(),
+        1
+    );
+    assert_eq!(b.sent.len(), 2);
+    assert!(b.sent[1].contains("\"reset_owner\":{") && b.sent[1].contains("\"recover\":null"));
+    // What was typed is on no screen.
+    assert!(
+        !seen
+            .iter()
+            .any(|s| s.contains(PASSWORD) || s.contains(SHARES[0]))
+    );
+}
+
+#[test]
+fn going_back_from_the_reset_sends_nothing_but_the_question() {
+    for answers in [&["0"][..], &["1", SHARES[0], "<back>"][..]] {
+        let mut b = vault(vec![asked()]);
+        let mut ui = Script::new(answers);
+        crate::owner_reset::run(&mut ui, &mut b, Lang::En).unwrap();
+        assert_eq!(b.sent.len(), 1, "{:?}", ui.seen);
+    }
+}
+
+#[test]
+fn every_refused_reset_names_the_next_step() {
+    let codes = [
+        "invalid",
+        "too_large",
+        "not_initialised",
+        "setup_not_finished",
+        "sealed",
+        "restarting",
+        "bad_share",
+        "something_new",
+    ];
+    let mut seen_words = std::collections::BTreeSet::new();
+    for code in codes {
+        let all = json!({ "status": status(false, None), "code": code });
+        let mut b = vault(vec![asked(), Ok(serde_json::from_value(all).unwrap())]);
+        let seen = reset_screens(&mut b, Lang::En, &ALL);
+        let last = seen.last().unwrap();
+        assert!(last.ends_with("Nothing was changed."), "{code}: {last}");
+        seen_words.insert(last.clone());
+    }
+    assert_eq!(seen_words.len(), codes.len());
+}
+
+#[test]
+fn a_reset_of_a_sealed_silent_or_mute_vault_says_so() {
+    for (state, word) in [
+        (status(true, None), "open it with the shares first"),
+        (Value::Null, "cannot be reached"),
+    ] {
+        let mut b = vault(vec![]);
+        b.answers.push_back(if state.is_null() {
+            Err(ErrorKind::ConnectionRefused.into())
+        } else {
+            Ok(serde_json::from_value(json!({ "status": state })).unwrap())
+        });
+        let seen = reset_screens(&mut b, Lang::En, &[]);
+        assert!(seen.len() == 1 && seen[0].contains(word), "{seen:?}");
+    }
+    let mut b = vault(vec![asked(), Err(ErrorKind::TimedOut.into())]);
+    let seen = reset_screens(&mut b, Lang::En, &ALL);
+    assert!(
+        seen.last().unwrap().contains("it is not known whether"),
+        "{seen:?}"
+    );
 }

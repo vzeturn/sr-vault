@@ -9,6 +9,33 @@ use std::net::IpAddr;
 
 pub const MAX_LINE: u64 = 64 * 1024;
 
+/// The clock is never set to a time before this program was made, nor to one of more than twenty years later.
+pub const CLOCK_FROM_MS: i64 = build_date_ms();
+pub const CLOCK_UNTIL_MS: i64 = CLOCK_FROM_MS + 20 * 366 * 86_400_000;
+
+/// The date that the build of the image gives to every file. Without one it is the date of the first image.
+const fn build_date_ms() -> i64 {
+    const FIRST: i64 = 1_798_070_400;
+    let Some(text) = option_env!("SOURCE_DATE_EPOCH") else {
+        return FIRST * 1000;
+    };
+    let digits = text.as_bytes();
+    let (mut seconds, mut i) = (0_i64, 0);
+    while i < digits.len() {
+        // Eleven digits are the year 5138. A longer number or another sign is a mistake of the build.
+        if i > 10 || !digits[i].is_ascii_digit() {
+            return FIRST * 1000;
+        }
+        seconds = seconds * 10 + (digits[i] - b'0') as i64;
+        i += 1;
+    }
+    if seconds < FIRST {
+        FIRST * 1000
+    } else {
+        seconds * 1000
+    }
+}
+
 /// Who is on the other side, from SO_PEERCRED.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -57,6 +84,10 @@ pub enum Request {
     },
     PreviousSlot,
     Restart,
+    /// Milliseconds since 1970. Only while the setup of the vault is open.
+    SetClock {
+        time: i64,
+    },
     PowerOff,
     /// Opens the rights of the console for 5 minutes on this connection.
     Login {
@@ -246,6 +277,7 @@ impl Request {
                 | R::Unban { .. }
                 | R::Bans
                 | R::Restart
+                | R::SetClock { .. }
                 | R::PowerOff
                 | R::Events { .. },
             ) => Verdict::Yes,
@@ -322,6 +354,7 @@ mod tests {
         for r in [
             Request::SetConfig { config: cfg },
             Request::Restart,
+            Request::SetClock { time: 1 },
             up(UpdateSource::Uploaded("a".into()), false),
         ] {
             assert_eq!(r.allowed(Role::Vault, false), Verdict::Yes);

@@ -15,11 +15,14 @@ pub fn role_grants(app: &App, ctx: &Context, id: &str) -> Result<Vec<Grant>, Fai
     Ok(all)
 }
 
-/// A role with an end date is no way in: it ends by itself, and nobody is asked then.
+/// A role with an end date is no way in: it ends by itself, and nobody is asked then. The recovery with the shares asks
+/// the same, or a vault with nothing but such an owner would have no way back.
+pub fn is_lasting_owner(g: &Grant) -> bool {
+    g.system_role == Some(SystemRole::Owner) && g.expires_at.is_none()
+}
+
 fn is_way_in(g: &Grant) -> bool {
-    g.subject_kind == SubjectKind::User
-        && g.system_role == Some(SystemRole::Owner)
-        && g.expires_at.is_none()
+    g.subject_kind == SubjectKind::User && is_lasting_owner(g)
 }
 
 pub fn is_owner(app: &App, ctx: &Context, id: &str) -> Result<bool, Fail> {
@@ -29,7 +32,16 @@ pub fn is_owner(app: &App, ctx: &Context, id: &str) -> Result<bool, Fail> {
 /// With the last break-glass owner the way back into the vault would be gone when the identity provider is down.
 pub fn keep_a_way_in(app: &App, auth: &Auth, ctx: &Context, leaving: &str) -> Result<(), Fail> {
     for other in auth.local.list()? {
-        if other.enabled && other.id != leaving && is_owner(app, ctx, &other.id)? {
+        if other.enabled
+            && other.id != leaving
+            && is_owner(app, ctx, &other.id)?
+            // Without a second factor the account opens nothing. A damaged one is none.
+            && auth
+                .sign_in
+                .totp()
+                .is_enrolled(&local_id(&other.id))
+                .unwrap_or(false)
+        {
             return Ok(());
         }
     }

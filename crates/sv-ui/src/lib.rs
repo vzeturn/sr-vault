@@ -11,6 +11,7 @@ pub mod calls;
 pub mod entra;
 mod forms;
 mod gate;
+pub mod guide;
 pub mod i18n;
 mod icons;
 mod labels;

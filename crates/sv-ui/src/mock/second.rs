@@ -6,6 +6,9 @@ use crate::api::Verb::{self, Get, Post};
 use std::collections::BTreeMap;
 use sv_types::*;
 
+/// Questions about a restore until the new server answers: one to the old one, one to nobody, then the new one.
+pub const AWAY: u8 = 3;
+
 #[derive(Default)]
 pub struct Second {
     /// Shares that were shown and how many of them have to come back.
@@ -14,6 +17,9 @@ pub struct Second {
     given: Vec<String>,
     /// After a setup nothing else works until the shares came back.
     pub blocked: bool,
+    pub setup: super::setup::Setup,
+    /// Questions about a restore that are still answered as by a server that ends: the first says it is done.
+    pub away: u8,
     changes: Vec<ChangeRequest>,
     waiting: BTreeMap<Id, SecretInput>,
     people: Vec<Person>,

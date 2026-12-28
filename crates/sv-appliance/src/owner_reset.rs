@@ -1,0 +1,146 @@
+//! "An owner lost the phone or the password" on the console (docs/tests/sv-appliance.md). The words and the steps
+//! need only a `Backend` and a `Ui`, so another form of the console can use them. Nothing typed or shown is logged.
+use crate::console::Backend;
+use crate::recover::ask_all;
+use crate::ui::{Lang, Ui};
+use std::io;
+use sv_types::recovery::{ConsoleRequest, ResetOwnerRequest};
+use zeroize::Zeroize as _;
+
+/// The line of the menu.
+pub fn name(l: Lang) -> &'static str {
+    match l {
+        Lang::Vi => "Chủ sở hữu mất điện thoại hoặc quên mật khẩu",
+        Lang::En => "Owner lost the phone or the password",
+    }
+}
+
+/// The whole step. Going back anywhere sends nothing.
+pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
+    let title = l.t("Chủ sở hữu", "Owner");
+    let Ok(now) = b.recovery(&ConsoleRequest::default()) else {
+        let text = l.t(
+            "! Không liên lạc được với Kho. Chưa có gì thay đổi. Chờ một phút rồi làm lại.",
+            "! The vault cannot be reached. Nothing was changed. Wait a minute and do it again.",
+        );
+        return ui.message(title, &[text.into()]);
+    };
+    if !now.status.initialised {
+        return ui.message(title, &[refusal(l, "not_initialised").into()]);
+    }
+    if now.status.sealed {
+        return ui.message(title, &[refusal(l, "sealed").into()]);
+    }
+    let intro: Vec<String> = vec![
+        l.t(
+            "Hãy chuẩn bị các mảnh khóa và tên đăng nhập của chủ sở hữu.",
+            "Have the key shares and the sign-in name of the owner at hand.",
+        )
+        .into(),
+        l.t(
+            "Mật khẩu cũ, điện thoại cũ và các phiên đăng nhập của tài khoản này sẽ hết hiệu lực. Không có gì khác bị tắt.",
+            "The old password, phone and sessions of this account end. Nothing else is switched off.",
+        )
+        .into(),
+    ];
+    let choice = [
+        l.t("Không, quay lại", "No, go back").into(),
+        l.t("Tiếp tục", "Go on").into(),
+    ];
+    if ui.menu(title, &mut || intro.clone(), &choice)? != 1 {
+        return Ok(());
+    }
+    let hint = l.t("Tên đăng nhập của chủ sở hữu", "Sign-in name of the owner");
+    let shares = now.status.shares_needed.max(1);
+    let Some(mut typed) = ask_all(ui, l, title, hint, shares)? else {
+        return Ok(());
+    };
+    // Taken, not copied: each of the two wipes what it holds when it is dropped.
+    let ask = ConsoleRequest {
+        recover: None,
+        reset_owner: Some(ResetOwnerRequest {
+            shares: std::mem::take(&mut typed.shares),
+            owner_username: std::mem::take(&mut typed.owner_username),
+            owner_password: std::mem::take(&mut typed.owner_password),
+        }),
+    };
+    let answer = b.recovery(&ask);
+    drop(ask);
+    let Ok(a) = answer else {
+        let text = l.t(
+            "! Không có câu trả lời: không biết bước này đã xong hay chưa. Hãy làm lại; chỉ mã cuối cùng có hiệu lực.",
+            "! No answer: it is not known whether the step was done. Do it again; only the last code counts.",
+        );
+        return ui.message(title, &[text.into()]);
+    };
+    let Some(done) = &a.recovered else {
+        let mut lines = vec![refusal(l, a.code.as_deref().unwrap_or_default()).to_owned()];
+        lines.extend(a.message.clone());
+        return ui.message(title, &lines);
+    };
+    let mut lines = vec![
+        format!("{}: {}", l.t("Tài khoản", "Account"), done.owner_username),
+        format!(
+            "{}: {}",
+            l.t("Mã đăng ký, chỉ hiện một lần", "Enrolment code, shown only once"),
+            done.enrol_code
+        ),
+        l.t(
+            "Làm ngay: mở trang của Kho, đăng nhập bằng tên này và mật khẩu mới, nhập Mã đăng ký, rồi cài Mã 6 số trên điện thoại.",
+            "Do now: open the page of the vault, sign in with this name and the new password, type the enrolment code, then set up the six-digit code on the phone.",
+        )
+        .into(),
+        l.t(
+            "Mã bị mất hoặc hết hạn: làm lại bước này.",
+            "If the code is lost or has expired: do this step again.",
+        )
+        .into(),
+    ];
+    let shown = ui.message(title, &lines);
+    lines.zeroize();
+    // Also when the screen failed: the code does not stay.
+    ui.clear()?;
+    shown
+}
+
+/// The words for a code of the server, each with the next step. An unknown code is a refusal like the others.
+fn refusal(l: Lang, code: &str) -> &'static str {
+    let (vi, en) = match code {
+        "invalid" => (
+            "! Tên hoặc mật khẩu mới không được chấp nhận. Kiểm tra tên đăng nhập của chủ sở hữu, dùng mật khẩu dài hơn rồi làm lại. Chưa có gì thay đổi.",
+            "! The name or the new password was not accepted. Check the sign-in name of the owner, use a longer password and do it again. Nothing was changed.",
+        ),
+        "too_large" => (
+            "! Dữ liệu nhập quá dài. Làm lại và nhập ngắn hơn. Chưa có gì thay đổi.",
+            "! What was typed is too long. Do it again with less. Nothing was changed.",
+        ),
+        "not_initialised" => (
+            "! Kho chưa được thiết lập: mở trang của Kho để thiết lập. Chưa có gì thay đổi.",
+            "! The vault is not set up: open its page to set it up. Nothing was changed.",
+        ),
+        "setup_not_finished" => (
+            "! Kho đang thiết lập: mở trang của Kho và dùng Mã thiết lập. Chưa có gì thay đổi.",
+            "! The setup is not finished: open the page of the vault and use the setup code. Nothing was changed.",
+        ),
+        "sealed" => (
+            "! Kho đang niêm phong: chọn mở niêm phong bằng mảnh khóa trước. Chưa có gì thay đổi.",
+            "! The vault is sealed: open it with the shares first. Nothing was changed.",
+        ),
+        "restarting" => (
+            "! Kho đang khởi động lại: chờ một phút rồi làm lại. Chưa có gì thay đổi.",
+            "! The vault is restarting: wait a minute and do it again. Nothing was changed.",
+        ),
+        "bad_share" => (
+            "! Mảnh khóa sai, thiếu, hoặc của Kho khác. Kiểm tra từng mảnh rồi làm lại. Chưa có gì thay đổi.",
+            "! A share is wrong, of another vault, or there are too few. Check each one and do it again. Nothing was changed.",
+        ),
+        _ => (
+            "! Kho đã từ chối. Chọn xem lại trạng thái rồi làm lại. Chưa có gì thay đổi.",
+            "! The vault refused. Show the state again, then try again. Nothing was changed.",
+        ),
+    };
+    match l {
+        Lang::Vi => vi,
+        Lang::En => en,
+    }
+}

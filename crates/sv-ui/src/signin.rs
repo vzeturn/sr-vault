@@ -77,6 +77,10 @@ fn goes_by_itself(m: &AuthMethods) -> bool {
 pub struct Flow {
     pub done: Callback<SignedIn>,
     pub back: Callback<()>,
+    /// The words of the way back from the code page: where it leads differs.
+    pub back_label: crate::i18n::L,
+    /// The button that sends the six digit code.
+    pub send_label: crate::i18n::L,
 }
 
 fn opened(s: SignedIn) {
@@ -92,19 +96,27 @@ pub fn page() -> impl IntoView {
     let methods = fetch::<AuthMethods>(|| "/auth/methods".into());
     let way = RwSignal::new(Way::Usual);
     let next = RwSignal::new(None::<NextFactor>);
+    let kinds = RwSignal::new(Kinds::default());
     let failed = app().route.with_untracked(|r| *r == Route::SignInFailed) || browser::noted(TRIED);
     let flow = Flow {
         done: Callback::new(opened),
         back: Callback::new(move |()| next.set(None)),
+        back_label: k!(back_to_signin),
+        send_label: k!(signin_send),
     };
     frame(
         view! { <h2>{t!(signin_side_title)}</h2><p>{t!(signin_side_text)}</p> },
         view! {
             {move || app().ended.get().map(|l| notice("info", t(l)))}
             {move || match next.get() {
-                Some(n) if n.enrolled => code_form(n.ticket.clone(), None, flow).into_any(),
+                Some(n) if n.enrolled => {
+                    view! { {code_form(n.ticket.clone(), None, flow)}{lost_help(kinds.get_untracked())} }.into_any()
+                }
                 Some(n) => enrol(n.ticket.clone(), flow).into_any(),
-                None => show(methods, move |m| first(m, failed, way, next)).into_any(),
+                None => show(methods, move |m| {
+                    kinds.set(Kinds::of(&m));
+                    first(m, failed, way, next)
+                }).into_any(),
             }}
         },
     )
@@ -193,6 +205,7 @@ fn choose(
     let label = m.sso_label.clone();
     let off = m.off_after_recovery.clone();
     let sso = m.saml || m.microsoft;
+    let kinds = Kinds::of(&m);
     move || {
         if way.get() == Way::Emergency {
             return view! {
@@ -201,6 +214,20 @@ fn choose(
                     <p class="lead">{t!(emergency_text)}</p>
                     {password_form("/auth/local", k!(username), next)}
                     <p class="quiet"><button type="button" class="link" on:click=move |_| way.set(Way::Usual)>{t!(back_to_signin)}</button></p>
+                    {lost_help(kinds.clone())}
+                </div>
+            }
+            .into_any();
+        }
+        // Local accounts are all there is: their form is the sign-in page, not a way for emergencies.
+        if !sso && !m.ldap && m.local {
+            return view! {
+                <div class="stack">
+                    <h1>{t!(signin_title)}</h1>
+                    {crate::pages::recovery::off_ways(off.clone(), label.clone())}
+                    <p class="lead">{t!(help.local_only)}</p>
+                    {password_form("/auth/local", k!(username), next)}
+                    {lost_help(Kinds::default())}
                 </div>
             }
             .into_any();
@@ -227,6 +254,7 @@ fn choose(
                 {(!sso && !m.ldap).then(|| notice("info", t!(no_methods)))}
                 // Always there: it is the way back when the identity provider or the directory does not work.
                 <p class="quiet"><button type="button" class="link" on:click=move |_| way.set(Way::Emergency)>{t!(emergency_link)}</button></p>
+                {lost_help(kinds.clone())}
             </div>
         }
         .into_any()
@@ -274,6 +302,16 @@ impl Codes {
         });
     }
     pub fn view(self, id: &'static str, next_id: &'static str, job: Job) -> impl IntoView {
+        // Any failure but the request for a second code may come from a clock that is off.
+        let refused = Memo::new(move |_| {
+            job.err
+                .with(|e| e.as_ref().is_some_and(|e| !e.is("two_codes_needed")))
+        });
+        Effect::new(move |_| {
+            if refused.get() {
+                app().read_clock();
+            }
+        });
         view! {
             {field(id, k!(totp_code), self.code).auto("one-time-code").mono().required().focus().view()}
             {move || self.two.get().then(|| view! {
@@ -283,6 +321,7 @@ impl Codes {
                 let kind = if e.is("two_codes_needed") { "warn" } else { "bad" };
                 notice(kind, crate::ui::fail_text(e))
             })}
+            {move || refused.get().then(crate::pages::guide_ways::clock_note)}
         }
     }
 }
@@ -332,6 +371,68 @@ pub fn confirm_code(
             </form>
         },
     )
+}
+
+/// Which kinds of account sign in here beside the local ones.
+#[derive(Clone, Default)]
+pub struct Kinds {
+    pub directory: bool,
+    /// The name of the single sign-on, if there is one.
+    pub provider: Option<String>,
+}
+
+impl Kinds {
+    fn of(m: &AuthMethods) -> Self {
+        let provider = if m.microsoft {
+            Some("Microsoft".to_owned())
+        } else {
+            m.saml.then(|| m.sso_label.clone())
+        };
+        Kinds {
+            directory: m.ldap,
+            provider,
+        }
+    }
+}
+
+/// What a person reads who cannot get in any more. Each kind of account that can sign in here says what is true for it.
+pub fn lost_help(kinds: Kinds) -> impl IntoView {
+    let Kinds {
+        directory,
+        provider,
+    } = kinds;
+    let named = |text: fn() -> &'static str, name: &str| {
+        let name = name.to_owned();
+        move || fill(text(), &[("name", &name)])
+    };
+    let phone = provider
+        .as_deref()
+        .map(|name| named(|| tx().help.phone_provider, name));
+    let password = provider.as_deref().map(|name| {
+        (
+            named(|| tx().help.kind_provider, name),
+            named(|| tx().help.password_provider, name),
+        )
+    });
+    view! {
+        <div class="lost">
+            <details>
+                <summary>{t!(help.lost_phone)}</summary>
+                <p>{t!(help.phone_all)}</p>
+                {phone.map(|line| view! { <p>{line}</p> })}
+                <p>{t!(place.only_owner)}</p>
+            </details>
+            <details>
+                <summary>{t!(help.lost_password)}</summary>
+                <dl>
+                    <dt>{t!(help.kind_local)}</dt><dd>{t!(help.password_local)}</dd>
+                    {directory.then(|| view! { <dt>{t!(help.kind_directory)}</dt><dd>{t!(help.password_directory)}</dd> })}
+                    {password.map(|(kind, what)| view! { <dt>{kind}</dt><dd>{what}</dd> })}
+                </dl>
+                <p>{t!(place.only_owner)}</p>
+            </details>
+        </div>
+    }
 }
 
 fn password_form(
@@ -394,8 +495,8 @@ pub fn code_form(ticket: String, heading: Option<crate::i18n::L>, flow: Flow) ->
             {heading.is_none().then(|| view! { <h1>{t!(totp_title)}</h1><p class="lead">{t!(totp_text)}</p> })}
             {heading.map(|h| view! { <h2>{t(h)}</h2> })}
             {codes.view("totp", "totp-next", job)}
-            <footer>{submit("btn primary wide", k!(signin_send), job)}</footer>
-            <p class="quiet"><button type="button" class="link" on:click=move |_| flow.back.run(())>{t!(back_to_signin)}</button></p>
+            <footer>{submit("btn primary wide", flow.send_label, job)}</footer>
+            <p class="quiet"><button type="button" class="link" on:click=move |_| flow.back.run(())>{t(flow.back_label)}</button></p>
         </form>
     }
 }
@@ -406,6 +507,7 @@ pub fn enrol(ticket: String, flow: Flow) -> impl IntoView {
     let made = RwSignal::new(None::<TotpEnrolment>);
     let job = Job::new();
     let ticket = StoredValue::new(ticket);
+    let back = flow.back;
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         job.run(
@@ -426,26 +528,34 @@ pub fn enrol(ticket: String, flow: Flow) -> impl IntoView {
             <form on:submit=send>
                 <h1>{t!(enrol_title)}</h1>
                 <p class="lead">{t!(enrol_text)}</p>
+                <p>{t!(help.enrol_who)}" "{t!(help.enrol_without)}</p>
+                <p class="quiet">{t!(place.only_owner)}</p>
                 {field("enrol-code", k!(enrol_code), code).mono().hint(k!(enrol_code_hint)).required().focus().view()}
                 {job.error_line()}
                 <footer>{submit("btn primary wide", k!(go_on), job)}</footer>
+                <p class="quiet">
+                    <button type="button" class="link" on:click=move |_| back.run(())>{t!(back_to_signin)}</button>
+                </p>
             </form>
         }
         .into_any(),
-        Some(e) => {
-            let key = e.secret_base32.clone();
-            view! {
-                <div class="stack">
-                    <h1>{t!(enrol_scan)}</h1>
-                    <p class="lead">{t!(enrol_scan_text)}</p>
-                    {qr(&e.otpauth_uri)}
-                    <details><summary>{t!(enrol_by_hand)}</summary>{code_block(Signal::derive(move || key.clone()), true)}</details>
-                    {code_form(e.ticket.clone(), Some(k!(enrol_check)), flow)}
-                </div>
-            }
-            .into_any()
-        }
+        Some(e) => scan(e, flow, None).into_any(),
     }
+    }
+}
+
+/// The QR code of a new second factor, the typed key, and the first code.
+pub fn scan(e: TotpEnrolment, flow: Flow, below_heading: Option<AnyView>) -> impl IntoView {
+    let key = e.secret_base32.clone();
+    view! {
+        <div class="stack">
+            <h1>{t!(enrol_scan)}</h1>
+            {below_heading}
+            <p class="lead">{t!(enrol_scan_text)}</p>
+            {qr(&e.otpauth_uri)}
+            <details><summary>{t!(enrol_by_hand)}</summary>{code_block(Signal::derive(move || key.clone()), true)}</details>
+            {code_form(e.ticket.clone(), Some(k!(enrol_check)), flow)}
+        </div>
     }
 }
 

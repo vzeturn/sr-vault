@@ -36,6 +36,7 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - While the data partition is locked only unlock, status, restart and power off work; restart and power off need no password then (an open machine asks for it).
 - An event that cannot be written to the disk still reaches the audit chain; one damaged line does not lose the other events.
 - A key file on the disk (no TPM): the console says so for as long as the vault runs.
+- The clock is set for the server only while there is a setup code, and only to a time that can be (A); the time service forgets the time it kept; a machine without a hardware clock gets its time all the same.
 - Setup code: the file of the server, shown as long as it exists. A link, a long file, control characters or small letters in it: nothing is shown (A).
 - The server gets its settings file before it starts, new at every change of the network, and also when the settings are damaged.
 - Debug output of a request never contains a password, key or share (A).
@@ -73,7 +74,9 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - Console: network change not confirmed returns; every action asks for the password.
 
 ## Recovery on the console (unit; one case against the console socket of the real server)
-- The vault reports no reason: the recovery is not offered as a step to take; only "lost the code" is there while the vault is open, and the server refuses it when an owner can sign in.
+- The menu offers what the server says is open (`ways` in its answer), never more: only the recovery, only the owner step, both (the owner step first, it switches nothing off), or none. Sealed, not set up, setup open, or no answer on the socket: none.
+- One case for each state of the server that has no usable owner although the vault reports nothing: account damaged, second factor damaged, recovery stopped half way, role with an end date. Each time the menu shows the recovery, and the walk from its entry ends with a new owner (against the real server).
+- The recovery without a reason of the vault says in both languages that no owner can sign in, and what to try first.
 - Sealed: the screen says to open the vault with the shares first, nothing is asked and nothing is sent.
 - Too few shares, a wrong share, a share of another vault: refused (bad_share), nothing was changed.
 - Conflict, restarting, sealed, not initialised, invalid, too large, an unknown code: each has its own words and "nothing was changed".
@@ -110,6 +113,17 @@ then stored once more at most, never again and again, and new events are never h
 - A wrong console password, a wrong recovery key, changed allowed networks and an installed older version appear with their names.
   An event made while the data partition was locked is kept when it opens (A).
 - An auditor sees the records; the syslog sender sends them.
+
+## Setting up first, then strict: the console (unit, scripted answers; ADR 0006)
+How it can go wrong: state changes while the menu is open, going back half way, empty value, two different passwords, no connection, no answer, unknown refusal, code or secret left on screen.
+- While the setup is open: the setup code, "open https://ADDRESS and type it", good until the setup is finished; no recovery line and no recovery or owner step in the menu. No address: the text says so. No code from the root service: no code line, no crash.
+- Setup finished and vault open: "Owner lost the phone or the password" is in the menu. Sealed, not set up or setup open: not offered; if the state changed while the menu was open, the step says what to do first and sends nothing.
+- The full recovery is offered only when the server would accept it. There is no "again" entry; a lost code of the emergency account is the owner step.
+- Whether the setup is open says the server as long as it answers; the code file of the root service counts only while it does not. File put back after the finish: no code and no setup words on the screen, and the ways back are offered. Server says open but there is no file: no code line and no way back. Server away: the file decides, as at the start.
+- Owner step: shares, account name, new password twice. Going back anywhere sends nothing; empty values and passwords that differ are asked again; the request has reset_owner and no recover.
+- Done: the code is on one screen, once, with what to do next; then the screen is cleared. Shares and password are on no screen.
+- Each refusal has words that tell the next step and that nothing was changed, unknown codes included. No answer: it is not known whether it was done; do it again, only the last code counts.
+- The texts and questions of the owner step do not depend on the root service (sysd), so another form of the console can use them.
 
 ## Not included in v0.1.0
 Uploading an update in the browser, changing the network in the browser and banning addresses in the firewall: no page of the server asks the helper for them. The helper's requests for them exist and keep their tests above, but no line here is a promise of the product; the console is the way to update and to change the network. There is no break-glass action at the console: the emergency account of the server is the only emergency way in.

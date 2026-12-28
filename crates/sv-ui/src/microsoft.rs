@@ -298,6 +298,8 @@ fn factor(f: MicrosoftLinkFactor, back: String, stage: RwSignal<Stage>) -> impl 
     let flow = signin::Flow {
         done,
         back: Callback::new(|()| browser::load("/signin?manual=1")),
+        back_label: k!(back_to_signin),
+        send_label: k!(signin_send),
     };
     let ticket = f.ticket.clone();
     view! {
@@ -313,6 +315,10 @@ fn factor(f: MicrosoftLinkFactor, back: String, stage: RwSignal<Stage>) -> impl 
             } else {
                 signin::enrol(ticket, flow).into_any()
             }}
+            {signin::lost_help(signin::Kinds {
+                    directory: false,
+                    provider: Some("Microsoft".to_owned()),
+                })}
         </div>
     }
 }

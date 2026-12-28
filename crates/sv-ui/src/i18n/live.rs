@@ -18,7 +18,6 @@ catalogue! {
     err_csrf: "Trang này đã cũ. Hãy tải lại trang rồi thử lại." | "This page is out of date. Reload it and try again.";
     err_step_up: "Hãy xác nhận lại danh tính rồi thử lại." | "Confirm your identity again and retry.";
     err_step_old: "Dịch vụ đăng nhập đã không hỏi lại bạn, hoặc đồng hồ của dịch vụ đó sai." | "The sign-in service did not ask you again, or its clock is wrong.";
-    err_recovery: "Không chứng minh được dữ liệu đã lưu. Chủ sở hữu phải xác nhận bằng các mảnh khôi phục trên màn hình của máy chủ." | "The stored data cannot be proven. An owner must confirm it with the recovery shares on the server console.";
     err_slow: "Yêu cầu mất quá nhiều thời gian. Hãy thử lại." | "The request took too long. Try again.";
     err_not_set_up: "Kho chưa được thiết lập." | "The vault is not set up yet.";
     grp_person: "Người và tài khoản" | "People and accounts";
@@ -97,6 +96,18 @@ catalogue! {
     act_restore_start: "Bắt đầu khôi phục từ bản sao lưu" | "Started to restore a backup";
     act_restore_stop: "Hủy khôi phục" | "Cancelled a restore";
     act_restore_share: "Nhập mảnh khóa của bản sao lưu" | "Gave a share of a backup";
+    act_clock: "Đặt giờ máy chủ" | "Set the clock of the server";
+    act_setup_owner: "Tạo tài khoản chủ sở hữu khi cài đặt" | "Made the owner account during the setup";
+    act_setup_clock: "Đặt giờ máy chủ khi cài đặt" | "Set the clock during the setup";
+    act_setup_again: "Bắt đầu lại việc cài đặt" | "Started the setup again";
+    act_setup_restart: "Khởi động lại máy chủ khi cài đặt" | "Restarted the server during the setup";
+    act_setup_finish: "Hoàn tất cài đặt" | "Finished the setup";
+    act_setup_phase: "Ghi lại bước cài đặt đã làm" | "Recorded a step of the setup";
+    act_owner_reset: "Đặt lại cách đăng nhập của chủ sở hữu" | "Reset the sign-in of the owner";
+    act_data_remove: "Xóa dữ liệu của kho" | "Removed data of the vault";
+    act_data_confirm: "Xác nhận dữ liệu không chứng minh được" | "Confirmed unproven data of the vault";
+    act_data_unproven: "Có dữ liệu của kho không chứng minh được" | "Data of the vault could not be proven";
+    act_data_lost: "Mất dữ liệu của kho" | "Lost data of the vault";
     act_csr: "Tạo yêu cầu chứng chỉ" | "Made a certificate request";
     act_tls: "Thay chứng chỉ của máy chủ" | "Changed the certificate of the server";
 }

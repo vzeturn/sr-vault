@@ -2,6 +2,7 @@
 use crate::pages::settings::TABS;
 use crate::parts::{Part, has};
 use crate::util::{dec, enc, query};
+use sv_types::SystemRole;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Route {
@@ -30,6 +31,29 @@ pub enum Route {
 }
 
 impl Route {
+    /// Whether these roles have anything to see here. The server decides what may be done; this only says
+    /// where a person is taken after a sign-in.
+    pub fn open_to(&self, roles: &[SystemRole]) -> bool {
+        use SystemRole::{Admin, Auditor, Owner};
+        let one_of = |of: &[SystemRole]| roles.iter().any(|r| of.contains(r));
+        match self {
+            Route::Audit => one_of(&[Owner, Auditor]),
+            Route::Access | Route::Machines => one_of(&[Owner, Admin, Auditor]),
+            Route::Settings(_) | Route::System | Route::Readiness(_) | Route::NetworkConfirm(_) => {
+                one_of(&[Owner, Admin])
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the person who has just signed in stays on the page of the address. One folder or secret
+    /// stays only for the person who had it open: who may read it is not known here.
+    pub fn kept_for(&self, roles: &[SystemRole], same_person: bool) -> bool {
+        let one =
+            matches!(self, Route::Secrets { folder, id } if !folder.is_empty() || id.is_some());
+        self.open_to(roles) && (same_person || !one)
+    }
+
     pub fn parse(hash: &str) -> Route {
         Route::parse_with(hash, has)
     }
@@ -203,6 +227,34 @@ mod tests {
         // The first tab that is there opens, not one that is gone.
         let first = Route::parse_with("#/settings", |p| p.is_none());
         assert_eq!(first, Route::Settings("saml".into()));
+    }
+
+    /// Case 128.
+    #[test]
+    fn after_a_sign_in_a_person_stays_only_where_they_may_be() {
+        use sv_types::SystemRole::{Admin, Auditor, Operator, Owner};
+        let at = |hash: &str, role, same| Route::parse(hash).kept_for(&[role], same);
+        for page in [
+            "#/access",
+            "#/machines",
+            "#/audit",
+            "#/system",
+            "#/settings",
+        ] {
+            assert!(at(page, Owner, false), "{page}");
+            assert!(!at(page, Operator, true), "{page}");
+        }
+        assert!(at("#/audit", Auditor, false) && !at("#/audit", Admin, true));
+        assert!(at("#/access", Auditor, false) && !at("#/system", Auditor, true));
+        for page in ["#/", "#/secrets", "#/approvals", "#/rotation", "#/restore"] {
+            assert!(at(page, Operator, false), "{page}");
+        }
+        let one = Route::Secrets {
+            folder: "ke-toan".into(),
+            id: Some("s-1".into()),
+        };
+        assert!(one.kept_for(&[Operator], true));
+        assert!(!one.kept_for(&[Owner], false));
     }
 
     #[test]

@@ -40,11 +40,8 @@ pub(super) fn headers(req: &Req) -> Vec<(&str, &[u8])> {
 
 /// Counts the refusal in the audit chain and says it in the words of AWS.
 pub(super) fn refused(app: &App, req: &Req, e: SigV4Error) -> AwsFail {
-    app.denials.add(
-        app.limiter.caller(req.ip).address(),
-        "aws.refused",
-        e.audit_reason(),
-    );
+    app.denials
+        .add(app.limiter.caller(req.ip), "aws.refused", e.audit_reason());
     wrong_signature(e)
 }
 

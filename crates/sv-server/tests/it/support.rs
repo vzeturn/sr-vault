@@ -15,10 +15,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sv_auth::Clock as _;
 use sv_auth::clock::ManualClock;
 use sv_auth::local::HashCost;
+use sv_core::Context;
 use sv_server::aws::WRITE_AHEAD_MS;
+use sv_server::identity::local_id;
 use sv_server::limits::Rate;
 use sv_server::state::App;
-use sv_server::{Config, Hooks, Running, server};
+use sv_server::{Config, Hooks, Running, first_owner, server};
 use tokio::net::{TcpSocket, TcpStream};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -134,6 +136,10 @@ impl Server {
     }
     /// The same files after a stop of the process.
     pub async fn again(self) -> Self {
+        self.again_after(|_| {}).await
+    }
+    /// The same after something was done to the files while no process had them.
+    pub async fn again_after(self, change: impl FnOnce(&std::path::Path)) -> Self {
         let Self {
             running,
             clock,
@@ -141,6 +147,7 @@ impl Server {
         } = self;
         let c = running.app.config.clone();
         running.stop().await;
+        change(&c.data_dir);
         let running = sv_server::start(c, hooks(&clock)).await.unwrap();
         Self {
             running,
@@ -189,8 +196,34 @@ impl Server {
         }
         last.unwrap()
     }
-    /// Sets the vault up, up to the confirmed shares.
+    /// A vault in use: the setup is finished. The code that this test read before enrols the owner once, see `enrol`.
     pub async fn set_up(&self) -> Vec<String> {
+        std::fs::write(self.old_code(), self.setup_code()).unwrap();
+        let shares = self.set_up_open().await;
+        first_owner::end(self.app(), &Context::system("tests")).unwrap();
+        assert!(!self.app().setup_is_open());
+        shares
+    }
+    fn old_code(&self) -> std::path::PathBuf {
+        self.dir.path().join("old-setup-code")
+    }
+    /// The code of an administrator in place of the setup code, which opens nothing in a vault in use.
+    pub fn code_for(&self, username: &str, code: &str) -> String {
+        let old = std::fs::read_to_string(self.old_code()).unwrap_or_default();
+        if self.app().setup_is_open() || code != old {
+            return code.to_owned();
+        }
+        let auth = self.app().auth().unwrap();
+        let known = auth.local.list().unwrap();
+        let account = known.iter().find(|a| a.username == username).unwrap();
+        auth.sign_in
+            .issue_enrol_code(&local_id(&account.id))
+            .unwrap()
+            .expose()
+            .to_owned()
+    }
+    /// Sets the vault up, up to the confirmed shares. The setup goes on.
+    pub async fn set_up_open(&self) -> Vec<String> {
         let shares = self.init().await;
         let r = self.shares("/api/v1/init/confirm", &shares[..3]).await;
         assert_eq!(r.json()["done"], true);

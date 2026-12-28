@@ -99,12 +99,14 @@ For an installation without questions see "Unattended installation" in the docum
 
 ## 5. First setup
 1. In a browser of an allowed network open `https://10.0.0.20` (your address). The browser warns about the certificate, because the vault made it itself. Before you go on, open that certificate in the browser (from the warning page or the address bar) and compare its SHA-256 fingerprint with the line `TLS SHA-256` on the console screen. Every pair of characters must be the same. If they differ, stop: something between you and the vault answers in its place. Continue only from a network you trust, and import a certificate of your own CA later.
-2. Enter the setup code from the console. It proves that you are at the machine.
+2. Enter the setup code from the console. It proves that you are at the machine. It stays there and can be used again until the setup is finished, however long that takes.
 3. Choose the number of shares and how many are needed. The default is 5 and 3.
 4. Decide whether the vault opens by itself after a restart (needs a TPM). It is convenient at night, but somebody who takes the machine together with its TPM can then open it.
-5. Make the owner account and its second factor (an authenticator app).
-6. **Give each share to one person.** This page is shown once.
-7. Then set up: sign-in through your directory, a second emergency account, the certificate, the forwarding of the audit log, a backup. Try a restore on a second machine before real secrets go in. See [backup and restore](backup-and-restore.md) and [the certificate](certificate.md).
+5. **Give each share to one person.** They are shown once. Type enough of them back.
+6. Make the owner account and its second factor (an authenticator app). If the six digits are refused, the page says how far the clock of the server is from the time of your phone; with the setup code you can set it there.
+7. Restart the machine, open the vault with the shares if it does not open by itself, and sign in again. Then finish the setup. From now on the vault works, the setup code is gone and nobody can use it any more. Until then the vault takes no secret and no setting.
+   If a password, the phone or a share is lost before the end, use the setup code again: it makes the owner account anew, or starts the setup again from nothing. See [the first owner cannot sign in](first-owner-cannot-sign-in.md).
+8. Then set up: sign-in through your directory, a second local account, the certificate, the forwarding of the audit log, a backup. Try a restore on a second machine before real secrets go in. See [backup and restore](backup-and-restore.md) and [the certificate](certificate.md).
 
 ## 6. What to keep safe
 | What | Where | If it is lost |
@@ -112,7 +114,7 @@ For an installation without questions see "Unattended installation" in the docum
 | Key shares | One per person, in a sealed envelope or an own password manager; never two in one place, never in the vault itself | With too few shares left, a sealed vault and its backups cannot be opened by anybody |
 | Recovery key | On paper in a safe, away from the shares | When the TPM or Secure Boot changes, the data partition stays locked: restore from a backup |
 | Console password | With the administrators of the server | No changes at the console |
-| Emergency account and its second factor | Sealed; each use raises an alert | No sign-in while the directory is down |
+| Local account and its second factor | Sealed; every sign-in is written to the audit log | No sign-in while the directory is down |
 | Backups | On another system | The data since then is gone |
 
 **Do not type the recovery key without a known cause.** The machine asks for it after the TPM or Secure Boot changed, for example after a move to another host or new firmware settings. If it asks and you know of no such change, somebody may have changed the machine or its disk to read the key. Do not type it; find out first, and if in doubt restore a backup on a new machine.
@@ -122,6 +124,7 @@ The makers cannot recover any of them. A snapshot of the virtual machine is not 
 ## 7. Changes after the installation
 - **Update.** At the console only, from a medium: a CD image or a disk with the volume label `SVUPDATE` that holds the update bundle under the name `update.svu`. Attach it to the virtual machine, then choose "Update from medium (label SVUPDATE)" and give the console password. "Go back to the previous version" returns to the version before. Uploading an update in the browser is not included in version 0.1.0.
 - **Network.** At the console only: "Change network" and "Change allowed networks". Changing the network in the browser is not included in version 0.1.0.
+- **The server clock is wrong after the setup.** A 6-digit code is then refused. At the console, choose "Change network", fill in "Time servers (NTP)" with the IP address of a time server, and choose "Keep the change". Without a time server the clock comes from the machine that runs the virtual machine: set the clock of that machine, then restart the virtual machine.
 - **Blocking an address in the firewall** is not included in version 0.1.0. Who can connect is set by the allowed networks.
 - **What was done at the console** is in the audit log, under actions that start with `appliance.`. It arrives some seconds later; while the vault is sealed it waits in the machine.
 
@@ -225,7 +228,7 @@ Sau đó màn hình console hiện `https://` kèm địa chỉ của bạn và,
 4. Quyết định kho có tự mở sau khi khởi động lại hay không (cần TPM). Cách này tiện khi máy khởi động lại ban đêm, nhưng người lấy được cả máy ảo lẫn TPM có thể mở kho.
 5. Tạo tài khoản chủ sở hữu và yếu tố thứ hai (ứng dụng xác thực).
 6. **Trao mỗi mảnh khóa cho một người.** Trang này chỉ hiện một lần.
-7. Sau đó thiết lập: đăng nhập qua thư mục của công ty, tài khoản khẩn cấp thứ hai, chứng chỉ, chuyển tiếp nhật ký, sao lưu. Hãy thử khôi phục trên một máy thứ hai trước khi đưa bí mật thật vào.
+7. Sau đó thiết lập: đăng nhập qua thư mục của công ty, tài khoản nội bộ thứ hai, chứng chỉ, chuyển tiếp nhật ký, sao lưu. Hãy thử khôi phục trên một máy thứ hai trước khi đưa bí mật thật vào.
 
 ## 6. Những thứ phải giữ an toàn
 | Thứ cần giữ | Để ở đâu | Nếu bị mất |
@@ -233,7 +236,10 @@ Sau đó màn hình console hiện `https://` kèm địa chỉ của bạn và,
 | Mảnh khóa | Mỗi người một mảnh, trong phong bì dán kín hoặc trình quản lý mật khẩu riêng; không để hai mảnh cùng chỗ, không để trong chính kho này | Khi còn quá ít mảnh, không ai mở được kho đang niêm phong và các bản sao lưu |
 | Khóa khôi phục | Trên giấy, trong két, tách khỏi các mảnh khóa | Khi TPM hoặc Secure Boot thay đổi, phân vùng dữ liệu vẫn khóa: phải khôi phục từ bản sao lưu |
 | Mật khẩu console | Quản trị viên máy chủ giữ | Không thay đổi được gì tại console |
-| Tài khoản khẩn cấp và yếu tố thứ hai | Niêm phong; mỗi lần dùng đều sinh cảnh báo | Không đăng nhập được khi thư mục ngừng hoạt động |
+| Tài khoản nội bộ và yếu tố thứ hai | Niêm phong; mỗi lần đăng nhập đều được ghi vào nhật ký | Không đăng nhập được khi thư mục ngừng hoạt động |
 | Bản sao lưu | Trên một hệ thống khác | Mất dữ liệu kể từ bản trước đó |
 
 Nhà phát triển không khôi phục được thứ nào trong số này. Snapshot của máy ảo không phải là bản sao lưu: hãy giữ bản sao lưu của kho, và bảo vệ snapshot cũng như bản sao ổ đĩa như chính kho.
+
+## 7. Thay đổi sau khi cài đặt
+- **Giờ máy chủ sai sau khi đã thiết lập xong.** Khi đó Mã 6 số bị từ chối. Tại console, chọn "Đổi mạng", điền "Máy chủ giờ (NTP)" bằng địa chỉ IP của một máy chủ giờ, rồi chọn "Giữ thay đổi". Không có máy chủ giờ thì giờ lấy từ máy chạy máy ảo: chỉnh giờ của máy đó, rồi khởi động lại máy ảo.

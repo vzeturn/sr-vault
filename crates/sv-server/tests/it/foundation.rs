@@ -112,7 +112,8 @@ async fn setup_needs_the_code_and_ends_with_the_confirmed_shares() {
     assert!(s.dir.path().join("data/setup-code").exists());
     let r = s.shares("/api/v1/init/confirm", &shares[1..4]).await;
     assert_eq!(r.json()["done"], true);
-    assert!(!s.dir.path().join("data/setup-code").exists());
+    // The setup goes on until the owner has shown that signing in works, and the code stays its guard.
+    assert!(s.dir.path().join("data/setup-code").exists());
     c.post("/api/v1/init/confirm", &share)
         .await
         .fails(409, "conflict");
@@ -160,12 +161,13 @@ async fn no_secret_before_the_shares_are_confirmed() {
     owner
         .post("/api/v1/secrets", &new)
         .await
-        .fails(409, "shares_unconfirmed");
+        .fails(409, "setup_not_finished");
     drop(owner);
     let s = s.again().await;
     let r = s.shares("/api/v1/unseal", &shares[..3]).await;
     assert_eq!(r.json()["sealed"], false);
     assert!(s.app().vault.status().shares_confirmed);
+    // The further right that was given above ends the setup, and the code with it.
     assert!(!s.dir.path().join("data/setup-code").exists());
 }
 

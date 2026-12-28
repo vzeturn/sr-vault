@@ -14,7 +14,9 @@ use std::sync::Arc;
 use sv_auth::Secret;
 use sv_auth::local::LocalAccount as Stored;
 use sv_auth::store::Table;
+use sv_auth::totp::ENROL_CODE_TTL_MS;
 use sv_core::{AuditEvent, Context};
+use sv_types::admin::LocalAccountMade;
 use sv_types::{Grant, LocalAccount, LocalAccountInput, Outcome, SubjectKind, SystemRole};
 
 const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
@@ -136,6 +138,29 @@ fn save_display(app: &App, ctx: &Context, account: &Stored, display: &str) -> Re
     Ok(())
 }
 
+/// Everything that belongs to a new account. The answer is the code with which its person sets up the second factor:
+/// without one of an administrator nobody can.
+fn equip(
+    app: &Arc<App>,
+    auth: &Auth,
+    ctx: &Context,
+    account: &Stored,
+    input: &LocalAccountInput,
+) -> Result<Secret, Fail> {
+    save_display(app, ctx, account, &input.display)?;
+    set_roles(app, ctx, account, &input.roles)?;
+    if !input.enabled {
+        auth.sign_in.set_local_enabled(&account.username, false)?;
+    }
+    let id = local_id(&account.id);
+    let event = AuditEvent::new("auth.enrol_code", Outcome::Success)
+        .target(&id, Some(&account.username))
+        .detail("replaces_factor", false);
+    audited(app, ctx, Change::Put(Table::EnrolCode), event, || {
+        auth.sign_in.issue_enrol_code(&id)
+    })
+}
+
 fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let mut input: LocalAccountInput = req.json()?;
     let password = Secret::new(input.password.take().unwrap_or_default());
@@ -150,13 +175,25 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         event,
         || wait(auth.local.create(&input.username, password)).map_err(admin_fail),
     )?;
-    save_display(app, &req.ctx, &account, &input.display)?;
-    set_roles(app, &req.ctx, &account, &input.roles)?;
-    if !input.enabled {
-        auth.sign_in.set_local_enabled(&account.username, false)?;
-    }
-    let account = find(&auth, &account.id)?;
-    ok(&view(app, &auth, &req.ctx, &account)?)
+    let code = match equip(app, &auth, &req.ctx, &account, &input) {
+        Ok(code) => code,
+        Err(why) => {
+            // An account without its code looks finished, but its person can never come in. So it goes again as a whole.
+            if let Err(f) = remove(app, &auth, &req.ctx, &account) {
+                tracing::error!(
+                    code = f.code,
+                    "an account that was not made to the end cannot be taken back"
+                );
+            }
+            return Err(why);
+        }
+    };
+    ok(&LocalAccountMade {
+        id: account.id,
+        username: account.username,
+        enrol_code: code.expose().to_owned(),
+        expires_at: app.now() + ENROL_CODE_TTL_MS,
+    })
 }
 
 fn not_myself(req: &Req, id: &str) -> Result<(), Fail> {
@@ -226,20 +263,48 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if account.enabled && is_owner(app, &req.ctx, &account.id)? {
         keep_a_way_in(app, &auth, &req.ctx, &account.id)?;
     }
+    remove(app, &auth, &req.ctx, &account)?;
+    done()
+}
+
+/// Whether it may go is decided before. The turn of the accounts is in hand.
+pub(crate) fn remove(app: &App, auth: &Auth, ctx: &Context, account: &Stored) -> Result<(), Fail> {
+    take_away(app, auth, ctx, account, || {
+        // First the rights, as for machines.
+        for g in role_grants(app, ctx, &account.id)? {
+            app.vault.delete_grant(ctx, &g.id)?;
+        }
+        Ok(())
+    })
+}
+
+/// For the setup alone: the vault never lets the last owner go, so the right stays and the next owner gets it.
+pub(crate) fn remove_without_rights(
+    app: &App,
+    auth: &Auth,
+    ctx: &Context,
+    account: &Stored,
+) -> Result<(), Fail> {
+    take_away(app, auth, ctx, account, || Ok(()))
+}
+
+fn take_away(
+    app: &App,
+    auth: &Auth,
+    ctx: &Context,
+    account: &Stored,
+    rights: impl FnOnce() -> Result<(), Fail>,
+) -> Result<(), Fail> {
     let event = event("account.delete", &account.id, &account.username);
     let id = local_id(&account.id);
     taking(app, SubjectKind::User, &[&id], || {
-        // First the rights, as for machines.
-        for g in role_grants(app, &req.ctx, &account.id)? {
-            app.vault.delete_grant(&req.ctx, &g.id)?;
-        }
+        rights()?;
         let to = Change::Delete(Table::LocalAccount);
-        audited(app, &req.ctx, to, event, || {
+        audited(app, ctx, to, event, || {
             auth.sign_in.delete_local(&account.username)
         })?;
         let gone = vec![Known::forget(&id)];
-        app.vault.kv_write(&req.ctx, gone, vec![])?;
+        app.vault.kv_write(ctx, gone, vec![])?;
         Ok(())
-    })?;
-    done()
+    })
 }

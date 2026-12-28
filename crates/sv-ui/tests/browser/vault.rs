@@ -3,18 +3,27 @@ use crate::Case;
 use crate::cdp::{Out, text};
 use crate::keys::step_up;
 use crate::page::Page;
+use std::time::Duration;
 
 pub const CASES: &[Case] = &[
     ("unseal", |run| run.page("unseal", unseal)),
+    ("slow-restart", |run| run.page("slow-restart", slow_restart)),
+    ("guide-clock", |run| run.page("guide-clock", guide_clock)),
     ("setup", |run| {
         run.page("setup", setup)?;
         run.page("confirm", |p| {
             p.open("/?mock=confirm")?;
             let closed = p.count("#back-share")? == 1;
             p.ok("a reload keeps the vault closed", closed);
-            p.press("Thiết lập lại")?;
-            let again = p.count("#setup-code")? == 1;
-            p.ok("setup can start again", again);
+            p.press("Làm lại từ đầu")?;
+            p.fill("again-code", "1234-5678")?;
+            p.press("Tạo kho mới")?;
+            let (waited, reached) = through_a_restart(p, |p| Ok(p.count("#setup-code")? == 1));
+            p.ok("the page says that the server is starting again", waited);
+            p.ok(
+                "setup starts again by itself, never \"cannot reach\"",
+                reached,
+            );
             Ok(())
         })
     }),
@@ -104,9 +113,123 @@ fn setup(p: &mut Page) -> Out {
     let closed = p.count("#back-share")? == 1;
     p.ok("still closed after two", closed);
     give(p, first)?;
-    let open = p.sees("Đăng nhập bằng Microsoft");
-    p.ok("sign-in only after enough shares", open);
+    rest_of_the_guide(p)
+}
+
+/// The clock help has the field for the setup code; the step under it does not ask a second time.
+fn guide_clock(p: &mut Page) -> Out {
+    p.open("/?mock=clock")?;
+    p.appears("#clock-code")?;
+    let one = p.count("#guide-code")? == 0;
+    p.ok("one field for the setup code", one);
+    let order = "!!(document.querySelector('h1').compareDocumentPosition(document.querySelector('.clock')) & 4)";
+    let headed = p.eval(order)?.as_bool() == Some(true);
+    p.ok("the name of the step stands above the clock help", headed);
+    let told = p.has("Xem giờ trên máy của bạn trước.")?;
+    p.ok("the person is told to look at their own clock first", told);
+    p.fill("clock-code", "1234-5678")?;
+    p.press("Đặt giờ máy chủ theo máy này")?;
+    let gone = p.until(|p| Ok(p.count(".clock")? == 0));
+    let held = p.count("#guide-code")? == 0;
+    p.ok("the step does not ask for the code again", gone && held);
+    p.fill("guide-user", "owner")?;
+    p.fill("guide-pass", "mot cau dai de nho")?;
+    p.press("Hiện mã QR")?;
+    let goes_on = p.appears("#totp").is_ok();
+    p.ok("the held code starts the second factor", goes_on);
+    p.audit("guide-clock-set")
+}
+
+/// The page waits by itself while the server it asked to end starts again, and never says that it cannot reach it.
+/// Answers whether it said that it waits, and whether it arrived without that other sentence.
+pub fn through_a_restart(
+    p: &mut Page,
+    mut there: impl FnMut(&mut Page) -> Out<bool>,
+) -> (bool, bool) {
+    let waited = p.sees("Máy chủ đang khởi động lại");
+    let mut lost = false;
+    let arrived = p.within(Duration::from_secs(30), &mut |p| {
+        lost = lost || p.has("Không kết nối được")?;
+        there(p)
+    });
+    (waited, arrived && !lost)
+}
+
+/// A server that stays away: the page waits a minute, then offers the reload a new certificate needs.
+fn slow_restart(p: &mut Page) -> Out {
+    p.open("/?mock=slowrestart")?;
+    p.fill("restart-code", "1234-5678")?;
+    p.press("Khởi động lại máy chủ")?;
+    let waits = p.sees("Máy chủ đang khởi động lại");
+    let gone = p.vanishes("#restart-code") && !p.has("Trước khi bấm")?;
+    let quiet = gone && p.count("button.primary:disabled")? == 1;
+    p.ok("while it restarts nothing asks to be pressed again", quiet);
+    let early = p.count(".reload")? == 0;
+    p.ok("the page waits without the reload at first", waits && early);
+    let late = p.within(Duration::from_secs(90), &mut |p| p.has("Chờ đã lâu?"));
+    let button = p.count(".reload button")? == 1;
+    p.ok("after a minute it offers the reload", late && button);
+    p.audit("guide-restart-slow")
+}
+
+/// The message on the screen lies over no button, link or field.
+fn message_is_clear(p: &mut Page, what: &str) -> Out {
+    p.appears(".gate-toast .toast")?;
+    let clear = p.eval(
+        "![...document.querySelectorAll('.toast')].some(t => { const a = t.getBoundingClientRect(); \
+         return [...document.querySelectorAll('button, a, input, summary')].some(c => { \
+         const b = c.getBoundingClientRect(); return b.width > 0 && a.left < b.right && b.left < a.right \
+         && a.top < b.bottom && b.top < a.bottom; }); }) && !document.querySelector('.toasts > *')",
+    )?;
+    p.ok(what, clear == serde_json::Value::Bool(true));
     Ok(())
+}
+
+/// From the key shares to the open vault: no step leaves the person without a next one.
+fn rest_of_the_guide(p: &mut Page) -> Out {
+    let factor = p.sees("Bước 3 trên 6") && p.count("svg.qr")? == 1;
+    p.ok("the second factor follows the shares", factor);
+    p.audit("guide-factor")?;
+    p.code("totp", "123456")?;
+    let restart = p.sees("Khởi động lại một lần");
+    p.ok("then the restart", restart);
+    p.audit("guide-restart")?;
+    p.press("Khởi động lại máy chủ")?;
+    p.appears("#share")?;
+    p.fill("share", "abcdefghij12")?;
+    p.press("Gửi mảnh khóa")?;
+    message_is_clear(p, "a message covers nothing when unsealing")?;
+    p.size(390)?;
+    message_is_clear(p, "nor on a narrow screen")?;
+    p.size(1280)?;
+    let restarted = p.sees("Máy chủ đã khởi động lại") && !p.has("Trước khi bấm")?;
+    p.ok("after the restart the page asks for the shares", restarted);
+    p.audit("guide-reopen")?;
+    for share in ["abcdefghij34", "abcdefghij56"] {
+        p.fill("share", share)?;
+        p.press("Gửi mảnh khóa")?;
+    }
+    let asks = p.until(|p| Ok(p.count("#totp, #guide-pass")? > 0 || p.has("Tiếp tục")?));
+    p.ok("then signing in again", asks);
+    p.audit("guide-signin")?;
+    if p.count("#guide-pass")? > 0 {
+        p.fill("guide-user", "khan-cap")?;
+        p.fill("guide-pass", "mot cau dai de nho")?;
+    }
+    if p.count("#totp")? == 0 {
+        p.press("Tiếp tục")?;
+    }
+    p.appears("#totp")?;
+    let back = p.sees("Quay lại nhập mật khẩu");
+    p.ok("the code page goes back to the password", back);
+    p.code("totp", "123456")?;
+    let last = p.sees("Hoàn tất cài đặt");
+    p.ok("then the last step", last);
+    p.audit("guide-finish")?;
+    p.press("Hoàn tất cài đặt")?;
+    let done = p.sees("Đã cài đặt xong");
+    p.ok("the setup ends in the open vault", done);
+    p.audit("guide-done")
 }
 
 fn rekey(p: &mut Page) -> Out {

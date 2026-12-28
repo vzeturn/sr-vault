@@ -60,6 +60,7 @@ V1 all 38 cases of the published AWS suite (string to sign, signature, header fo
 - Local: Argon2id parameters of the SPEC, wrong password and unknown name cost one hash each, long input, name rules.
 - Machine: wrong secret, unknown role, disabled, outside CIDR, IPv4-mapped address, certificate fingerprint, certificate out of date, delete removes every way in.
 - Secrets have no Debug output; every error text is free of them.
+- Setup (tests/signin/setting_up.rs): an enrolment that the server has proved needs the ticket of a password, once, and ends the factor and the sessions before; digits of another time tell the difference up to a day only to the ticket that has just been shown the secret, never for a factor in use, and open nothing (A); after the clock was set back the next digits work, the same digits never twice (A); an owner reset at the console raises an alert.
 
 ## After the independent review (each case fails on the code before it)
 | # | Case | Expected | Test |

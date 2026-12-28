@@ -88,3 +88,62 @@ Written before the code. "host" = `cargo test -p sv-ui`, "browser" = the driver 
 | 82 | After a recovery the sign-in page names the ways that are off and keeps the emergency account; their refusal has words in both languages | host |
 | 83 | The owner's list after a recovery: a lost or unclear row cannot be confirmed; one call takes no more ids than the server says; nothing picked sends nothing; a row that cannot be read fails the whole list; each refusal stands at its row; an empty list shows nothing | host, browser |
 | 84 | Confirm and remove ask for the second factor before each call, remove asks once more; only the owner sees the list | browser |
+
+### Setting up first, then strict: the pages (ADR 0006)
+
+How it can go wrong: run twice (double click, finish twice), two tabs at once, stopped half way (reload, closed browser, restart of the server), empty or unknown value (progress not loaded, unknown error code), old data (server without the new fields), no connection (restart), wrong permission (setup code wrong or ended).
+
+| # | Case | Where |
+|---|---|---|
+| 85 | The step of the guide follows Status and /setup/progress: not set up = keys; shares not typed back = shares; each missing step its page; nothing missing = finish; progress not read yet = waiting, never the open vault; setup_open false (also an older server) = no guide | host |
+| 86 | From the first start to the open vault without a dead end: the second factor is set up by itself with the name, password and setup code the page holds; no code of an administrator is asked while setting up | mock test, browser |
+| 87 | Reload or another browser at each step: the guide goes on where the server says and asks for what it does not hold (sign-in of the owner; setup code, with where it is seen) | mock test, browser |
+| 88 | Twice: a button is off while its call runs; finish twice is refused the second time; a refusal reads status and progress again, so a second tab that finished or started again is followed | mock test |
+| 89 | Wrong or empty setup code: an empty one is not sent; a refused one has words and the field stays | mock test, texts |
+| 90 | Restart: with can_restart a button and a warning to have the key shares at hand, without it words for the machine; a server that is gone leaves the guide on screen; back and sealed = the shares are asked in the guide | host, mock test, browser |
+| 91 | Clock: up to 30 s apart nothing; more, or clock_differs, both times and the difference in words; the button to set it only with can_set_clock, else words for the machine | host, mock test |
+| 92 | On every step of the guide: owner anew (password twice, at least 14 characters), start again (asks first), where the setup code is | mock test, browser |
+| 93 | Name, password and setup code are held in memory only, are zeroized after finish and start again, and are never put in the URL or the browser storage | host, review |
+| 94 | Finish refused because a step is missing: progress is read again and the guide goes to that step | mock test |
+| 95 | Sign-in without a second factor after the setup: what the enrolment code is, who makes it, how long it is good, what to do without it, also for the only owner | browser |
+| 96 | Lost phone and forgotten password on the sign-in and code page: local, directory and Microsoft accounts each with what is true for them | host, browser |
+| 97 | New local account: code, valid until, new code, a text to send with address and name and never the password | host, browser |
+| 98 | Every new text in both languages; the sentences that say where the code or the recovery is found are keys of `place.*` only | host |
+| 99 | An enrolment code for a name the server does not know (a directory person who has not tried to sign in yet): words that say so, no code; a new code for a person who has set up the 6-digit code warns that the old one ends | mock test, browser |
+| 100 | "Tạo mã mới" in the hand-over dialog: the code, its end and the text to send change together; a refused call keeps the old code on screen with its error line | browser |
+| 101 | The way through the pages that a help text names is made of the names the pages show; the text to send has no mark for a password | host |
+| 102 | A vault where local accounts are the only way (new vault): the sign-in page is their form with the two help lines, not a notice and an emergency link | mock scene `onlylocal`, browser |
+| 103 | No page calls the local account by a second name | host |
+| 104 | A six digit code is refused and the clocks are more than 30 s apart: both times, the difference and what to do beside the refusal, at sign-in, at the confirmation again and at the link of an account | browser |
+| 105 | A refused code with clocks that agree, or a request for a second code: nothing about the clock; in the guide only the guide's own block | browser, review |
+| 106 | The clock cannot be read again, or the server sends an absurd time: the last difference stays, no panic | review |
+| 107 | Waiting for the server after the restart or after a restore: no reload at first; after about a minute one sentence about the new certificate and "Tải lại trang" | host, browser |
+| 108 | The server is back before the minute is over: the page goes on by itself and shows no reload | browser |
+| 109 | After the restart, the guide's unseal form says that the server has restarted; it does not say to have the shares ready before restarting | browser |
+| 110 | The page for the 6-digit code inside the guide goes back to the password, not to ways of signing in that the guide does not have | browser |
+| 111 | Never two fields for the setup code on one page: while the clock help asks for it, the step does not; after the clock was set the step sends the held code | browser |
+| 112 | A single sign-on that is not Microsoft has its own lines under "Quên mật khẩu?" and "Mất điện thoại?", with its name; the Microsoft link page keeps its own | browser, review |
+| 113 | The button that starts again does not speak of deleting: old files are kept | browser |
+| 114 | Before sign-in (guide, sign-in, unseal) a message lies over no button, link or field, at 1280 and at 390 px; only the newest one is shown | browser |
+| 115 | A key share on screen breaks only by width, never after a "-" | picture |
+| 116 | On the last step of the guide only what was checked has a tick; what will hold from now on is a plain list | picture, review |
+| 117 | While the server restarts: no warning to read first, no code field, the button is off | browser |
+| 118 | The clock difference is rounded to the nearest unit: 29, 31, 90 s in seconds; 299, 300 and 301 s all read as 5 minutes | host |
+| 119 | The button that confirms the 6-digit code inside the guide says so; it does not say "sign in" | browser, picture |
+| 120 | A vault not yet set up with a backup file waiting: "Gửi tệp sao lưu khác" shows the file step again; a wrong file, the link, then the right file: the right one waits and takes shares. A running vault keeps the line about the System page and has no link; while the server has not said which it is, neither is shown | host, browser `restore-again`, server K24 |
+| 121 | A wrong server clock at sign-in: the words name "Đổi mạng" and "Máy chủ giờ (NTP)" on the screen of the server (or what the form of the product has), and the machine that runs the virtual machine | host, picture |
+| 122 | Wrong clock inside the guide: the heading of the step comes first, then the warning; above the field of the setup code a sentence says to look at the own clock first | browser `guide-clock` |
+| 123 | The page "sign-in needs the 6-digit code first" has the link back to the sign-in options | browser `signin` |
+| 124 | The local account has one name in pages, message to send, console and manuals: the link, its title, step 2 of the message and the Microsoft way back quote the same words | host |
+| 125 | New enrolment code for a person, both forms of the sentence; the English restore lines; the kept old data; the trade of automatic unsealing: the words of the design look | review, picture |
+| 126 | After "start again" the page waits ("Máy chủ đang khởi động lại..."), never says the server cannot be reached, and goes on to step 1 by itself | browser setup |
+| 127 | After the last share of a restore: the same wait, then on with the message of the restore; reload is offered after about a minute | browser restore-again |
+| 128 | After a sign-in the last page opens only if this person may see it, else their first page; one folder or secret only for the person who had it open | host route, browser next-person |
+| 129 | A countdown (shown value, clipboard) starts with the full time | browser reveal |
+| 130 | The last step after the browser was closed: title "Đăng nhập lại để hoàn tất", without "mà bạn vừa tạo" | browser next-person |
+| 131 | Every action that the server and the console write to the audit log has words, vi and en | host texts |
+| 132 | The warning about wrong codes begins "Nếu chính bạn gõ nhầm thì không cần làm gì." | host texts |
+| 133 | What was typed in the first steps (setup code, password) goes as soon as the page learns that they are over: finished, restored or started again in another page | `state_tests.rs` |
+| 134 | It stays in the steps, over the restart of step 4 (sealed, setup open) and before the vault is made | `state_tests.rs` |
+| 135 | It goes when this page starts again or restores, and when the server says "restarting"; no connection and a wrong code leave it | `state_tests.rs` |
+| 136 | Every status from the server goes through the one place that wipes | `state_tests.rs` |

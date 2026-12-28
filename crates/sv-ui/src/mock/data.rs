@@ -27,6 +27,8 @@ pub struct Store {
     pub backups: Vec<BackupInfo>,
     pub brand: Brand,
     pub second: Second,
+    /// A backup file waits to replace the vault: how many shares were given for it.
+    pub restore: Option<u8>,
     pub keys: Vec<MicrosoftKeyInfo>,
     pub links: Vec<MicrosoftLinkInfo>,
     /// A first Microsoft sign-in is under way: may it count without an administrator?
@@ -256,8 +258,8 @@ impl Store {
         let empty = scene == "empty";
         let mut s = Store {
             scene: scene.to_owned(),
-            initialised: scene != "setup",
-            sealed: scene == "sealed" || scene == "setup",
+            initialised: !matches!(scene, "setup" | "restoringnew"),
+            sealed: matches!(scene, "sealed" | "setup" | "restoringnew"),
             shares_given: u8::from(scene == "sealed"),
             me: None,
             secrets: if empty {
@@ -279,6 +281,7 @@ impl Store {
             backups: if empty { vec![] } else { backups(now) },
             brand: Brand::default(),
             second: Second::default(),
+            restore: matches!(scene, "restoring" | "restoringnew").then_some(1),
             settings: settings(
                 now,
                 !matches!(scene, "msoff" | "mstested" | "msfail" | "msnoway"),
@@ -336,15 +339,10 @@ impl Store {
             }
         }
         s.second = Second::new(empty, &s.secrets, now);
-        if scene == "confirm" && s.issue(5, 3).is_ok() {
-            s.second.blocked = true;
-        }
-        if !matches!(
-            scene,
-            "setup" | "sealed" | "signin" | "auto" | "onlysso" | "autosaml" | "mslink" | "mskey"
-        ) {
+        if !super::setup::signed_out(scene) {
             s.sign_in(now, scene == "noperm");
         }
+        s.setup_scene();
         s
     }
 
@@ -471,8 +469,9 @@ fn secret(i: usize, r: &Row, now: i64) -> SecretMeta {
         require_reason,
         require_approval,
         rotation,
+        // Its values stay hidden, but it may be changed: a change of it waits for approval.
         allowed: if name == "web/thanh-toan/webhook" {
-            vec![List]
+            vec![List, Write]
         } else {
             vec![List, Reveal, Use, Write, Rotate, Manage]
         },
