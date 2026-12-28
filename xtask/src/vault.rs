@@ -144,7 +144,10 @@ fn phone_time(h: &Host) -> Res<u64> {
 
 /// The code that the app on the phone shows now.
 fn code_now(h: &Host, secret_base32: &str) -> Res<String> {
-    let now = phone_time(h)?;
+    code_at(secret_base32, phone_time(h)?)
+}
+
+fn code_at(secret_base32: &str, now: u64) -> Res<String> {
     let bad = "the server gave a second factor that cannot be used";
     let secret = totp_rs::Secret::try_from_base32(secret_base32).map_err(|_| bad)?;
     let totp = Builder::new()
@@ -161,10 +164,11 @@ fn code_now(h: &Host, secret_base32: &str) -> Res<String> {
 /// A code of a later time step than the last one used.
 fn next_code(h: &Host, secret_base32: &str, used: &Cell<u64>) -> Res<String> {
     loop {
-        let step = phone_time(h)? / 30;
-        if step > used.get() {
-            used.set(step);
-            return code_now(h, secret_base32);
+        // One look at the clock for both: a code of the step after the noted one would be given, and refused, a second time.
+        let now = phone_time(h)?;
+        if now / 30 > used.get() {
+            used.set(now / 30);
+            return code_at(secret_base32, now);
         }
         std::thread::sleep(Duration::from_secs(1));
     }
