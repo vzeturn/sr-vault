@@ -1,5 +1,6 @@
 //! Thin layer over the docker command line client: argument lists only, no shell.
 use crate::Res;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
@@ -141,6 +142,27 @@ impl Container {
         finish(c, "docker cp")
     }
 
+    /// Writes a tar of `names` in the folder `dir` of the container into the file `to`. Holes stay holes.
+    pub fn pack(&self, dir: &str, names: &[&str], to: &Path) -> Res<()> {
+        let mut args = vec!["tar", "-c", "--sparse", "-f", "-", "-C", dir];
+        args.extend(names);
+        let mut c = self.exec(&[], &args, false);
+        c.stdout(std::fs::File::create(to)?);
+        finish(c, "tar of the files of the container")
+    }
+
+    /// The way back of `pack`.
+    pub fn unpack(&self, from: &Path, dir: &str) -> Res<()> {
+        let args = ["tar", "-x", "-f", "-", "-C", dir];
+        let mut c = self.exec(&[], &args, true);
+        let s = c.stdin(std::fs::File::open(from)?).status()?;
+        if s.success() {
+            Ok(())
+        } else {
+            Err(format!("tar into the container: {s}").into())
+        }
+    }
+
     /// Unpacks the files (paths below `dir`, one per line of `list`) into the folder `to` of the container.
     pub fn send_files(&self, dir: &Path, list: &str, to: &str) -> Res<()> {
         let file = std::env::temp_dir().join(format!("{}.list", self.name));
@@ -197,6 +219,40 @@ pub fn has_kvm(host: Option<&str>, image: &str) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// Builds an image from the text of a Dockerfile. Docker keeps the layers: the next time it takes a moment.
+pub fn build_image(host: Option<&str>, tag: &str, dockerfile: &str) -> Res<()> {
+    let mut child = base(host)
+        .args(["build", "-q", "-t", tag, "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let sent = child
+        .stdin
+        .take()
+        .ok_or("no pipe")?
+        .write_all(dockerfile.as_bytes());
+    let s = child.wait()?;
+    sent?;
+    if s.success() {
+        Ok(())
+    } else {
+        Err(format!("docker build {tag}: {s}").into())
+    }
+}
+
+/// The output of one command in a container that is gone afterwards.
+pub fn run_once(host: Option<&str>, image: &str, args: &[&str]) -> Res<String> {
+    let o = base(host)
+        .args(["run", "--rm", image])
+        .args(args)
+        .stdin(Stdio::null())
+        .output()?;
+    if !o.status.success() {
+        return Err(format!("docker run {image}: {}", o.status).into());
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
 /// Folder of the docker host for the build cache and the work files, when they shall not lie in the store of docker.

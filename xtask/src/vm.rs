@@ -1,6 +1,7 @@
 //! Virtual machines for the test: QEMU in a container that is cut off from every network before the first machine starts.
-use crate::docker::{Container, has_kvm};
+use crate::docker::{Container, build_image, has_kvm, run_once};
 use crate::{Res, say};
+use std::cell::Cell;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin};
@@ -28,9 +29,50 @@ const DISK: &str = "/vm/disk.img";
 /// Place of the firmware of `crate::firmware`.
 pub const PVSCSI_FIRMWARE: &str = "/vm/pvscsi.fd";
 
+const TOOLS_IMAGE: &str = "srvault-vm-tools";
+/// What a copy of a machine consists of, below /vm.
+const STATE: [&str; 3] = ["disk.img", "vars.fd", "tpm"];
+
+fn vm_host() -> Option<String> {
+    std::env::var("SV_VM_HOST").ok().filter(|h| !h.is_empty())
+}
+
+/// Once per run, before the groups: the image with the tools. Gives the cores and the free memory (KiB) of the docker host.
+pub fn prepare() -> Res<(usize, u64)> {
+    let host = vm_host();
+    let dockerfile = format!(
+        "FROM {DEBIAN}\nRUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {}\n",
+        TOOLS.join(" ")
+    );
+    build_image(host.as_deref(), TOOLS_IMAGE, &dockerfile)?;
+    say(if has_kvm(host.as_deref(), DEBIAN) {
+        "virtual machines with KVM"
+    } else {
+        "no /dev/kvm on this docker host: virtual machines without it (TCG), much slower"
+    });
+    let figures = ["sh", "-c", "nproc; grep MemAvailable /proc/meminfo"];
+    Ok(host_figures(&run_once(
+        host.as_deref(),
+        TOOLS_IMAGE,
+        &figures,
+    )?))
+}
+
+/// The output of `nproc` and the MemAvailable line. What cannot be read is zero, which means one group at a time.
+fn host_figures(text: &str) -> (usize, u64) {
+    let mut lines = text.lines();
+    let cores = lines.next().and_then(|l| l.trim().parse().ok());
+    let free = lines
+        .find_map(|l| l.strip_prefix("MemAvailable:"))
+        .and_then(|l| l.split_whitespace().next()?.parse().ok());
+    (cores.unwrap_or(0), free.unwrap_or(0))
+}
+
 pub struct Host {
     pub c: Container,
     kvm: bool,
+    /// The phone of the owner and the rest of the world: seconds ahead of the clock of the container.
+    pub phone: Cell<i64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,33 +147,50 @@ fn vmware_dmi(uefi: bool) -> [String; 4] {
 pub struct Media<'a> {
     pub iso: Option<&'a str>,
     pub second: Option<&'a str>,
+    /// Seconds that the clock of the machine is ahead of the clock of the container at this start.
+    pub clock: i64,
+    /// The machine stays on over a restart, so its hardware clock keeps what the machine wrote to it.
+    pub stays: bool,
+    /// The machine may ask the time server that the test runs in the container.
+    pub time_server: bool,
+}
+
+/// The network of the machine. `restrict=on`: the guest reaches nothing outside of the emulated network, not even through
+/// this container. Only a time server inside the container needs it off; the container has no network but its own.
+fn netdev(forward: &str, time_server: bool) -> String {
+    let restrict = if time_server { "" } else { ",restrict=on" };
+    format!("user,id=n0{restrict}{forward}")
 }
 
 impl Host {
-    pub fn start() -> Res<Self> {
-        let host = std::env::var("SV_VM_HOST").ok().filter(|h| !h.is_empty());
+    /// The container of one group. Its disk, TPM, network and ports are its own.
+    pub fn start(group: &str) -> Res<Self> {
+        let host = vm_host();
         let kvm = has_kvm(host.as_deref(), DEBIAN);
-        say(if kvm {
-            "virtual machines with KVM"
-        } else {
-            "no /dev/kvm on this docker host: virtual machines without it (TCG), much slower"
-        });
         let cpus = format!("--cpus={}", crate::jobs());
-        let work = crate::docker::host_dir().map_or("/vm".into(), |d| format!("{d}/vm:/vm"));
+        let kind = format!("vm-{group}");
+        let work = crate::docker::host_dir().map_or("/vm".into(), |d| format!("{d}/{kind}:/vm"));
         let mut args = vec![cpus.as_str(), "--memory=6g", "-v", &work];
         if kvm {
             args.extend(["--device", "/dev/kvm"]);
         }
-        let c = Container::start("vm", DEBIAN, host, &args, "/vm")?;
-        c.quiet(&[], &["apt-get", "update"])?;
-        let mut a = vec!["apt-get", "install", "-y", "--no-install-recommends"];
-        a.extend(TOOLS);
-        c.quiet(&[("DEBIAN_FRONTEND", "noninteractive")], &a)?;
+        let c = Container::start(&kind, TOOLS_IMAGE, host, &args, "/vm")?;
         c.cut_network()?;
         if c.succeeds(&["curl", "-s", "-m", "5", "http://deb.debian.org/"]) {
             return Err("the test container still reaches the internet".into());
         }
-        Ok(Self { c, kvm })
+        let phone = Cell::new(0);
+        Ok(Self { c, kvm, phone })
+    }
+
+    /// Disk, firmware variables and TPM of the switched-off machine, into one file.
+    pub fn save_state(&self, to: &Path) -> Res<()> {
+        self.c.pack("/vm", &STATE, to)
+    }
+
+    /// A copy of that machine in this container.
+    pub fn load_state(&self, from: &Path) -> Res<()> {
+        self.c.unpack(from, "/vm")
     }
 
     pub fn scale(&self, seconds: u64) -> Duration {
@@ -228,8 +287,22 @@ impl Host {
         self.c.run(&["mkdir", "/vm/tpm"])
     }
 
+    /// The start value of the hardware clock: the clock of the host, or a time that many seconds ahead of it.
+    fn rtc(&self, ahead: i64) -> Res<String> {
+        if ahead == 0 {
+            return Ok("utc".into());
+        }
+        let now: i64 = self.c.output(&["date", "+%s"])?.trim().parse()?;
+        let at = format!("@{}", now + ahead);
+        let at = self
+            .c
+            .output(&["date", "-u", "-d", &at, "+%Y-%m-%dT%H:%M:%S"])?;
+        Ok(at.trim().to_string())
+    }
+
     pub fn boot(&self, kind: Kind, media: Media<'_>, log: &Path) -> Res<Vm<'_>> {
-        let mut a: Vec<String> = "qemu-system-x86_64 -nodefaults -display none -m 3072 -smp 2 -rtc base=utc -no-reboot \
+        let rtc = self.rtc(media.clock)?;
+        let mut a: Vec<String> = "qemu-system-x86_64 -nodefaults -display none -m 3072 -smp 2 \
              -serial stdio -monitor unix:/vm/monitor,server=on,wait=off -object rng-random,id=rng,filename=/dev/urandom -device virtio-rng-pci,rng=rng"
             .split_whitespace()
             .map(String::from)
@@ -240,7 +313,10 @@ impl Host {
         } else {
             "-accel tcg,thread=multi -cpu max"
         });
-        // restrict=on: the guest reaches nothing outside of the emulated network, not even through this container.
+        add(&format!("-rtc base={rtc}"));
+        if !media.stays {
+            add("-no-reboot");
+        }
         let ports = [
             (8050, 50, 443),
             (8060, 60, 443),
@@ -254,7 +330,8 @@ impl Host {
             .map(|(h, ip, p)| format!(",hostfwd=tcp:127.0.0.1:{h}-10.0.2.{ip}:{p}"))
             .collect();
         add(&format!(
-            "-netdev user,id=n0,restrict=on{forward} -drive if=none,id=d0,format=raw,file=/vm/disk.img"
+            "-netdev {} -drive if=none,id=d0,format=raw,file=/vm/disk.img",
+            netdev(&forward, media.time_server)
         ));
         add(&match kind.firmware() {
             Some(code) => format!(
@@ -545,12 +622,29 @@ fn find(text: &[u8], wanted: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::find;
+    use super::{find, netdev};
+
+    #[test]
+    fn the_machine_reaches_nothing_outside_unless_it_asks_a_time_server() {
+        assert_eq!(
+            netdev(",hostfwd=a", false),
+            "user,id=n0,restrict=on,hostfwd=a"
+        );
+        assert_eq!(netdev(",hostfwd=a", true), "user,id=n0,hostfwd=a");
+    }
 
     #[test]
     fn find_gives_the_first_place() {
         assert_eq!(find(b"a#> b#> ", b"#> "), Some(1));
         assert_eq!(find(b"a#>", b"#> "), None);
         assert_eq!(find(b"", b"x"), None);
+    }
+
+    #[test]
+    fn cores_and_free_memory_of_the_docker_host() {
+        let text = "12\nMemAvailable:   48318382 kB\n";
+        assert_eq!(super::host_figures(text), (12, 48_318_382));
+        assert_eq!(super::host_figures("x\n"), (0, 0));
+        assert_eq!(super::host_figures(""), (0, 0));
     }
 }
