@@ -29,6 +29,9 @@ impl Test<'_> {
         Vault::set_the_clock(&self.host, code)?;
         vault.second_factor(&self.host, code)?;
         Vault::restarted(&self.host)?;
+        // The console shows itself once after the start. Left unread, every later look would get the screen before it.
+        vm.expect("=== Console ===", 300)?;
+        vm.expect("#> ", 60)?;
         let s = vm.wait_state("Vault: SEALED", 120)?;
         let code = setup_code(&s);
         vault.finish(&self.host, code)?;
