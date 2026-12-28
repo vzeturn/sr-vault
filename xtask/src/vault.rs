@@ -64,7 +64,17 @@ fn send(h: &Host, method: &str, path: &str, body: Option<&Value>, header: &str) 
     match status.as_str() {
         "200" => Ok(serde_json::from_str(&answer)?),
         "204" => Ok(Value::Null),
-        _ => Err(format!("{path}: status {status}").into()),
+        _ => Err(format!("{path}: status {status}{}", refusal(&answer)).into()),
+    }
+}
+
+/// The name of the refusal, for the report. The text of the server stays out of it, but for the seconds of a wrong clock.
+fn refusal(answer: &str) -> String {
+    let v: Value = serde_json::from_str(answer).unwrap_or_default();
+    let name = v["code"].as_str().unwrap_or("no name");
+    match later::seconds_named(answer) {
+        Some(seconds) => format!(" ({name}, {seconds} seconds)"),
+        None => format!(" ({name})"),
     }
 }
 

@@ -36,7 +36,7 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - While the data partition is locked only unlock, status, restart and power off work; restart and power off need no password then (an open machine asks for it).
 - An event that cannot be written to the disk still reaches the audit chain; one damaged line does not lose the other events.
 - A key file on the disk (no TPM): the console says so for as long as the vault runs.
-- The clock is set for the server only while there is a setup code, and only to a time that can be (A); the time service forgets the time it kept; a machine without a hardware clock gets its time all the same.
+- The clock is set for the server only while there is a setup code, and only to a time that can be (A); the time service forgets the time it kept; a machine without a hardware clock gets its time all the same. A clock that is not where it belongs after the start of the time service is told as not set, never as done. (Found in the VM: "systemctl clean" fails there, the service moved the clock seven hours ahead again and the answer was "done".)
 - Setup code: the file of the server, shown as long as it exists. A link, a long file, control characters or small letters in it: nothing is shown (A).
 - The server gets its settings file before it starts, new at every change of the network, and also when the settings are damaged.
 - Debug output of a request never contains a password, key or share (A).
@@ -118,6 +118,7 @@ then stored once more at most, never again and again, and new events are never h
 How it can go wrong: state changes while the menu is open, going back half way, empty value, two different passwords, no connection, no answer, unknown refusal, code or secret left on screen.
 - While the setup is open: the setup code, "open https://ADDRESS and type it", good until the setup is finished; no recovery line and no recovery or owner step in the menu. No address: the text says so. No code from the root service: no code line, no crash.
 - Setup finished and vault open: "Owner lost the phone or the password" is in the menu. Sealed, not set up or setup open: not offered; if the state changed while the menu was open, the step says what to do first and sends nothing.
+- The vault is opened in the browser while the menu stands on the screen, and nobody touches the keyboard: the list follows with the next look, so that the line "Vault: unsealed" never stands above a list without the way back. Nothing changed: the menu stays, with the entry that was chosen. (Found in the VM: the lines followed, the list did not.)
 - The full recovery is offered only when the server would accept it. There is no "again" entry; a lost code of the emergency account is the owner step.
 - Whether the setup is open says the server as long as it answers; the code file of the root service counts only while it does not. File put back after the finish: no code and no setup words on the screen, and the ways back are offered. Server says open but there is no file: no code line and no way back. Server away: the file decides, as at the start.
 - Owner step: shares, account name, new password twice. Going back anywhere sends nothing; empty values and passwords that differ are asked again; the request has reset_owner and no recover.

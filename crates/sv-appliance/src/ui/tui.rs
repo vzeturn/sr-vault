@@ -90,17 +90,19 @@ impl Ui for Tui {
     fn language(&mut self, l: Lang) {
         self.lang = l;
     }
-    fn menu(
+    fn menu_while(
         &mut self,
         title: &str,
-        view: &mut dyn FnMut() -> Vec<String>,
+        view: &mut dyn FnMut() -> Option<Vec<String>>,
         items: &[String],
-    ) -> io::Result<usize> {
+    ) -> io::Result<Option<usize>> {
         let help = self
             .lang
             .t("Mũi tên: chọn   Enter: mở", "Arrows: choose   Enter: open");
         let mut state = ListState::default().with_selected(Some(0));
-        let mut lines = view();
+        let Some(mut lines) = view() else {
+            return Ok(None);
+        };
         loop {
             self.terminal.draw(|f| {
                 let area = frame(f, title, help);
@@ -120,7 +122,10 @@ impl Ui for Tui {
                 f.render_stateful_widget(list, bottom, &mut state);
             })?;
             match self.key(REFRESH)?.map(|k| k.code) {
-                None => lines = view(),
+                None => match view() {
+                    Some(now) => lines = now,
+                    None => return Ok(None),
+                },
                 Some(KeyCode::Up) => state.select_previous(),
                 Some(KeyCode::Down | KeyCode::Tab) => state.select_next(),
                 Some(KeyCode::Char(c)) => {
@@ -133,10 +138,12 @@ impl Ui for Tui {
                     }
                 }
                 Some(KeyCode::Enter) => {
-                    return Ok(state
-                        .selected()
-                        .unwrap_or(0)
-                        .min(items.len().saturating_sub(1)));
+                    return Ok(Some(
+                        state
+                            .selected()
+                            .unwrap_or(0)
+                            .min(items.len().saturating_sub(1)),
+                    ));
                 }
                 _ => {}
             }

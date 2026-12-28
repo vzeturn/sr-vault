@@ -53,15 +53,18 @@ fn hidden() -> io::Result<String> {
 }
 
 impl Ui for Plain {
-    fn menu(
+    fn menu_while(
         &mut self,
         title: &str,
-        view: &mut dyn FnMut() -> Vec<String>,
+        view: &mut dyn FnMut() -> Option<Vec<String>>,
         items: &[String],
-    ) -> io::Result<usize> {
+    ) -> io::Result<Option<usize>> {
         loop {
+            let Some(lines) = view() else {
+                return Ok(None);
+            };
             say(&format!("\n=== {title} ==="))?;
-            for l in view() {
+            for l in lines {
                 say(&l)?;
             }
             for (i, item) in items.iter().enumerate() {
@@ -71,7 +74,7 @@ impl Ui for Plain {
             if let Ok(n) = line()?.trim().parse::<usize>()
                 && (1..=items.len()).contains(&n)
             {
-                return Ok(n - 1);
+                return Ok(Some(n - 1));
             }
         }
     }

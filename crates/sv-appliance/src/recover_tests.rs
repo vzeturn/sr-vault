@@ -58,6 +58,8 @@ struct Vault {
     answers: VecDeque<io::Result<ConsoleAnswer>>,
     /// `recover` and `reset_owner`, said when no answer is left. None: the socket is silent.
     ways: Option<(bool, bool)>,
+    /// After that many looks at the vault: its next status and ways. Somebody works in the browser meanwhile.
+    later: Option<(usize, Value, (bool, bool))>,
     /// Set: the calls go to this socket, and the status comes from there.
     socket: Option<PathBuf>,
     sent: Vec<String>,
@@ -69,6 +71,7 @@ fn vault(answers: Vec<io::Result<ConsoleAnswer>>) -> Vault {
         state: Some(status(false, Some("audit_head"))),
         answers: answers.into(),
         ways: None,
+        later: None,
         socket: None,
         sent: vec![],
     }
@@ -82,6 +85,13 @@ impl Backend for Vault {
         if let Some(path) = &self.socket {
             let now = super::call(path, &ConsoleRequest::default())?;
             return Ok((now.status.clone(), "AA:BB".into()));
+        }
+        if let Some((looks, state, ways)) = self.later.take() {
+            if looks == 0 {
+                (self.state, self.ways) = (Some(state), Some(ways));
+            } else {
+                self.later = Some((looks - 1, state, ways));
+            }
         }
         let s = self.state.clone().ok_or(ErrorKind::ConnectionRefused)?;
         Ok((serde_json::from_value(s)?, "AA:BB".into()))
@@ -164,6 +174,50 @@ fn the_menu_offers_it_as_the_vault_says() {
         assert_eq!(here(RESET.into()), ways.1, "{state}: {shown}");
         assert_eq!(here(RECOVERY.into()), ways.0, "{state}: {shown}");
     }
+}
+
+#[test]
+fn the_menu_follows_a_vault_that_changes_while_it_stands_on_the_screen() {
+    let closed = (false, false);
+    // One look for the list, one for the lines above it; at the third the vault is another.
+    let looks = 2;
+    let changes = [
+        (
+            "opened",
+            status(true, None),
+            status(false, None),
+            (false, true),
+        ),
+        (
+            "the setup ends",
+            setting_up(),
+            status(false, None),
+            (false, true),
+        ),
+        ("closed", status(false, None), status(true, None), closed),
+    ];
+    for (what, before, after, ways) in changes {
+        let mut b = vault(vec![]);
+        b.ways = Some(if what == "closed" {
+            (false, true)
+        } else {
+            closed
+        });
+        b.state = Some(before);
+        b.later = Some((looks, after, ways));
+        let mut ui = Script::new(&["<wait>"]);
+        // Nothing is chosen from the old list, and nobody has pressed a key.
+        console::round(&mut ui, &mut b).unwrap();
+        assert_eq!(ui.seen.len(), 1, "{what}: {:?}", ui.seen);
+        assert_eq!(ui.seen[0].contains(RESET), what == "closed", "{what}");
+        assert_eq!(menu(&mut b).contains(RESET), what != "closed", "{what}");
+    }
+    // Nothing has changed: the same menu stays, and what is chosen then is done.
+    let mut b = vault(vec![]);
+    (b.state, b.ways) = (Some(status(false, None)), Some((false, true)));
+    let mut ui = Script::new(&["<wait>", "<wait>", "0"]);
+    console::round(&mut ui, &mut b).unwrap();
+    assert!(ui.answers.is_empty() && ui.seen.len() == 3, "{:?}", ui.seen);
 }
 
 #[test]

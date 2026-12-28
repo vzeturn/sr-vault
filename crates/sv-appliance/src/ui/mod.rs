@@ -28,13 +28,27 @@ impl Lang {
 pub trait Ui {
     /// Language of the fixed texts, such as the line with the keys.
     fn language(&mut self, _: Lang) {}
-    /// Shows `view` (made again now and then) and a list; gives the index of the choice.
+    /// Shows `view` (made again now and then) and a list; gives the index of the choice. None: `view` gave None, which says
+    /// that the list no longer fits, and nothing was chosen.
+    fn menu_while(
+        &mut self,
+        title: &str,
+        view: &mut dyn FnMut() -> Option<Vec<String>>,
+        items: &[String],
+    ) -> io::Result<Option<usize>>;
+    /// The same with a list that always fits.
     fn menu(
         &mut self,
         title: &str,
         view: &mut dyn FnMut() -> Vec<String>,
         items: &[String],
-    ) -> io::Result<usize>;
+    ) -> io::Result<usize> {
+        loop {
+            if let Some(n) = self.menu_while(title, &mut || Some(view()), items)? {
+                return Ok(n);
+            }
+        }
+    }
     /// One line of text. None: the person went back.
     fn input(
         &mut self,
@@ -82,7 +96,7 @@ pub mod testing {
     use super::*;
     use std::collections::VecDeque;
 
-    /// Answers from a list: a number for menus, text for inputs, "<back>" for going back.
+    /// Answers from a list: a number for menus, text for inputs, "<back>" for going back, "<wait>" for nobody at the keys.
     #[derive(Default)]
     pub struct Script {
         pub answers: VecDeque<String>,
@@ -102,15 +116,23 @@ pub mod testing {
         }
     }
     impl Ui for Script {
-        fn menu(
+        fn menu_while(
             &mut self,
             title: &str,
-            view: &mut dyn FnMut() -> Vec<String>,
+            view: &mut dyn FnMut() -> Option<Vec<String>>,
             items: &[String],
-        ) -> io::Result<usize> {
-            self.seen
-                .push(format!("{title}|{}|{}", view().join("|"), items.join("|")));
-            Ok(self.next()?.parse().unwrap())
+        ) -> io::Result<Option<usize>> {
+            loop {
+                let Some(lines) = view() else {
+                    return Ok(None);
+                };
+                self.seen
+                    .push(format!("{title}|{}|{}", lines.join("|"), items.join("|")));
+                let answer = self.next()?;
+                if answer != "<wait>" {
+                    return Ok(Some(answer.parse().unwrap()));
+                }
+            }
         }
         fn input(
             &mut self,

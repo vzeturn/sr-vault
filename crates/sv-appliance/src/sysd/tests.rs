@@ -28,6 +28,7 @@ fn t(answer: fn(&str) -> Option<Result<String, i32>>) -> T {
         vault: p("vault"),
         networkd: p("networkd"),
         timesyncd: p("timesyncd"),
+        kept_time: p("kept") + "/clock",
         netif: p("x") + "/state",
         zoneinfo: p("zone"),
         esp: p("esp"),
@@ -659,11 +660,10 @@ fn clock_set(t: &T, time: i64) -> (Response, Vec<String>, Vec<(bool, String)>) {
         .collect();
     (answer, lines, told)
 }
-const CLOCK_COMMANDS: [&str; 4] = [
+const CLOCK_COMMANDS: [&str; 3] = [
     "systemctl stop systemd-timesyncd.service",
-    "systemctl clean --what=state systemd-timesyncd.service",
     "systemctl start systemd-timesyncd.service",
-    "hwclock --systohc --utc",
+    "hwclock --systohc --utc --noadjfile",
 ];
 
 #[test]
@@ -684,9 +684,12 @@ fn the_vault_sets_the_clock_only_while_there_is_a_setup_code() {
         assert!(lines.is_empty(), "{lines:?}");
         assert!(told.iter().all(|(ok, _)| !ok));
     }
+    let kept = t.dir.path().join("kept/clock");
+    fs::write(&kept, "").unwrap();
     let (answer, lines, told) = clock_set(&t, CLOCK_FROM_MS);
     assert_eq!(code_of(&answer), None);
     assert_eq!(lines, CLOCK_COMMANDS);
+    assert!(!kept.exists(), "the time service would move the clock back");
     assert!(told.last().unwrap().0);
 }
 

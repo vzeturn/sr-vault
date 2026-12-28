@@ -416,7 +416,11 @@ impl Test<'_> {
             measure::complete(&self.host.luks_header()?),
             "after the first start the TPM asks for the programs, Secure Boot and the files of the start",
         )?;
-        let (mut vm, vault) = self.set_up(vm, kind, "uefi")?;
+        let with_update = Media {
+            second: Some("/vm/good.img"),
+            ..Media::default()
+        };
+        let (mut vm, vault) = self.set_up(vm, kind, "uefi", with_update)?;
 
         self.action(
             &mut vm,
@@ -509,7 +513,14 @@ impl Test<'_> {
 
     /// First setup of the real server with the code from the console, which shows it until the finish of the setup. The
     /// server restarts the machine on the way, so the caller gets the machine that runs after it.
-    fn set_up<'a>(&'a self, mut vm: Vm<'a>, kind: Kind, name: &str) -> Res<(Vm<'a>, Vault)> {
+    /// `after`: what the machine has after that restart, for example the update medium that stays plugged in.
+    fn set_up<'a>(
+        &'a self,
+        mut vm: Vm<'a>,
+        kind: Kind,
+        name: &str,
+        after: Media<'_>,
+    ) -> Res<(Vm<'a>, Vault)> {
         self.check(
             self.host.https(8050),
             "HTTPS answers on the address of the machine",
@@ -527,7 +538,7 @@ impl Test<'_> {
         vm.wait_off(120)?;
         drop(vm);
         let log = self.log(&format!("{name}-setup-restart"));
-        let mut vm = self.host.boot(kind, Media::default(), &log)?;
+        let mut vm = self.host.boot(kind, after, &log)?;
         vm.expect("=== Console ===", 300)?;
         let s = vm.wait_state("Setup code: ", 60)?;
         vault.finish(&self.host, setup_code(&s))?;
@@ -596,7 +607,7 @@ impl Test<'_> {
     fn short(&self) -> Res<()> {
         self.say("UEFI with TPM: installation, first start, set up, first secret");
         let vm = self.install_and_start(Kind::Uefi, "short")?;
-        let (mut vm, vault) = self.set_up(vm, Kind::Uefi, "short")?;
+        let (mut vm, vault) = self.set_up(vm, Kind::Uefi, "short", Media::default())?;
         self.opens_at_console(&mut vm, &vault)?;
         vm.power_cut()
     }

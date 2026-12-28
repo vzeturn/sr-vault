@@ -18,6 +18,8 @@ pub struct Paths {
     pub vault: String,
     pub networkd: String,
     pub timesyncd: String,
+    /// The last time that the service of the time servers saw. At its start it moves the clock there, but never back.
+    pub kept_time: String,
     pub netif: String,
     pub zoneinfo: String,
     pub esp: String,
@@ -35,6 +37,7 @@ impl Paths {
             vault: crate::VAULT_DIR.into(),
             networkd: "/run/systemd/network".into(),
             timesyncd: "/run/systemd/timesyncd.conf.d".into(),
+            kept_time: "/var/lib/systemd/timesync/clock".into(),
             netif: "/run/systemd/netif/state".into(),
             zoneinfo: "/usr/share/zoneinfo".into(),
             esp: "/run/sv-esp".into(),

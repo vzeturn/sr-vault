@@ -501,24 +501,15 @@ fn setup_words(s: &Status, l: Lang) -> [String; 2] {
     [open, until.into()]
 }
 
-/// One round: state, choice, action, in the language of the installation.
-pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
-    let s = status(b).ok();
-    let l = s.as_ref().map_or(Lang::Vi, |s| {
-        if s.language == "en" {
-            Lang::En
-        } else {
-            Lang::Vi
-        }
-    });
-    ui.language(l);
-    let mut actions: Vec<Action> = match s.as_ref().map(|s| s.data) {
+/// What the menu offers in this state of the machine and of the vault.
+fn offered(b: &mut dyn Backend, s: Option<&Status>) -> Vec<Action> {
+    let mut actions: Vec<Action> = match s.map(|s| s.data) {
         None => vec![A::Refresh],
         Some(DataState::Open) => OPEN.to_vec(),
         Some(DataState::Locked) => LOCKED.to_vec(),
         Some(DataState::Damaged) => DAMAGED.to_vec(),
     };
-    if s.as_ref().is_some_and(|s| s.data == DataState::Open)
+    if s.is_some_and(|s| s.data == DataState::Open)
         && let Ok((v, _)) = b.vault()
         // While the setup is open the setup code is the way.
         && v.initialised
@@ -534,12 +525,35 @@ pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
             (false, false) => {}
         }
     }
+    actions
+}
+
+/// One round: state, choice, action, in the language of the installation.
+pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
+    let s = status(b).ok();
+    let l = s.as_ref().map_or(Lang::Vi, |s| {
+        if s.language == "en" {
+            Lang::En
+        } else {
+            Lang::Vi
+        }
+    });
+    ui.language(l);
+    let actions = offered(b, s.as_ref());
     let items: Vec<String> = actions.iter().map(|a| a.name(l)).collect();
-    let n = ui.menu(
-        l.t("Bảng điều khiển", "Console"),
-        &mut || view(b, l),
-        &items,
-    )?;
+    let mut just_made = true;
+    // The vault can be opened or set up in the browser while the menu stands here. The list follows, as the lines above it do.
+    let mut view = || {
+        let fits = std::mem::take(&mut just_made) || {
+            let s = status(b).ok();
+            offered(b, s.as_ref()) == actions
+        };
+        fits.then(|| view(b, l))
+    };
+    let n = ui.menu_while(l.t("Bảng điều khiển", "Console"), &mut view, &items)?;
+    let Some(n) = n else {
+        return Ok(());
+    };
     // The state can have changed while the menu was open.
     if let (Some(a), Ok(s)) = (actions.get(n), status(b)) {
         act(ui, b, l, &s, *a)?;

@@ -12,7 +12,7 @@ impl Test<'_> {
         self.say("UEFI with TPM: the owner lost the phone and the password after the finish");
         let kind = Kind::Uefi;
         let vm = self.install_and_start(kind, "reset")?;
-        let (mut vm, mut vault) = self.set_up(vm, kind, "reset")?;
+        let (mut vm, mut vault) = self.set_up(vm, kind, "reset", Media::default())?;
 
         self.action(&mut vm, RESTART, Some("Restart"), "OK")?;
         vm.wait_off(120)?;

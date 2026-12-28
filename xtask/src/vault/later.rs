@@ -21,7 +21,7 @@ fn other_code(right: &str) -> String {
 }
 
 /// The seconds that the server names when six right digits fit another time than its own. `None` for any other answer.
-fn seconds_named(answer: &str) -> Option<i64> {
+pub(super) fn seconds_named(answer: &str) -> Option<i64> {
     let v: Value = serde_json::from_str(answer).ok()?;
     if v["code"] != "clock_differs" {
         return None;
@@ -295,6 +295,15 @@ mod tests {
         );
         assert_eq!(seconds_named(&answer("bad_code", "-25200")), None);
         assert_eq!(seconds_named(&answer("clock_differs", "many")), None);
+        assert_eq!(
+            super::super::refusal(&answer("clock_differs", "-25200")),
+            " (clock_differs, -25200 seconds)"
+        );
+        assert_eq!(
+            super::super::refusal(r#"{"code":"conflict","message":"SECRET"}"#),
+            " (conflict)"
+        );
+        assert_eq!(super::super::refusal("SECRET"), " (no name)");
         assert_eq!(
             seconds_named(r#"{"code":"clock_differs","message":"Wrong."}"#),
             None

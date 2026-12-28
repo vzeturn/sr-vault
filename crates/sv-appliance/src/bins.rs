@@ -267,14 +267,14 @@ struct Shared<'a> {
     lang: &'a std::cell::Cell<Lang>,
 }
 impl Ui for Shared<'_> {
-    fn menu(
+    fn menu_while(
         &mut self,
         t: &str,
-        v: &mut dyn FnMut() -> Vec<String>,
+        v: &mut dyn FnMut() -> Option<Vec<String>>,
         i: &[String],
-    ) -> io::Result<usize> {
+    ) -> io::Result<Option<usize>> {
         self.ui.lang = self.lang.get();
-        self.ui.menu(t, v, i)
+        self.ui.menu_while(t, v, i)
     }
     fn input(&mut self, t: &str, h: &[String], s: &str, x: bool) -> io::Result<Option<String>> {
         self.ui.lang = self.lang.get();
