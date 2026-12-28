@@ -198,7 +198,6 @@ impl Throttle {
     }
 
     fn start(&self, account: &str, ip: IpAddr, counts: Counts) -> Result<Attempt, AuthError> {
-        let now = self.clock.now_ms();
         let c = &self.config;
         let name = account.trim().to_ascii_lowercase();
         let address = counted_address(ip).to_string();
@@ -215,6 +214,8 @@ impl Throttle {
             ip_delay: Delay::default(),
         };
         let mut guard = self.state();
+        // Read under the lock: a try that waited for it must not look like a clock that went back.
+        let now = self.clock.now_ms();
         let state = &mut *guard;
         for (map, key, free, max) in [
             (
@@ -663,6 +664,15 @@ mod tests {
                 "{name}: failures count on"
             );
         }
+    }
+
+    /// One wrong try on the wrong clock costs nothing, also when the clock is put right after it.
+    #[test]
+    fn one_wrong_try_before_the_clock_is_put_right_costs_nothing() {
+        let (t, clock) = make(ThrottleConfig::default());
+        let _ = t.begin("owner", ip(1)).unwrap();
+        clock.advance(-10 * 60 * 60_000);
+        let _ = t.begin("owner", ip(1)).unwrap();
     }
 
     /// The same for an address that has been slowed down.
