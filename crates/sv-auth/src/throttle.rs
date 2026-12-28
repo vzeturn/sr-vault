@@ -216,6 +216,25 @@ impl Throttle {
         };
         let mut guard = self.state();
         let state = &mut *guard;
+        for (map, key, free, max) in [
+            (
+                &mut state.known,
+                Some(attempt.pair),
+                c.account_free,
+                c.account_max_ms,
+            ),
+            (
+                &mut state.accounts,
+                Some(attempt.account),
+                c.account_free,
+                c.account_max_ms,
+            ),
+            (&mut state.ips, attempt.ip, c.ip_free, c.ip_max_ms),
+        ] {
+            if let Some(e) = key.and_then(|k| map.get_mut(&k)) {
+                self.after_a_step_back(e, now, free, max);
+            }
+        }
         attempt.known = state
             .known
             .get(&attempt.pair)
@@ -258,6 +277,17 @@ impl Throttle {
             attempt.ip_delay = self.count(&mut state.ips, ip, now, c.ip_free, c.ip_max_ms);
         }
         Ok(attempt)
+    }
+
+    /// The clock was put right and is now before the time of the entry: nobody waits until the clock has caught up.
+    /// The failures stay, and the wait they cost begins again.
+    fn after_a_step_back(&self, e: &mut Entry, now: i64, free: u32, max: i64) {
+        if e.last > now || e.blocked_until.saturating_sub(now) > max {
+            e.blocked_until = e
+                .blocked_until
+                .min(now.saturating_add(self.delay(e.failures, free, max)));
+            e.last = e.last.min(now);
+        }
     }
 
     fn count(
@@ -603,6 +633,50 @@ mod tests {
         assert_ne!(counted_address(a), counted_address(c));
         let m: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
         assert_eq!(counted_address(m), ip(1));
+    }
+
+    /// A machine that was hours ahead gets the right time while people already tried to sign in.
+    #[test]
+    fn a_clock_that_is_put_right_keeps_nobody_out() {
+        const AHEAD: i64 = 10 * 60 * 60_000;
+        let (t, clock) = make(ThrottleConfig::default());
+        // The address is known from a good sign-in, the other one is not.
+        t.succeeded(t.begin("known", ip(1)).unwrap());
+        clock.advance(AHEAD);
+        for (name, from) in [("known", ip(1)), ("new", ip(2))] {
+            for _ in 0..4 {
+                let _ = t.begin(name, from).unwrap();
+            }
+            assert_eq!(wait_of(t.begin(name, from)), 1_000);
+        }
+        clock.advance(-AHEAD);
+        for (name, from) in [("known", ip(1)), ("new", ip(2))] {
+            // Not free of the wait, and not kept out for the ten hours.
+            assert_eq!(wait_of(t.begin(name, from)), 1_000, "{name}");
+        }
+        clock.advance(1_000);
+        for (name, from) in [("known", ip(1)), ("new", ip(2))] {
+            let _ = t.begin(name, from).unwrap();
+            assert_eq!(
+                wait_of(t.begin(name, from)),
+                2_000,
+                "{name}: failures count on"
+            );
+        }
+    }
+
+    /// The same for an address that has been slowed down.
+    #[test]
+    fn a_clock_that_is_put_right_frees_the_address_after_its_own_wait() {
+        let (t, clock) = make(ThrottleConfig::default());
+        for n in 0..21 {
+            let _ = t.begin(&format!("user{n}"), ip(1)).unwrap();
+        }
+        assert_eq!(wait_of(t.begin("other", ip(1))), 1_000);
+        clock.advance(-10 * 60 * 60_000);
+        assert_eq!(wait_of(t.begin("other", ip(1))), 1_000);
+        clock.advance(1_000);
+        let _ = t.begin("other", ip(1)).unwrap();
     }
 
     #[test]

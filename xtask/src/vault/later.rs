@@ -199,11 +199,17 @@ impl Vault {
         Ok(())
     }
 
-    /// The time server has been asked; the clock takes a moment to follow. Three codes, each of a later time step.
+    /// The time server has been asked; the clock takes a moment to follow. A person tries again now and then, and gets
+    /// in soon after: what was refused on the wrong clock keeps nobody out for the hours that the clock went back.
     pub fn signs_in_once_the_clock_is_right(&self, h: &Host) -> Res<()> {
-        let sign_in =
-            || session(h, self.password.expose(), self.factor.expose(), &self.step).map(drop);
-        sign_in().or_else(|_| sign_in()).or_else(|_| sign_in())
+        let end = Instant::now() + h.scale(180);
+        loop {
+            match session(h, self.password.expose(), self.factor.expose(), &self.step) {
+                Ok(_) => return Ok(()),
+                Err(e) if Instant::now() > end => return Err(e),
+                Err(_) => std::thread::sleep(Duration::from_secs(5)),
+            }
+        }
     }
 
     /// Nothing has changed for the owner: the session, the password and the second factor still work.
