@@ -142,6 +142,10 @@ fn vmware_dmi(uefi: bool) -> [String; 4] {
     ]
 }
 
+/// Another server in the network of the machine, and the program in the container that a connection to it starts.
+pub const OTHER_HOST: &str = "10.0.2.100";
+pub const OTHER: &str = "/usr/local/bin/other-server";
+
 /// Media of one start. Without the ISO the disk starts.
 #[derive(Default, Clone, Copy)]
 pub struct Media<'a> {
@@ -157,9 +161,15 @@ pub struct Media<'a> {
 
 /// The network of the machine. `restrict=on`: the guest reaches nothing outside of the emulated network, not even through
 /// this container. Only a time server inside the container needs it off; the container has no network but its own.
+///
+/// With it off there is a second server beside the container: whoever reaches its port 636 starts OTHER.
 fn netdev(forward: &str, time_server: bool) -> String {
-    let restrict = if time_server { "" } else { ",restrict=on" };
-    format!("user,id=n0{restrict}{forward}")
+    let rest = if time_server {
+        format!(",guestfwd=tcp:{OTHER_HOST}:636-cmd:{OTHER}")
+    } else {
+        ",restrict=on".into()
+    };
+    format!("user,id=n0{rest}{forward}")
 }
 
 impl Host {
@@ -630,7 +640,10 @@ mod tests {
             netdev(",hostfwd=a", false),
             "user,id=n0,restrict=on,hostfwd=a"
         );
-        assert_eq!(netdev(",hostfwd=a", true), "user,id=n0,hostfwd=a");
+        assert_eq!(
+            netdev(",hostfwd=a", true),
+            "user,id=n0,guestfwd=tcp:10.0.2.100:636-cmd:/usr/local/bin/other-server,hostfwd=a"
+        );
     }
 
     #[test]

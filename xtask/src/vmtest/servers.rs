@@ -2,13 +2,16 @@
 use super::ways::HOST;
 use crate::Res;
 use crate::docker::Container;
-use crate::vm::Host;
+use crate::vm::{Host, OTHER, OTHER_HOST};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use sv_appliance::secret::{SecretText, code};
 
 const DOCKERFILE: &str = include_str!("../../../crates/sv-auth/tests/samba/Dockerfile");
 const LOG_PORT: u16 = 6514;
+const REACHED: &str = "/vm/other-reached";
+/// A second name of the directory. It moves to the other server.
+const MOVES: &str = "dc2";
 
 /// A CA and the certificate of one server. Each container makes its own; no key leaves it.
 const CERTIFICATES: &str = r#"
@@ -32,7 +35,8 @@ const NAMES: &str = "echo nameserver 127.0.0.1 > /etc/resolv.conf";
 const ANSWERS: &str = "openssl s_client -connect 127.0.0.1:636 -CAfile /tmp/ca/ca.pem -verify_return_error </dev/null";
 
 pub(super) struct Servers {
-    _dc: Container,
+    dc: Container,
+    admin: SecretText,
     directory_ca: String,
     log_ca: String,
     service: SecretText,
@@ -95,7 +99,8 @@ impl Servers {
             std::thread::sleep(Duration::from_secs(1));
         }
         Ok(Self {
-            _dc: dc,
+            dc,
+            admin,
             directory_ca,
             log_ca,
             service,
@@ -114,6 +119,42 @@ impl Servers {
     /// The settings of the log server, by its address.
     pub fn log(&self, enabled: bool) -> Value {
         json!({ "enabled": enabled, "host": HOST, "port": LOG_PORT, "ca_pem": self.log_ca })
+    }
+
+    /// The directory by its second name, and the log server at the address that this name moves to later.
+    pub fn moving(&self, h: &Host) -> Res<(Value, Value)> {
+        self.names(&["add", "127.0.0.1", "vault.test", MOVES, "A", HOST])?;
+        let program =
+            format!("printf '#!/bin/sh\\ntouch {REACHED}\\n' > {OTHER} && chmod 755 {OTHER}");
+        h.c.run(&["sh", "-c", &program])?;
+        let (mut directory, mut log) = (self.directory(), self.log(true));
+        directory["urls"] = json!([format!("ldaps://{MOVES}.vault.test:636")]);
+        log["host"] = json!(OTHER_HOST);
+        Ok((directory, log))
+    }
+
+    /// The second name means the other server from now on.
+    pub fn moves(&self) -> Res<()> {
+        self.names(&[
+            "update",
+            "127.0.0.1",
+            "vault.test",
+            MOVES,
+            "A",
+            HOST,
+            OTHER_HOST,
+        ])
+    }
+
+    fn names(&self, step: &[&str]) -> Res<()> {
+        let who = format!("--user=Administrator%{}", self.admin.expose());
+        let all = [&["samba-tool", "dns"], step, &[&who]].concat();
+        self.dc.quiet(&[], &all)
+    }
+
+    /// Has anything come through to the other server?
+    pub fn other_reached(h: &Host) -> bool {
+        h.c.succeeds(&["test", "-e", REACHED])
     }
 
     /// Waits until a record about this person, written after the first `from` bytes, has arrived.

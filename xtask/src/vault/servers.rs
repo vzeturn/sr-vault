@@ -40,6 +40,22 @@ impl Vault {
         Ok(())
     }
 
+    /// Somebody tries to sign in through a directory that cannot answer.
+    pub fn nobody_gets_in(&self, h: &Host, name: &str, password: &str) -> Res<()> {
+        let login = json!({ "username": name, "password": password });
+        let (status, _) = raw(
+            h,
+            "POST",
+            "auth/ldap",
+            Some(&login),
+            "Accept: application/json",
+        )?;
+        if status == "200" {
+            return Err("a sign-in without the directory".into());
+        }
+        Ok(())
+    }
+
     /// What the test of a settings page says.
     pub fn test(&self, h: &Host, path: &str, value: &Value) -> Res<(bool, String)> {
         let csrf = self.owner(h)?;

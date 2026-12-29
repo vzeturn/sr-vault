@@ -194,6 +194,8 @@ pub const NEXT: Group = Group {
         "the test of settings/ldap says that the server works",
         "the test of settings/syslog says that the server works",
         "a test of the log server gets through the firewall of the machine",
+        "a server that is open for another port only stays blocked for the port of the directory",
+        "a name that means another address is looked up again, and the machine opens the new address",
         "after a restart the directory and the log server work again without anybody doing something",
         "a log server that is switched off is closed, and the audit says so",
         "without the directory the owner signs in, and the settings page names the server, the port and what to check",

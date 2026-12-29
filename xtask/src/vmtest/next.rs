@@ -2,6 +2,7 @@
 use super::servers::Servers;
 use super::{PREVIOUS, Test};
 use crate::Res;
+use crate::vault::Vault;
 use crate::vm::{Kind, Media};
 
 const OLD_ISO: &str = "/vm/old.iso";
@@ -10,6 +11,8 @@ const DIRECTORY: &str = "settings/ldap";
 const LOG: &str = "settings/syslog";
 /// The ways out of the machine as the audit tells them.
 const BOTH: &str = "2 servers 10.0.2.2 port 636 10.0.2.2 port 6514";
+const BEFORE_MOVE: &str = "2 servers 10.0.2.2 port 636 10.0.2.100 port 6514";
+const AFTER_MOVE: &str = "2 servers 10.0.2.100 port 636 10.0.2.100 port 6514";
 const ONE: &str = "1 servers 10.0.2.2 port 636";
 
 /// The version in "SR Vault X.Y.Z" on the console.
@@ -74,6 +77,9 @@ impl Test<'_> {
             .map_err(|e| format!("{e}: {says}"))?;
         }
         self.ways_out(&vault)?;
+        self.a_name_moves(&vault, &servers)?;
+        vault.save(&self.host, &both)?;
+        vault.ways_are(&self.host, BOTH)?;
         self.switch_off(vm)?;
 
         let before = Servers::received(&self.host)?.len();
@@ -111,6 +117,26 @@ impl Test<'_> {
         vault.all_kept(&self.host)?;
         self.ok("the way back to the release before opens the same vault");
         vm.power_cut()
+    }
+
+    /// The name of the directory gets the address of the log server. This address is open for the port of the log server
+    /// only, so the next sign-in does not come through; a minute later the vault has looked the name up again.
+    fn a_name_moves(&self, vault: &Vault, servers: &Servers) -> Res<()> {
+        let (directory, log) = servers.moving(&self.host)?;
+        vault.save(&self.host, &[(DIRECTORY, directory), (LOG, log)])?;
+        vault.ways_are(&self.host, BEFORE_MOVE)?;
+        servers.moves()?;
+        vault.nobody_gets_in(&self.host, "alice", servers.person.expose())?;
+        self.check(
+            !Servers::other_reached(&self.host),
+            "a server that is open for another port only stays blocked for the port of the directory",
+        )?;
+        vault.ways_are(&self.host, AFTER_MOVE)?;
+        vault.nobody_gets_in(&self.host, "alice", servers.person.expose())?;
+        self.check(
+            Servers::other_reached(&self.host),
+            "a name that means another address is looked up again, and the machine opens the new address",
+        )
     }
 }
 
