@@ -6,7 +6,7 @@ use crate::error::Fail;
 use crate::settings::{self as stored, LDAP, SAML, SESSION, SSO, SYSLOG};
 use crate::setup::wait;
 use crate::state::App;
-use crate::{microsoft, syslog};
+use crate::{microsoft, outbound, syslog};
 use axum::response::Response;
 use serde::Serialize;
 use serde_json::Value;
@@ -263,6 +263,7 @@ fn put_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     save(app, req, LDAP, &old.0, &new.0)?;
     app.reload_auth()?;
+    outbound::refresh(app);
     wipe(&mut new.0);
     ok(&new.0)
 }
@@ -275,6 +276,7 @@ fn test_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             message: f.message.into_owned(),
         },
         Ok(d) => {
+            outbound::for_test(app, outbound::of_directory(&s.0.urls));
             let answers = wait(d.probe());
             let lines = s.0.urls.iter().zip(&answers).map(|(url, a)| match a {
                 Ok(()) => format!("{url}: works."),
@@ -326,6 +328,7 @@ fn put_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let _one = app.changes();
     save(app, req, SYSLOG, &syslog::settings_shown(app)?, &new)?;
+    outbound::refresh(app);
     app.forwarder.changed();
     ok(&new)
 }
@@ -333,6 +336,9 @@ fn put_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 /// One message that says it is a test. The server must take it and close the connection properly.
 fn test_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let s: SyslogSettings = req.json()?;
+    if syslog::check(&s).is_ok() {
+        outbound::for_test(app, vec![(s.host.trim().to_owned(), s.port)]);
+    }
     let result = match wait(syslog::test(app, &s)) {
         Ok(()) => TestResult {
             ok: true,

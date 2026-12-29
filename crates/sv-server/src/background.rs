@@ -36,6 +36,7 @@ pub fn minute(app: &App) {
     }
     app.denials.flush(&app.vault);
     crate::withdrawals::minute(app);
+    crate::outbound::refresh(app);
     if let Ok(auth) = app.auth()
         && let Err(e) = auth.purge(app.now())
     {

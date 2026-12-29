@@ -6,6 +6,9 @@ use crate::proto::{DataState, UpdateSource, UpdateState};
 use crate::secret::{SecretText, code, password};
 use crate::store::write_json;
 
+#[path = "tests/outbound.rs"]
+mod outbound;
+
 const LINKS: &str = r#"[{"ifname":"lo","link_type":"loopback"},{"ifname":"eth0","link_type":"ether","address":"02:00:00:00:00:01","flags":["UP","LOWER_UP"],"addr_info":[{"scope":"global","local":"10.0.0.20","prefixlen":24}]}]"#;
 
 struct T {

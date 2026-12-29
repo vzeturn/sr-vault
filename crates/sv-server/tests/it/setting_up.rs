@@ -7,9 +7,10 @@ use crate::samples::{Disk, VALUE, World, on_disk};
 use crate::support::*;
 use hyper::Method;
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, OnceLock};
 use sv_auth::Secret;
 use sv_auth::clock::ManualClock;
 use sv_auth::totp::code_for_tests;
@@ -33,12 +34,16 @@ pub const OTHER_PASSWORD: &str = "another made up password of an owner";
 pub struct TestMachine {
     clock: OnceLock<Arc<ManualClock>>,
     pub restarts: AtomicUsize,
+    /// The lists of servers, in order.
+    pub ways: Mutex<Vec<Vec<SocketAddr>>>,
+    /// The machine does not do what it is asked.
+    pub broken: AtomicBool,
 }
 impl TestMachine {
     pub fn of(clock: Arc<ManualClock>) -> Self {
         Self {
             clock: OnceLock::from(clock),
-            restarts: AtomicUsize::new(0),
+            ..Self::default()
         }
     }
 }
@@ -49,6 +54,13 @@ impl Machine for TestMachine {
     }
     fn set_clock(&self, time: i64) -> Result<(), MachineError> {
         self.clock.get().ok_or(MachineError::Failed)?.set(time);
+        Ok(())
+    }
+    fn let_out(&self, servers: &[SocketAddr]) -> Result<(), MachineError> {
+        if self.broken.load(SeqCst) {
+            return Err(MachineError::Failed);
+        }
+        self.ways.lock().unwrap().push(servers.to_vec());
         Ok(())
     }
 }

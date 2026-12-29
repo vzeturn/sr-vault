@@ -6,6 +6,7 @@ mod network;
 mod ntp;
 mod reset;
 mod upgrade;
+mod ways;
 
 use crate::image::{Builder, Server};
 use crate::vault::Vault;

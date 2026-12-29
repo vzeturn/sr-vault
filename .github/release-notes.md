@@ -6,10 +6,8 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **The first installation has one path of six steps, from the setup code to the open vault.** While you set up, the setup code on the console is the only guard: a forgotten password, a lost phone, a wrong clock or a closed browser no longer stops you. The strict rules begin when you press "Finish the setup", after the vault has checked that you can get back in.
-- **A new account gets its enrolment code at once**, with the time it is valid and a message ready to send.
-- **An owner who lost the phone or the password gets back in at the console**, with enough key shares.
-- **Stuck in 0.1.0-rc.2 at the first sign-in?** Update. If nobody has ever used the vault, the setup code is on the console again. In every other case, and without an update: [the steps](https://github.com/vzeturn/sr-vault/blob/v{version}/docs/manual/first-owner-cannot-sign-in.md).
+- **The vault reaches the servers of its settings.** The directory (LDAPS) and the log server that you enter in the settings are let through the firewall of the machine by themselves, and only these. If you use 0.2612.0: update, then run the two tests on the settings pages again.
+- **A steadier console menu.** The numbers of the entries stay the same when the vault offers one more step, a slow vault holds the menu for a few seconds at most, and the time of a console session is counted from the last key.
 
 ## Files
 | File | Purpose |

@@ -96,6 +96,7 @@ and the bundle of this run, or the published ISO and a bundle that the signed re
 | reset | an empty disk, a finished setup | no such menu line while the vault is sealed; a share given twice is refused at once; three shares with a mistyped name change nothing, left alone for five minutes the console drops the shares; a second time the shares are kept and only the name and the password are typed again; then the old password, the old second factor and the old session end; new password and the code shown once set up a new second factor; secret, program and settings are the same; no setup code appears |
 | clock | an empty disk, the machine 7 hours ahead | the right six digits get clock_differs that names the 7 hours; POST /setup/clock with the setup code; the enrolment works; the clock stays right over the restart of the six steps; after the finish the code sets no clock |
 | clock | the same machine, 7 hours ahead again | after the finish nobody gets in; "Change network" with a time server inside the test network (only for this boot the guest may reach its host) puts the clock right and the owner signs in with the same second factor |
+| clock | the same start | the test of a log server connects to the address that the owner typed: the firewall of the machine lets it through |
 
 Unit tests, no container:
 - Attack: the guest network of every boot is restricted unless the boot asks for the time server.

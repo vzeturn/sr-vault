@@ -78,6 +78,7 @@ impl Test<'_> {
         vault.signs_in_once_the_clock_is_right(&self.host)?;
         vault.all_kept(&self.host)?;
         self.ok("the time server given with Change network puts the clock right, and the owner signs in with the same second factor");
+        self.ways_out(&vault)?;
         vm.power_cut()
     }
 }

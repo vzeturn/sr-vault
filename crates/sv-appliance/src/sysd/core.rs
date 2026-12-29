@@ -5,7 +5,7 @@ use super::update::{Job, read_env, valid_upload_name, with_esp, write_env};
 use super::{note, unlock};
 use crate::cmd::Runner;
 use crate::commit::{Commit, CommitError, Outcome};
-use crate::config::{Ipv4, NetConfig, SystemConfig};
+use crate::config::{Ipv4, NetConfig, Outbound, SystemConfig};
 use crate::firewall::{Bans, ban_element};
 use crate::proto::{
     Change, DataState, ErrorCode, Request, Response, Role, Status, UpdateSource, UpdateState,
@@ -39,7 +39,7 @@ pub(super) fn error(code: ErrorCode, message: impl Into<String>) -> Response {
         message: message.into(),
     }
 }
-fn failed(e: impl ToString) -> Response {
+pub(super) fn failed(e: impl ToString) -> Response {
     error(ErrorCode::Failed, e.to_string())
 }
 pub(super) fn done() -> Answer {
@@ -73,13 +73,14 @@ pub struct Core<R: Runner> {
     pub live: bool,
     /// Sets the clock of the machine, in milliseconds since 1970. Another one in unit tests.
     pub(super) step: fn(i64) -> nix::Result<()>,
-    commit: Option<Commit>,
+    pub(super) commit: Option<Commit>,
     data: DataState,
     data_key: &'static str,
     pub(super) slot: Slot,
     other_usable: bool,
     update: UpdateState,
     bans: Bans,
+    pub(super) outbound: Vec<Outbound>,
     last: Option<NetConfig>,
     pub(super) events: Events,
     /// DHCP name servers that the firewall lets through.
@@ -110,6 +111,7 @@ impl<R: Runner> Core<R> {
             other_usable: false,
             update: UpdateState::None,
             bans: Bans::default(),
+            outbound: vec![],
             last: None,
             events: Events::default(),
             dns: vec![],
@@ -157,7 +159,7 @@ impl<R: Runner> Core<R> {
         }
     }
 
-    fn state_file(&self, name: &str) -> PathBuf {
+    pub(super) fn state_file(&self, name: &str) -> PathBuf {
         PathBuf::from(&self.paths.state).join(name)
     }
 
@@ -174,6 +176,7 @@ impl<R: Runner> Core<R> {
             Err(e) => note(&format!("events: {e}")),
         }
         self.after_update_start();
+        self.load_outbound();
         let dir = PathBuf::from(&self.paths.state);
         let loaded = self.with_host(|h| Commit::load(dir, h));
         match loaded {
@@ -315,11 +318,12 @@ impl<R: Runner> Core<R> {
         good.then(|| SecretText::new(text.to_owned()))
     }
 
-    fn with_host<T>(&mut self, f: impl FnOnce(&mut Real<'_, R>) -> T) -> T {
+    pub(super) fn with_host<T>(&mut self, f: impl FnOnce(&mut Real<'_, R>) -> T) -> T {
         f(&mut Real {
             runner: &self.runner,
             paths: &self.paths,
             bans: &self.bans,
+            outbound: &self.outbound,
             last: &mut self.last,
             live: self.live,
         })
@@ -389,7 +393,7 @@ impl<R: Runner> Core<R> {
     }
 
     fn follow_lease(&mut self) {
-        let Some(c) = self.commit.as_ref().map(|c| c.active().clone()) else {
+        let Ok(c) = self.active() else {
             return;
         };
         if c.network.ipv4 == Ipv4::Dhcp && c.network.dns.is_empty() {
@@ -520,15 +524,12 @@ impl<R: Runner> Core<R> {
                 if !self.bans.remove(ip.to_canonical()) {
                     return Err(error(ErrorCode::NotFound, "this address is not banned"));
                 }
-                let c = self
-                    .commit
-                    .as_ref()
-                    .map(|c| c.active().clone())
-                    .ok_or_else(|| failed("the settings are damaged"))?;
+                let c = self.active()?;
                 self.with_host(|h| h.load_firewall(&c)).map_err(failed)?;
                 self.event("firewall.unban", by, true, ip.to_string());
                 done()
             }
+            Request::Outbound { list } => self.set_outbound(by, list),
             Request::Bans => Ok((Response::Bans(self.bans.list(boot_ms())), After::Nothing)),
             Request::ApplyUpdate {
                 source,

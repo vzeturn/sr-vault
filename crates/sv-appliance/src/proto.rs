@@ -1,5 +1,5 @@
 //! Messages on /run/sv/sysd.sock: one JSON object per line, one answer per request, at most 64 KiB.
-use crate::config::SystemConfig;
+use crate::config::{Outbound, SystemConfig};
 use crate::secret::SecretText;
 use crate::slots::Slot;
 use crate::values::IfName;
@@ -78,6 +78,11 @@ pub enum Request {
         ip: IpAddr,
     },
     Bans,
+    /// The servers that the vault may contact beside name and time servers. Vault only. The list takes the place of the one
+    /// before.
+    Outbound {
+        list: Vec<Outbound>,
+    },
     ApplyUpdate {
         source: UpdateSource,
         allow_downgrade: bool,
@@ -253,7 +258,7 @@ impl Request {
             (_, R::Status | R::Interfaces) => Verdict::Yes,
             // The code is shown to whoever sees the console; it works only until the first setup.
             (Role::Console, R::SetupCode | R::Login { .. } | R::UnlockData { .. }) => Verdict::Yes,
-            (Role::Console, R::Ban { .. } | R::Events { .. }) => Verdict::No,
+            (Role::Console, R::Ban { .. } | R::Outbound { .. } | R::Events { .. }) => Verdict::No,
             (Role::Console, _) if login => Verdict::Yes,
             (Role::Console, _) => Verdict::Login,
             (
@@ -278,6 +283,7 @@ impl Request {
                 | R::Ban { .. }
                 | R::Unban { .. }
                 | R::Bans
+                | R::Outbound { .. }
                 | R::Restart
                 | R::SetClock { .. }
                 | R::PowerOff
@@ -384,6 +390,11 @@ mod tests {
             assert_eq!(r.allowed(Role::Vault, false), Verdict::Yes);
             assert_eq!(r.allowed(Role::Console, false), Verdict::Login);
             assert_eq!(r.allowed(Role::Console, true), Verdict::Yes);
+        }
+        let list = Request::Outbound { list: vec![] };
+        assert_eq!(list.allowed(Role::Vault, false), Verdict::Yes);
+        for login in [false, true] {
+            assert_eq!(list.allowed(Role::Console, login), Verdict::No);
         }
         assert_eq!(Request::Status.allowed(Role::Console, false), Verdict::Yes);
         // A key opens nothing by itself.

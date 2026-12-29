@@ -210,6 +210,32 @@ pub struct Outbound {
     pub port: u16,
 }
 
+/// Enough for the servers of one company, too few to open a network address by address.
+pub const MAX_SERVERS: usize = 128;
+
+impl Outbound {
+    /// One server and one port over TCP. None for an address that is no single other machine.
+    #[must_use]
+    pub fn server(ip: IpAddr, port: u16) -> Option<Self> {
+        let one = Self {
+            proto: Proto::Tcp,
+            net: ip.to_canonical().into(),
+            port,
+        };
+        one.is_server().then_some(one)
+    }
+
+    #[must_use]
+    pub fn is_server(&self) -> bool {
+        let ip = self.net.addr().to_canonical();
+        let broadcast = matches!(ip, IpAddr::V4(v) if v.is_broadcast());
+        self.proto == Proto::Tcp
+            && self.port != 0
+            && self.net.prefix_len() == self.net.max_prefix_len()
+            && !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || broadcast)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FirewallConfig {

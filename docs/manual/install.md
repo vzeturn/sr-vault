@@ -88,7 +88,7 @@ Have ready: host name, IP address with its prefix (for example `10.0.0.20/24`), 
 1. Start the machine and open its screen. Choose "SR Vault - cai dat / install", then the language.
 2. Choose the disk and type its name to agree. **Everything on this disk is erased.**
 3. Host name, then "Static IP address": address with prefix, gateway, VLAN (0 for none), DNS servers, time servers.
-4. Time zone. Then the allowed networks, for example `10.0.0.0/8`. Only these can open the vault. Version 0.1.0 has one list: the same networks reach the vault and its administration.
+4. Time zone. Then the allowed networks, for example `10.0.0.0/8`. Only these can open the vault. There is one list: the same networks reach the vault and its administration.
 5. A console password of at least 12 characters, typed twice.
 6. The recovery key. **Write it down now**; it is not shown again. Type its last 4 characters.
 7. Read the summary, choose "ERASE the disk and install". When it is finished, take the ISO out of the drive and restart.
@@ -123,10 +123,10 @@ For an installation without questions see "Unattended installation" in the docum
 The makers cannot recover any of them. A snapshot of the virtual machine is not a backup: keep backups of the vault, and protect snapshots and copies of the disk like the vault itself.
 
 ## 7. Changes after the installation
-- **Update.** At the console only, from a medium: a CD image or a disk with the volume label `SVUPDATE` that holds the update bundle under the name `update.svu`. Attach it to the virtual machine, then choose "Update from medium (label SVUPDATE)" and give the console password. The console says which version was written. Choose "Restart", then open the vault with the key shares (unless it opens by itself). The data stays. If the setup was not finished, the setup code shows at the console once the vault is open. "Go back to the previous version" returns to the version before. Uploading an update in the browser is not included in version 0.1.0.
-- **Network.** At the console only: "Change network" and "Change allowed networks". Changing the network in the browser is not included in version 0.1.0.
+- **Update.** At the console only, from a medium: a CD image or a disk with the volume label `SVUPDATE` that holds the update bundle under the name `update.svu`. Attach it to the virtual machine, then choose "Update from medium (label SVUPDATE)" and give the console password. The console says which version was written. Choose "Restart", then open the vault with the key shares (unless it opens by itself). The data stays. If the setup was not finished, the setup code shows at the console once the vault is open. "Go back to the previous version" returns to the version before. Uploading an update in the browser is not included in this version.
+- **Network.** At the console only: "Change network" and "Change allowed networks". Changing the network in the browser is not included in this version.
 - **The server clock is wrong after the setup.** A 6-digit code is then refused. At the console, choose "Change network", fill in "Time servers (NTP)" with the IP address of a time server, and choose "Keep the change". Without a time server the clock comes from the machine that runs the virtual machine: set the clock of that machine, then restart the virtual machine.
-- **Blocking an address in the firewall** is not included in version 0.1.0. Who can connect is set by the allowed networks.
+- **Blocking an address in the firewall** is not included in this version. Who can connect is set by the allowed networks.
 - **What was done at the console** is in the audit log, under actions that start with `appliance.`. It arrives some seconds later; while the vault is sealed it waits in the machine.
 
 # Tiếng Việt

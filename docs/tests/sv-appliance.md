@@ -15,6 +15,10 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - networkd files for static, DHCP, VLAN and IPv6; a value can never start a new line or section (A: every rendered line is checked).
 - Firewall: default drop in, out and forward; only the ports 443 and 8443 (client certificates) are open; only configured destinations are reachable; DHCP rules only with DHCP;
   an empty client list means any client, a list limits it; bans and their rest time survive a reload.
+- Servers that the vault may contact: only the vault sends the list, never the console (A). Each entry is one address and one TCP port; a network,
+  the machine itself, broadcast, port 0 and more than 128 entries are refused and the list of before holds (A). A new list closes the old ways.
+  It stays over a restart, a network change and its way back. The same list again loads nothing. Rules that cannot be loaded: the old ones hold.
+  A damaged file opens nothing. Every change is an event for the audit.
 - Bans: loopback and own address refused, time limited to 24 h, list limited to 10,000.
 
 - A list of administration networks that differs from the clients: refused with the reason; empty or the same networks: accepted (A).
