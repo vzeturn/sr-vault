@@ -1,14 +1,18 @@
 //! A backup as a person takes it home, and the way back from it on a machine that was just installed.
-use super::{THRESHOLD, Vault, call, call_as, give, raw, status, text, wanted};
+use super::servers::Person;
+use super::{THRESHOLD, Vault, call, call_as, give, next_code, raw, status, text, wanted};
 use crate::Res;
 use crate::vm::Host;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
+use sv_appliance::secret::{SecretText, code};
 
 const FILE: &str = "/vm/backup.bin";
 const CUT: &str = "/vm/backup-cut.bin";
 const SHARES: &str = "restore/shares";
 const PLAIN: &str = "Accept: application/json";
+const AUDITOR: &str = "auditor";
 
 /// The file goes to the new machine with the setup code from its console.
 fn upload(h: &Host, setup_code: &str, file: &str) -> Res<(String, Value)> {
@@ -50,7 +54,67 @@ fn still_empty(h: &Host) -> Res<()> {
     wanted(&status(h)?, "initialised", false)
 }
 
+fn wanted_roles(me: &Value) -> Res<()> {
+    if me["roles"] == json!([AUDITOR]) {
+        return Ok(());
+    }
+    Err(format!("the roles of the auditor are {}", me["roles"]).into())
+}
+
+/// Is there a record of this action, about this name where one is given?
+fn recorded(h: &Host, action: &str, name: Option<&str>) -> Res<()> {
+    let page = call(h, &format!("audit?action={action}"), None)?;
+    let all = page["items"].as_array().ok_or("no records")?;
+    if all
+        .iter()
+        .any(|r| name.is_none_or(|n| r["target_name"] == n))
+    {
+        return Ok(());
+    }
+    Err(format!("the audit has no record {action}").into())
+}
+
 impl Vault {
+    /// A second person with a role: made by the owner, signed in once with an own password and second factor.
+    pub fn new_auditor(&self, h: &Host) -> Res<Person> {
+        let password = code(4)?;
+        let csrf = self.owner(h)?;
+        let body = json!({ "username": AUDITOR, "display": "Auditor", "roles": [AUDITOR], "password": password.expose(),
+            "enabled": true });
+        let made = call_as(h, "local-accounts", Some(&body), &csrf)?;
+        h.c.run(&["rm", "-f", "/vm/cookies"])?;
+        let way = "auth/local";
+        let login = json!({ "username": AUDITOR, "password": password.expose() });
+        let first = call(h, way, Some(&login))?;
+        let ticket = json!({ "ticket": first["ticket"], "enrol_code": made["enrol_code"] });
+        let begun = call(h, "auth/totp/enrol", Some(&ticket))?;
+        let person = Person {
+            way,
+            login,
+            factor: SecretText::new(text(&begun, "secret_base32")?.into()),
+            step: Cell::new(0),
+        };
+        let code = next_code(h, person.factor.expose(), &person.step)?;
+        let answer = json!({ "ticket": begun["ticket"], "code": code });
+        call(h, "auth/totp", Some(&answer))?;
+        Ok(person)
+    }
+
+    /// The second person signs in as before, reads the unbroken audit from before the backup, and gets no more than the role gives.
+    pub fn auditor_as_before(&self, h: &Host, person: &Person) -> Res<()> {
+        person.signs_in(h)?;
+        let me = call(h, "auth/me", None)?;
+        wanted_roles(&me)?;
+        let report = call(h, "audit/verify", None)?;
+        if report["state"] != "not_compared" {
+            return Err(format!("the chain of the audit is {}", report["state"]).into());
+        }
+        recorded(h, "account.create", Some(AUDITOR))?;
+        recorded(h, "backup.restored", None)?;
+        let (status, _) = raw(h, "GET", "local-accounts", None, PLAIN)?;
+        answered("the accounts for an auditor", &status, "403")
+    }
+
     /// The owner makes a backup and downloads it. It is the file whose size and SHA-256 the page shows.
     pub fn take_backup(&self, h: &Host) -> Res<()> {
         let csrf = self.owner(h)?;

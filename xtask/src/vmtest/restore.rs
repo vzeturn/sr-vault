@@ -9,6 +9,7 @@ impl Test<'_> {
         let kind = Kind::Uefi;
         let vm = self.install_and_start(kind, "backup")?;
         let (vm, vault) = self.set_up(vm, kind, "backup", Media::default())?;
+        let auditor = vault.new_auditor(&self.host)?;
         vault.take_backup(&self.host)?;
         self.ok("the owner makes a backup and downloads it, with the size and the SHA-256 that the page shows");
         self.switch_off(vm)?;
@@ -25,6 +26,8 @@ impl Test<'_> {
         self.ok("a mistyped share changes nothing; with enough shares the server starts again with the restored vault, sealed");
         vault.unseal(&self.host)?;
         self.ok("the same shares open the restored vault: same secret, program, owner with the second factor, and settings");
+        vault.auditor_as_before(&self.host, &auditor)?;
+        self.ok("a second person signs in to the restored vault with the same password, second factor and role, and no more rights; the audit from before the backup is there and unbroken");
         let s = vm.wait_state("Vault: unsealed", 60)?;
         vault.code_is_over(&self.host, &code)?;
         self.check(

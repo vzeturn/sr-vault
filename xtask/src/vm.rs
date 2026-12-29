@@ -21,6 +21,7 @@ const TOOLS: &[&str] = &[
     "mtools",
     "dosfstools",
     "socat",
+    "xorriso",
     "procps",
     "cryptsetup-bin",
     "chromium",
@@ -151,6 +152,8 @@ pub const OTHER: &str = "/usr/local/bin/other-server";
 pub struct Media<'a> {
     pub iso: Option<&'a str>,
     pub second: Option<&'a str>,
+    /// A CD that the machine does not start from.
+    pub cd: Option<&'a str>,
     /// Seconds that the clock of the machine is ahead of the clock of the container at this start.
     pub clock: i64,
     /// The machine stays on over a restart, so its hardware clock keeps what the machine wrote to it.
@@ -225,6 +228,19 @@ impl Host {
         )?;
         self.c
             .run(&["mcopy", "-i", image, "/vm/one-file", &format!("::/{name}")])
+    }
+
+    /// The same as a CD image.
+    pub fn cd(&self, image: &str, label: &str, from: &Path, name: &str) -> Res<()> {
+        self.c.run(&["rm", "-rf", "/vm/cd"])?;
+        self.c.run(&["mkdir", "/vm/cd"])?;
+        self.c.copy_in(from, &format!("/vm/cd/{name}"))?;
+        self.c.quiet(
+            &[],
+            &[
+                "xorriso", "-as", "mkisofs", "-quiet", "-J", "-V", label, "-o", image, "/vm/cd",
+            ],
+        )
     }
 
     /// Empty disk, firmware variables and TPM.
@@ -381,6 +397,11 @@ impl Host {
             let bus = if kind.uefi() { "ide.0" } else { "ide.1" };
             add(&format!(
                 "-drive if=none,id=cd,media=cdrom,readonly=on,format=raw,file={iso} -device ide-cd,bus={bus},drive=cd,bootindex=1"
+            ));
+        }
+        if let Some(cd) = media.cd {
+            add(&format!(
+                "-drive if=none,id=cd1,media=cdrom,readonly=on,format=raw,file={cd} -device ide-cd,drive=cd1"
             ));
         }
         if let Some(m) = media.second {

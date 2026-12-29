@@ -115,6 +115,17 @@ impl Test<'_> {
             second: Some(NEW),
             ..at
         };
+        self.update_with(kind, medium, at, log)
+    }
+
+    /// `medium`: the start with the update in the machine, `at`: the starts after it.
+    pub(super) fn update_with(
+        &self,
+        kind: Kind,
+        medium: Media<'_>,
+        at: Media<'_>,
+        log: &str,
+    ) -> Res<Vm<'_>> {
         let mut vm = self.started(kind, medium, &format!("{log}-medium"))?;
         vm.wait_state("Vault: ", 60)?;
         self.action(

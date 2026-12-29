@@ -71,7 +71,7 @@ the machine without them. Each group writes its lines at once into build/vm/chec
 follows. The tools of the machines are a docker image (srvault-vm-tools) that docker keeps from one run to the next.
 
 Cases of the result (unit, `cargo test -p xtask`):
-- Green only when every check of every wanted group passed; the whole run has 83 checks.
+- Green only when every check of every wanted group passed; the whole run has 84 checks.
 - One red check, or a program error inside a group, makes the run red.
 - A group that never started, because the group it comes after ended without the state, is red, and so is each of its checks.
 - A group that stops early: each check without a result is red. A check that is not in the list is red.
@@ -98,7 +98,8 @@ and the bundle of this run, or the published ISO and a bundle that the signed re
 | clock | an empty disk, the machine 7 hours ahead | the right six digits get clock_differs that names the 7 hours; POST /setup/clock with the setup code; the enrolment works; the clock stays right over the restart of the six steps; after the finish the code sets no clock |
 | clock | the same machine, 7 hours ahead again | after the finish nobody gets in; "Change network" with a time server inside the test network (only for this boot the guest may reach its host) puts the clock right and the owner signs in with the same second factor |
 | clock | the same start | the test of a log server connects to the address that the owner typed: the firewall of the machine lets it through |
-| restore | an empty disk, a finished setup; then a second machine with an empty disk and another TPM | the owner makes a backup and downloads it: size and SHA-256 as shown; the new machine has no vault and takes no file without its setup code; a cut file is refused with the last share and changes nothing; a mistyped share changes nothing; with enough shares the server starts again with the vault, sealed; the same shares open it: secret, program, owner with the second factor and settings are the same; no setup code any more, the old one is refused; the notice of the restore stays until the owner has looked it through; the restored vault makes its own backup; all is there after another start |
+| restore | an empty disk, a finished setup; then a second machine with an empty disk and another TPM | the owner makes a backup and downloads it: size and SHA-256 as shown; the new machine has no vault and takes no file without its setup code; a cut file is refused with the last share and changes nothing; a mistyped share changes nothing; with enough shares the server starts again with the vault, sealed; the same shares open it: secret, program, owner with the second factor and settings are the same; a second person signs in with the same second factor and role and no more rights; the audit from before is there and unbroken; no setup code any more, the old one is refused; the notice of the restore stays until the owner has looked it through; the restored vault makes its own backup; all is there after another start |
+| moved | an empty disk, the ISO of the release before (`--only moved --old-iso PATH`); then a second machine from the ISO under test | the owner of the old version makes a backup; the update from a CD image: the same shares open the vault, secret, program, owner, settings and the second person are there; the backup of the old version opens on the new machine with the same shares, with the second person and the audit |
 
 Unit tests, no container:
 - Attack: the guest network of every boot is restricted unless the boot asks for the time server.

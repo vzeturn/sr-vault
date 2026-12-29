@@ -7,17 +7,19 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 use sv_appliance::secret::SecretText;
 
-/// Somebody who signs in with the password of the directory and a second factor of the vault.
+/// Somebody who signs in with a password and a second factor of the vault.
 pub struct Person {
-    login: Value,
-    factor: SecretText,
-    step: Cell<u64>,
+    /// Where the password is known: "auth/ldap" or "auth/local".
+    pub(super) way: &'static str,
+    pub(super) login: Value,
+    pub(super) factor: SecretText,
+    pub(super) step: Cell<u64>,
 }
 
 impl Person {
     pub fn signs_in(&self, h: &Host) -> Res<()> {
         h.c.run(&["rm", "-f", "/vm/cookies"])?;
-        let first = call(h, "auth/ldap", Some(&self.login))?;
+        let first = call(h, self.way, Some(&self.login))?;
         let code = next_code(h, self.factor.expose(), &self.step)?;
         let answer = json!({ "ticket": first["ticket"], "code": code });
         let me = call(h, "auth/totp", Some(&answer))?;
@@ -77,6 +79,7 @@ impl Vault {
         let ticket = json!({ "ticket": first["ticket"], "enrol_code": given["code"] });
         let begun = call(h, "auth/totp/enrol", Some(&ticket))?;
         let person = Person {
+            way: "auth/ldap",
             login,
             factor: SecretText::new(text(&begun, "secret_base32")?.into()),
             step: Cell::new(0),
