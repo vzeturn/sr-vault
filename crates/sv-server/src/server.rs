@@ -1,5 +1,5 @@
 //! Listeners and connections: who may connect, the TLS handshake, HTTP/1.1 and HTTP/2 with their limits.
-use crate::activity::{Activity, End, Stream, Watched, boxed};
+use crate::activity::{Activity, End, Sent, Stream, Watched, boxed};
 use crate::dispatch::{self, Peer};
 use crate::limits::{Place, plain};
 use crate::state::{App, Hooks, StartError};
@@ -224,7 +224,8 @@ async fn connection(
         let (app, router, peer) = (Arc::clone(&on.app), on.router.clone(), peer.clone());
         let activity = Arc::clone(&activity);
         async move {
-            let req = req.map(|b| boxed(Watched::incoming(b, &activity)));
+            let asks = req.headers().contains_key(hyper::header::EXPECT);
+            let req = req.map(|b| boxed(Sent::new(b, &activity, asks, &app.config.limits)));
             let mut res = dispatch::entry(&app, router, peer, req).await;
             running.answered(res.status());
             if http1 && activity.leaving.load(Relaxed) {
