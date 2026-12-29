@@ -69,11 +69,37 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
             }),
         };
         let answer = b.recovery(&ask);
-        match (&answer, ask.reset_owner.as_mut()) {
+        let code = match &answer {
+            Ok(a) if a.recovered.is_none() => a.code.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        match (&answer, ask.reset_owner.as_mut(), code.as_str()) {
+            // The shares or the name: the server does not say which, and mostly it is a typing error in the name.
+            (Ok(a), Some(asked), "owner_not_proven") => {
+                let lines = refused(l, refusal(l, &code), a.message.as_ref());
+                let next = [
+                    l.t(
+                        "Giữ các mảnh khóa, nhập lại tên và mật khẩu",
+                        "Keep the shares, type the name and the password again",
+                    )
+                    .into(),
+                    l.t("Nhập lại tất cả", "Type everything again").into(),
+                    l.t("Quay lại", "Go back").into(),
+                ];
+                match ui.menu(title, &mut || lines.clone(), &next)? {
+                    0 => typed.shares = std::mem::take(&mut asked.shares),
+                    1 => {
+                        drop(ask);
+                        let Some(again) = ask_shares(ui, l, title, shares)? else {
+                            return Ok(());
+                        };
+                        typed = again;
+                    }
+                    _ => return Ok(()),
+                }
+            }
             // Only the name or the password was not taken: the shares need not be typed again.
-            (Ok(a), Some(asked))
-                if a.recovered.is_none() && a.code.as_deref() == Some("invalid") =>
-            {
+            (Ok(a), Some(asked), "invalid") => {
                 typed.shares = std::mem::take(&mut asked.shares);
                 let mut lines = refused(l, refusal(l, "invalid"), a.message.as_ref());
                 lines.push(
@@ -130,6 +156,10 @@ fn refusal(l: Lang, code: &str) -> &'static str {
         "invalid" => (
             "! Tên hoặc mật khẩu mới không được chấp nhận. Kiểm tra tên đăng nhập của chủ sở hữu, dùng mật khẩu dài hơn rồi làm lại. Chưa có gì thay đổi.",
             "! The name or the new password was not accepted. Check the sign-in name of the owner, use a longer password and do it again. Nothing was changed.",
+        ),
+        "owner_not_proven" => (
+            "! Tên đăng nhập của chủ sở hữu hoặc các mảnh khóa không đúng. Hãy kiểm tra tên trước. Chưa có gì thay đổi.",
+            "! The sign-in name of the owner or the shares are not right. Check the name first. Nothing was changed.",
         ),
         "too_large" => (
             "! Dữ liệu nhập quá dài. Làm lại và nhập ngắn hơn. Chưa có gì thay đổi.",

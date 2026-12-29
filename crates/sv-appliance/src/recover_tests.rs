@@ -424,6 +424,49 @@ fn a_refused_name_costs_only_the_name_and_the_password() {
     assert!(b.sent[2].contains("first.owner") && !b.sent[2].contains("new.owner"));
 }
 
+/// What the server really says to a mistyped name. It does not say whether the name or a share was wrong, so the
+/// person chooses what is typed again.
+#[test]
+fn after_a_name_or_a_share_that_is_not_right_the_person_chooses_what_to_type_again() {
+    let refused = || answer(Value::Null, Some("owner_not_proven"));
+    for l in [Lang::En, Lang::Vi] {
+        // Only the name and the password.
+        let mut b = vault(vec![asked(), refused(), refused(), done()]);
+        let mut typed = ALL.to_vec();
+        typed.extend(["0", "first.ownr", PASSWORD, PASSWORD]);
+        typed.extend(["0", "first.owner", PASSWORD, PASSWORD]);
+        let seen = reset_screens(&mut b, l, &typed);
+        assert_eq!(b.sent.len(), 4, "{seen:?}");
+        for sent in &b.sent[1..] {
+            assert!(SHARES.iter().all(|s| sent.contains(s)));
+        }
+        assert!(b.sent[3].contains("first.owner") && !b.sent[3].contains("new.owner"));
+        let all = seen.join("\n");
+        assert!(all.contains(l.t("Hãy kiểm tra tên trước", "Check the name first")));
+        assert!(SHARES.iter().all(|s| !all.contains(s)) && !all.contains(PASSWORD));
+
+        // Everything: the shares of before are gone.
+        let [one, two, three] = SHARES;
+        let mut b = vault(vec![asked(), refused(), done()]);
+        let mut typed = ALL.to_vec();
+        typed.extend(["1", three, two, one, "first.owner", PASSWORD, PASSWORD]);
+        reset_screens(&mut b, l, &typed);
+        assert_eq!(b.sent.len(), 3);
+        let at = |s: &str| b.sent[2].find(s).unwrap();
+        assert!(at(three) < at(two) && at(two) < at(one));
+        assert_eq!(b.sent[2].matches("SRV1-").count(), 3);
+
+        // Going back, in the menu and at the first share, sends nothing more.
+        for back in [&["2"][..], &["1", "<back>"]] {
+            let mut b = vault(vec![asked(), refused()]);
+            let mut typed = ALL.to_vec();
+            typed.extend(back);
+            reset_screens(&mut b, l, &typed);
+            assert_eq!(b.sent.len(), 2);
+        }
+    }
+}
+
 #[test]
 fn the_words_of_the_server_are_shown_only_where_they_are_understood() {
     for (l, shown) in [(Lang::En, true), (Lang::Vi, false)] {

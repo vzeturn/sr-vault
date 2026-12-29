@@ -30,20 +30,31 @@ impl Test<'_> {
         let [one, two, three, ..] = vault.shares() else {
             return Err("too few key shares".into());
         };
-        self.type_reset(&mut vm, [one, one, two], password.expose())?;
-        vm.expect("The shares or the name of the owner are not right", 60)?;
-        vm.expect("Enter> ", 10)?;
-        vm.send("")?;
-        vault.owner_unchanged(&self.host)?;
-        self.ok("owner reset with one share given twice is refused and changes nothing");
+        self.open_reset(&mut vm)?;
+        for value in [one, one] {
+            vm.answer("Owner", value)?;
+        }
+        vm.expect("This share was typed already", 30)?;
+        vm.expect("> ", 10)?;
+        vm.send(two)?;
+        vm.answer("Owner", three)?;
+        self.ok("owner reset: a share given twice is refused at once and does not count");
 
-        self.type_reset(&mut vm, [one, two, three], password.expose())?;
+        Self::type_person(&mut vm, "ownr", password.expose())?;
+        vm.expect("The shares or the name of the owner are not right", 60)?;
+        vault.owner_unchanged(&self.host)?;
+        self.ok("owner reset with a mistyped name is refused and changes nothing");
+
+        vm.expect("Keep the shares, type the name and the password again", 10)?;
+        vm.expect("#> ", 10)?;
+        vm.send("1")?;
+        Self::type_person(&mut vm, "owner", password.expose())?;
         vm.expect("Enrolment code, shown only once: ", 60)?;
         let enrolment = vm.expect("\n", 10)?;
         vm.expect("Enter> ", 10)?;
         vm.send("")?;
         vault.owner_has_ended(&self.host)?;
-        self.ok("owner reset with three shares ends the old password, the old phone and the old session");
+        self.ok("owner reset with the shares kept and the right name ends the old password, the old phone and the old session");
 
         vault.take_over(&self.host, password, enrolment.trim())?;
         vault.all_kept(&self.host)?;
@@ -55,14 +66,17 @@ impl Test<'_> {
         vm.power_cut()
     }
 
-    /// The menu line and everything it asks for.
-    fn type_reset(&self, vm: &mut Vm<'_>, shares: [&String; 3], password: &str) -> Res<()> {
+    /// The menu line, up to the first share.
+    fn open_reset(&self, vm: &mut Vm<'_>) -> Res<()> {
         let screen = vm.state()?;
         let number = number_of(RESET, &screen).ok_or("no owner reset in the menu")?;
         vm.send(&number.to_string())?;
-        vm.pick("Owner", 2)?;
-        let shares = shares.map(String::as_str);
-        for value in shares.into_iter().chain(["owner", password, password]) {
+        vm.pick("Owner", 2)
+    }
+
+    /// The name and the password twice.
+    fn type_person(vm: &mut Vm<'_>, name: &str, password: &str) -> Res<()> {
+        for value in [name, password, password] {
             vm.answer("Owner", value)?;
         }
         Ok(())
