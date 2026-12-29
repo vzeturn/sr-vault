@@ -1,5 +1,5 @@
 //! Backup and restore as the manual describes them: by the buttons of the pages, in Vietnamese, the language of a new browser.
-use super::{OWNER, THRESHOLD, Vault, call, next_code};
+use super::{OWNER, THRESHOLD, Vault, call, next_code, wanted};
 use crate::Res;
 use crate::browser::Browser;
 use crate::vm::Host;
@@ -120,7 +120,8 @@ impl Vault {
             "the word that the restore is cancelled",
             "document.body.textContent.includes('Đã hủy khôi phục.')",
         )?;
-        self.all_kept(h)
+        self.all_kept(h)?;
+        wanted(&call(h, "restore", None)?, "waiting", false)
     }
 
     /// Enough shares, the restart of the server, the same shares again, the sign-in and the notice on the first page.
@@ -145,7 +146,7 @@ impl Vault {
         b.press("Bí mật")?;
         b.wait(
             "the list of the secrets",
-            "document.body.textContent.includes('db')",
+            "document.getElementById('page-title')?.textContent.trim() === 'Bí mật' && [...document.querySelectorAll('td')].some(e => e.textContent.trim() === 'test/db')",
         )?;
         b.picture(&format!("{name}-secrets"))
     }

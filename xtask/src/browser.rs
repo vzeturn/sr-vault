@@ -120,26 +120,7 @@ impl<'a> Browser<'a> {
     }
 
     fn note(&mut self, message: &Value) {
-        let p = &message["params"];
-        match message["method"].as_str().unwrap_or_default() {
-            "Network.requestWillBeSent" => {
-                let url = p["request"]["url"].as_str().unwrap_or_default();
-                let own = [self.base.as_str(), "data:", "blob:", "about:"];
-                if !own.iter().any(|x| url.starts_with(x)) {
-                    self.bad.push(format!("asked for {url}"));
-                }
-            }
-            "Runtime.exceptionThrown" => {
-                self.bad.push(p["exceptionDetails"]["text"].to_string());
-            }
-            "Log.entryAdded" => {
-                let e = &p["entry"];
-                if e["level"] == "error" && e["source"] != "network" {
-                    self.bad.push(e["text"].to_string());
-                }
-            }
-            _ => {}
-        }
+        self.bad.extend(fault(&self.base, message));
     }
 
     /// Nothing from another host, nothing against the content policy, no page that broke.
@@ -257,5 +238,59 @@ impl<'a> Browser<'a> {
         }
         let to = self.pictures.join(format!("page-{name}.png"));
         self.h.c.copy_out("/vm/page.png", &to)
+    }
+}
+
+/// A request to another host than `base`, an error of the page or a broken rule of the content policy.
+fn fault(base: &str, message: &Value) -> Option<String> {
+    let p = &message["params"];
+    match message["method"].as_str()? {
+        "Network.requestWillBeSent" => {
+            let url = p["request"]["url"].as_str().unwrap_or_default();
+            let own = [base, "data:", "blob:", "about:"];
+            (!own.iter().any(|x| url.starts_with(x))).then(|| format!("asked for {url}"))
+        }
+        "Runtime.exceptionThrown" => Some(p["exceptionDetails"]["text"].to_string()),
+        "Log.entryAdded" => {
+            let e = &p["entry"];
+            (e["level"] == "error" && e["source"] != "network").then(|| e["text"].to_string())
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fault;
+    use serde_json::{Value, json};
+
+    fn seen(method: &str, params: &Value) -> bool {
+        let message = json!({ "method": method, "params": params });
+        fault("https://127.0.0.1:8050/", &message).is_some()
+    }
+
+    #[test]
+    fn a_request_to_another_host_is_a_fault() {
+        let ask = |url: &str| json!({ "request": { "url": url } });
+        let sent = "Network.requestWillBeSent";
+        assert!(!seen(sent, &ask("https://127.0.0.1:8050/api/v1/status")));
+        assert!(!seen(sent, &ask("data:font/woff2;base64,AA")));
+        for url in [
+            "https://fonts.example.org/a.css",
+            "https://127.0.0.1:80501/",
+        ] {
+            assert!(seen(sent, &ask(url)), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_broken_page_and_a_broken_rule_are_faults_and_a_refused_call_is_none() {
+        let thrown = json!({ "exceptionDetails": { "text": "Uncaught" } });
+        assert!(seen("Runtime.exceptionThrown", &thrown));
+        let entry = |source: &str, level: &str| json!({ "entry": { "source": source, "level": level, "text": "x" } });
+        assert!(seen("Log.entryAdded", &entry("security", "error")));
+        assert!(!seen("Log.entryAdded", &entry("network", "error")));
+        assert!(!seen("Log.entryAdded", &entry("other", "info")));
+        assert!(!seen("Page.loadEventFired", &json!({})));
     }
 }

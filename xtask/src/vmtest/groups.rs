@@ -203,7 +203,7 @@ pub const NEXT: Group = Group {
     ],
 };
 
-/// Not in the whole run: the group `restore` has the same steps over the API.
+/// Not in the whole run, so it is run by its name before a release: only here a vault in use is restored over, and a restore is cancelled.
 pub const CLICKS: Group = Group {
     name: "clicks",
     after: None,

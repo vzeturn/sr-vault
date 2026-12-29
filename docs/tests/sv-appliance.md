@@ -49,7 +49,7 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 
 ## Update (unit and VM)
 - Good bundle passes. Changed manifest, changed payload, other key, cut file, extra bytes, wrong architecture, sizes over the slot, sizes that overflow are refused (A).
-- The update file of a release (by hand: `SV_RELEASED_UPDATE=<file.svu> cargo test -p sv-appliance --test published -- --ignored --nocapture`) is accepted with the key in docs/release-key.der; one changed byte in the magic, the manifest, the signature, the first file, the middle or the end is refused (A).
+- The update file of a release (by hand: `SV_RELEASED_UPDATE=<full path of the .svu file> cargo test -p sv-appliance --test published -- --ignored --nocapture`) is accepted with the key in docs/release-key.der; one changed byte in the magic, the manifest, the signature, the first file, the middle or the end is refused (A).
 - The same or a lower version is refused; a downgrade needs the console (A).
 - The slot is marked for one trial start only after the written data was read back.
 - VM: healthy update stays. Update whose service never gets healthy returns to the old slot by itself.
