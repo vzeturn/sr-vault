@@ -11,7 +11,7 @@ mod render;
 mod tests;
 mod tokens;
 
-pub use tokens::{Token, TokenKind};
+pub use tokens::{Token, TokenKind, tokens};
 
 macro_rules! choices { ($(#[$m:meta])* $n:ident { $($(#[$v:meta])* $i:ident = $k:literal),* $(,)? }) => {
     $(#[$m])*

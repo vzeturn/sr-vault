@@ -162,9 +162,8 @@ async fn the_code_calls_what_this_server_has() {
     for path in ["/api/v1/auth/machine", "/api/v1/app/secrets/"] {
         assert!(code(&body).contains(path), "{}", code(&body));
     }
-    let signed =
-        w.s.client()
-            .post("/api/v1/auth/machine", &w.machine_sign_in);
+    let client = w.s.client();
+    let signed = client.post("/api/v1/auth/machine", &w.machine_sign_in);
     let token = signed.await.is(200).json()["token"]
         .as_str()
         .unwrap()

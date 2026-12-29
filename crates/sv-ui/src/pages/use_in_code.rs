@@ -64,7 +64,7 @@ fn note(key: &str) -> Option<L> {
     })
 }
 
-pub fn section(m: &SecretMeta) -> impl IntoView {
+pub fn section(m: &SecretMeta) -> impl IntoView + use<> {
     let known = m.rotation.as_ref().and_then(|r| Engine::of(r.driver));
     let ask = known.is_none() && may_be_database(m.kind);
     let stored = browser::stored(CHOSEN).and_then(|v| Lang::from_key(&v));
