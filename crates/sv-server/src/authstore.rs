@@ -339,12 +339,16 @@ impl Store for VaultStore {
         key: &str,
         value: &[u8],
         expires_at: Option<i64>,
-        _now: i64,
+        now: i64,
     ) -> Result<bool, StoreError> {
         debug_assert!(
             expires_at.is_some() || LASTING.contains(&table),
             "{table:?} has a record without an end: name it in LASTING"
         );
+        // The vault compares the end with its own time, which stands ahead after a clock was put back. The record lasts as
+        // long as it should; its own fields are still compared with the clock.
+        let ahead = self.vault.now().saturating_sub(now);
+        let expires_at = expires_at.map(|end| end.saturating_add(ahead));
         let _turn = self.turn(table);
         let ops = self.rows(table, key, value, expires_at, None);
         self.write(Change::Put(table), ops)

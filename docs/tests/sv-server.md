@@ -577,3 +577,5 @@ Attacks:
   and an empty file opens nothing in the next process.
 - PA18 A new account whose roles, display name or code cannot be written: no account, no grant and no code stay, and the name is free.
 - PA19 Wrong setup codes at POST /init and at the other calls of the setup from one network (IPv6 /64): counted together.
+- PA20 The clock was hours ahead after the finish and a time server puts it right: a session or a token of a program made after that lasts
+  as long as it should, no longer; what had ended before does not live again (authstore_tests.rs, secrets.rs, VM group clock).

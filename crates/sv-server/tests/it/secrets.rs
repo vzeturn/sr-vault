@@ -335,6 +335,33 @@ async fn less_protection_needs_a_second_person() {
         .fails(403, "second_person_required");
 }
 
+/// The vault does not take its own time back, or what has ended would live again. A token of now must not be measured on
+/// that time: every program would stand outside for the hours that the clock went back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_reads_its_secret_after_the_clock_was_put_right() {
+    const PATH: &str = "/api/v1/app/secrets/erp/db";
+    const HOUR: i64 = 3_600_000;
+    let w = World::new().await;
+    let token = async || {
+        let c = w.s.client();
+        let r = c.post("/api/v1/auth/machine", &w.machine_sign_in).await;
+        let r = r.is(200).json();
+        let ends = r["expires_in"].as_i64().unwrap() * 1000;
+        let head = format!("Bearer {}", r["token"].as_str().unwrap());
+        (w.s.client().with("authorization", &head), ends)
+    };
+    w.s.clock.advance(12 * HOUR);
+    let (wrong, _) = token().await;
+    wrong.get(PATH).await.is(200);
+    w.s.clock.advance(-12 * HOUR);
+    let (right, ends) = token().await;
+    right.get(PATH).await.is(200);
+    w.s.clock.advance(ends - 1000);
+    right.get(PATH).await.is(200);
+    w.s.clock.advance(1000);
+    right.get(PATH).await.fails(401, "unauthenticated");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_application_reads_its_secret() {
     const PATH: &str = "/api/v1/app/secrets/erp/db";

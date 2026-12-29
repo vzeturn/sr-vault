@@ -25,6 +25,37 @@ fn fixture() -> Fixture {
     Fixture { dir, vault, now }
 }
 
+/// The time of the vault does not go back with the clock (`clock_was_set` aside). What is made after that lasts as long as
+/// it should, no longer, and what had ended does not come back.
+#[test]
+fn a_record_lasts_its_time_after_the_clock_went_back() {
+    const HOUR: i64 = 3_600_000;
+    let f = fixture();
+    let s = VaultStore::new(f.vault.clone());
+    let t = Table::Session;
+    assert!(s.insert_new(t, "old", b"1", Some(T0 + HOUR), T0).unwrap());
+    let wrong = T0 + 7 * HOUR;
+    f.now.store(wrong, Ordering::SeqCst);
+    assert!(
+        s.insert_new(t, "wrong", b"1", Some(wrong + HOUR), wrong)
+            .unwrap()
+    );
+    f.now.store(T0, Ordering::SeqCst);
+    assert!(s.insert_new(t, "new", b"1", Some(T0 + HOUR), T0).unwrap());
+    assert!(s.replace(t, "new", b"1", b"2", T0).unwrap());
+    assert!(s.get(t, "old", T0).unwrap().is_none());
+    assert!(s.get(t, "wrong", T0).unwrap().is_some());
+    assert_eq!(s.purge_expired(T0).unwrap(), 1);
+    assert_eq!(s.get(t, "new", T0).unwrap().unwrap().as_slice(), b"2");
+    // An hour later in the vault nothing of it is left. Made with an end that lies behind it, it was never there.
+    f.now.store(wrong + HOUR + 60_000, Ordering::SeqCst);
+    assert!(s.get(t, "new", T0 + HOUR).unwrap().is_none());
+    assert!(s.get(t, "wrong", T0 + HOUR).unwrap().is_none());
+    f.now.store(T0, Ordering::SeqCst);
+    assert!(s.insert_new(t, "past", b"1", Some(T0 - 1), T0).unwrap());
+    assert!(s.get(t, "past", T0).unwrap().is_none());
+}
+
 #[test]
 fn behaves_like_the_memory_store() {
     let f = fixture();
