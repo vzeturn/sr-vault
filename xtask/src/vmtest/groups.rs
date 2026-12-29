@@ -203,11 +203,37 @@ pub const NEXT: Group = Group {
     ],
 };
 
+pub const RESTORE: Group = Group {
+    name: "restore",
+    after: None,
+    checks: &[
+        "backup: unattended installation from the ISO",
+        "backup: start from the disk, data open, no failed service, settings applied",
+        "HTTPS answers on the address of the machine",
+        "the server gives the browser interface, not the placeholder",
+        "the vault is set up in six steps with the setup code from the console: a wrong code is refused, no secret is shown before the finish, the server restarts the machine and the shares open it; the owner signs in with a second factor and changes settings, a program reads its secret",
+        "the console shows the setup code until the finish, and none after it, and the old code is refused",
+        "the owner makes a backup and downloads it",
+        "restored: unattended installation from the ISO",
+        "restored: start from the disk, data open, no failed service, settings applied",
+        "the new machine has no vault and takes no backup without the setup code",
+        "a backup that is cut off is refused",
+        "a mistyped share changes nothing; with enough shares the server starts again",
+        "the same shares open the restored vault",
+        "after the restore the console shows no setup code",
+        "the dashboard tells of the restore until the owner has looked it through",
+        "the restored vault makes a backup of its own",
+        "after another start the restored vault is there",
+    ],
+};
+
 /// The groups of one run. A group comes after the one whose state it needs. `old`: the ISO of the release before is there.
 pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
     Ok(match only {
         None => {
-            let mut all = vec![&UEFI, &NETWORK, &ATTACK, &BIOS, &VMWARE, &RESET, &CLOCK];
+            let mut all = vec![
+                &UEFI, &NETWORK, &ATTACK, &BIOS, &VMWARE, &RESET, &CLOCK, &RESTORE,
+            ];
             all.extend(old.then_some(&UPGRADE));
             all
         }
@@ -222,9 +248,11 @@ pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
         Some("short") => vec![&SHORT],
         Some("reset") => vec![&RESET],
         Some("clock") => vec![&CLOCK],
+        Some("restore") => vec![&RESTORE],
         Some(_) => {
             return Err(
-                "--only needs uefi, vmware, bios, short, reset, clock, upgrade or next".into(),
+                "--only needs uefi, vmware, bios, short, reset, clock, restore, upgrade or next"
+                    .into(),
             );
         }
     })
@@ -520,9 +548,9 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_run_has_66_checks_and_every_group_comes_after_the_one_it_needs() {
+    fn the_whole_run_has_83_checks_and_every_group_comes_after_the_one_it_needs() {
         let all = wanted(None, false).unwrap_or_default();
-        assert_eq!(all.iter().map(|g| g.checks.len()).sum::<usize>(), 66);
+        assert_eq!(all.iter().map(|g| g.checks.len()).sum::<usize>(), 83);
         for only in [
             None,
             Some("uefi"),

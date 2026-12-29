@@ -6,6 +6,7 @@ mod network;
 mod next;
 mod ntp;
 mod reset;
+mod restore;
 mod servers;
 mod upgrade;
 mod ways;
@@ -232,6 +233,7 @@ impl Test<'_> {
             }
             "short" => self.short(),
             "reset" => self.reset(),
+            "restore" => self.restore(),
             "clock" => self.clock(),
             "upgrade" => {
                 let old = self.run.old_iso.as_ref().ok_or("no --old-iso")?;

@@ -1,5 +1,6 @@
 //! The real server in the machine: set up over its API as the browser does it, later opened again with the same shares.
 //! All values are made up here and die with the machine.
+mod backup;
 mod later;
 mod servers;
 

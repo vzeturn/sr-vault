@@ -26,7 +26,7 @@ impl Person {
 }
 
 impl Vault {
-    fn owner(&self, h: &Host) -> Res<String> {
+    pub(super) fn owner(&self, h: &Host) -> Res<String> {
         let (_, csrf) = session(h, self.password.expose(), self.factor.expose(), &self.step)?;
         Ok(csrf)
     }
