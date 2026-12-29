@@ -39,6 +39,10 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - C13 Guesses from a new address each time, and tables of the rates full of such addresses: a known address still signs in,
   an unknown one is refused.
 - C11 Body too large, by length or while it arrives: 413. Wrong Content-Type: 415.
+- C14 A body refused while it is still being sent: the answer arrives, the rest may follow for longer than headers may take,
+  and the connection serves the next request.
+- C15 (A) A refused body that never ends: cut off after 2 MiB. One that stops coming: cut off after the time of a body.
+- C16 A sender that asks first (Expect: 100-continue) and is refused: no word to go on, the connection is closed.
 
 ## Every route of the table (table.rs)
 - T1 Every route has a sample call; the walk fails for a new route without one.

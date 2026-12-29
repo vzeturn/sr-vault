@@ -2,15 +2,17 @@
 use crate::config::Limits;
 use axum::body::Bytes;
 use http_body_util::BodyExt as _;
-use hyper::body::{Body, Frame, SizeHint};
+use hyper::body::{Body, Frame, Incoming, SizeHint};
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::runtime::Handle;
 use tokio::sync::Notify;
+use tokio::time::timeout;
 
 /// Why a connection is closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +33,8 @@ pub struct Activity {
     last: AtomicU64,
     /// Start of the headers that are arriving (HTTP/1), 0 for none.
     head: AtomicU64,
+    /// Refused bodies whose rest still arrives (HTTP/1): these bytes are no headers.
+    rests: AtomicU32,
     /// Requests that the client gave up while they ran.
     given_up: AtomicU32,
     /// Answers 429 in a row.
@@ -53,6 +57,7 @@ impl Activity {
             running: AtomicU32::new(0),
             last: AtomicU64::new(0),
             head: AtomicU64::new(0),
+            rests: AtomicU32::new(0),
             given_up: AtomicU32::new(0),
             limited: AtomicU32::new(0),
             leaving: AtomicBool::new(false),
@@ -65,7 +70,7 @@ impl Activity {
         self.last.store(self.now(), Relaxed);
     }
     fn data_arrived(&self) {
-        if self.http1 && self.running.load(Relaxed) == 0 {
+        if self.http1 && self.running.load(Relaxed) == 0 && self.rests.load(Relaxed) == 0 {
             let _ = self
                 .head
                 .compare_exchange(0, self.now().max(1), Relaxed, Relaxed);
@@ -149,27 +154,109 @@ impl Drop for Running {
     }
 }
 
-/// A body in either direction. Every part that moves counts as activity.
+/// What is still read of a body after the request was refused.
+const REST_BYTES: usize = 2 * 1024 * 1024;
+
+/// The body of a request. Every part that arrives counts as activity.
+///
+/// A refusal can be ready while the client still sends. Closing the connection then could cost the client the
+/// answer, so the rest is read and thrown away, up to a limit of bytes and time.
+pub struct Sent {
+    /// None after its end.
+    inner: Option<Incoming>,
+    activity: Arc<Activity>,
+    /// How long the rest may take, None: it is not read.
+    patience: Option<Duration>,
+}
+
+impl Sent {
+    /// `asks`: the client sends the body only after the server has begun to read it.
+    pub fn new(body: Incoming, activity: &Arc<Activity>, asks: bool, limits: &Limits) -> Self {
+        Self {
+            inner: Some(body),
+            activity: Arc::clone(activity),
+            // In HTTP/2 a refused stream ends alone, the connection stays.
+            patience: (activity.http1 && !asks).then(|| Duration::from_millis(limits.body_ms)),
+        }
+    }
+}
+
+impl Body for Sent {
+    type Data = Bytes;
+    type Error = hyper::Error;
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
+        let Some(body) = &mut self.inner else {
+            return Poll::Ready(None);
+        };
+        let got = Pin::new(body).poll_frame(cx);
+        match &got {
+            Poll::Pending => return got,
+            Poll::Ready(Some(Ok(_))) => {}
+            Poll::Ready(Some(Err(_)) | None) => self.inner = None,
+        }
+        self.activity.touch();
+        got
+    }
+    fn is_end_stream(&self) -> bool {
+        self.inner.as_ref().is_none_or(Body::is_end_stream)
+    }
+    fn size_hint(&self) -> SizeHint {
+        match &self.inner {
+            Some(body) => body.size_hint(),
+            None => SizeHint::with_exact(0),
+        }
+    }
+}
+
+impl Drop for Sent {
+    fn drop(&mut self) {
+        if self.is_end_stream() {
+            return;
+        }
+        let (Some(body), Some(patience)) = (self.inner.take(), self.patience) else {
+            return;
+        };
+        // Without a runtime there is no connection any more.
+        let Ok(runtime) = Handle::try_current() else {
+            return;
+        };
+        let activity = Arc::clone(&self.activity);
+        activity.rests.fetch_add(1, Relaxed);
+        runtime.spawn(async move {
+            let _ = timeout(patience, throw_away(body)).await;
+            activity.rests.fetch_sub(1, Relaxed);
+        });
+    }
+}
+
+async fn throw_away(mut body: Incoming) {
+    let mut left = REST_BYTES;
+    while let Some(Ok(frame)) = body.frame().await {
+        let size = frame.data_ref().map_or(0, Bytes::len);
+        match left.checked_sub(size) {
+            Some(n) => left = n,
+            None => return,
+        }
+    }
+}
+
+/// The body of an answer. Every part that leaves counts as activity.
 pub struct Watched<B> {
     inner: Pin<Box<B>>,
     activity: Arc<Activity>,
-    /// For an answer: the request ends when the answer is sent.
-    _running: Option<Running>,
+    /// The request ends when the answer is sent.
+    _running: Running,
 }
 
 impl<B> Watched<B> {
-    pub fn incoming(body: B, activity: &Arc<Activity>) -> Self {
-        Self {
-            inner: Box::pin(body),
-            activity: Arc::clone(activity),
-            _running: None,
-        }
-    }
     pub fn answer(body: B, running: Running) -> Self {
         Self {
             inner: Box::pin(body),
             activity: Arc::clone(&running.of),
-            _running: Some(running),
+            _running: running,
         }
     }
 }

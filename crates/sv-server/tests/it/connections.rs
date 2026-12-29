@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use sv_server::config::Limits;
 use sv_server::limits::{Place, Pool, Rate};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
@@ -78,6 +78,120 @@ async fn a_slow_body_gets_no_place_and_no_patience() {
         .unwrap()
         .unwrap();
     assert_eq!(&head, b"HTTP/1.1 408");
+}
+
+/// Announces a body that is too large, sends this part of it and reads the refusal.
+async fn refused(
+    c: &Client,
+    more: &str,
+    length: usize,
+    part: usize,
+) -> impl AsyncRead + AsyncWrite + Unpin {
+    let mut t = c.tls(false).await.unwrap();
+    let head = format!(
+        "POST /api/v1/unseal HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n{more}\
+         content-length: {length}\r\n\r\n"
+    );
+    t.write_all(head.as_bytes()).await.unwrap();
+    t.write_all(&vec![b' '; part]).await.unwrap();
+    t.flush().await.unwrap();
+    let head = answer_head(&mut t).await;
+    assert!(head.starts_with("http/1.1 413"), "{head}");
+    t
+}
+/// The headers of the next answer, in small letters; its body is read too.
+async fn answer_head(t: &mut (impl AsyncRead + Unpin)) -> String {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let b = timeout(LONG, t.read_u8()).await.unwrap();
+        head.push(b.expect("an answer"));
+    }
+    let head = String::from_utf8(head).unwrap().to_lowercase();
+    let length = head.split("content-length: ").nth(1).unwrap();
+    let length = length.split("\r\n").next().unwrap().parse().unwrap();
+    let mut body = vec![0; length];
+    timeout(LONG, t.read_exact(&mut body))
+        .await
+        .unwrap()
+        .unwrap();
+    head
+}
+
+#[tokio::test]
+async fn a_refused_body_may_be_sent_to_its_end() {
+    // The rest arrives more slowly than headers may.
+    let s = Server::with(|c| c.limits.header_ms = 300).await;
+    let c = s.client();
+    let mut t = refused(&c, "", 1_500_000, 500_000).await;
+    for _ in 0..4 {
+        sleep(Duration::from_millis(200)).await;
+        t.write_all(&vec![b' '; 250_000])
+            .await
+            .expect("the connection stays open for the rest");
+        t.flush().await.unwrap();
+    }
+    t.write_all(b"GET /api/v1/health HTTP/1.1\r\nhost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    t.flush().await.unwrap();
+    let head = answer_head(&mut t).await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+}
+
+#[tokio::test]
+async fn a_refused_body_without_end_is_cut_off() {
+    // No other limit may be the one that ends it.
+    let s = Server::with(|c| {
+        c.limits.body_ms = 600_000;
+        c.limits.header_ms = 600_000;
+        c.limits.idle_ms = 600_000;
+    })
+    .await;
+    let c = s.client();
+    let length = 200_000_000;
+    let mut t = refused(&c, "", length, 1).await;
+    let part = vec![b' '; 100_000];
+    let mut sent = 1;
+    let send = async {
+        while sent + part.len() < length && t.write_all(&part).await.is_ok() {
+            sent += part.len();
+        }
+    };
+    timeout(LONG, send)
+        .await
+        .expect("nobody waits for the server");
+    // What the two sockets hold comes on top of the limit.
+    assert!(sent < length / 2, "{sent}");
+    lives(&c).await;
+}
+
+#[tokio::test]
+async fn a_refused_body_that_stops_is_cut_off() {
+    let s = Server::with(|c| {
+        c.limits.body_ms = 600;
+        c.limits.header_ms = 600_000;
+        c.limits.idle_ms = 600_000;
+    })
+    .await;
+    let c = s.client();
+    let mut t = refused(&c, "", 1_500_000, 1000).await;
+    let got = closed(&mut t).await;
+    assert!(got.is_empty(), "{}", String::from_utf8_lossy(&got));
+    lives(&c).await;
+}
+
+#[tokio::test]
+async fn a_sender_that_asks_first_is_not_told_to_go_on_after_a_refusal() {
+    let s = Server::with(|c| {
+        c.limits.body_ms = 600_000;
+        c.limits.header_ms = 600_000;
+        c.limits.idle_ms = 600_000;
+    })
+    .await;
+    let c = s.client();
+    let mut t = refused(&c, "expect: 100-continue\r\n", 1_500_000, 0).await;
+    let got = closed(&mut t).await;
+    assert!(got.is_empty(), "{}", String::from_utf8_lossy(&got));
 }
 
 #[tokio::test]
