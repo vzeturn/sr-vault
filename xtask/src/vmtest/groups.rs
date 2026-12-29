@@ -203,6 +203,28 @@ pub const NEXT: Group = Group {
     ],
 };
 
+/// Not in the whole run: the group `restore` has the same steps over the API.
+pub const CLICKS: Group = Group {
+    name: "clicks",
+    after: None,
+    checks: &[
+        "clicked: unattended installation from the ISO",
+        "clicked: start from the disk, data open, no failed service, settings applied",
+        "HTTPS answers on the address of the machine",
+        "the server gives the browser interface, not the placeholder",
+        "the vault is set up in six steps with the setup code from the console: a wrong code is refused, no secret is shown before the finish, the server restarts the machine and the shares open it; the owner signs in with a second factor and changes settings, a program reads its secret",
+        "the console shows the setup code until the finish, and none after it, and the old code is refused",
+        "the button makes a backup, the button downloads it",
+        "clicked-new: unattended installation from the ISO",
+        "clicked-new: start from the disk, data open, no failed service, settings applied",
+        "on a new machine: file, setup code and shares in the pages",
+        "a person is added after the backup",
+        "a restore over the vault in use is cancelled by its button",
+        "a restore over the vault in use by the buttons",
+        "the pages asked no other host",
+    ],
+};
+
 /// The way of an owner who has the release before, so it needs the ISO of that release.
 pub const MOVED: Group = Group {
     name: "moved",
@@ -270,10 +292,11 @@ pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
         Some("short") => vec![&SHORT],
         Some("reset") => vec![&RESET],
         Some("clock") => vec![&CLOCK],
+        Some("clicks") => vec![&CLICKS],
         Some("restore") => vec![&RESTORE],
         Some(_) => {
             return Err(
-                "--only needs uefi, vmware, bios, short, reset, clock, restore, upgrade, next or moved"
+                "--only needs uefi, vmware, bios, short, reset, clock, restore, clicks, upgrade, next or moved"
                     .into(),
             );
         }

@@ -2,10 +2,12 @@
 //! All values are made up here and die with the machine.
 mod backup;
 mod later;
+mod pages;
 mod servers;
 
 use crate::Res;
 use crate::vm::Host;
+pub use pages::DOWNLOADS;
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::time::{Duration, Instant};

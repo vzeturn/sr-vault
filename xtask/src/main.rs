@@ -2,6 +2,7 @@
 //! with a remote DOCKER_HOST: no folder of this machine is mounted.
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
+mod browser;
 mod docker;
 mod firmware;
 mod image;
@@ -25,7 +26,7 @@ const HELP: &str = "cargo xtask <command>
   iso             builds dist/sr-vault-<version>-amd64.iso, SHA256SUMS, its signature and the SBOM
   update-bundle   builds dist/sr-vault-<version>.svu for the update page or a medium with the label SVUPDATE
   vm-test         builds the ISO and test updates, installs in QEMU without internet and checks the result
-                  (--build-only stops after the files, --reuse takes the files of the last run, --only uefi|vmware|bios|reset|clock|restore|upgrade|next|moved runs one part, --only short a first start with one secret, --jobs 1..4 groups at once)
+                  (--build-only stops after the files, --reuse takes the files of the last run, --only uefi|vmware|bios|reset|clock|restore|upgrade|next|moved|clicks runs one part, --only short a first start with one secret, --jobs 1..4 groups at once)
   check-image     builds the system image only, with its checks
 
 Settings:
