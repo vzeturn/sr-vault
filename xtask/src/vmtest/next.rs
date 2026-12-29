@@ -58,7 +58,7 @@ impl Test<'_> {
         // Nobody has touched the settings since the old version.
         vault.ways_are(&self.host, BOTH)?;
         self.ok("the servers saved with the old version can be contacted after the update, and the audit names them");
-        let alice = vault.new_person(&self.host, "alice", servers.person.expose())?;
+        let alice = vault.new_person(&self.host, "alice", "vault.test", servers.person.expose())?;
         alice.signs_in(&self.host)?;
         self.ok("a person of the directory signs in over LDAPS with a second factor");
         self.check(

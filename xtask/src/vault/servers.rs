@@ -48,12 +48,13 @@ impl Vault {
     }
 
     /// The first sign-in of a person of the directory: the owner gives a code, the person sets up the second factor.
-    pub fn new_person(&self, h: &Host, name: &str, password: &str) -> Res<Person> {
+    pub fn new_person(&self, h: &Host, name: &str, domain: &str, password: &str) -> Res<Person> {
         let login = json!({ "username": name, "password": password });
         h.c.run(&["rm", "-f", "/vm/cookies"])?;
         call(h, "auth/ldap", Some(&login))?;
         let csrf = self.owner(h)?;
-        let body = json!({ "username": name });
+        // The vault knows a person of a domain by the full name.
+        let body = json!({ "username": format!("{name}@{domain}") });
         let given = call_as(h, "auth/enrol-codes", Some(&body), &csrf)?;
         h.c.run(&["rm", "-f", "/vm/cookies"])?;
         let first = call(h, "auth/ldap", Some(&login))?;
