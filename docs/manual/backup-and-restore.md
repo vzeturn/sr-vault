@@ -30,7 +30,7 @@ The file does **not** hold the certificate of the server and its private key. Af
 
 ## Restore on a new machine
 1. Install the appliance as described in [Install](install.md), up to the page that asks for the setup code. Do not set it up.
-2. Choose **Restore a backup**, enter the setup code from the console and select the file.
+2. Below the form, choose **Do you have a backup of an earlier vault?**. Enter the setup code from the console and select the file.
 3. The holders of the key shares enter their shares: the shares that were valid when the backup was made.
 4. The server starts again with the restored vault. Open it with the same shares.
 
@@ -115,7 +115,7 @@ Tệp **không** chứa chứng chỉ của máy chủ và khóa riêng của n�
 
 ## Khôi phục trên máy mới
 1. Cài đặt theo [hướng dẫn cài đặt](install.md) đến trang hỏi mã thiết lập. Không thiết lập kho mới.
-2. Chọn **Khôi phục bản sao lưu**, nhập mã thiết lập trên màn hình console và chọn tệp.
+2. Ở cuối trang, chọn dòng **Bạn đã có bản sao lưu của một kho cũ?**. Nhập mã thiết lập trên màn hình console và chọn tệp.
 3. Những người giữ mảnh khóa nhập mảnh của mình: các mảnh có hiệu lực vào lúc tạo bản sao lưu.
 4. Máy chủ khởi động lại với kho đã khôi phục. Mở kho bằng chính các mảnh đó.
 

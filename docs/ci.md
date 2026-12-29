@@ -51,4 +51,10 @@ The remaining risk: whoever can change main and start a release can use the key,
 - Ruleset for tags `v*`: only maintainers may make them; nobody may move or delete them.
 - Settings > General > Releases: immutable releases on.
 - Settings > Actions > General: require actions to be pinned to a full-length commit.
-- "Keep my email addresses private" in the account that merges: otherwise each merge commit made on the web page shows its address.
+- "Keep my email addresses private" in the account that merges: otherwise each merge commit that GitHub makes shows its address, on the web page and with `gh`.
+
+## Addresses in commits and tags
+A commit, a merge commit and an annotated tag name a person and an address, and everybody can read them. Public history is not rewritten, so look before and right after. `NOREPLY` is the `ID+NAME@users.noreply.github.com` address of the account, from Settings > Emails.
+1. Merge only through the pull request on GitHub, and only while "Keep my email addresses private" is on in the account that merges: `gh pr merge NUMBER --merge`. GitHub then writes `NOREPLY`. While the setting is off GitHub writes the main address of the account, and it refuses `NOREPLY` in `--author-email` ("Invalid email address"): then the pull request waits.
+2. Read the merge commit back at once: `git fetch origin && git log -1 --format='%ae %ce' origin/main`. The first has to be `NOREPLY`, the second `noreply@github.com`, which is GitHub itself.
+3. Before a release tag, `git config user.email` has to show `NOREPLY`. After `git tag -a` and before the push: `git for-each-ref --format='%(taggeremail)' refs/tags/vX.YYMM.Z`. A wrong local tag can still be deleted; a pushed one stays.

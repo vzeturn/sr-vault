@@ -203,18 +203,88 @@ pub const NEXT: Group = Group {
     ],
 };
 
+/// Not in the whole run, so it is run by its name before a release: only here a vault in use is restored over, and a restore is cancelled.
+pub const CLICKS: Group = Group {
+    name: "clicks",
+    after: None,
+    checks: &[
+        "clicked: unattended installation from the ISO",
+        "clicked: start from the disk, data open, no failed service, settings applied",
+        "HTTPS answers on the address of the machine",
+        "the server gives the browser interface, not the placeholder",
+        "the vault is set up in six steps with the setup code from the console: a wrong code is refused, no secret is shown before the finish, the server restarts the machine and the shares open it; the owner signs in with a second factor and changes settings, a program reads its secret",
+        "the console shows the setup code until the finish, and none after it, and the old code is refused",
+        "the button makes a backup, the button downloads it",
+        "clicked-new: unattended installation from the ISO",
+        "clicked-new: start from the disk, data open, no failed service, settings applied",
+        "on a new machine: file, setup code and shares in the pages",
+        "a person is added after the backup",
+        "a restore over the vault in use is cancelled by its button",
+        "a restore over the vault in use by the buttons",
+        "the pages asked no other host",
+    ],
+};
+
+/// The way of an owner who has the release before, so it needs the ISO of that release.
+pub const MOVED: Group = Group {
+    name: "moved",
+    after: None,
+    checks: &[
+        "moved: unattended installation from the ISO",
+        "moved: start from the disk, data open, no failed service, settings applied",
+        "HTTPS answers on the address of the machine",
+        "the server gives the browser interface, not the placeholder",
+        "the vault is set up in six steps with the setup code from the console: a wrong code is refused, no secret is shown before the finish, the server restarts the machine and the shares open it; the owner signs in with a second factor and changes settings, a program reads its secret",
+        "the console shows the setup code until the finish, and none after it, and the old code is refused",
+        "the owner makes a backup and downloads it",
+        "after the update from a CD",
+        "beside: unattended installation from the ISO",
+        "beside: start from the disk, data open, no failed service, settings applied",
+        "the backup of the release before opens on a new machine of the version under test",
+        "the second person and the audit of the release before are on the new machine",
+    ],
+};
+
+pub const RESTORE: Group = Group {
+    name: "restore",
+    after: None,
+    checks: &[
+        "backup: unattended installation from the ISO",
+        "backup: start from the disk, data open, no failed service, settings applied",
+        "HTTPS answers on the address of the machine",
+        "the server gives the browser interface, not the placeholder",
+        "the vault is set up in six steps with the setup code from the console: a wrong code is refused, no secret is shown before the finish, the server restarts the machine and the shares open it; the owner signs in with a second factor and changes settings, a program reads its secret",
+        "the console shows the setup code until the finish, and none after it, and the old code is refused",
+        "the owner makes a backup and downloads it",
+        "restored: unattended installation from the ISO",
+        "restored: start from the disk, data open, no failed service, settings applied",
+        "the new machine has no vault and takes no backup without the setup code",
+        "a backup that is cut off is refused",
+        "a mistyped share changes nothing; with enough shares the server starts again",
+        "the same shares open the restored vault",
+        "a second person signs in to the restored vault with the same password, second factor and role",
+        "after the restore the console shows no setup code",
+        "the dashboard tells of the restore until the owner has looked it through",
+        "the restored vault makes a backup of its own",
+        "after another start the restored vault is there",
+    ],
+};
+
 /// The groups of one run. A group comes after the one whose state it needs. `old`: the ISO of the release before is there.
 pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
     Ok(match only {
         None => {
-            let mut all = vec![&UEFI, &NETWORK, &ATTACK, &BIOS, &VMWARE, &RESET, &CLOCK];
+            let mut all = vec![
+                &UEFI, &NETWORK, &ATTACK, &BIOS, &VMWARE, &RESET, &CLOCK, &RESTORE,
+            ];
             all.extend(old.then_some(&UPGRADE));
             all
         }
         Some("upgrade") if old => vec![&UPGRADE],
         Some("next") if old => vec![&NEXT],
-        Some("upgrade" | "next") => {
-            return Err("--only upgrade and --only next need --old-iso PATH".into());
+        Some("moved") if old => vec![&MOVED],
+        Some("upgrade" | "next" | "moved") => {
+            return Err("--only upgrade, next and moved need --old-iso PATH".into());
         }
         Some("uefi") => vec![&UEFI, &NETWORK, &ATTACK],
         Some("bios") => vec![&BIOS],
@@ -222,9 +292,12 @@ pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
         Some("short") => vec![&SHORT],
         Some("reset") => vec![&RESET],
         Some("clock") => vec![&CLOCK],
+        Some("clicks") => vec![&CLICKS],
+        Some("restore") => vec![&RESTORE],
         Some(_) => {
             return Err(
-                "--only needs uefi, vmware, bios, short, reset, clock, upgrade or next".into(),
+                "--only needs uefi, vmware, bios, short, reset, clock, restore, clicks, upgrade, next or moved"
+                    .into(),
             );
         }
     })
@@ -520,9 +593,9 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_run_has_66_checks_and_every_group_comes_after_the_one_it_needs() {
+    fn the_whole_run_has_84_checks_and_every_group_comes_after_the_one_it_needs() {
         let all = wanted(None, false).unwrap_or_default();
-        assert_eq!(all.iter().map(|g| g.checks.len()).sum::<usize>(), 66);
+        assert_eq!(all.iter().map(|g| g.checks.len()).sum::<usize>(), 84);
         for only in [
             None,
             Some("uefi"),
@@ -556,6 +629,8 @@ mod tests {
         assert!(names(Some("upgrade"), false).is_none());
         assert_eq!(names(Some("next"), true), Some(vec!["next"]));
         assert!(names(Some("next"), false).is_none());
+        assert_eq!(names(Some("moved"), true), Some(vec!["moved"]));
+        assert!(names(Some("moved"), false).is_none());
     }
 
     #[test]
