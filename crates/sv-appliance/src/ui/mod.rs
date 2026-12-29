@@ -33,11 +33,11 @@ pub trait Ui {
     /// Language of the fixed texts, such as the line with the keys.
     fn language(&mut self, _: Lang) {}
     /// Shows `view` (made again now and then) and a list; gives the index of the choice. None: `view` gave None, which says
-    /// that the list no longer fits, and nothing was chosen.
+    /// that the list no longer fits, and nothing was chosen. `view` is told whether a key was pressed since it was made last.
     fn menu_while(
         &mut self,
         title: &str,
-        view: &mut dyn FnMut() -> Option<Vec<String>>,
+        view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
         items: &[String],
     ) -> io::Result<Option<usize>>;
     /// The same with a list that always fits.
@@ -48,7 +48,7 @@ pub trait Ui {
         items: &[String],
     ) -> io::Result<usize> {
         loop {
-            if let Some(n) = self.menu_while(title, &mut || Some(view()), items)? {
+            if let Some(n) = self.menu_while(title, &mut |_| Some(view()), items)? {
                 return Ok(n);
             }
         }
@@ -145,7 +145,7 @@ pub mod testing {
     use std::collections::VecDeque;
 
     /// Answers from a list: a number for menus, text for inputs, "<back>" for going back, "<wait>" for nobody at the keys:
-    /// the menu is shown again, or the screen ends when secrets are held.
+    /// the menu is shown again, or the screen ends when secrets are held. "<key>": a key that chooses nothing.
     #[derive(Default)]
     pub struct Script {
         pub answers: VecDeque<String>,
@@ -175,17 +175,19 @@ pub mod testing {
         fn menu_while(
             &mut self,
             title: &str,
-            view: &mut dyn FnMut() -> Option<Vec<String>>,
+            view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
             items: &[String],
         ) -> io::Result<Option<usize>> {
+            let mut pressed = false;
             loop {
-                let Some(lines) = view() else {
+                let Some(lines) = view(pressed) else {
                     return Ok(None);
                 };
                 self.seen
                     .push(format!("{title}|{}|{}", lines.join("|"), items.join("|")));
                 let answer = self.next()?;
-                if answer != "<wait>" {
+                pressed = answer == "<key>";
+                if answer != "<wait>" && !pressed {
                     return Ok(Some(answer.parse().unwrap()));
                 }
             }

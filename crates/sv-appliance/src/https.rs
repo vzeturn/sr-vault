@@ -2,6 +2,7 @@
 //! The certificate is not checked against a CA, because its fingerprint is what the console shows. Port 443 on the loopback
 //! address can only be opened by sr-vaultd (CAP_NET_BIND_SERVICE).
 use crate::secret::SecretText;
+use crate::until::{LOOK, Until};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, IpAddr, ServerName, UnixTime};
@@ -9,7 +10,7 @@ use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureSch
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
 /// The cookie under which the server collects the shares of one person. The console has to bring it back, as a browser does.
@@ -71,7 +72,22 @@ pub fn fingerprint(der: &[u8]) -> String {
         .join(":")
 }
 
+/// For what a person at the console has asked for.
+const ACTION: Duration = Duration::from_secs(20);
+
 pub(crate) fn call(
+    port: u16,
+    method: &str,
+    path: &str,
+    cookie: Option<&SecretText>,
+    body: &[u8],
+) -> io::Result<Answer> {
+    call_within(ACTION, port, method, path, cookie, body)
+}
+
+/// `within`: from the connection to the last byte, however slowly they come.
+fn call_within(
+    within: Duration,
     port: u16,
     method: &str,
     path: &str,
@@ -85,16 +101,15 @@ pub(crate) fn call(
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Loopback(provider)))
         .with_no_client_auth();
+    let end = Instant::now() + within;
     let tcp = TcpStream::connect_timeout(
         &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
-        Duration::from_secs(3),
+        within.min(Duration::from_secs(3)),
     )?;
-    tcp.set_read_timeout(Some(Duration::from_secs(5)))?;
-    tcp.set_write_timeout(Some(Duration::from_secs(5)))?;
     let name = ServerName::IpAddress(IpAddr::from(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)));
     let mut tls = StreamOwned::new(
         ClientConnection::new(Arc::new(config), name).map_err(io::Error::other)?,
-        tcp,
+        Until::new(tcp, end),
     );
     let mut head = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
@@ -182,13 +197,19 @@ fn parse(raw: &[u8]) -> Option<(u16, Vec<u8>)> {
     }
 }
 
+const HEALTH: Duration = Duration::from_secs(5);
+
 pub fn healthy() -> bool {
-    call(PORT, "GET", "/api/v1/health", None, b"").is_ok_and(|a| a.status == 200)
+    call_within(HEALTH, PORT, "GET", "/api/v1/health", None, b"").is_ok_and(|a| a.status == 200)
 }
 
 /// Seal state and certificate fingerprint of the running server.
 pub fn vault_status() -> io::Result<(sv_types::Status, String)> {
-    let a = call(PORT, "GET", "/api/v1/status", None, b"")?;
+    status_at(PORT)
+}
+
+fn status_at(port: u16) -> io::Result<(sv_types::Status, String)> {
+    let a = call_within(LOOK, port, "GET", "/api/v1/status", None, b"")?;
     if a.status != 200 {
         return Err(io::Error::other(format!("HTTP {}", a.status)));
     }
@@ -299,6 +320,14 @@ mod tests {
             (201, &b"{}"[..], fingerprint(&der))
         );
         assert!(call(port, "GET", "/", None, b"").is_err());
+    }
+
+    #[test]
+    fn a_server_that_hangs_is_given_up_in_time_for_the_menu() {
+        let hangs = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let since = Instant::now();
+        assert!(status_at(hangs.local_addr().unwrap().port()).is_err());
+        assert!(since.elapsed() < Duration::from_millis(2500));
     }
 
     /// The server collects the shares of one person under a cookie: each later share has to bring it back, also after a

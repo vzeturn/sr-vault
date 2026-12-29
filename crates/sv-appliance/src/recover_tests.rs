@@ -85,6 +85,8 @@ struct Vault {
     /// Set: the calls go to this socket, and the status comes from there.
     socket: Option<PathBuf>,
     sent: Vec<String>,
+    /// How often the status of the server was asked.
+    looks: usize,
 }
 
 fn vault(answers: Vec<io::Result<ConsoleAnswer>>) -> Vault {
@@ -96,6 +98,7 @@ fn vault(answers: Vec<io::Result<ConsoleAnswer>>) -> Vault {
         later: None,
         socket: None,
         sent: vec![],
+        looks: 0,
     }
 }
 
@@ -104,6 +107,7 @@ impl Backend for Vault {
         self.machine.call(r)
     }
     fn vault(&mut self) -> io::Result<(sv_types::Status, String)> {
+        self.looks += 1;
         if let Some(path) = &self.socket {
             let now = super::call(path, &ConsoleRequest::default())?;
             return Ok((now.status.clone(), "AA:BB".into()));
@@ -184,8 +188,8 @@ fn the_menu_offers_it_as_the_vault_says() {
         let here = |what: String| shown.contains(&what);
         assert_eq!(here("needs recovery".into()), asks.is_some(), "{shown}");
         match ways {
-            // The only way is the first thing after the state.
-            (true, false) => assert!(here(format!("{FIRST}{RECOVERY}|")), "{state}: {shown}"),
+            // At the end: the numbers of the other entries stay what they are.
+            (true, false) => assert!(shown.ends_with(RECOVERY), "{state}: {shown}"),
             // Nothing else is switched off by the first of the two.
             (true, true) => assert!(
                 shown.ends_with(&format!("{RESET}{RECOVERY}")),
@@ -198,11 +202,45 @@ fn the_menu_offers_it_as_the_vault_says() {
     }
 }
 
+/// Who knows that "Restart" is number 9 must not hit another step because the vault offers one more.
+#[test]
+fn a_way_back_that_appears_changes_no_number_of_the_menu() {
+    let entries = |ways| {
+        let mut b = vault(vec![]);
+        b.state = Some(status(false, None));
+        b.ways = Some(ways);
+        let shown = menu(&mut b);
+        let from = shown.rfind(FIRST).unwrap();
+        shown[from + 1..]
+            .split('|')
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let plain = entries((false, false));
+    for ways in [(true, false), (false, true), (true, true)] {
+        let more = entries(ways);
+        assert!(more.len() > plain.len(), "{ways:?}");
+        assert_eq!(more[..plain.len()], plain[..], "{ways:?}");
+    }
+}
+
+/// The vault has taken the call and says nothing more: the menu gives up, the step with the shares may take its time.
+#[test]
+fn a_vault_that_hangs_is_not_waited_for_by_the_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recover.sock");
+    let hangs = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let since = std::time::Instant::now();
+    assert!(super::call(&path, &ConsoleRequest::default()).is_err());
+    assert!(since.elapsed() < std::time::Duration::from_millis(2500));
+    drop(hangs);
+}
+
 #[test]
 fn the_menu_follows_a_vault_that_changes_while_it_stands_on_the_screen() {
     let closed = (false, false);
-    // One look for the list, one for the lines above it; at the third the vault is another.
-    let looks = 2;
+    // One look for the list and the lines above it; at the second the vault is another.
+    let looks = 1;
     let changes = [
         (
             "opened",
@@ -227,12 +265,14 @@ fn the_menu_follows_a_vault_that_changes_while_it_stands_on_the_screen() {
         });
         b.state = Some(before);
         b.later = Some((looks, after, ways));
-        let mut ui = Script::new(&["<wait>"]);
-        // Nothing is chosen from the old list, and nobody has pressed a key.
+        let mut ui = Script::new(&["<wait>", "0"]);
+        // Nothing is chosen from the old list, and nobody has pressed a key. The new list stands there at once.
         console::round(&mut ui, &mut b).unwrap();
-        assert_eq!(ui.seen.len(), 1, "{what}: {:?}", ui.seen);
+        assert_eq!(ui.seen.len(), 2, "{what}: {:?}", ui.seen);
         assert_eq!(ui.seen[0].contains(RESET), what == "closed", "{what}");
-        assert_eq!(menu(&mut b).contains(RESET), what != "closed", "{what}");
+        assert_eq!(ui.seen[1].contains(RESET), what != "closed", "{what}");
+        // A slow vault is asked once for each picture, also when its answer changes the list.
+        assert_eq!(b.looks, 2, "{what}");
     }
     // Nothing has changed: the same menu stays, and what is chosen then is done.
     let mut b = vault(vec![]);
@@ -509,7 +549,7 @@ fn only_the_part_with_the_shares_ends_when_nobody_is_there() {
         fn menu_while(
             &mut self,
             t: &str,
-            v: &mut dyn FnMut() -> Option<Vec<String>>,
+            v: &mut dyn FnMut(bool) -> Option<Vec<String>>,
             i: &[String],
         ) -> io::Result<Option<usize>> {
             self.1.push(("menu".into(), self.0.held));

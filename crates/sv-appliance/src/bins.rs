@@ -270,7 +270,7 @@ impl Ui for Shared<'_> {
     fn menu_while(
         &mut self,
         t: &str,
-        v: &mut dyn FnMut() -> Option<Vec<String>>,
+        v: &mut dyn FnMut(bool) -> Option<Vec<String>>,
         i: &[String],
     ) -> io::Result<Option<usize>> {
         self.ui.lang = self.lang.get();

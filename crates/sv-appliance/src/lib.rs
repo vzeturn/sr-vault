@@ -39,6 +39,8 @@ pub mod sysd;
 #[cfg(feature = "bins")]
 pub mod ui;
 #[cfg(feature = "bins")]
+mod until;
+#[cfg(feature = "bins")]
 pub mod wizard;
 
 /// User ids fixed in the image (see xtask), so that peer checks need no name lookup.

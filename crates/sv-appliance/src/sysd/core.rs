@@ -71,6 +71,8 @@ pub struct Core<R: Runner> {
     pub busy: bool,
     /// False in unit tests.
     pub live: bool,
+    /// Sets the clock of the machine, in milliseconds since 1970. Another one in unit tests.
+    pub(super) step: fn(i64) -> nix::Result<()>,
     commit: Option<Commit>,
     data: DataState,
     data_key: &'static str,
@@ -101,6 +103,7 @@ impl<R: Runner> Core<R> {
             version,
             busy: false,
             live: true,
+            step: super::clock::step,
             commit: None,
             data: DataState::Locked,
             data_key: "key_file",
@@ -418,7 +421,7 @@ impl<R: Runner> Core<R> {
                 After::Nothing,
             );
         }
-        if logged_in {
+        if logged_in && r.from_a_person() {
             *login_until = boot_ms() + LOGIN_MS;
         }
         let by = if role == Role::Vault {
@@ -433,6 +436,8 @@ impl<R: Runner> Core<R> {
     fn act(&mut self, by: &str, login_until: &mut u64, r: Request) -> Answer {
         match r {
             Request::Status => Ok((Response::Status(Box::new(self.status())), After::Nothing)),
+            // The login was kept open before.
+            Request::Present => done(),
             Request::Interfaces => Ok((
                 Response::Interfaces(interfaces(&self.runner)),
                 After::Nothing,

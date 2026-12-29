@@ -94,6 +94,56 @@ fn rows(lines: &[String], width: u16) -> u16 {
     .unwrap_or(u16::MAX)
 }
 
+type Draw<'a, S> = &'a mut dyn FnMut(&mut S, &[String], &mut ListState) -> io::Result<()>;
+type Key<'a, S> = &'a mut dyn FnMut(&mut S, Duration) -> io::Result<Option<KeyCode>>;
+
+/// The menu on the screen `on`. `view` is asked again after each `refresh`, also while keys are pressed without a pause, and
+/// is told whether a person has pressed one since the time before.
+fn choose<S>(
+    on: &mut S,
+    draw: Draw<'_, S>,
+    key: Key<'_, S>,
+    view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
+    count: usize,
+    refresh: Duration,
+) -> io::Result<Option<usize>> {
+    let mut state = ListState::default().with_selected(Some(0));
+    let Some(mut lines) = view(false) else {
+        return Ok(None);
+    };
+    let (mut made, mut pressed) = (Instant::now(), false);
+    loop {
+        draw(on, &lines, &mut state)?;
+        let code = key(on, refresh.saturating_sub(made.elapsed()))?;
+        pressed |= code.is_some();
+        match code {
+            Some(KeyCode::Up) => state.select_previous(),
+            Some(KeyCode::Down | KeyCode::Tab) => state.select_next(),
+            Some(KeyCode::Char(c)) => {
+                if let Some(n) = c
+                    .to_digit(10)
+                    .and_then(|n| (n as usize).checked_sub(1))
+                    .filter(|n| *n < count)
+                {
+                    state.select(Some(n));
+                }
+            }
+            Some(KeyCode::Enter) => {
+                let n = state.selected().unwrap_or(0);
+                return Ok(Some(n.min(count.saturating_sub(1))));
+            }
+            _ => {}
+        }
+        if made.elapsed() >= refresh {
+            match view(std::mem::take(&mut pressed)) {
+                Some(now) => lines = now,
+                None => return Ok(None),
+            }
+            made = Instant::now();
+        }
+    }
+}
+
 impl Ui for Tui {
     fn language(&mut self, l: Lang) {
         self.lang = l;
@@ -101,20 +151,16 @@ impl Ui for Tui {
     fn menu_while(
         &mut self,
         title: &str,
-        view: &mut dyn FnMut() -> Option<Vec<String>>,
+        view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
         items: &[String],
     ) -> io::Result<Option<usize>> {
         let help = self
             .lang
             .t("Mũi tên: chọn   Enter: mở", "Arrows: choose   Enter: open");
-        let mut state = ListState::default().with_selected(Some(0));
-        let Some(mut lines) = view() else {
-            return Ok(None);
-        };
-        loop {
-            self.terminal.draw(|f| {
+        let mut draw = |tui: &mut Self, lines: &[String], state: &mut ListState| {
+            tui.terminal.draw(|f| {
                 let area = frame(f, title, help);
-                let need = rows(&lines, area.width).saturating_add(1);
+                let need = rows(lines, area.width).saturating_add(1);
                 let list_rows = u16::try_from(items.len()).unwrap_or(u16::MAX);
                 let [top, bottom] = Layout::vertical([
                     Constraint::Length(
@@ -123,39 +169,22 @@ impl Ui for Tui {
                     Constraint::Min(1),
                 ])
                 .areas(area);
-                f.render_widget(Paragraph::new(text(&lines)).wrap(Wrap { trim: false }), top);
+                f.render_widget(Paragraph::new(text(lines)).wrap(Wrap { trim: false }), top);
                 let list = List::new(items.iter().map(String::as_str))
                     .highlight_symbol("> ")
                     .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
-                f.render_stateful_widget(list, bottom, &mut state);
+                f.render_stateful_widget(list, bottom, state);
             })?;
-            match self.key(REFRESH)?.map(|k| k.code) {
-                None => match view() {
-                    Some(now) => lines = now,
-                    None => return Ok(None),
-                },
-                Some(KeyCode::Up) => state.select_previous(),
-                Some(KeyCode::Down | KeyCode::Tab) => state.select_next(),
-                Some(KeyCode::Char(c)) => {
-                    if let Some(n) = c
-                        .to_digit(10)
-                        .and_then(|n| (n as usize).checked_sub(1))
-                        .filter(|n| *n < items.len())
-                    {
-                        state.select(Some(n));
-                    }
-                }
-                Some(KeyCode::Enter) => {
-                    return Ok(Some(
-                        state
-                            .selected()
-                            .unwrap_or(0)
-                            .min(items.len().saturating_sub(1)),
-                    ));
-                }
-                _ => {}
-            }
-        }
+            Ok(())
+        };
+        choose(
+            self,
+            &mut draw,
+            &mut |tui, wait| Ok(tui.key(wait)?.map(|k| k.code)),
+            view,
+            items.len(),
+            REFRESH,
+        )
     }
 
     fn input(
@@ -258,5 +287,70 @@ impl Ui for Tui {
     }
     fn end_when_idle(&mut self, on: bool) {
         self.idle.set(on);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the menu says at each new picture. `keys`: what a person does while it waits; none at the end.
+    fn told(keys: &[Option<KeyCode>]) -> Vec<bool> {
+        let mut keys = keys.iter().copied();
+        let mut told = vec![];
+        let mut wait = |_: &mut (), left: Duration| {
+            let key = keys.next().ok_or(io::ErrorKind::UnexpectedEof)?;
+            if key.is_none() {
+                std::thread::sleep(left);
+            }
+            Ok(key)
+        };
+        let mut view = |pressed| {
+            told.push(pressed);
+            Some(vec![])
+        };
+        let refresh = Duration::from_millis(20);
+        choose(
+            &mut (),
+            &mut |_, _, _| Ok(()),
+            &mut wait,
+            &mut view,
+            3,
+            refresh,
+        )
+        .unwrap_err();
+        told
+    }
+
+    #[test]
+    fn the_menu_tells_a_key_from_its_own_refresh() {
+        assert_eq!(told(&[None, None, None]), [false; 4]);
+        // One key: it is told once, with the next picture, and the picture after that is the menu's own again.
+        let down = Some(KeyCode::Down);
+        assert_eq!(told(&[None, down, None, None]), [false, false, true, false]);
+    }
+
+    #[test]
+    fn a_choice_is_the_line_that_is_marked() {
+        for (keys, line) in [
+            (vec![KeyCode::Enter], 0),
+            (vec![KeyCode::Down, KeyCode::Enter], 1),
+            (
+                vec![KeyCode::Char('3'), KeyCode::Char('9'), KeyCode::Enter],
+                2,
+            ),
+        ] {
+            let mut keys = keys.into_iter();
+            let mut key = |_: &mut (), _| Ok(keys.next());
+            let chosen = choose(
+                &mut (),
+                &mut |_, _, _| Ok(()),
+                &mut key,
+                &mut |_| Some(vec![]),
+                3,
+                Duration::from_secs(60),
+            );
+            assert_eq!(chosen.unwrap(), Some(line));
+        }
     }
 }

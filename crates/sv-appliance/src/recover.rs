@@ -4,11 +4,12 @@ use crate::console::Backend;
 use crate::owner_reset;
 use crate::share;
 use crate::ui::{Lang, Ui, held};
+use crate::until::{LOOK, Until};
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::mem::take;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use sv_types::recovery::{ConsoleAnswer, ConsoleRequest, RecoverRequest};
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -29,9 +30,13 @@ pub fn call(path: &Path, r: &ConsoleRequest) -> io::Result<ConsoleAnswer> {
     if line.len() > MOST_ASKED {
         return Err(ErrorKind::InvalidInput.into());
     }
-    let mut c = UnixStream::connect(path)?;
-    c.set_read_timeout(Some(TIME))?;
-    c.set_write_timeout(Some(TIME))?;
+    // The question alone comes from the menu every few seconds; a vault that hangs must not hold the menu.
+    let within = if r.recover.is_none() && r.reset_owner.is_none() {
+        LOOK
+    } else {
+        TIME
+    };
+    let mut c = Until::new(UnixStream::connect(path)?, Instant::now() + within);
     c.write_all(&line)?;
     let mut all = Zeroizing::new(Vec::with_capacity(MOST_ANSWERED + 64));
     c.take(MOST_ANSWERED as u64 + 1).read_to_end(&mut all)?;

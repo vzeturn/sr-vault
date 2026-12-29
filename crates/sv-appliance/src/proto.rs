@@ -89,7 +89,9 @@ pub enum Request {
         time: i64,
     },
     PowerOff,
-    /// Opens the rights of the console for 5 minutes on this connection.
+    /// Somebody pressed a key at the console. Keeps an open login open, and never opens one.
+    Present,
+    /// Opens the rights of the console on this connection, until 5 minutes after the last thing a person did.
     Login {
         password: SecretText,
     },
@@ -285,6 +287,27 @@ impl Request {
         }
     }
 
+    /// Whether a person is behind it. The menu asks for the state every few seconds by itself, also when nobody is there,
+    /// so only these keep the login of the console open. A new request keeps nothing open until it is named here.
+    pub fn from_a_person(&self) -> bool {
+        use Request as R;
+        matches!(
+            self,
+            R::Present
+                | R::GetConfig
+                | R::SetConfig { .. }
+                | R::SetConfigNow { .. }
+                | R::Confirm { .. }
+                | R::CancelChange { .. }
+                | R::Probe { .. }
+                | R::ApplyUpdate { .. }
+                | R::PreviousSlot
+                | R::Restart
+                | R::PowerOff
+                | R::SetConsolePassword { .. }
+        )
+    }
+
     /// Requests that make sense without the data partition.
     pub fn works_locked(&self) -> bool {
         matches!(
@@ -338,6 +361,7 @@ mod tests {
             up(UpdateSource::Medium, false),
             Request::PreviousSlot,
             Request::SetupCode,
+            Request::Present,
             Request::Login { password: s("x") },
             Request::SetConsolePassword { new: s("x") },
             Request::UnlockData {
@@ -362,6 +386,12 @@ mod tests {
             assert_eq!(r.allowed(Role::Console, true), Verdict::Yes);
         }
         assert_eq!(Request::Status.allowed(Role::Console, false), Verdict::Yes);
+        // A key opens nothing by itself.
+        assert_eq!(
+            Request::Present.allowed(Role::Console, false),
+            Verdict::Login
+        );
+        assert_eq!(Request::Present.allowed(Role::Console, true), Verdict::Yes);
         assert!(
             Request::Status.works_locked()
                 && !Request::GetConfig.works_locked()

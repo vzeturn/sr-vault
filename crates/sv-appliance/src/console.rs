@@ -55,6 +55,28 @@ fn status(b: &mut dyn Backend) -> Result<Status, ClientError> {
     }
 }
 
+/// Tells the helper that somebody is at the keys. Refused when nobody has given the password: then nothing is to be kept open.
+fn present(b: &mut dyn Backend) {
+    let _ = b.call(Request::Present);
+}
+
+/// What the machine and the vault say, asked once for the lines and for the list below them: both fit together, and a
+/// vault that hangs is waited for once.
+struct Seen {
+    machine: Result<Status, ClientError>,
+    vault: io::Result<(sv_types::Status, String)>,
+}
+
+fn look(b: &mut dyn Backend) -> Seen {
+    let machine = status(b);
+    let vault = if machine.as_ref().is_ok_and(|s| s.data == DataState::Open) {
+        b.vault()
+    } else {
+        Err(io::ErrorKind::NotConnected.into())
+    };
+    Seen { machine, vault }
+}
+
 /// The server knows whether the setup is over. The file with the code decides only while the server does not answer: it
 /// can come back with an old copy of the folder.
 fn setup_open(s: &Status, vault: &io::Result<(sv_types::Status, String)>) -> bool {
@@ -63,7 +85,12 @@ fn setup_open(s: &Status, vault: &io::Result<(sv_types::Status, String)>) -> boo
 
 /// The state lines. In plain text they are "key: value", which the VM test reads too.
 pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
-    let s = match status(b) {
+    let seen = look(b);
+    lines(b, &seen, l)
+}
+
+fn lines(b: &mut dyn Backend, seen: &Seen, l: Lang) -> Vec<String> {
+    let s = match &seen.machine {
         Ok(s) => s,
         Err(e) => return vec![format!("! {e}")],
     };
@@ -123,9 +150,8 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
     if s.data != DataState::Open {
         return o;
     }
-    let vault = b.vault();
-    let setup_open = setup_open(&s, &vault);
-    match vault {
+    let setup_open = setup_open(s, &seen.vault);
+    match &seen.vault {
         Ok((v, print)) => {
             let state = match (v.initialised, v.sealed) {
                 (false, _) => l.t("chưa khởi tạo", "not initialised").to_owned(),
@@ -166,7 +192,7 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
             l.t("Mã thiết lập", "Setup code"),
             c.expose()
         ));
-        o.extend(setup_words(&s, l));
+        o.extend(setup_words(s, l));
     }
     if !s.failed_units.is_empty() {
         o.push(format!(
@@ -599,27 +625,26 @@ fn setup_words(s: &Status, l: Lang) -> [String; 2] {
 }
 
 /// What the menu offers in this state of the machine and of the vault.
-fn offered(b: &mut dyn Backend, s: Option<&Status>) -> Vec<Action> {
-    let mut actions: Vec<Action> = match s.map(|s| s.data) {
+fn offered(b: &mut dyn Backend, seen: &Seen) -> Vec<Action> {
+    let mut actions: Vec<Action> = match seen.machine.as_ref().ok().map(|s| s.data) {
         None => vec![A::Refresh],
         Some(DataState::Open) => OPEN.to_vec(),
         Some(DataState::Locked) => LOCKED.to_vec(),
         Some(DataState::Damaged) => DAMAGED.to_vec(),
     };
-    if s.is_some_and(|s| s.data == DataState::Open)
-        && let Ok((v, _)) = b.vault()
+    if let Ok((v, _)) = &seen.vault
         // While the setup is open the setup code is the way.
         && v.initialised
         && !v.setup_open
         && let Ok(now) = b.recovery(&ConsoleRequest::default())
     {
-        // The rule of the server, so nothing is offered that it would refuse. Where both are open the step that switches
-        // nothing off comes first.
-        match (now.ways.reset_owner, now.ways.recover) {
-            (true, true) => actions.extend([A::ResetOwner, A::Recover]),
-            (true, false) => actions.push(A::ResetOwner),
-            (false, true) => actions.insert(1, A::Recover),
-            (false, false) => {}
+        // The rule of the server, so nothing is offered that it would refuse. Always at the end: a person who knows the
+        // number of a line gets that line. Where both are open the step that switches nothing off comes first.
+        if now.ways.reset_owner {
+            actions.push(A::ResetOwner);
+        }
+        if now.ways.recover {
+            actions.push(A::Recover);
         }
     }
     actions
@@ -627,33 +652,51 @@ fn offered(b: &mut dyn Backend, s: Option<&Status>) -> Vec<Action> {
 
 /// One round: state, choice, action, in the language of the installation.
 pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
-    let s = status(b).ok();
-    let l = s.as_ref().map_or(Lang::Vi, |s| {
-        if s.language == "en" {
-            Lang::En
-        } else {
-            Lang::Vi
-        }
-    });
-    ui.language(l);
-    let actions = offered(b, s.as_ref());
-    let items: Vec<String> = actions.iter().map(|a| a.name(l)).collect();
-    let mut just_made = true;
-    // The vault can be opened or set up in the browser while the menu stands here. The list follows, as the lines above it do.
-    let mut view = || {
-        let fits = std::mem::take(&mut just_made) || {
-            let s = status(b).ok();
-            offered(b, s.as_ref()) == actions
+    let seen = look(b);
+    let actions = offered(b, &seen);
+    let mut found = Some((seen, actions));
+    while let Some((seen, actions)) = found.take() {
+        let l = seen.machine.as_ref().map_or(Lang::Vi, |s| {
+            if s.language == "en" {
+                Lang::En
+            } else {
+                Lang::Vi
+            }
+        });
+        ui.language(l);
+        let items: Vec<String> = actions.iter().map(|a| a.name(l)).collect();
+        let mut just_made = Some(seen);
+        // The vault can be opened or set up in the browser while the menu stands here. The list follows, as the lines above it
+        // do. The answers that show the change make the next list: a slow vault is not asked twice for one picture.
+        let mut view = |pressed: bool| {
+            if pressed {
+                present(b);
+            }
+            let seen = match just_made.take() {
+                Some(seen) => seen,
+                None => {
+                    let seen = look(b);
+                    let now = offered(b, &seen);
+                    if now != actions {
+                        found = Some((seen, now));
+                        return None;
+                    }
+                    seen
+                }
+            };
+            Some(lines(b, &seen, l))
         };
-        fits.then(|| view(b, l))
-    };
-    let n = ui.menu_while(l.t("Bảng điều khiển", "Console"), &mut view, &items)?;
-    let Some(n) = n else {
+        let n = ui.menu_while(l.t("Bảng điều khiển", "Console"), &mut view, &items)?;
+        let Some(n) = n else {
+            continue;
+        };
+        // The choice is a key too.
+        present(b);
+        // The state can have changed while the menu was open.
+        if let (Some(a), Ok(s)) = (actions.get(n), status(b)) {
+            act(ui, b, l, &s, *a)?;
+        }
         return Ok(());
-    };
-    // The state can have changed while the menu was open.
-    if let (Some(a), Ok(s)) = (actions.get(n), status(b)) {
-        act(ui, b, l, &s, *a)?;
     }
     Ok(())
 }
@@ -671,6 +714,8 @@ pub(crate) mod tests {
         pub(crate) status: Status,
         password: SecretText,
         login: bool,
+        /// How often the screen said that somebody is at the keys.
+        keys: u32,
         got: Vec<String>,
     }
     pub(crate) fn fake(data: DataState) -> Fake {
@@ -699,6 +744,7 @@ pub(crate) mod tests {
             status,
             password: code(4).unwrap(),
             login: false,
+            keys: 0,
             got: vec![],
         }
     }
@@ -723,6 +769,14 @@ pub(crate) mod tests {
                 Request::UnlockData { .. } => {
                     self.got.push("unlock".into());
                     Ok(Response::Done)
+                }
+                Request::Present => {
+                    self.keys += 1;
+                    if self.login {
+                        Ok(Response::Done)
+                    } else {
+                        refuse(ErrorCode::LoginNeeded)
+                    }
                 }
                 _ if !self.login => refuse(ErrorCode::LoginNeeded),
                 Request::GetConfig => Ok(Response::Config(Box::new(sample("10.0.0.20/24")))),
@@ -750,6 +804,18 @@ pub(crate) mod tests {
         fn recovery(&mut self, _: &ConsoleRequest) -> io::Result<ConsoleAnswer> {
             Err(io::ErrorKind::ConnectionRefused.into())
         }
+    }
+
+    /// The menu asks for the state again and again; only a key says that somebody is there.
+    #[test]
+    fn the_menu_reports_keys_and_not_its_own_questions() {
+        let mut b = fake(DataState::Open);
+        round(&mut Script::new(&["<wait>"; 40]), &mut b).unwrap_err();
+        assert_eq!(b.keys, 0, "nobody was there");
+        round(&mut Script::new(&["<wait>", "<key>", "<wait>"]), &mut b).unwrap_err();
+        assert_eq!(b.keys, 1);
+        round(&mut Script::new(&["<wait>", "0"]), &mut b).unwrap();
+        assert_eq!(b.keys, 2, "a choice is a key too");
     }
 
     #[test]

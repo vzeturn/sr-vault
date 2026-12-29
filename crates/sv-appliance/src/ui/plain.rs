@@ -81,31 +81,44 @@ fn hidden(limit: Option<Duration>) -> io::Result<String> {
     l
 }
 
+/// The menu. Each picture but the first comes after a line that a person has typed, and `view` is told so.
+fn choose(
+    title: &str,
+    view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
+    items: &[String],
+    line: &mut dyn FnMut() -> io::Result<String>,
+) -> io::Result<Option<usize>> {
+    let mut pressed = false;
+    loop {
+        let Some(lines) = view(pressed) else {
+            return Ok(None);
+        };
+        say(&format!("\n=== {title} ==="))?;
+        for l in lines {
+            say(&l)?;
+        }
+        for (i, item) in items.iter().enumerate() {
+            say(&format!(" {}) {item}", i + 1))?;
+        }
+        prompt("#")?;
+        let typed = line()?;
+        pressed = true;
+        if let Ok(n) = typed.trim().parse::<usize>()
+            && (1..=items.len()).contains(&n)
+        {
+            return Ok(Some(n - 1));
+        }
+    }
+}
+
 impl Ui for Plain {
     fn menu_while(
         &mut self,
         title: &str,
-        view: &mut dyn FnMut() -> Option<Vec<String>>,
+        view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
         items: &[String],
     ) -> io::Result<Option<usize>> {
-        loop {
-            let Some(lines) = view() else {
-                return Ok(None);
-            };
-            say(&format!("\n=== {title} ==="))?;
-            for l in lines {
-                say(&l)?;
-            }
-            for (i, item) in items.iter().enumerate() {
-                say(&format!(" {}) {item}", i + 1))?;
-            }
-            prompt("#")?;
-            if let Ok(n) = line(self.limit)?.trim().parse::<usize>()
-                && (1..=items.len()).contains(&n)
-            {
-                return Ok(Some(n - 1));
-            }
-        }
+        choose(title, view, items, &mut || line(self.limit))
     }
     fn input(
         &mut self,
@@ -159,6 +172,28 @@ impl Ui for Plain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_says_that_a_line_was_typed_and_not_before() {
+        let mut typed = ["", "no number", "7", "2"].into_iter();
+        let mut told = vec![];
+        let mut view = |pressed| {
+            told.push(pressed);
+            Some(vec![])
+        };
+        let items = ["one".to_owned(), "two".to_owned()];
+        let mut line = || {
+            typed
+                .next()
+                .map(str::to_owned)
+                .ok_or(io::ErrorKind::UnexpectedEof.into())
+        };
+        let chosen = choose("Console", &mut view, &items, &mut line).unwrap();
+        assert_eq!(chosen, Some(1));
+        assert_eq!(told, [false, true, true, true]);
+        // Nothing typed any more: the menu does not go on by itself.
+        assert!(choose("Console", &mut |_| Some(vec![]), &items, &mut line).is_err());
+    }
 
     #[test]
     fn a_line_that_does_not_come_ends_the_wait() {

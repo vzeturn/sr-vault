@@ -32,7 +32,7 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 ## Rights on the socket (unit)
 - Unknown user id: refused before a command is read (A). Server role: no permanent change, no downgrade, no previous slot, no setup code, no unlock (A).
 - Unseal at the console: the server collects the shares under a cookie; the console sends it back with every later share, also after a share that was not taken, and takes no other cookie.
-- Console role without the password: status only. Password: wrong refused, delay grows, expires after 5 minutes.
+- Console role without the password: status only. Password: wrong refused, delay grows, expires 5 minutes after the last key or step of a person; the questions that the menu asks by itself keep nothing open, a key after the end opens nothing, and the server cannot say that a person is there (A).
 - While the data partition is locked only unlock, status, restart and power off work; restart and power off need no password then (an open machine asks for it).
 - An event that cannot be written to the disk still reaches the audit chain; one damaged line does not lose the other events.
 - A key file on the disk (no TPM): the console says so for as long as the vault runs.
@@ -72,6 +72,10 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 ## Installer and console screens (unit, scripted answers)
 - Wrong disk name typed: nothing starts. Wrong values are asked again. Passwords that differ are asked again.
 - Console: network change not confirmed returns; every action asks for the password.
+- A way back that appears in the menu stands at its end: the numbers of the other lines stay.
+- A server that hangs, or sends a byte now and then, holds the menu for less than five seconds, also when its answer changes the list.
+- Both screens tell a key of a person from their own refresh.
+- A clock that the system refuses to set, or that something moves back, is an error, is told as an event and does not go into the hardware clock.
 
 ## Recovery on the console (unit; one case against the console socket of the real server)
 - The menu offers what the server says is open (`ways` in its answer), never more: only the recovery, only the owner step, both (the owner step first, it switches nothing off), or none. Sealed, not set up, setup open, or no answer on the socket: none.
