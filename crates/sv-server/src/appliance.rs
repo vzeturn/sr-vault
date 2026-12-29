@@ -11,10 +11,12 @@
 use crate::machine::{Machine, MachineError};
 use crate::state::App;
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use sv_appliance::client::{Client, ClientError};
+use sv_appliance::config::Outbound;
 use sv_appliance::proto::{ErrorCode, Event, Request, Response};
 use sv_core::{AuditEvent, Context, KvOp, SecretBytes};
 use sv_types::{Outcome, Severity, Warning};
@@ -84,6 +86,13 @@ impl Machine for Helper {
 
     fn set_clock(&self, time: sv_types::TimeMs) -> Result<(), MachineError> {
         self.ask(&Request::SetClock { time })
+    }
+
+    fn let_out(&self, servers: &[SocketAddr]) -> Result<(), MachineError> {
+        let one = |s: &SocketAddr| Outbound::server(s.ip(), s.port());
+        let list: Option<Vec<Outbound>> = servers.iter().map(one).collect();
+        let list = list.ok_or(MachineError::Refused)?;
+        self.ask(&Request::Outbound { list })
     }
 }
 

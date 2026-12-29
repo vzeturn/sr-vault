@@ -1,7 +1,7 @@
 //! What the later groups ask of the server: a vault of an earlier version, set up as far as the group needs it.
 use super::{
-    OWNER, THRESHOLD, Vault, call, code_now, enrol, give, keep, phone_time, raw, session, status,
-    text, wanted,
+    OWNER, THRESHOLD, Vault, call, call_as, code_now, enrol, give, keep, phone_time, raw, session,
+    status, text, wanted,
 };
 use crate::Res;
 use crate::vm::Host;
@@ -210,6 +210,20 @@ impl Vault {
                 Err(_) => std::thread::sleep(Duration::from_secs(5)),
             }
         }
+    }
+
+    /// The owner lets the server test a log server. What is behind the address does not matter here, so the answer that
+    /// it does not work is fine.
+    pub fn test_log_server(&self, h: &Host, host: &str, port: u16) -> Res<()> {
+        let (_, csrf) = session(h, self.password.expose(), self.factor.expose(), &self.step)?;
+        // Any certificate will do. The one of the server itself is at hand.
+        let (status, ca) = raw(h, "GET", "tls/ca", None, "Accept: */*")?;
+        if status != "200" {
+            return Err(format!("the certificate of the CA: status {status}").into());
+        }
+        let log = json!({ "enabled": true, "host": host, "port": port, "ca_pem": ca });
+        let answer = call_as(h, "settings/syslog/test", Some(&log), &csrf)?;
+        wanted(&answer, "ok", false)
     }
 
     /// Nothing has changed for the owner: the session, the password and the second factor still work.

@@ -124,6 +124,19 @@ fn next(e: LdapError) -> Trouble {
     Trouble::Next(code_of(&e))
 }
 
+/// The name (or address) and the port of one server of the settings, for whoever has to let the connection through.
+#[must_use]
+pub fn host_and_port(text: &str) -> Option<(String, u16)> {
+    let url = url::Url::parse(text.trim()).ok()?;
+    let usual = match url.scheme() {
+        "ldaps" => 636,
+        "ldap" => 389,
+        _ => return None,
+    };
+    let host = url.host_str()?.trim_matches(['[', ']']);
+    (!host.is_empty()).then(|| (host.to_owned(), url.port().unwrap_or(usual)))
+}
+
 fn server(text: &str, start_tls: bool) -> Result<Server, AuthError> {
     let url =
         url::Url::parse(text.trim()).map_err(|_| config_error("a server address is wrong"))?;
@@ -520,6 +533,29 @@ mod tests {
     impl AccountGate for Open {
         fn admit(&self, _: &str) -> bool {
             true
+        }
+    }
+
+    #[test]
+    fn name_and_port_of_a_server() {
+        for (text, host, port) in [
+            ("ldaps://dc1.example.test", "dc1.example.test", 636),
+            (" ldaps://dc1.example.test:3269/ ", "dc1.example.test", 3269),
+            ("ldap://10.0.0.5", "10.0.0.5", 389),
+            ("ldaps://[2001:db8::5]", "2001:db8::5", 636),
+            ("ldaps://[2001:db8::5]:1636", "2001:db8::5", 1636),
+        ] {
+            assert_eq!(host_and_port(text), Some((host.to_owned(), port)), "{text}");
+        }
+        for text in [
+            "",
+            "dc1",
+            "https://dc1",
+            "ldapi://dc1",
+            "ldaps:///",
+            "ldaps://dc1:70000",
+        ] {
+            assert_eq!(host_and_port(text), None, "{text}");
         }
     }
 

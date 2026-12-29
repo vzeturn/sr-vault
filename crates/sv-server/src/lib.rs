@@ -31,6 +31,7 @@ pub mod machine;
 pub mod machine_tries;
 pub mod microsoft;
 pub mod opened;
+pub mod outbound;
 pub mod people;
 pub mod phase;
 pub mod recovery;

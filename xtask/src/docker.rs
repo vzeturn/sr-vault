@@ -53,6 +53,14 @@ impl Container {
         Ok(me)
     }
 
+    /// Another idle container in the network of this one: what listens there on the loopback is reached from here too.
+    pub fn beside(&self, kind: &str, image: &str, dockerfile: &str) -> Res<Self> {
+        build_image(self.host.as_deref(), image, dockerfile)?;
+        let network = format!("container:{}", self.name);
+        let args = ["--network", &network, "--memory=768m"];
+        Self::start(kind, image, self.host.clone(), &args, "/tmp")
+    }
+
     fn empty_scratch(&self) -> Res<()> {
         self.quiet(
             &[],

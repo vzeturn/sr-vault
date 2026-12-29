@@ -6,13 +6,13 @@ use crate::error::Fail;
 use crate::settings::{self as stored, LDAP, SAML, SESSION, SSO, SYSLOG};
 use crate::setup::wait;
 use crate::state::App;
-use crate::{microsoft, syslog};
+use crate::{microsoft, outbound, syslog};
 use axum::response::Response;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use sv_auth::ldap::LdapDirectory;
+use sv_auth::ldap::{LdapDirectory, host_and_port};
 use sv_auth::saml::SamlService;
 use sv_auth::session::SessionPolicy;
 use sv_auth::store::MemoryStore;
@@ -263,8 +263,19 @@ fn put_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     save(app, req, LDAP, &old.0, &new.0)?;
     app.reload_auth()?;
+    outbound::refresh(app);
     wipe(&mut new.0);
     ok(&new.0)
+}
+
+/// What the owner can look at when a directory does not answer.
+fn no_answer(url: &str, reason: &str) -> String {
+    let (name, port) = host_and_port(url).unwrap_or_else(|| (url.to_owned(), 636));
+    format!(
+        "{url}: no answer ({reason}). Check that the name {name} is right, that the server listens on port {port}, that \
+         its certificate is from this CA and for this name, and that a firewall between the vault and the server lets \
+         TCP port {port} through."
+    )
 }
 
 fn test_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -275,13 +286,14 @@ fn test_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             message: f.message.into_owned(),
         },
         Ok(d) => {
+            outbound::for_test(app, outbound::of_directory(&s.0.urls));
             let answers = wait(d.probe());
             let lines = s.0.urls.iter().zip(&answers).map(|(url, a)| match a {
                 Ok(()) => format!("{url}: works."),
                 Err(AuthError::Refused(_)) => {
                     format!("{url}: the server refuses the account or its password.")
                 }
-                Err(e) => format!("{url}: no answer ({}).", e.audit_reason()),
+                Err(e) => no_answer(url, e.audit_reason()),
             });
             TestResult {
                 ok: !answers.is_empty() && answers.iter().all(Result::is_ok),
@@ -326,6 +338,7 @@ fn put_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let _one = app.changes();
     save(app, req, SYSLOG, &syslog::settings_shown(app)?, &new)?;
+    outbound::refresh(app);
     app.forwarder.changed();
     ok(&new)
 }
@@ -333,6 +346,9 @@ fn put_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 /// One message that says it is a test. The server must take it and close the connection properly.
 fn test_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let s: SyslogSettings = req.json()?;
+    if syslog::check(&s).is_ok() {
+        outbound::for_test(app, vec![(s.host.trim().to_owned(), s.port)]);
+    }
     let result = match wait(syslog::test(app, &s)) {
         Ok(()) => TestResult {
             ok: true,

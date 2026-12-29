@@ -56,6 +56,7 @@ catalogue! {
     act_c_unlock: "Mở khóa đĩa bằng khóa khôi phục" | "Opened the disk with the recovery key";
     act_c_network: "Đổi mạng của máy chủ" | "Changed the network of the machine";
     act_c_unban: "Bỏ chặn một địa chỉ" | "Let an address in again";
+    act_c_servers: "Mở hoặc đóng đường tới máy chủ trong cài đặt" | "Open or close the ways to the servers of the settings";
     act_c_tpm: "Gắn khóa đĩa với chip TPM" | "Bound the disk key to the TPM";
     act_c_settings: "Đọc cài đặt của máy chủ" | "Read the settings of the machine";
     act_c_power: "Khởi động lại hoặc tắt máy chủ" | "Restarted or switched off the machine";

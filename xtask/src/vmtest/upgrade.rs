@@ -110,7 +110,7 @@ impl Test<'_> {
     }
 
     /// The version under test from the update medium, then the start of it.
-    fn update_to_new(&self, kind: Kind, at: Media<'_>, log: &str) -> Res<Vm<'_>> {
+    pub(super) fn update_to_new(&self, kind: Kind, at: Media<'_>, log: &str) -> Res<Vm<'_>> {
         let medium = Media {
             second: Some(NEW),
             ..at

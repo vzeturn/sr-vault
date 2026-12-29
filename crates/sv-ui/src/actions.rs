@@ -113,6 +113,7 @@ pub fn words(action: &str) -> Option<L> {
             k!(live.act_c_network)
         }
         "appliance.firewall.unban" => k!(live.act_c_unban),
+        "appliance.firewall.outbound" => k!(live.act_c_servers),
         "appliance.tpm.bind" => k!(live.act_c_tpm),
         "appliance.settings.load" => k!(live.act_c_settings),
         "appliance.system.restart" | "appliance.system.power_off" => k!(live.act_c_power),

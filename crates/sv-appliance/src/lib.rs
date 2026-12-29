@@ -10,6 +10,8 @@ pub mod commit;
 pub mod config;
 pub mod disks;
 pub mod firewall;
+#[cfg(test)]
+mod firewall_real;
 pub mod measure;
 pub mod proto;
 pub mod render;
@@ -38,6 +40,8 @@ pub mod share;
 pub mod sysd;
 #[cfg(feature = "bins")]
 pub mod ui;
+#[cfg(feature = "bins")]
+mod until;
 #[cfg(feature = "bins")]
 pub mod wizard;
 

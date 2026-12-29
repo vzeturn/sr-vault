@@ -240,6 +240,15 @@ Races and stops
   no text, no name from its certificate. An incomplete setting opens none.
 - E7 The roles of every route for settings, backup, restore and certificate are written down in the test. A new one without a line fails.
 
+## Servers that the vault contacts (outbound.rs)
+- OUT1 Directory and log server of the saved settings are told to the machine at the change and every minute; switched off they are closed.
+- OUT2 A test tells the machine the typed servers before it connects, and saves nothing. They are closed with the first minute turn after two
+  minutes; while the vault is sealed no turn runs. Refused values open nothing (A). No answer: the page names the server, the port and what to check.
+- OUT3 A name that is not found for a moment keeps its last address; a new address takes the place of the old one.
+- OUT4 A name that points to the machine itself, or to very many addresses, opens nothing more (A).
+- OUT5 A machine that does not do it: the settings are saved, and it is asked again a minute later. A sealed vault changes nothing.
+- OUT6 After a restore the servers of the restored settings are told, not the ones of before.
+
 ## Forwarding of the audit (syslog.rs)
 - Y1 RFC 5424 over TLS, framed as in RFC 5425; every record once and in order, with its number and hash.
 - Y2 A server with a certificate of another CA or for another name gets nothing.

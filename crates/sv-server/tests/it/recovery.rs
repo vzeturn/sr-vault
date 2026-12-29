@@ -554,7 +554,16 @@ async fn the_socket_of_the_console_takes_nothing_strange() {
     for _ in 0..3 {
         quiet.push(UnixStream::connect(&at).await.unwrap());
     }
-    assert_eq!(say(&s, "{}").await["status"]["sealed"], false);
+    // The call before may still hold its place for a moment after its answer; the quiet ones hold theirs for ten seconds.
+    let mut r = say(&s, "{}").await;
+    for _ in 0..20 {
+        if !r.is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        r = say(&s, "{}").await;
+    }
+    assert_eq!(r["status"]["sealed"], false);
     drop(quiet);
 
     // A server that was stopped hard left its socket. A file of somebody is not touched.

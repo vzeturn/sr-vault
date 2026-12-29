@@ -152,6 +152,7 @@ pub const CLOCK: Group = Group {
         "after the finish the setup code sets no clock",
         "a clock wrong again lets nobody in",
         "the time server given with Change network puts the clock right",
+        "a test of the log server gets through the firewall of the machine",
     ],
 };
 
@@ -174,6 +175,34 @@ pub const UPGRADE: Group = Group {
     ],
 };
 
+/// A vault of the release before, set up and in use, so it needs the ISO of that release.
+pub const NEXT: Group = Group {
+    name: "next",
+    after: None,
+    checks: &[
+        "next: unattended installation from the ISO",
+        "next: start from the disk, data open, no failed service, settings applied",
+        "the first installation runs another version than the update",
+        "HTTPS answers on the address of the machine",
+        "the server gives the browser interface, not the placeholder",
+        "the vault is set up in six steps with the setup code from the console: a wrong code is refused, no secret is shown before the finish, the server restarts the machine and the shares open it; the owner signs in with a second factor and changes settings, a program reads its secret",
+        "the console shows the setup code until the finish, and none after it, and the old code is refused",
+        "after the update from the release before",
+        "the servers saved with the old version can be contacted after the update, and the audit names them",
+        "a person of the directory signs in over LDAPS with a second factor",
+        "the audit records arrive at the log server",
+        "the test of settings/ldap says that the server works",
+        "the test of settings/syslog says that the server works",
+        "a test of the log server gets through the firewall of the machine",
+        "a server that is open for another port only stays blocked for the port of the directory",
+        "a name that means another address is looked up again, and the machine opens the new address",
+        "after a restart the directory and the log server work again without anybody doing something",
+        "a log server that is switched off is closed, and the audit says so",
+        "without the directory the owner signs in, and the settings page names the server, the port and what to check",
+        "the way back to the release before opens the same vault",
+    ],
+};
+
 /// The groups of one run. A group comes after the one whose state it needs. `old`: the ISO of the release before is there.
 pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
     Ok(match only {
@@ -183,7 +212,10 @@ pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
             all
         }
         Some("upgrade") if old => vec![&UPGRADE],
-        Some("upgrade") => return Err("--only upgrade needs --old-iso PATH".into()),
+        Some("next") if old => vec![&NEXT],
+        Some("upgrade" | "next") => {
+            return Err("--only upgrade and --only next need --old-iso PATH".into());
+        }
         Some("uefi") => vec![&UEFI, &NETWORK, &ATTACK],
         Some("bios") => vec![&BIOS],
         Some("vmware") => vec![&VMWARE],
@@ -191,7 +223,9 @@ pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
         Some("reset") => vec![&RESET],
         Some("clock") => vec![&CLOCK],
         Some(_) => {
-            return Err("--only needs uefi, vmware, bios, short, reset, clock or upgrade".into());
+            return Err(
+                "--only needs uefi, vmware, bios, short, reset, clock, upgrade or next".into(),
+            );
         }
     })
 }
@@ -486,9 +520,9 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_run_has_65_checks_and_every_group_comes_after_the_one_it_needs() {
+    fn the_whole_run_has_66_checks_and_every_group_comes_after_the_one_it_needs() {
         let all = wanted(None, false).unwrap_or_default();
-        assert_eq!(all.iter().map(|g| g.checks.len()).sum::<usize>(), 65);
+        assert_eq!(all.iter().map(|g| g.checks.len()).sum::<usize>(), 66);
         for only in [
             None,
             Some("uefi"),
@@ -520,6 +554,8 @@ mod tests {
         assert!(names(None, true).is_some_and(|n| n.contains(&"upgrade")));
         assert_eq!(names(Some("upgrade"), true), Some(vec!["upgrade"]));
         assert!(names(Some("upgrade"), false).is_none());
+        assert_eq!(names(Some("next"), true), Some(vec!["next"]));
+        assert!(names(Some("next"), false).is_none());
     }
 
     #[test]

@@ -3,6 +3,7 @@ mod clock;
 mod core;
 mod events;
 mod host;
+mod outbound;
 pub(crate) mod unlock;
 mod update;
 

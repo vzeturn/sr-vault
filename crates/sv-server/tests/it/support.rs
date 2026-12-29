@@ -140,6 +140,13 @@ impl Server {
     }
     /// The same after something was done to the files while no process had them.
     pub async fn again_after(self, change: impl FnOnce(&std::path::Path)) -> Self {
+        self.again_with(change, |_| {}).await
+    }
+    pub async fn again_with(
+        self,
+        change: impl FnOnce(&std::path::Path),
+        set: impl FnOnce(&mut Hooks),
+    ) -> Self {
         let Self {
             running,
             clock,
@@ -148,7 +155,9 @@ impl Server {
         let c = running.app.config.clone();
         running.stop().await;
         change(&c.data_dir);
-        let running = sv_server::start(c, hooks(&clock)).await.unwrap();
+        let mut h = hooks(&clock);
+        set(&mut h);
+        let running = sv_server::start(c, h).await.unwrap();
         Self {
             running,
             clock,

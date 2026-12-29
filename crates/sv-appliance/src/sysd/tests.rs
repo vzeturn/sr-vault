@@ -1,10 +1,13 @@
-use super::host::Paths;
+use super::host::{Paths, boot_ms};
 use super::*;
 use crate::cmd::testing::Recorder;
 use crate::config::tests::sample;
 use crate::proto::{DataState, UpdateSource, UpdateState};
 use crate::secret::{SecretText, code, password};
 use crate::store::write_json;
+
+#[path = "tests/outbound.rs"]
+mod outbound;
 
 const LINKS: &str = r#"[{"ifname":"lo","link_type":"loopback"},{"ifname":"eth0","link_type":"ether","address":"02:00:00:00:00:01","flags":["UP","LOWER_UP"],"addr_info":[{"scope":"global","local":"10.0.0.20","prefixlen":24}]}]"#;
 
@@ -60,6 +63,7 @@ fn t(answer: fn(&str) -> Option<Result<String, i32>>) -> T {
     let boot = Boot::from_cmdline("sv.id=0123abcd-1111-4222-8333-444455556660 sv.slot=a").unwrap();
     let mut core = Core::new(runner, paths, boot);
     core.live = false;
+    core.step = |_| Ok(());
     T {
         dir,
         core: Mutex::new(core),
@@ -153,6 +157,66 @@ fn login_delay_and_rights() {
         code_of(&ask(&t, Role::Console, &mut login, Request::GetConfig)),
         Some(ErrorCode::LoginNeeded)
     );
+}
+
+/// The login ends 5 minutes after the last step of a person.
+#[test]
+fn only_a_person_keeps_the_login_open() {
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let soon = boot_ms() + 60_000;
+    for r in [Request::Status, Request::Interfaces, Request::SetupCode] {
+        let mut login = soon;
+        assert_eq!(code_of(&ask(&t, Role::Console, &mut login, r)), None);
+        assert_eq!(login, soon);
+    }
+    for r in [Request::Present, Request::GetConfig] {
+        let mut login = soon;
+        let before = boot_ms();
+        assert_eq!(code_of(&ask(&t, Role::Console, &mut login, r)), None);
+        assert!((before + 300_000..=boot_ms() + 300_000).contains(&login));
+    }
+
+    // Left alone, with the question of the menu coming all the time.
+    let mut login = boot_ms() + 150;
+    while boot_ms() < login {
+        let r = ask(&t, Role::Console, &mut login, Request::Status);
+        assert_eq!(code_of(&r), None);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // A key is too late now and opens nothing, neither for itself nor for what comes after it.
+    for r in [Request::Present, Request::GetConfig, Request::Restart] {
+        assert_eq!(
+            code_of(&ask(&t, Role::Console, &mut login, r)),
+            Some(ErrorCode::LoginNeeded)
+        );
+    }
+}
+
+/// Keys all the time, for longer than a login without a key lasts.
+#[test]
+fn a_person_who_goes_on_is_not_asked_again() {
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let mut login = boot_ms() + 150;
+    let end = boot_ms() + 400;
+    while boot_ms() < end {
+        let r = ask(&t, Role::Console, &mut login, Request::Present);
+        assert_eq!(code_of(&r), None);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let r = ask(&t, Role::Console, &mut login, Request::GetConfig);
+    assert_eq!(code_of(&r), None);
+}
+
+/// The server has no login to keep open.
+#[test]
+fn the_server_cannot_say_that_a_person_is_there() {
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let mut login = boot_ms() + 60_000;
+    let r = ask(&t, Role::Vault, &mut login, Request::Present);
+    assert_eq!(code_of(&r), Some(ErrorCode::Denied));
 }
 
 #[test]
@@ -691,6 +755,34 @@ fn the_vault_sets_the_clock_only_while_there_is_a_setup_code() {
     assert_eq!(lines, CLOCK_COMMANDS);
     assert!(!kept.exists(), "the time service would move the clock back");
     assert!(told.last().unwrap().0);
+}
+
+/// "Done" for a clock that is still wrong would send the person looking for the fault in the phone.
+#[test]
+fn a_clock_that_was_not_set_is_an_error_and_is_told() {
+    for (refused, why) in [
+        (true, "the system refused it"),
+        (false, "something moved the clock back"),
+    ] {
+        let t = t(|_| None);
+        lock(&t.core).opened();
+        let file = t.dir.path().join("vault/setup-code");
+        fs::write(file, "ABCDE-FGH23-JKLMN-PQRST\n").unwrap();
+        {
+            let mut core = lock(&t.core);
+            if refused {
+                core.step = |_| Err(nix::errno::Errno::EPERM);
+            } else {
+                // The step says yes and the clock stays where it was, twenty years from the wanted time.
+                core.live = true;
+            }
+        }
+        let (answer, lines, told) = clock_set(&t, crate::proto::CLOCK_UNTIL_MS - 1);
+        assert_eq!(code_of(&answer), Some(ErrorCode::Failed), "{why}");
+        // The time service runs again, and a wrong time does not go into the hardware clock.
+        assert_eq!(lines, CLOCK_COMMANDS[..2], "{why}");
+        assert_eq!(told.last().unwrap(), &(false, why.to_owned()));
+    }
 }
 
 #[test]

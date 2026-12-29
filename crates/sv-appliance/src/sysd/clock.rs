@@ -19,6 +19,11 @@ fn stayed(wanted: i64, passed: Duration, now: i64) -> bool {
     u128::from(now.abs_diff(wanted.saturating_add(passed))) <= MAY_BE_OFF.as_millis()
 }
 
+pub(super) fn step(time: i64) -> nix::Result<()> {
+    let (seconds, rest) = (time.div_euclid(1000), time.rem_euclid(1000));
+    ClockId::CLOCK_REALTIME.set_time(TimeSpec::new(seconds, rest * 1_000_000))
+}
+
 impl<R: Runner> Core<R> {
     /// Only while the setup is open: afterwards the time is a matter of the time servers in the settings.
     pub(super) fn set_clock(&mut self, by: &str, time: i64) -> Answer {
@@ -33,7 +38,7 @@ impl<R: Runner> Core<R> {
         // would undo a step back. With time servers in the settings it goes on to correct the clock afterwards.
         self.systemctl(&["stop", SYNC]);
         let since = Instant::now();
-        let set = self.step(time);
+        let set = (self.step)(time);
         self.forget_kept_time();
         self.systemctl(&["start", SYNC]);
         // Never "done" for a clock that something has moved back: the person would look for the fault in the phone.
@@ -63,14 +68,6 @@ impl<R: Runner> Core<R> {
         };
         self.event("system.clock", by, true, detail.into());
         done()
-    }
-
-    fn step(&self, time: i64) -> nix::Result<()> {
-        if !self.live {
-            return Ok(());
-        }
-        let (seconds, rest) = (time.div_euclid(1000), time.rem_euclid(1000));
-        ClockId::CLOCK_REALTIME.set_time(TimeSpec::new(seconds, rest * 1_000_000))
     }
 
     /// "systemctl clean" does not work for this service on the machine, so the file goes by itself.

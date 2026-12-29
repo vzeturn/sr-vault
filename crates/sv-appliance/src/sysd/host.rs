@@ -1,7 +1,7 @@
 //! Puts typed settings into effect.
 use crate::cmd::Runner;
 use crate::commit::Host;
-use crate::config::{Ipv4, NetConfig, SystemConfig};
+use crate::config::{Ipv4, NetConfig, Outbound, SystemConfig};
 use crate::firewall::{self, Bans};
 use crate::proto::Interface;
 use crate::{render, secret};
@@ -52,6 +52,8 @@ pub struct Real<'a, R: Runner> {
     pub runner: &'a R,
     pub paths: &'a Paths,
     pub bans: &'a Bans,
+    /// Servers that the vault itself may contact.
+    pub outbound: &'a [Outbound],
     /// Network settings that are in effect, to leave the links alone when only the firewall changes.
     pub last: &'a mut Option<NetConfig>,
     /// Set the host name and the like only on a real system.
@@ -120,7 +122,9 @@ impl<R: Runner> Real<'_, R> {
         } else {
             c.network.dns.clone()
         };
-        let text = firewall::ruleset(&c.network, &c.firewall, &dns, &self.bans.list(boot_ms()));
+        let mut fw = c.firewall.clone();
+        fw.outbound.extend_from_slice(self.outbound);
+        let text = firewall::ruleset(&c.network, &fw, &dns, &self.bans.list(boot_ms()));
         self.runner
             .run("nft", &["-f", "-"], Some(text.as_bytes()))
             .map_err(|e| e.to_string())?;
