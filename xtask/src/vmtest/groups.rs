@@ -133,8 +133,10 @@ pub const RESET: Group = Group {
         SHORT.checks[4],
         SHORT.checks[5],
         "the console offers no owner reset while the vault is sealed",
-        "owner reset with one share given twice is refused and changes nothing",
-        "owner reset with three shares ends the old password, the old phone and the old session",
+        "owner reset: a share given twice is refused at once and does not count",
+        "owner reset with a mistyped name is refused and changes nothing",
+        "owner reset left alone: after five minutes the typed shares are gone and nothing is changed",
+        "owner reset with the shares kept and the right name ends the old password, the old phone and the old session",
         "after the owner reset: the new password and the code shown once set up a new second factor",
     ],
 };
@@ -484,9 +486,9 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_run_has_63_checks_and_every_group_comes_after_the_one_it_needs() {
+    fn the_whole_run_has_65_checks_and_every_group_comes_after_the_one_it_needs() {
         let all = wanted(None, false).unwrap_or_default();
-        assert_eq!(all.iter().map(|g| g.checks.len()).sum::<usize>(), 63);
+        assert_eq!(all.iter().map(|g| g.checks.len()).sum::<usize>(), 65);
         for only in [
             None,
             Some("uefi"),
