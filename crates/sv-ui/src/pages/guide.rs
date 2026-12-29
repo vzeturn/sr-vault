@@ -108,7 +108,15 @@ pub fn setup() -> impl IntoView {
     });
     let shares = RwSignal::new(None::<Vec<String>>);
     let back = RwSignal::new(None::<ShareCheck>);
+    let shown_once = move || shares.with(Option::is_some);
+    // The browser asks before it drops the only copy.
+    let leaving = window_event_listener(leptos::ev::beforeunload, move |e| {
+        if shares.with_untracked(Option::is_some) {
+            e.prevent_default();
+        }
+    });
     on_cleanup(move || {
+        leaving.remove();
         shares.try_update(|s| s.zeroize());
         guide.code.try_update(|c| c.zeroize());
     });
@@ -191,6 +199,7 @@ pub fn setup() -> impl IntoView {
                 <div class="stack">
                     {head(guide, k!(back_title))}
                     {enter_back("/init/confirm", back, typed_back)}
+                    <p class="hint">{t!(setup.shares_lost)}</p>
                 </div>
             }
             .into_any(),
@@ -206,7 +215,7 @@ pub fn setup() -> impl IntoView {
             view! {
                 {move || (at.get() == At::Shares).then(|| share_ring(needed, given))}
                 <h2>{t!(setup.title)}</h2>
-                <p>{t!(setup.side_text)}</p>
+                <p>{move || t(if shown_once() { k!(setup.side_once) } else { k!(setup.side_text) })()}</p>
                 {steps_list(at)}
             }
         },

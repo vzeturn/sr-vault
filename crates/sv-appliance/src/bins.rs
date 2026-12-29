@@ -151,7 +151,7 @@ fn unattended(text: &str) -> Result<Plan, InstallError> {
 fn run_install(ui: &mut dyn Ui, p: &Plan) -> Result<(), InstallError> {
     let title = p.language.t("Đang cài đặt", "Installing");
     let mut show = |t: &str| {
-        let _ = ui.progress(title, t);
+        let _ = ui.progress(title, &wizard::progress_words(t, p.language));
         report(t);
     };
     let mut i = Installer {

@@ -2,6 +2,7 @@
 //! and the code of that account is shown once. Nothing of it is logged or kept.
 use crate::console::Backend;
 use crate::owner_reset;
+use crate::share;
 use crate::ui::{Lang, Ui};
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
@@ -109,9 +110,8 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
                 shown
             }
             None => {
-                let mut lines = vec![refusal(l, a.code.as_deref().unwrap_or_default()).to_owned()];
-                lines.extend(a.message.clone());
-                ui.message(title, &lines)
+                let words = refusal(l, a.code.as_deref().unwrap_or_default());
+                ui.message(title, &refused(l, words, a.message.as_ref()))
             }
         },
     }
@@ -222,12 +222,11 @@ pub(crate) fn filled(
     }
 }
 
-/// The shares, the name and the password twice. What was typed is wiped when the person goes back.
-pub(crate) fn ask_all(
+/// The shares. What was typed is wiped when the person goes back.
+pub(crate) fn ask_shares(
     ui: &mut dyn Ui,
     l: Lang,
     title: &str,
-    name_hint: &str,
     shares: u8,
 ) -> io::Result<Option<RecoverRequest>> {
     // It wipes itself when it is dropped.
@@ -237,34 +236,114 @@ pub(crate) fn ask_all(
         owner_password: String::new(),
     };
     for n in 1..=shares {
-        let hint = format!("{} {n}/{shares}", l.t("Mảnh khóa", "Key share"));
-        let Some(share) = filled(ui, title, &hint, true)? else {
-            return Ok(None);
-        };
-        r.shares.push(share.trim().to_owned());
+        let mut wrong = "";
+        loop {
+            let hint = format!("{wrong}{} {n}/{shares}", l.t("Mảnh khóa", "Key share"));
+            let Some(text) = filled(ui, title, &hint, true)? else {
+                return Ok(None);
+            };
+            // Found here and now: a typing error must not cost the shares that were typed after it.
+            let Some(typed) = share::read(&text) else {
+                wrong = l.t(
+                    "! Mảnh này gõ sai hoặc thiếu ký tự, hãy nhập lại. ",
+                    "! A letter of this share is wrong or missing, type it again. ",
+                );
+                continue;
+            };
+            if r.shares
+                .iter()
+                .any(|s| share::read(s).is_some_and(|s| *s == *typed))
+            {
+                wrong = l.t(
+                    "! Mảnh này đã nhập rồi, hãy nhập mảnh khác. ",
+                    "! This share was typed already, type another one. ",
+                );
+                continue;
+            }
+            r.shares.push(text.trim().to_owned());
+            break;
+        }
     }
+    Ok(Some(r))
+}
+
+/// The name and the password twice, into `r`. False: the person went back.
+pub(crate) fn ask_person(
+    ui: &mut dyn Ui,
+    l: Lang,
+    title: &str,
+    name_hint: &str,
+    r: &mut RecoverRequest,
+) -> io::Result<bool> {
     let Some(name) = filled(ui, title, name_hint, false)? else {
-        return Ok(None);
+        return Ok(false);
     };
-    r.owner_username = name.trim().to_owned();
+    r.owner_username.zeroize();
+    r.owner_username.push_str(name.trim());
     let mut wrong = "";
     loop {
-        let hint = format!("{wrong}{}", l.t("Mật khẩu mới", "New password"));
+        let hint = format!(
+            "{wrong}{}",
+            l.t(
+                "Mật khẩu mới: ít nhất 14 ký tự, không chứa tên đăng nhập",
+                "New password: 14 or more characters, without the sign-in name",
+            )
+        );
         let Some(first) = filled(ui, title, &hint, true)? else {
-            return Ok(None);
+            return Ok(false);
         };
+        if !password_fits(name.trim(), &first) {
+            wrong = l.t(
+                "! Mật khẩu quá ngắn hoặc chứa tên đăng nhập. ",
+                "! The password is too short or holds the sign-in name. ",
+            );
+            continue;
+        }
         let hint = l.t("Nhập lại mật khẩu", "The password again");
         let Some(second) = filled(ui, title, hint, true)? else {
-            return Ok(None);
+            return Ok(false);
         };
         if *first == *second {
-            r.owner_password = first.as_str().to_owned();
-            return Ok(Some(r));
+            r.owner_password.zeroize();
+            r.owner_password.push_str(&first);
+            return Ok(true);
         }
         wrong = l.t("! Hai lần nhập khác nhau. ", "! The two are different. ");
     }
 }
 
+/// The rule of the server (sv-auth/src/local.rs), asked before anything is sent. The server still decides.
+fn password_fits(name: &str, password: &str) -> bool {
+    let holds = name.len() > 3 && {
+        let lower = Zeroizing::new(password.to_lowercase());
+        lower.contains(&name.to_ascii_lowercase())
+    };
+    password.chars().count() >= 14 && !holds
+}
+
+/// All of it: the shares, the name and the password twice.
+fn ask_all(
+    ui: &mut dyn Ui,
+    l: Lang,
+    title: &str,
+    name_hint: &str,
+    shares: u8,
+) -> io::Result<Option<RecoverRequest>> {
+    let Some(mut r) = ask_shares(ui, l, title, shares)? else {
+        return Ok(None);
+    };
+    Ok(ask_person(ui, l, title, name_hint, &mut r)?.then_some(r))
+}
+
+/// The words for a refusal. The server speaks English only, so its own words are left out where they do not fit.
+pub(crate) fn refused(l: Lang, words: &str, server: Option<&String>) -> Vec<String> {
+    let mut lines = vec![words.to_owned()];
+    if matches!(l, Lang::En) {
+        lines.extend(server.cloned());
+    }
+    lines
+}
+
 #[cfg(test)]
 #[path = "recover_tests.rs"]
-mod tests;
+pub(crate) mod tests;

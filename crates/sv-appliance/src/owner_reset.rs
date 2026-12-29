@@ -1,7 +1,7 @@
 //! "An owner lost the phone or the password" on the console (docs/tests/sv-appliance.md). The words and the steps
 //! need only a `Backend` and a `Ui`, so another form of the console can use them. Nothing typed or shown is logged.
 use crate::console::Backend;
-use crate::recover::ask_all;
+use crate::recover::{ask_person, ask_shares, refused};
 use crate::ui::{Lang, Ui};
 use std::io;
 use sv_types::recovery::{ConsoleRequest, ResetOwnerRequest};
@@ -52,20 +52,42 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
     }
     let hint = l.t("Tên đăng nhập của chủ sở hữu", "Sign-in name of the owner");
     let shares = now.status.shares_needed.max(1);
-    let Some(mut typed) = ask_all(ui, l, title, hint, shares)? else {
+    let Some(mut typed) = ask_shares(ui, l, title, shares)? else {
         return Ok(());
     };
-    // Taken, not copied: each of the two wipes what it holds when it is dropped.
-    let ask = ConsoleRequest {
-        recover: None,
-        reset_owner: Some(ResetOwnerRequest {
-            shares: std::mem::take(&mut typed.shares),
-            owner_username: std::mem::take(&mut typed.owner_username),
-            owner_password: std::mem::take(&mut typed.owner_password),
-        }),
+    let answer = loop {
+        if !ask_person(ui, l, title, hint, &mut typed)? {
+            return Ok(());
+        }
+        // Taken, not copied: each of the two wipes what it holds when it is dropped.
+        let mut ask = ConsoleRequest {
+            recover: None,
+            reset_owner: Some(ResetOwnerRequest {
+                shares: std::mem::take(&mut typed.shares),
+                owner_username: std::mem::take(&mut typed.owner_username),
+                owner_password: std::mem::take(&mut typed.owner_password),
+            }),
+        };
+        let answer = b.recovery(&ask);
+        match (&answer, ask.reset_owner.as_mut()) {
+            // Only the name or the password was not taken: the shares need not be typed again.
+            (Ok(a), Some(asked))
+                if a.recovered.is_none() && a.code.as_deref() == Some("invalid") =>
+            {
+                typed.shares = std::mem::take(&mut asked.shares);
+                let mut lines = refused(l, refusal(l, "invalid"), a.message.as_ref());
+                lines.push(
+                    l.t(
+                        "Các mảnh khóa vẫn được giữ: chỉ nhập lại tên và mật khẩu.",
+                        "The shares are kept: type only the name and the password again.",
+                    )
+                    .into(),
+                );
+                ui.message(title, &lines)?;
+            }
+            _ => break answer,
+        }
     };
-    let answer = b.recovery(&ask);
-    drop(ask);
     let Ok(a) = answer else {
         let text = l.t(
             "! Không có câu trả lời: không biết bước này đã xong hay chưa. Hãy làm lại; chỉ mã cuối cùng có hiệu lực.",
@@ -74,9 +96,8 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
         return ui.message(title, &[text.into()]);
     };
     let Some(done) = &a.recovered else {
-        let mut lines = vec![refusal(l, a.code.as_deref().unwrap_or_default()).to_owned()];
-        lines.extend(a.message.clone());
-        return ui.message(title, &lines);
+        let words = refusal(l, a.code.as_deref().unwrap_or_default());
+        return ui.message(title, &refused(l, words, a.message.as_ref()));
     };
     let mut lines = vec![
         format!("{}: {}", l.t("Tài khoản", "Account"), done.owner_username),

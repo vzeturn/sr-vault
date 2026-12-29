@@ -106,7 +106,8 @@ For an installation without questions see "Unattended installation" in the docum
 6. Make the owner account and its second factor (an authenticator app). If the six digits are refused, the page says how far the clock of the server is from the time of your phone; with the setup code you can set it there.
 7. Restart the machine, open the vault with the shares if it does not open by itself, and sign in again. Then finish the setup. From now on the vault works, the setup code is gone and nobody can use it any more. Until then the vault takes no secret and no setting.
    If a password, the phone or a share is lost before the end, use the setup code again: it makes the owner account anew, or starts the setup again from nothing. See [the first owner cannot sign in](first-owner-cannot-sign-in.md).
-8. Then set up: sign-in through your directory, a second local account, the certificate, the forwarding of the audit log, a backup. Try a restore on a second machine before real secrets go in. See [backup and restore](backup-and-restore.md) and [the certificate](certificate.md).
+8. The first secret: open the page "Secrets". An owner runs the vault but has no right on any folder yet, so the page offers to give you one first. Press "Give me access", look at it, press "Save"; the audit log keeps it.
+9. Then set up: sign-in through your directory, a second local account, the certificate, the forwarding of the audit log, a backup. Try a restore on a second machine before real secrets go in. See [backup and restore](backup-and-restore.md) and [the certificate](certificate.md).
 
 ## 6. What to keep safe
 | What | Where | If it is lost |
@@ -122,7 +123,7 @@ For an installation without questions see "Unattended installation" in the docum
 The makers cannot recover any of them. A snapshot of the virtual machine is not a backup: keep backups of the vault, and protect snapshots and copies of the disk like the vault itself.
 
 ## 7. Changes after the installation
-- **Update.** At the console only, from a medium: a CD image or a disk with the volume label `SVUPDATE` that holds the update bundle under the name `update.svu`. Attach it to the virtual machine, then choose "Update from medium (label SVUPDATE)" and give the console password. "Go back to the previous version" returns to the version before. Uploading an update in the browser is not included in version 0.1.0.
+- **Update.** At the console only, from a medium: a CD image or a disk with the volume label `SVUPDATE` that holds the update bundle under the name `update.svu`. Attach it to the virtual machine, then choose "Update from medium (label SVUPDATE)" and give the console password. The console says which version was written. Choose "Restart", then open the vault with the key shares (unless it opens by itself). The data stays. If the setup was not finished, the setup code shows at the console once the vault is open. "Go back to the previous version" returns to the version before. Uploading an update in the browser is not included in version 0.1.0.
 - **Network.** At the console only: "Change network" and "Change allowed networks". Changing the network in the browser is not included in version 0.1.0.
 - **The server clock is wrong after the setup.** A 6-digit code is then refused. At the console, choose "Change network", fill in "Time servers (NTP)" with the IP address of a time server, and choose "Keep the change". Without a time server the clock comes from the machine that runs the virtual machine: set the clock of that machine, then restart the virtual machine.
 - **Blocking an address in the firewall** is not included in version 0.1.0. Who can connect is set by the allowed networks.
@@ -223,12 +224,15 @@ Sau đó màn hình console hiện `https://` kèm địa chỉ của bạn và,
 
 ## 5. Thiết lập lần đầu
 1. Trên trình duyệt thuộc mạng được phép, mở `https://10.0.0.20` (địa chỉ của bạn). Trình duyệt cảnh báo về chứng chỉ vì kho tự tạo chứng chỉ này. Trước khi đi tiếp, hãy mở chứng chỉ đó trong trình duyệt (từ trang cảnh báo hoặc thanh địa chỉ) và đối chiếu dấu vân tay SHA-256 với dòng `TLS SHA-256` trên màn hình console. Mọi cặp ký tự phải giống nhau. Nếu khác, hãy dừng lại: có thứ gì đó ở giữa đang trả lời thay cho kho. Chỉ tiếp tục khi bạn tin mạng đang dùng, và về sau hãy nhập chứng chỉ của CA riêng.
-2. Nhập mã thiết lập hiện trên console. Mã này chứng minh bạn đang ở tại máy.
+2. Nhập mã thiết lập hiện trên console. Mã này chứng minh bạn đang ở tại máy. Mã nằm yên ở đó và dùng lại được cho đến khi thiết lập xong, bất kể mất bao lâu.
 3. Chọn tổng số mảnh khóa và số mảnh cần để mở. Mặc định là 5 và 3.
 4. Quyết định kho có tự mở sau khi khởi động lại hay không (cần TPM). Cách này tiện khi máy khởi động lại ban đêm, nhưng người lấy được cả máy ảo lẫn TPM có thể mở kho.
-5. Tạo tài khoản chủ sở hữu và yếu tố thứ hai (ứng dụng xác thực).
-6. **Trao mỗi mảnh khóa cho một người.** Trang này chỉ hiện một lần.
-7. Sau đó thiết lập: đăng nhập qua thư mục của công ty, tài khoản nội bộ thứ hai, chứng chỉ, chuyển tiếp nhật ký, sao lưu. Hãy thử khôi phục trên một máy thứ hai trước khi đưa bí mật thật vào.
+5. **Trao mỗi mảnh khóa cho một người.** Trang này chỉ hiện một lần. Sau đó nhập lại đủ số mảnh cần để mở.
+6. Tạo tài khoản chủ sở hữu và Mã 6 số (ứng dụng xác thực trên điện thoại). Nếu mã 6 số bị từ chối, trang cho biết giờ của máy chủ lệch bao nhiêu so với điện thoại; bạn chỉnh được giờ ngay ở đó bằng mã thiết lập.
+7. Khởi động lại máy, mở kho bằng các mảnh khóa nếu kho không tự mở, rồi đăng nhập lại. Sau đó bấm "Hoàn tất cài đặt". Từ lúc này kho hoạt động, mã thiết lập mất hiệu lực và không ai dùng lại được. Trước lúc đó kho chưa nhận bí mật và cài đặt nào.
+   Nếu quên mật khẩu, mất điện thoại hoặc mất mảnh khóa trước khi xong, hãy dùng lại mã thiết lập: tạo lại tài khoản chủ sở hữu, hoặc làm lại từ đầu. Xem [chủ sở hữu đầu tiên không đăng nhập được](first-owner-cannot-sign-in.md).
+8. Bí mật đầu tiên: mở trang "Bí mật". Chủ sở hữu quản lý kho nhưng chưa có quyền trên thư mục nào, nên trang đề nghị bạn tự cấp quyền trước. Bấm "Cấp quyền cho tôi", xem lại rồi bấm "Lưu"; nhật ký ghi lại việc này.
+9. Sau đó thiết lập: đăng nhập qua thư mục của công ty, tài khoản nội bộ thứ hai, chứng chỉ, chuyển tiếp nhật ký, sao lưu. Hãy thử khôi phục trên một máy thứ hai trước khi đưa bí mật thật vào.
 
 ## 6. Những thứ phải giữ an toàn
 | Thứ cần giữ | Để ở đâu | Nếu bị mất |
@@ -242,4 +246,12 @@ Sau đó màn hình console hiện `https://` kèm địa chỉ của bạn và,
 Nhà phát triển không khôi phục được thứ nào trong số này. Snapshot của máy ảo không phải là bản sao lưu: hãy giữ bản sao lưu của kho, và bảo vệ snapshot cũng như bản sao ổ đĩa như chính kho.
 
 ## 7. Thay đổi sau khi cài đặt
+- **Cập nhật.** Chỉ làm tại console, từ một đĩa CD ảo hoặc ổ đĩa có nhãn `SVUPDATE`, trong đó có gói cập nhật tên là `update.svu`.
+  1. Gắn đĩa đó vào máy ảo.
+  2. Tại console, chọn "Cập nhật từ đĩa (nhãn SVUPDATE)", đọc phần giải thích, chọn "Có" rồi nhập mật khẩu console. Console báo đã ghi xong phiên bản nào.
+  3. Chọn "Khởi động lại".
+  4. Mở trang của kho và nhập các mảnh khóa để mở kho (không cần nếu kho tự mở). Dữ liệu vẫn giữ nguyên. Nếu trước đó cài đặt chưa xong, mã thiết lập hiện ở console sau khi kho mở.
+
+  "Quay về phiên bản trước" đưa máy về phiên bản trước lần cập nhật. Phiên bản này chưa cập nhật được từ trình duyệt.
+- **Mạng.** Chỉ làm tại console: "Đổi mạng" và "Đổi mạng được phép kết nối".
 - **Giờ máy chủ sai sau khi đã thiết lập xong.** Khi đó Mã 6 số bị từ chối. Tại console, chọn "Đổi mạng", điền "Máy chủ giờ (NTP)" bằng địa chỉ IP của một máy chủ giờ, rồi chọn "Giữ thay đổi". Không có máy chủ giờ thì giờ lấy từ máy chạy máy ảo: chỉnh giờ của máy đó, rồi khởi động lại máy ảo.

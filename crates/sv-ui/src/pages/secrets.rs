@@ -2,7 +2,7 @@
 use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::labels::{self, wire};
-use crate::pages::{secret_edit, secret_panel};
+use crate::pages::{access, secret_edit, secret_panel};
 use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::state::app;
@@ -83,8 +83,7 @@ pub fn page() -> impl IntoView {
                         return if filtered() {
                             blank(Icon::Search, k!(none_found), k!(none_found_text), button("btn", k!(filter_clear), clear)).into_any()
                         } else {
-                            blank(Icon::Key, k!(secrets_none), k!(secrets_none_text),
-                                button("btn primary", k!(secret_add), move || adding.set(true))).into_any()
+                            nothing_yet(adding).into_any()
                         };
                     }
                     let next = p.next_cursor.clone();
@@ -164,6 +163,61 @@ fn folder_select(folders: Fetch<Vec<Folder>>, at: Memo<String>) -> impl IntoView
     }
 }
 
+/// No secret in sight. An owner who has no right on any folder would fill in the form for nothing: the right comes first.
+fn nothing_yet(adding: RwSignal<bool>) -> impl IntoView {
+    let add = move || {
+        blank(
+            Icon::Key,
+            k!(secrets_none),
+            k!(secrets_none_text),
+            button("btn primary", k!(secret_add), move || adding.set(true)),
+        )
+        .into_any()
+    };
+    let me = app().me.get_untracked();
+    let Some(me) = me.filter(|m| m.roles.contains(&SystemRole::Owner)) else {
+        // The server does not tell anybody else what they may not see, so the page must not say that there is nothing.
+        return blank(
+            Icon::Key,
+            k!(secrets_none_seen),
+            k!(secrets_none_seen_text),
+            button("btn", k!(secret_add), move || adding.set(true)),
+        )
+        .into_any();
+    };
+    let grants = fetch::<Page<Grant>>(|| "/grants".into());
+    let giving = RwSignal::new(false);
+    let mine = StoredValue::new(me);
+    let given = Callback::new(move |()| {
+        giving.set(false);
+        grants.reload();
+    });
+    view! {
+        {show(grants, move |p: Page<Grant>| {
+            if mine.with_value(|me| may_write(me, &p.items)) {
+                return add();
+            }
+            blank(Icon::Lock, k!(first_right), k!(first_right_text),
+                button("btn primary", k!(first_right_do), move || giving.set(true))).into_any()
+        })}
+        {move || giving.get().then(||
+            access::for_myself(mine.get_value(), Callback::new(move |()| giving.set(false)), given))}
+    }
+    .into_any()
+}
+
+/// Whether the person may add a secret somewhere. In doubt yes: the server decides, and says so in the form.
+fn may_write(me: &Me, grants: &[Grant]) -> bool {
+    grants.iter().any(|g| {
+        let of_me = match g.subject_kind {
+            SubjectKind::User => g.subject == me.id,
+            SubjectKind::Machine => false,
+            SubjectKind::SamlGroup | SubjectKind::LdapGroup => me.groups.contains(&g.subject),
+        };
+        of_me && g.capabilities.contains(&Capability::Write)
+    })
+}
+
 fn rows(list: Vec<SecretMeta>, folder: Memo<String>, open: Memo<Option<String>>) -> impl IntoView {
     let rows = list
         .into_iter()
@@ -197,4 +251,42 @@ fn rows(list: Vec<SecretMeta>, folder: Memo<String>, open: Memo<Option<String>>)
     }
     heads.push((k!(col_changed), ""));
     table(k!(nav_secrets), heads, rows)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use serde_json::{from_value, json};
+
+    /// The role alone is no right on a folder, and the right of somebody else is none for me.
+    #[test]
+    fn an_owner_without_a_right_to_write_is_told_first() {
+        let me: Me = from_value(json!({ "id": "local:1", "display": "owner", "method": "break_glass",
+            "roles": ["owner"], "groups": ["g1"], "csrf": "", "expires_at": 0, "step_up_until": null }))
+        .unwrap();
+        let grant = |kind: &str, subject: &str, caps: &[&str], role: Option<&str>| -> Grant {
+            from_value(
+                json!({ "id": "x", "subject_kind": kind, "subject": subject, "subject_display": "",
+                "folder": "/", "capabilities": caps, "system_role": role, "expires_at": null }),
+            )
+            .unwrap()
+        };
+        for no in [
+            grant("user", "local:1", &[], Some("owner")),
+            grant("user", "local:1", &["list", "reveal"], None),
+            grant("user", "local:2", &["write"], None),
+            grant("machine", "local:1", &["write"], None),
+            grant("saml_group", "g2", &["write"], None),
+        ] {
+            assert!(!may_write(&me, &[no]));
+        }
+        assert!(!may_write(&me, &[]));
+        for yes in [
+            grant("user", "local:1", &["list", "write"], None),
+            grant("ldap_group", "g1", &["write"], None),
+        ] {
+            assert!(may_write(&me, &[yes]));
+        }
+    }
 }

@@ -73,6 +73,33 @@ pub fn random_token() -> Result<Secret, AuthError> {
     Ok(Secret::new(URL_SAFE_NO_PAD.encode(raw.as_slice())))
 }
 
+/// 100 random bits as four groups of five letters: a code that a person reads from one screen and types on another.
+/// No letter looks like another one (no I, O, 0, 1).
+pub fn code_to_type() -> Result<Secret, AuthError> {
+    const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let raw = random::<20>()?;
+    let mut out = String::with_capacity(23);
+    for (n, b) in raw.iter().enumerate() {
+        if n > 0 && n % 5 == 0 {
+            out.push('-');
+        }
+        out.push(char::from(LETTERS[usize::from(b & 31)]));
+    }
+    Ok(Secret::new(out))
+}
+
+/// Such a code as it counts: small letters, spaces and lines between the groups make no difference.
+#[must_use]
+pub fn as_typed(text: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(text.len()));
+    out.extend(
+        text.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_uppercase()),
+    );
+    out
+}
+
 #[must_use]
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
@@ -111,6 +138,18 @@ mod tests {
         let s = random_token()?;
         assert!(!format!("{s:?}").contains(s.expose()));
         assert!(s.matches(s.expose()) && !s.matches("") && !s.matches(&s.expose()[1..]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_code_to_type_has_four_groups_and_is_read_leniently() -> Result<(), AuthError> {
+        let (one, two) = (code_to_type()?, code_to_type()?);
+        assert!(one.expose() != two.expose());
+        let groups: Vec<_> = one.expose().split('-').collect();
+        assert!(groups.len() == 4 && groups.iter().all(|g| g.len() == 5));
+        assert!(!one.expose().contains(['I', 'O', '0', '1']));
+        let typed = format!(" {} ", one.expose().to_lowercase().replace('-', " "));
+        assert!(*as_typed(&typed) == *as_typed(one.expose()) && as_typed(&typed).len() == 20);
         Ok(())
     }
 

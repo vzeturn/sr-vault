@@ -1,5 +1,5 @@
 //! Words for the values of sv-types.
-use crate::i18n::L;
+use crate::i18n::{L, tx};
 use crate::k;
 use sv_types::*;
 
@@ -35,6 +35,18 @@ labels! {
         Failed => rot_failed }
     approval(ApprovalState) { Waiting => app_waiting, Approved => app_approved, Refused => app_refused, Expired => app_expired }
     ldap_mode(LdapMode) { Always => ldap_always, AdminEnabled => ldap_admin, Off => ldap_off }
+}
+
+/// Who did it, for a list. The server writes "unknown" for somebody who has not signed in, and the name of its own part
+/// for what it did itself; neither says anything to a person.
+pub fn who(r: &AuditRecord) -> impl Fn() -> String + Send + 'static {
+    let (kind, id, name) = (r.actor_kind, r.actor_id.clone(), r.actor_display.clone());
+    move || match kind {
+        ActorKind::System => tx().who_server.to_owned(),
+        ActorKind::User if id.is_empty() => tx().who_nobody.to_owned(),
+        _ if name.is_empty() => id.clone(),
+        _ => name.clone(),
+    }
 }
 
 pub fn options<T: All + Copy>(f: fn(T) -> L) -> Vec<(T, L)> {

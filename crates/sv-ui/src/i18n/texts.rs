@@ -227,6 +227,14 @@ catalogue! {
     secret_edit: "Sửa bí mật" | "Edit secret";
     secret_details: "Chi tiết bí mật" | "Secret details";
     secrets_none: "Thư mục này chưa có bí mật" | "No secrets here yet";
+    first_right: "Cấp quyền cho bạn trước" | "Give yourself access first";
+    first_right_text: "Chủ sở hữu quản lý kho nhưng không tự đọc hay thêm được bí mật khi chưa có quyền trên thư mục. Bạn tự cấp được; nhật ký ghi lại việc này." | "An owner runs the vault but cannot read or add secrets without a right on the folder. You can give it to yourself; the audit log keeps it.";
+    first_right_do: "Cấp quyền cho tôi" | "Give me access";
+    secret_no_right: "Bạn chưa có quyền Tạo và sửa ở thư mục này. Chủ sở hữu hoặc quản trị viên cấp quyền ở trang Quyền truy cập." | "You do not have the right to create and edit in this folder. An owner or administrator gives it on the Access page.";
+    secrets_none_seen: "Chưa có bí mật nào bạn xem được ở đây" | "Nothing here that you may see";
+    secrets_none_seen_text: "Nếu bạn cần một bí mật đã có sẵn, hãy nhờ quản trị viên cấp quyền trên thư mục của nó." | "If you need a secret that exists already, ask an administrator for a right on its folder.";
+    who_nobody: "Chưa đăng nhập" | "Not signed in";
+    who_server: "Máy chủ" | "The server";
     secrets_none_text: "Thêm bí mật đầu tiên, rồi cấp quyền cho nhóm cần dùng." | "Add the first one, then give access to the group that needs it.";
     folders: "Thư mục" | "Folders";
     folder: "Thư mục" | "Folder";
@@ -471,7 +479,7 @@ catalogue! {
     grant_add: "Cấp quyền" | "Give access";
     grant_edit: "Sửa quyền" | "Edit access";
     grant_subject: "Mã nhóm, tài khoản hoặc tên máy" | "Group id, account or machine name";
-    grant_subject_hint: "Nhóm SAML: mã nhóm hoặc vai trò. Nhóm LDAP: DN đầy đủ." | "SAML group: its id or role. LDAP group: the full DN.";
+    grant_subject_hint: "Người dùng: tên đăng nhập. Máy: tên máy. Nhóm SAML: mã nhóm hoặc vai trò. Nhóm LDAP: DN đầy đủ." | "User: the sign-in name. Machine: its name. SAML group: its id or role. LDAP group: the full DN.";
     grant_shown: "Tên dễ đọc" | "Readable name";
     grant_scope: "Phạm vi" | "Scope";
     grant_folder_hint: "Ví dụ: erp/prod. Để trống nghĩa là tất cả thư mục." | "For example erp/prod. Empty means all folders.";

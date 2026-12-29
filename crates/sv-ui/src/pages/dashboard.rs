@@ -154,7 +154,7 @@ fn recent(list: Vec<AuditRecord>) -> impl IntoView {
             view! {
                 <tr>
                     <td class="nowrap">{when(r.time)}</td>
-                    <td>{r.actor_display}</td>
+                    <td>{labels::who(&r)}</td>
                     <td>{action_text(r.action)}</td>
                     <td class="opt mono">{r.target_name}</td>
                     <td>{tag(labels::outcome_tone(r.outcome), labels::outcome(r.outcome))}</td>

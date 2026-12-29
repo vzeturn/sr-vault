@@ -10,7 +10,12 @@ use std::collections::VecDeque;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 
-const SHARES: [&str; 3] = ["share-one", "share-two", "share-three"];
+/// Made up, with the right check at the end.
+pub(crate) const SHARES: [&str; 3] = [
+    "SRV1-9N0M8-H8304-PC0WG-QDTET-FGCTV-0M69G-PS6GY-W9GDQ-KQ705-MAQ4K-2221Q-QJ7CZ-Q19V3-Y6G",
+    "SRV1-9N0M8-H830B-4BMCX-8S1HM-C6WJN-EX5YB-JC96W-B5DTY-KQ6ZQ-WXKHH-27JF8-DTQJB-47SKW-YR0",
+    "SRV1-9N0M8-H830D-4HPGR-GV89N-2YD5R-VTP57-ZWTQQ-RXV3G-8290T-1AXVH-WPYE7-0F6NH-8AX3T-X00",
+];
 const PASSWORD: &str = "a made up password of the new owner";
 /// Go on, three shares, the name, the password twice.
 const ALL: [&str; 7] = [
@@ -33,6 +38,23 @@ fn setting_up() -> Value {
     let mut s = status(false, None);
     s["setup_open"] = true.into();
     s
+}
+
+/// Whoever updated a stuck vault waits for the setup code at the console, and a sealed vault cannot say that there is one.
+#[test]
+fn a_sealed_vault_says_when_the_setup_code_comes() {
+    let shown = |state: Value| {
+        let mut b = vault(vec![]);
+        b.state = Some(state);
+        console::view(&mut b, crate::ui::Lang::En).join("\n")
+    };
+    let words = "its code shows here once the vault is open";
+    assert!(shown(status(true, None)).contains(words));
+    assert!(!shown(status(false, None)).contains(words));
+    assert!(!shown(status(true, Some("audit_head"))).contains(words));
+    let mut open = setting_up();
+    open["sealed"] = true.into();
+    assert!(!shown(open).contains(words));
 }
 
 fn answer(recovered: Value, code: Option<&str>) -> io::Result<ConsoleAnswer> {
@@ -353,6 +375,64 @@ fn empty_and_different_texts_are_asked_again() {
     assert!(b.sent[1].contains(PASSWORD) && !b.sent[1].contains("other"));
 }
 
+/// Nothing is sent before it can be right, and only the text that was wrong is typed again.
+#[test]
+fn a_mistyped_share_and_a_weak_password_are_asked_again_at_once() {
+    let mut b = vault(vec![asked(), done()]);
+    let [one, two, three] = SHARES;
+    let mistyped = two.replacen("4BM", "4BN", 1);
+    let typed = [
+        "1",
+        one,
+        &mistyped,
+        &two[..two.len() - 1],
+        &one.to_lowercase(),
+        two,
+        three,
+        "new.owner",
+        "too short",
+        "the sign-in New.Owner is in this one",
+        PASSWORD,
+        PASSWORD,
+    ];
+    let seen = screens(&mut b, Lang::En, &typed);
+    let count = |words: &str| seen.iter().filter(|s| s.contains(words)).count();
+    assert_eq!(count("A letter of this share is wrong or missing"), 2);
+    assert_eq!(count("This share was typed already"), 1);
+    assert_eq!(count("Key share 2/3"), 4);
+    assert_eq!(count("too short or holds the sign-in name"), 2);
+    assert_eq!(b.sent.len(), 2);
+    let sent = &b.sent[1];
+    assert!(sent.contains(PASSWORD) && !sent.contains(&mistyped) && !sent.contains("too short"));
+}
+
+/// The server does not take the name: the shares of three people are not asked again.
+#[test]
+fn a_refused_name_costs_only_the_name_and_the_password() {
+    let refused = answer(Value::Null, Some("invalid"));
+    let mut b = vault(vec![asked(), refused, done()]);
+    let mut typed = ALL.to_vec();
+    typed.extend(["first.owner", PASSWORD, PASSWORD]);
+    let seen = reset_screens(&mut b, Lang::En, &typed);
+    assert!(
+        seen.iter()
+            .any(|s| s.contains("Nothing was changed.") && s.contains("The shares are kept")),
+        "{seen:?}"
+    );
+    assert_eq!(b.sent.len(), 3);
+    assert!(SHARES.iter().all(|s| b.sent[2].contains(s)));
+    assert!(b.sent[2].contains("first.owner") && !b.sent[2].contains("new.owner"));
+}
+
+#[test]
+fn the_words_of_the_server_are_shown_only_where_they_are_understood() {
+    for (l, shown) in [(Lang::En, true), (Lang::Vi, false)] {
+        let mut b = vault(vec![asked(), answer(Value::Null, Some("bad_share"))]);
+        let seen = reset_screens(&mut b, l, &ALL);
+        assert_eq!(seen.last().unwrap().contains("words of the server"), shown);
+    }
+}
+
 #[test]
 fn every_refusal_says_that_nothing_was_changed() {
     let codes = [
@@ -495,18 +575,14 @@ fn against_the_console_socket_of_the_real_server() {
     let mut b = vault(vec![]);
     b.socket = Some(sv_server::console::socket(&here.dir.path().join("data")));
     let s = &here.shares;
-    let wrong = "no share at all".to_owned();
-    for shares in [
-        [&s[0], &s[1], &wrong],
-        [&other.shares[0], &other.shares[1], &other.shares[2]],
-        [&s[0], &s[0], &s[1]],
-    ] {
-        let seen = screens(&mut b, Lang::En, &typed(shares));
-        assert!(
-            seen.last().unwrap().contains("A share is wrong"),
-            "{seen:?}"
-        );
-    }
+    // What the vault prints is what the console can check.
+    assert!(s.iter().all(|s| crate::share::read(s).is_some()));
+    let foreign = [&other.shares[0], &other.shares[1], &other.shares[2]];
+    let seen = screens(&mut b, Lang::En, &typed(foreign));
+    assert!(
+        seen.last().unwrap().contains("A share is wrong"),
+        "{seen:?}"
+    );
     let code = |seen: Vec<String>| {
         let last = &seen[seen.len() - 2];
         assert!(
@@ -690,9 +766,16 @@ fn every_refused_reset_names_the_next_step() {
     for code in codes {
         let all = json!({ "status": status(false, None), "code": code });
         let mut b = vault(vec![asked(), Ok(serde_json::from_value(all).unwrap())]);
-        let seen = reset_screens(&mut b, Lang::En, &ALL);
-        let last = seen.last().unwrap();
-        assert!(last.ends_with("Nothing was changed."), "{code}: {last}");
+        let mut typed = ALL.to_vec();
+        if code == "invalid" {
+            // Asked again, see a_refused_name_costs_only_the_name_and_the_password.
+            typed.push("<back>");
+        }
+        let seen = reset_screens(&mut b, Lang::En, &typed);
+        let last = seen
+            .iter()
+            .rfind(|s| s.contains("Nothing was changed."))
+            .unwrap_or_else(|| panic!("{code}: {seen:?}"));
         seen_words.insert(last.clone());
     }
     assert_eq!(seen_words.len(), codes.len());

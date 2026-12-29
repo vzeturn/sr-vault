@@ -139,6 +139,9 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
             };
             o.push(format!("{}: {state}", l.t("Kho", "Vault")));
             o.push(format!("TLS SHA-256: {print}"));
+            if v.initialised && v.sealed && v.recovery.is_none() && !setup_open {
+                o.extend(sealed_words(l));
+            }
             if let Some(reason) = &v.recovery
                 && !setup_open
             {
@@ -290,6 +293,44 @@ impl Action {
     }
 }
 
+impl Action {
+    /// What a person should know before they say yes.
+    fn before(self, l: Lang) -> Vec<String> {
+        let sealed = l.t(
+            "Sau khi khởi động, kho cần các mảnh khóa để mở, nếu không tự mở.",
+            "After the start the vault needs its key shares, unless it opens by itself.",
+        );
+        let medium = l.t(
+            "Đọc tệp update.svu từ đĩa có nhãn SVUPDATE và kiểm tra chữ ký.",
+            "Reads update.svu from the medium labelled SVUPDATE, checks its signature.",
+        );
+        let kept = l.t(
+            "Dữ liệu giữ nguyên. Bản mới chỉ chạy sau khi khởi động lại.",
+            "The data stays. The other version runs only after a restart.",
+        );
+        let words: &[&str] = match self {
+            A::Update => &[medium, kept, l.t("Cập nhật?", "Update?")],
+            A::Downgrade => &[
+                medium,
+                kept,
+                l.t("Cài bản cũ hơn?", "Install an older version?"),
+            ],
+            A::Previous => &[
+                l.t(
+                    "Máy sẽ dùng lại phiên bản trước lần cập nhật gần nhất.",
+                    "The machine goes back to the version before the last update.",
+                ),
+                kept,
+                l.t("Quay về?", "Go back to it?"),
+            ],
+            A::Restart => &[sealed, l.t("Khởi động lại?", "Restart?")],
+            A::PowerOff => &[sealed, l.t("Tắt máy?", "Power off?")],
+            _ => &[],
+        };
+        words.iter().map(|w| (*w).to_owned()).collect()
+    }
+}
+
 /// Runs a request, asks for the password when it is needed. None: the person went back.
 fn with_login(
     ui: &mut dyn Ui,
@@ -320,10 +361,11 @@ fn with_login(
     }
 }
 
-fn sure(ui: &mut dyn Ui, l: Lang, title: &str) -> io::Result<bool> {
+/// What the step does, above "No" and "Yes".
+fn sure(ui: &mut dyn Ui, l: Lang, title: &str, words: &[String]) -> io::Result<bool> {
     Ok(ui.menu(
         title,
-        &mut Vec::new,
+        &mut || words.to_vec(),
         &[
             l.t("Không, quay lại", "No, go back").into(),
             l.t("Có", "Yes").into(),
@@ -454,7 +496,7 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
                 recovery_key: SecretText::new(k),
             }
         }
-        _ if !sure(ui, l, &name)? => return Ok(()),
+        _ if !sure(ui, l, &name, &a.before(l))? => return Ok(()),
         A::Update => Request::ApplyUpdate {
             source: UpdateSource::Medium,
             allow_downgrade: false,
@@ -470,9 +512,64 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
     // Without the data partition there is no password to check, and these are the only ways on.
     match with_login(ui, b, l, &request)? {
         None => Ok(()),
-        Some(Ok(_)) => ui.message(&name, &["OK".into()]),
+        Some(Ok(_)) => {
+            let mut words = vec!["OK".to_owned()];
+            if matches!(a, A::Update | A::Downgrade | A::Previous) {
+                words.extend(ready_words(b, l));
+            }
+            ui.message(&name, &words)
+        }
         Some(Err(e)) => ui.message(&name, &[format!("! {e}")]),
     }
+}
+
+/// After an update: which version waits, and what is still to do.
+fn ready_words(b: &mut dyn Backend, l: Lang) -> Vec<String> {
+    let mut o = vec![];
+    if let Ok(Status {
+        update: UpdateState::Ready { version },
+        ..
+    }) = status(b)
+    {
+        o.push(format!(
+            "{} {version}.",
+            l.t(
+                "Đã kiểm tra và ghi xong bản",
+                "Checked and written: version"
+            )
+        ));
+    }
+    o.push(
+        l.t(
+            "Chọn \"Khởi động lại\" ở menu để dùng bản này.",
+            "Choose \"Restart\" in the menu to use it.",
+        )
+        .into(),
+    );
+    o.push(
+        l.t(
+            "Sau đó mở kho bằng các mảnh khóa, nếu kho không tự mở.",
+            "Then open the vault with the key shares, unless it opens by itself.",
+        )
+        .into(),
+    );
+    o
+}
+
+/// A sealed vault cannot say whether its setup is finished, and somebody may wait for the code just here.
+fn sealed_words(l: Lang) -> [String; 2] {
+    [
+        l.t(
+            "Mở trang của kho và nhập đủ các mảnh khóa.",
+            "Open the page of the vault and enter the key shares.",
+        )
+        .into(),
+        l.t(
+            "Nếu cài đặt chưa xong, mã thiết lập hiện ở đây sau khi kho mở.",
+            "If the setup is not finished, its code shows here once the vault is open.",
+        )
+        .into(),
+    ]
 }
 
 /// The page of the vault at an address of an interface ("10.0.0.20/24").
@@ -710,6 +807,40 @@ pub(crate) mod tests {
         assert_eq!(b.got, ["Restart"]);
         round(&mut Script::new(&["3", "a share"]), &mut b).unwrap();
         assert_eq!(b.got[1..], ["share".to_string()]);
+    }
+
+    /// "Yes" and "No" alone are no question, and "OK" alone does not say that a restart is still to come.
+    #[test]
+    fn a_step_says_before_what_it_does_and_an_update_after_what_is_left() {
+        for l in [Lang::Vi, Lang::En] {
+            for a in [
+                A::Update,
+                A::Downgrade,
+                A::Previous,
+                A::Restart,
+                A::PowerOff,
+            ] {
+                let words = a.before(l);
+                assert!(words.last().is_some_and(|w| w.ends_with('?')), "{a:?}");
+                assert!(words.len() > 1, "{a:?}");
+            }
+        }
+        let mut b = fake(DataState::Open);
+        let p = b.password.clone();
+        b.status.update = UpdateState::Ready {
+            version: "1.1.0".into(),
+        };
+        let mut ui = Script::new(&["4", "1", p.expose()]);
+        round(&mut ui, &mut b).unwrap();
+        assert!(ui.seen[1].contains("The data stays."), "{}", ui.seen[1]);
+        let last = ui.seen.last().unwrap();
+        for part in ["OK", "1.1.0", "\"Restart\"", "key shares"] {
+            assert!(last.contains(part), "{last}");
+        }
+        // The restart itself needs no such words.
+        let mut ui = Script::new(&["8", "1"]);
+        round(&mut ui, &mut b).unwrap();
+        assert!(!ui.seen.last().unwrap().contains("1.1.0"));
     }
 
     #[test]

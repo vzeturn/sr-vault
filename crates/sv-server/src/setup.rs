@@ -13,7 +13,7 @@ use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use sv_auth::crypto::{random, same};
+use sv_auth::crypto::{as_typed, code_to_type, same};
 use sv_auth::local::LocalAccounts;
 use sv_auth::{MemoryStore, Secret};
 use sv_core::{AuditEvent, Context, Options, ShareOptions, Vault};
@@ -175,25 +175,6 @@ pub fn open_vault(dir: &Path, options: Options) -> Result<Vault, StartError> {
     Ok(vault)
 }
 
-/// 100 random bits as four groups of five letters.
-fn new_code() -> Result<Zeroizing<String>, StartError> {
-    const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let raw = random::<20>()?;
-    let mut out = Zeroizing::new(String::with_capacity(24));
-    for (n, b) in raw.iter().enumerate() {
-        if n > 0 && n % 5 == 0 {
-            out.push('-');
-        }
-        out.push(char::from(LETTERS[usize::from(b & 31)]));
-    }
-    Ok(out)
-}
-
-fn plain_code(text: &str) -> Zeroizing<String> {
-    let letters = text.chars().filter(char::is_ascii_alphanumeric);
-    Zeroizing::new(letters.map(|c| c.to_ascii_uppercase()).collect())
-}
-
 /// The setup code is there while the vault is set up, and not longer. Call after everything that may change that.
 ///
 /// A sealed vault does not say in which phase it is. Then the file stays as it is: a vault in use has none.
@@ -209,7 +190,7 @@ pub fn prepare_code(dir: &Path, vault: &Vault) -> (State, Result<(), StartError>
 
 fn make_code(dir: &Path) -> Result<(), StartError> {
     if stored_code(dir)?.len() != CODE_LETTERS {
-        write_private(&code_file(dir), new_code()?.as_bytes())?;
+        write_private(&code_file(dir), code_to_type()?.expose().as_bytes())?;
         tracing::info!("the vault is not set up; the setup code is on the console");
     }
     Ok(())
@@ -240,12 +221,12 @@ const CODE_LETTERS: usize = 20;
 fn stored_code(dir: &Path) -> std::io::Result<Zeroizing<String>> {
     match fs::read_to_string(code_file(dir)) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(Zeroizing::default()),
-        other => Ok(plain_code(&Zeroizing::new(other?))),
+        other => Ok(as_typed(&Zeroizing::new(other?))),
     }
 }
 
 pub fn code_is_right(dir: &Path, given: &str) -> Result<bool, Fail> {
-    let (stored, given) = (stored_code(dir).map_err(broken)?, plain_code(given));
+    let (stored, given) = (stored_code(dir).map_err(broken)?, as_typed(given));
     Ok(stored.len() == CODE_LETTERS && same(stored.as_bytes(), given.as_bytes()))
 }
 

@@ -526,10 +526,21 @@ fn shares_shown(b: &mut Browser) -> Vec<String> {
     shares
 }
 
+/// Whether the browser would ask before it leaves the page.
+const ASKS: &str = "!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))";
+
 fn shares_kept(b: &mut Browser) {
+    // The only time they are seen: the page says so, and the browser asks before it drops them.
+    b.sees("Khoan đóng hoặc tải lại trang này.");
+    b.wait(ASKS);
     b.click("document.getElementById('kept')");
     b.press("Tiếp tục: nhập lại để kiểm tra");
     step(b, 2);
+    // Closing is harmless again, and who kept nothing reads the way out. Nobody has a password to forget yet.
+    b.wait(&format!("!({ASKS})"));
+    b.sees("Chưa kịp cất các mảnh khóa?");
+    b.sees("Làm lại từ đầu");
+    b.wait("!document.body.innerText.includes('Quên mật khẩu hoặc mất điện thoại?')");
 }
 
 fn type_back(b: &mut Browser, shares: &[String]) {
@@ -680,20 +691,17 @@ fn from_the_setup_to_the_audit() {
     b.press("EN, English");
 
     // B4: the role of an owner opens no folder. The owner gives a right on all of them.
-    b.go("Access");
-    b.press("Give access");
-    b.js("(() => { const s = document.getElementById('g-kind');
-        s.selectedIndex = [...s.options].findIndex(o => o.text === 'User');
-        s.dispatchEvent(new Event('change', { bubbles: true })); })()");
-    b.fill("g-subject", "owner");
-    for right in ["View values", "Create and edit"] {
-        let right = json!(right);
-        b.click(&format!(
-            "[...document.querySelectorAll('label.pill')].find(e => e.textContent.trim() === {right})"
-        ));
-    }
+    // The page of the secrets says so before a form is filled in for nothing, and the form for the right is ready.
+    b.go("Secrets");
+    b.sees("Give yourself access first");
+    b.picture("11-first-right");
+    b.press("Give me access");
+    b.wait("document.getElementById('g-subject')?.value === 'owner'");
+    b.picture("11-first-right-form");
     b.send("g-subject");
     b.wait("!document.getElementById('g-subject')");
+    b.sees("No secrets here yet");
+    b.go("Access");
     b.sees("All folders");
     b.picture("11-access");
 
@@ -865,6 +873,10 @@ fn from_the_setup_to_the_audit() {
     send_code(b, &mut theirs);
     b.wait("document.getElementById('page-title')");
     b.picture("21-new-person");
+    // They have no right yet, and the page does not claim that the vault is empty.
+    b.go("Secrets");
+    b.sees("Nothing here that you may see");
+    b.picture("22-new-person-secrets");
     b.press("Sign out");
     password_step(b, PERSON, PERSON_PASSWORD);
     code_asked_without_a_scan(b);

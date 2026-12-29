@@ -261,6 +261,48 @@ async fn a_stolen_password_alone_cannot_enrol() {
     assert_eq!(why(r), Some(Refusal::EnrolmentNotAllowed));
 }
 
+/// The code is read from a console and typed by hand: small letters and spaces do no harm, a wrong letter does.
+#[tokio::test]
+async fn an_enrolment_code_is_read_leniently_and_works_once() {
+    let w = world();
+    let first = w.first("ann").await;
+    let ticket = first.ticket.expose();
+    let code = w.s.issue_enrol_code(&first.principal.id).unwrap();
+    let typed = format!(" {} ", code.expose().to_lowercase().replace('-', " "));
+    let wrong = match typed.contains('a') {
+        true => typed.replacen('a', "b", 1),
+        false => typed.replacen(typed.trim().get(..1).unwrap(), "a", 1),
+    };
+    for bad in [wrong.as_str(), "-"] {
+        let r = w.s.enrol_begin(ticket, bad, ip(1));
+        assert_eq!(why(r), Some(Refusal::EnrolmentNotAllowed), "{bad:?}");
+    }
+    w.s.enrol_begin(ticket, &typed, ip(1)).unwrap();
+    let again = w.first("ann").await;
+    let r = w.s.enrol_begin(again.ticket.expose(), code.expose(), ip(1));
+    assert_eq!(why(r), Some(Refusal::EnrolmentNotAllowed));
+}
+
+/// Handed out by the version before, used after the update.
+#[tokio::test]
+async fn an_enrolment_code_of_the_version_before_is_still_good() {
+    let w = world();
+    let first = w.first("ann").await;
+    let old = random_token().unwrap();
+    let hash = sv_auth::crypto::sha256_hex(old.expose().as_bytes());
+    let key = &first.principal.id;
+    assert!(
+        w.store
+            .insert_new(Table::EnrolCode, key, hash.as_bytes(), None, 0)
+            .unwrap()
+    );
+    let small = old.expose().to_lowercase();
+    let r = w.s.enrol_begin(first.ticket.expose(), &small, ip(1));
+    assert_eq!(why(r), Some(Refusal::EnrolmentNotAllowed));
+    w.s.enrol_begin(first.ticket.expose(), old.expose(), ip(1))
+        .unwrap();
+}
+
 #[tokio::test]
 async fn no_session_before_the_second_factor_and_none_from_a_ticket() {
     let w = world();

@@ -87,6 +87,7 @@ V1 all 38 cases of the published AWS suite (string to sign, signature, header fo
 | R20 | Undecided attempt after wrong ones, known and unknown address | the earlier failures still count | throttle.rs |
 | R21 | Break-glass account made again under the old name | the old second factor is not used | signin/main.rs |
 | R22 | Enrolment code from before a reset | refused | totp/tests.rs |
+| R22a | Enrolment code typed in small letters, with spaces instead of lines; one letter wrong, only the first groups, nothing; used twice; a code given out by the version before | good once; refused; refused; good | signin/main.rs |
 | R23 | Enrolment from a new SAML session without a step-up | refused; with one made for it, it works and an alert goes out | saml/flow.rs |
 | R24 | Break-glass sign-in while strangers fill all hash places | waits and gets in; more than the line holds: "overloaded" | local.rs |
 | R25 | Many SAML starts from one address, from one /64, while sessions step up | the limits are apart | saml/browser.rs |

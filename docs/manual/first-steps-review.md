@@ -18,5 +18,18 @@ Walked as a person who has never seen the product, in the pages built with the m
 | Restore on a new machine | Setup code, file, shares | Nothing found | none |
 | Recovery, the waiting page | "Kho không chứng minh được dữ liệu đã lưu" | Jargon | "Kho chưa kiểm tra được dữ liệu của mình là đúng" |
 | Recovery, ways switched off | A name for emergencies on the local account | A second word for the local account | "tài khoản nội bộ", as on the other pages |
+| Secrets, right after the setup | "Thêm bí mật đầu tiên", the form, then "Bạn không có quyền làm việc này" | An owner has no right on a folder, and nothing said so or where to get it (found on a virtual machine) | The page says it first; "Cấp quyền cho tôi" opens the form filled in |
+| Giving access | "Mã nhóm, tài khoản hoặc tên máy" | What to type for a person | "Người dùng: tên đăng nhập" |
+| Console, owner lost phone or password | Three shares, the name, the password | A typing error or a short password showed only at the end and cost all the shares; the reason was in English (found on a virtual machine) | Each share and the password are checked at once; after a refused name the shares stay |
+| Console, enrolment code | 43 letters, large and small, to type by hand in the browser | l, I and 1 look alike | Four groups of five letters, no letters that look alike, small letters are fine |
+| Setup, the page with the key shares | "Đóng trình duyệt cũng không sao" beside shares that are shown once | A reload lost all shares, and nothing said what to do then (found on a virtual machine) | The page says not to close it yet and the browser asks; the next page tells who kept nothing to start again, and that nothing is lost |
+| Installer, serial port | "Bật console trên cổng serial COM1?" | What it is for, what to choose | "Chỉ cần khi máy không có màn hình", and "Không" in doubt |
+| Installer, while it works | Lines in English | Vietnamese was chosen | Vietnamese lines; no time server reads "không có" |
+| Console, update | "Không, quay lại" and "Có", then "OK" | No question, no version, nothing about the restart | What will happen, the question, then the version and the next steps |
+| Console, after the update of a vault that was not set up | "ĐANG NIÊM PHONG" | The setup code comes only after the vault is opened, and nobody said so | Two lines say it |
+| Install manual, update in Vietnamese | Nothing | The steps stood only in English | Four steps |
+| Secrets, a new person without a right | "Thư mục này chưa có bí mật" | Not true: they may not see it | "Chưa có bí mật nào bạn xem được ở đây", and whom to ask |
+| Text to send to a new person | How to sign in | The warning of the browser about the certificate | One line: ask the sender before going on |
+| Overview and audit log, who did it | "unknown", "setup", "appliance" | Words for programmers | "Chưa đăng nhập", "Máy chủ" |
 
-The pages, the message to send to a new person, the console and the manuals now use one name, "tài khoản nội bộ" (tests `the_local_account_has_one_name` and `a_person_reads_one_name_for_the_local_account`). The walk is reading and the made-up server only; no person new to the product has tried it.
+The pages, the message to send to a new person, the console and the manuals now use one name, "tài khoản nội bộ" (tests `the_local_account_has_one_name` and `a_person_reads_one_name_for_the_local_account`). The installation, the update of a vault that was stuck and the first further person were walked on a virtual machine by a tester who had not written the code, in Vietnamese; no person new to the product has tried it.

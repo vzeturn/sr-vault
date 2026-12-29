@@ -122,6 +122,10 @@ How it can go wrong: state changes while the menu is open, going back half way, 
 - The full recovery is offered only when the server would accept it. There is no "again" entry; a lost code of the emergency account is the owner step.
 - Whether the setup is open says the server as long as it answers; the code file of the root service counts only while it does not. File put back after the finish: no code and no setup words on the screen, and the ways back are offered. Server says open but there is no file: no code line and no way back. Server away: the file decides, as at the start.
 - Owner step: shares, account name, new password twice. Going back anywhere sends nothing; empty values and passwords that differ are asked again; the request has reset_owner and no recover.
+- Owner step, typing errors: a share with a wrong or missing letter and a share typed twice are asked again at once, with the reason; a password under 14 characters or with the sign-in name in it too. The server refuses the name: the shares stay, only the name and the password are asked again. A share printed by the real vault passes the check. The English words of the server are on no Vietnamese screen.
+- Update, older version, version before, restart, power off: above "No" and "Yes" stand what happens and the question. After an update the screen names the version and says that a restart and the key shares come next.
+- Sealed, and nobody knows whether the setup is over: the screen says that the setup code shows once the vault is open. Not when it is open, waits for a recovery or already shows the code.
+- Every line of the installer's progress has Vietnamese words; the journal and the serial port keep the English ones.
 - Done: the code is on one screen, once, with what to do next; then the screen is cleared. Shares and password are on no screen.
 - Each refusal has words that tell the next step and that nothing was changed, unknown codes included. No answer: it is not known whether it was done; do it again, only the last code counts.
 - The texts and questions of the owner step do not depend on the root service (sysd), so another form of the console can use them.

@@ -1,7 +1,7 @@
 //! Second factor (RFC 6238: SHA-1, 6 digits, 30 s, the values every authenticator app knows).
 use crate::alert::{Alert, AlertSink};
 use crate::clock::Clock;
-use crate::crypto::{Secret, random, random_token, same, sha256_hex};
+use crate::crypto::{Secret, as_typed, code_to_type, random, same, sha256_hex};
 use crate::error::{AuthError, Refusal};
 use crate::store::{Store, Table, encode, load, save_new, update};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -401,8 +401,8 @@ impl TotpService {
     pub fn issue_enrol_code(&self, factor_key: &str) -> Result<Secret, AuthError> {
         self.is_enrolled(factor_key)?;
         let now = self.clock.now_ms();
-        let code = random_token()?;
-        let hash = sha256_hex(code.expose().as_bytes());
+        let code = code_to_type()?;
+        let hash = sha256_hex(as_typed(code.expose()).as_bytes());
         self.store.take(Table::EnrolCode, factor_key, now)?;
         let end = Some(now + ENROL_CODE_TTL_MS);
         if !self
@@ -414,20 +414,28 @@ impl TotpService {
         Ok(code)
     }
 
-    /// Uses the code up if it is right. A wrong code leaves it: guessing 256 bits is hopeless, and
+    /// Uses the code up if it is right. A wrong code leaves it: guessing 100 bits is hopeless, and
     /// burning it would let a stranger with a stolen password undo the administrator's work.
     pub fn redeem_enrol_code(&self, factor_key: &str, code: &str) -> Result<(), AuthError> {
         let now = self.clock.now_ms();
-        let hash = sha256_hex(code.as_bytes());
+        // The second form: a code that the version before 0.2612 gave out is still good after the update.
+        let forms = [
+            sha256_hex(as_typed(code).as_bytes()),
+            sha256_hex(code.trim().as_bytes()),
+        ];
+        let is_right = |h: &[u8]| {
+            let [new, old] = forms.each_ref().map(|f| same(h, f.as_bytes()));
+            new | old
+        };
         let right = self
             .store
             .get(Table::EnrolCode, factor_key, now)?
-            .is_some_and(|h| same(&h, hash.as_bytes()));
+            .is_some_and(|h| is_right(&h));
         if right
             && self
                 .store
                 .take(Table::EnrolCode, factor_key, now)?
-                .is_some_and(|h| same(&h, hash.as_bytes()))
+                .is_some_and(|h| is_right(&h))
         {
             return Ok(());
         }

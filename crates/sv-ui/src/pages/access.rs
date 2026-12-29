@@ -47,7 +47,7 @@ fn grants() -> impl IntoView {
             let heads = vec![(k!(col_who), ""), (k!(col_kind), "opt2"), (k!(folder), ""), (k!(col_rights), ""), (k!(expires), "opt")];
             table(k!(grants), heads, rows).into_any()
         })}
-        {move || editing.get().map(|g| editor(g, Callback::new(move |()| editing.set(None)), done))}
+        {move || editing.get().map(|g| editor(g, None, Callback::new(move |()| editing.set(None)), done))}
     }
 }
 
@@ -70,13 +70,37 @@ fn row(g: Grant, editing: RwSignal<Option<Option<Grant>>>) -> AnyView {
     .into_any()
 }
 
-fn editor(old: Option<Grant>, close: Callback<()>, done: Callback<()>) -> impl IntoView {
+/// An owner sees no secret without a right on its folder. The form for giving it to oneself, filled in: what is given
+/// is on the screen, and nothing is given before the button is pressed.
+pub fn for_myself(me: Me, close: Callback<()>, done: Callback<()>) -> impl IntoView {
+    let start = Grant {
+        id: Id::default(),
+        subject_kind: SubjectKind::User,
+        subject: match me.method {
+            // The name of a local account belongs to one account only, and people know it.
+            AuthMethod::BreakGlass => me.display.clone(),
+            _ => me.id.clone(),
+        },
+        subject_display: me.display.clone(),
+        folder: String::new(),
+        capabilities: vec![Capability::List, Capability::Reveal, Capability::Write],
+        system_role: None,
+        expires_at: None,
+    };
+    editor(None, Some(start), close, done)
+}
+
+/// `old` is changed; `start` only fills in the form for a new one.
+fn editor(
+    old: Option<Grant>,
+    start: Option<Grant>,
+    close: Callback<()>,
+    done: Callback<()>,
+) -> impl IntoView {
     let is_new = old.is_none();
     let id = StoredValue::new(old.as_ref().map(|g| g.id.clone()));
-    let kind = RwSignal::new(
-        old.as_ref()
-            .map_or(SubjectKind::SamlGroup, |g| g.subject_kind),
-    );
+    let old = old.or(start);
+    let kind = RwSignal::new(old.as_ref().map_or(SubjectKind::User, |g| g.subject_kind));
     let subject = RwSignal::new(old.as_ref().map(|g| g.subject.clone()).unwrap_or_default());
     let shown = RwSignal::new(
         old.as_ref()

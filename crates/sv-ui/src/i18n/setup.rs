@@ -3,6 +3,8 @@ catalogue! {
     []
     title: "Cài đặt" | "Setting up";
     side_text: "Làm lần lượt từng bước. Đóng trình duyệt cũng không sao: mở lại địa chỉ này là làm tiếp." | "One step after the other. Closing the browser is fine: open this address again and go on.";
+    side_once: "Khoan đóng hoặc tải lại trang này. Các mảnh khóa chỉ hiện một lần, hãy cất xong rồi mới đi tiếp." | "Do not close or reload this page yet. The key shares are shown only once: put them away first.";
+    shares_lost: "Chưa kịp cất các mảnh khóa? Chúng không hiện lại được. Hãy chọn \"Làm lại từ đầu\" ở dưới để nhận mảnh mới. Kho chưa có gì nên bạn không mất gì." | "Did not keep the key shares? They cannot be shown again. Choose \"Start again\" below to get new ones. The vault is still empty, so nothing is lost.";
     step_of: "Bước {n} trên {all}" | "Step {n} of {all}";
     step_keys: "Tạo kho" | "Create the vault";
     step_shares: "Nhập lại mảnh khóa" | "Type the shares back";

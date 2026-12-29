@@ -147,3 +147,8 @@ How it can go wrong: run twice (double click, finish twice), two tabs at once, s
 | 134 | It stays in the steps, over the restart of step 4 (sealed, setup open) and before the vault is made | `state_tests.rs` |
 | 135 | It goes when this page starts again or restores, and when the server says "restarting"; no connection and a wrong code leave it | `state_tests.rs` |
 | 136 | Every status from the server goes through the one place that wipes | `state_tests.rs` |
+| 137 | An owner without a right on any folder opens the secrets: told first, the form for the right is filled in, after it the first secret can be added; other people and an owner with a right see the ordinary page | `pages/secrets.rs`, the walk of sv-server (B4) |
+| 138 | A secret is saved in a folder without the right to write: the form says which right is missing and where it is given | review, picture |
+| 139 | While the key shares are shown the page says not to close it and the browser asks before it leaves; on the next page neither, there it says how to get new shares, and nothing about a forgotten password | the walk of sv-server (`shares_kept`) |
+| 140 | A person without a right opens the secrets: the page does not say that there are none | the walk of sv-server (picture 22) |
+| 141 | Lists name nobody "unknown" or by a part of the server | review, picture |

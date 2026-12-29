@@ -208,13 +208,15 @@ pub fn ways(guide: Guide, at: Memo<At>) -> impl IntoView {
     let close = Callback::new(move |()| open.set(Open::Nothing));
     // Before the first step there is nothing to start again, and a sealed vault changes no account.
     let begun = Memo::new(move |_| !matches!(at.get(), At::Wait | At::Keys));
+    // Until the shares are typed back nobody signs in, so nobody misses a password or a phone.
+    let has_owner = Memo::new(move |_| begun.get() && at.get() != At::Shares);
     let unsealed = Memo::new(move |_| app().status.with(|s| s.as_ref().is_some_and(|s| !s.sealed)));
     let link = |label: L, on: Callback<()>| {
         view! { <button type="button" class="link" on:click=move |_| on.run(())>{t(label)}</button> }
     };
     view! {
         <nav class="ways" aria-label=t(k!(setup.ways))>
-            {move || (begun.get() && unsealed.get())
+            {move || (has_owner.get() && unsealed.get())
                 .then(|| link(k!(setup.way_owner), Callback::new(move |()| open.set(Open::Owner))))}
             {move || begun.get()
                 .then(|| link(k!(setup.way_again), Callback::new(move |()| open.set(Open::Again))))}
