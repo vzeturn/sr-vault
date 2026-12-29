@@ -29,7 +29,7 @@ The vault was strict from the first minute. The first owner was asked for a "one
 A new step on the console, "Owner lost the phone or the password": enough key shares, the name of an existing emergency account with the role owner, a new password. The old password, second factor and sessions of this account end; the console shows an enrolment code once. Nothing else is switched off. It is recorded and raises an alert.
 
 ## Why this is safe enough
-- Whoever has enough shares already has the root key, and thus everything. The step gives them nothing new, but it leaves a record. ADR 0003 uses the same way.
+- Whoever has enough shares already has the root key, and thus everything. The step gives them nothing new, but it leaves a record. ADR 0003 uses the same way. That holds only while the people with the shares are there: what they typed is wiped after five minutes without a key and after five refused names.
 - The full recovery (ADR 0005) keeps its rule: it is refused when an owner can sign in. One case is added: when no emergency account is left that the owner step could take, it is open, or with a lost record of that account both steps would refuse the people with the shares. One rule in the server decides on both steps, and the console offers what it says.
 - In phase 1 there is nothing to steal. What an attacker with the setup code could do is become owner before the owner does. The owner sees it at once: the own sign-in no longer works, and starting again removes the stranger. So the finish asks for a sign-in after the restart.
 

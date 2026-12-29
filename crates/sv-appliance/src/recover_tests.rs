@@ -412,11 +412,11 @@ fn a_refused_name_costs_only_the_name_and_the_password() {
     let refused = answer(Value::Null, Some("invalid"));
     let mut b = vault(vec![asked(), refused, done()]);
     let mut typed = ALL.to_vec();
-    typed.extend(["first.owner", PASSWORD, PASSWORD]);
+    typed.extend(["0", "first.owner", PASSWORD, PASSWORD]);
     let seen = reset_screens(&mut b, Lang::En, &typed);
     assert!(
         seen.iter()
-            .any(|s| s.contains("Nothing was changed.") && s.contains("The shares are kept")),
+            .any(|s| s.contains("Nothing was changed.") && s.contains("Keep the shares")),
         "{seen:?}"
     );
     assert_eq!(b.sent.len(), 3);
@@ -467,6 +467,117 @@ fn after_a_name_or_a_share_that_is_not_right_the_person_chooses_what_to_type_aga
     }
 }
 
+type Run = fn(&mut dyn Ui, &mut dyn Backend, Lang) -> io::Result<()>;
+/// The two steps that hold the shares of several people.
+const HOLDING: [(Run, &str); 2] = [(run, "invalid"), (owner_reset::run, "owner_not_proven")];
+
+/// The holders have typed their shares and left. Whoever comes next finds none of them (attack).
+#[test]
+fn shares_do_not_wait_at_a_console_that_nobody_uses() {
+    for (step, code) in HOLDING {
+        for l in [Lang::En, Lang::Vi] {
+            // From the second share on, at every question, also after a refusal.
+            let mut all = ALL.to_vec();
+            all.extend(["0", "first.owner", PASSWORD, PASSWORD]);
+            for left_at in 2..all.len() {
+                let mut b = vault(vec![asked(), answer(Value::Null, Some(code))]);
+                let mut ui = Script::new(&all[..left_at]);
+                ui.answers.push_back("<wait>".into());
+                step(&mut ui, &mut b, l).unwrap();
+                assert!(ui.answers.is_empty() && !ui.held);
+                let sent = if left_at < ALL.len() { 1 } else { 2 };
+                assert_eq!(b.sent.len(), sent, "left at {left_at}");
+                let [.., cleared, last] = &ui.seen[..] else {
+                    panic!("{:?}", ui.seen)
+                };
+                assert_eq!(cleared, "clear");
+                assert!(
+                    last.contains(l.t("trong 5 phút", "for 5 minutes")),
+                    "{last}"
+                );
+                assert!(last.contains(l.t("Chưa có gì thay đổi", "Nothing was changed")));
+            }
+        }
+    }
+}
+
+/// The code has to be typed somewhere else: its screen stays, and so does every screen outside of the step.
+#[test]
+fn only_the_part_with_the_shares_ends_when_nobody_is_there() {
+    struct Watch(Script, Vec<(String, bool)>);
+    impl Ui for Watch {
+        fn menu_while(
+            &mut self,
+            t: &str,
+            v: &mut dyn FnMut() -> Option<Vec<String>>,
+            i: &[String],
+        ) -> io::Result<Option<usize>> {
+            self.1.push(("menu".into(), self.0.held));
+            self.0.menu_while(t, v, i)
+        }
+        fn input(&mut self, t: &str, h: &[String], s: &str, x: bool) -> io::Result<Option<String>> {
+            self.1.push(("input".into(), self.0.held));
+            self.0.input(t, h, s, x)
+        }
+        fn message(&mut self, t: &str, lines: &[String]) -> io::Result<()> {
+            self.1.push(("message".into(), self.0.held));
+            self.0.message(t, lines)
+        }
+        fn progress(&mut self, t: &str, line: &str) -> io::Result<()> {
+            self.0.progress(t, line)
+        }
+        fn end_when_idle(&mut self, on: bool) {
+            self.0.end_when_idle(on);
+        }
+    }
+    for (step, _) in HOLDING {
+        let mut b = vault(vec![asked(), done()]);
+        let mut ui = Watch(Script::new(&ALL), vec![]);
+        step(&mut ui, &mut b, Lang::En).unwrap();
+        assert_eq!(ui.1.first().unwrap(), &("menu".into(), false));
+        assert_eq!(ui.1.last().unwrap(), &("message".into(), false));
+        let asked = &ui.1[1..ui.1.len() - 1];
+        assert_eq!(asked.len(), ALL.len() - 1);
+        assert!(asked.iter().all(|(what, held)| what == "input" && *held));
+    }
+}
+
+/// Guessing the name with the shares of somebody else (attack): five tries, then the shares are gone.
+#[test]
+fn after_five_refusals_the_shares_have_to_be_typed_again() {
+    for (step, code) in HOLDING {
+        let mut answers = vec![asked()];
+        answers.extend((0..6).map(|_| answer(Value::Null, Some(code))));
+        let mut b = vault(answers);
+        let mut typed = ALL.to_vec();
+        for name in ["guess.2", "guess.3", "guess.4", "guess.5"] {
+            typed.extend(["0", name, PASSWORD, PASSWORD]);
+        }
+        // The first entry is now "Type everything again"; the count starts again with the shares.
+        typed.push("0");
+        typed.extend(&ALL[1..]);
+        typed.push("2");
+        let mut ui = Script::new(&typed);
+        step(&mut ui, &mut b, Lang::En).unwrap();
+        assert!(ui.answers.is_empty(), "{:?}", ui.seen);
+        assert_eq!(b.sent.len(), 7);
+        let menus: Vec<bool> = ui
+            .seen
+            .iter()
+            .filter(|s| s.contains("Type everything again"))
+            .map(|s| s.contains("Keep the shares"))
+            .collect();
+        assert_eq!(menus, [true, true, true, true, false, true]);
+        assert_eq!(
+            ui.seen
+                .iter()
+                .filter(|s| s.contains("the shares are gone"))
+                .count(),
+            1
+        );
+    }
+}
+
 #[test]
 fn the_words_of_the_server_are_shown_only_where_they_are_understood() {
     for (l, shown) in [(Lang::En, true), (Lang::Vi, false)] {
@@ -491,7 +602,10 @@ fn every_refusal_says_that_nothing_was_changed() {
     let mut words = std::collections::BTreeSet::new();
     for code in codes {
         let mut b = vault(vec![asked(), answer(Value::Null, Some(code))]);
-        let seen = screens(&mut b, Lang::En, &ALL);
+        let mut typed = ALL.to_vec();
+        // Here the person chooses what comes next.
+        typed.extend((code == "invalid").then_some("2"));
+        let seen = screens(&mut b, Lang::En, &typed);
         let last = seen.last().unwrap();
         assert!(
             last.contains("Nothing was changed.|words of the server"),
@@ -797,6 +911,7 @@ fn going_back_from_the_reset_sends_nothing_but_the_question() {
 fn every_refused_reset_names_the_next_step() {
     let codes = [
         "invalid",
+        "owner_not_proven",
         "too_large",
         "not_initialised",
         "setup_not_finished",
@@ -810,9 +925,9 @@ fn every_refused_reset_names_the_next_step() {
         let all = json!({ "status": status(false, None), "code": code });
         let mut b = vault(vec![asked(), Ok(serde_json::from_value(all).unwrap())]);
         let mut typed = ALL.to_vec();
-        if code == "invalid" {
-            // Asked again, see a_refused_name_costs_only_the_name_and_the_password.
-            typed.push("<back>");
+        if ["invalid", "owner_not_proven"].contains(&code) {
+            // The person chooses what comes next.
+            typed.push("2");
         }
         let seen = reset_screens(&mut b, Lang::En, &typed);
         let last = seen

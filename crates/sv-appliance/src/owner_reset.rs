@@ -1,9 +1,10 @@
 //! "An owner lost the phone or the password" on the console (docs/tests/sv-appliance.md). The words and the steps
 //! need only a `Backend` and a `Ui`, so another form of the console can use them. Nothing typed or shown is logged.
 use crate::console::Backend;
-use crate::recover::{ask_person, ask_shares, refused};
+use crate::recover::{Step, refused};
 use crate::ui::{Lang, Ui};
 use std::io;
+use std::mem::take;
 use sv_types::recovery::{ConsoleRequest, ResetOwnerRequest};
 use zeroize::Zeroize as _;
 
@@ -50,69 +51,21 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
     if ui.menu(title, &mut || intro.clone(), &choice)? != 1 {
         return Ok(());
     }
-    let hint = l.t("Tên đăng nhập của chủ sở hữu", "Sign-in name of the owner");
-    let shares = now.status.shares_needed.max(1);
-    let Some(mut typed) = ask_shares(ui, l, title, shares)? else {
-        return Ok(());
-    };
-    let answer = loop {
-        if !ask_person(ui, l, title, hint, &mut typed)? {
-            return Ok(());
-        }
-        // Taken, not copied: each of the two wipes what it holds when it is dropped.
-        let mut ask = ConsoleRequest {
+    let step = Step {
+        title,
+        name_hint: l.t("Tên đăng nhập của chủ sở hữu", "Sign-in name of the owner"),
+        refusal,
+        request: |typed| ConsoleRequest {
             recover: None,
             reset_owner: Some(ResetOwnerRequest {
-                shares: std::mem::take(&mut typed.shares),
-                owner_username: std::mem::take(&mut typed.owner_username),
-                owner_password: std::mem::take(&mut typed.owner_password),
+                shares: take(&mut typed.shares),
+                owner_username: take(&mut typed.owner_username),
+                owner_password: take(&mut typed.owner_password),
             }),
-        };
-        let answer = b.recovery(&ask);
-        let code = match &answer {
-            Ok(a) if a.recovered.is_none() => a.code.clone().unwrap_or_default(),
-            _ => String::new(),
-        };
-        match (&answer, ask.reset_owner.as_mut(), code.as_str()) {
-            // The shares or the name: the server does not say which, and mostly it is a typing error in the name.
-            (Ok(a), Some(asked), "owner_not_proven") => {
-                let lines = refused(l, refusal(l, &code), a.message.as_ref());
-                let next = [
-                    l.t(
-                        "Giữ các mảnh khóa, nhập lại tên và mật khẩu",
-                        "Keep the shares, type the name and the password again",
-                    )
-                    .into(),
-                    l.t("Nhập lại tất cả", "Type everything again").into(),
-                    l.t("Quay lại", "Go back").into(),
-                ];
-                match ui.menu(title, &mut || lines.clone(), &next)? {
-                    0 => typed.shares = std::mem::take(&mut asked.shares),
-                    1 => {
-                        drop(ask);
-                        let Some(again) = ask_shares(ui, l, title, shares)? else {
-                            return Ok(());
-                        };
-                        typed = again;
-                    }
-                    _ => return Ok(()),
-                }
-            }
-            // Only the name or the password was not taken: the shares need not be typed again.
-            (Ok(a), Some(asked), "invalid") => {
-                typed.shares = std::mem::take(&mut asked.shares);
-                let mut lines = refused(l, refusal(l, "invalid"), a.message.as_ref());
-                lines.push(
-                    l.t(
-                        "Các mảnh khóa vẫn được giữ: chỉ nhập lại tên và mật khẩu.",
-                        "The shares are kept: type only the name and the password again.",
-                    )
-                    .into(),
-                );
-                ui.message(title, &lines)?;
-            }
-            _ => break answer,
-        }
+        },
+    };
+    let Some(answer) = step.ask(ui, b, l, now.status.shares_needed.max(1))? else {
+        return Ok(());
     };
     let Ok(a) = answer else {
         let text = l.t(
@@ -158,8 +111,8 @@ fn refusal(l: Lang, code: &str) -> &'static str {
             "! The name or the new password was not accepted. Check the sign-in name of the owner, use a longer password and do it again. Nothing was changed.",
         ),
         "owner_not_proven" => (
-            "! Tên đăng nhập của chủ sở hữu hoặc các mảnh khóa không đúng. Hãy kiểm tra tên trước. Chưa có gì thay đổi.",
-            "! The sign-in name of the owner or the shares are not right. Check the name first. Nothing was changed.",
+            "! Tên đăng nhập của chủ sở hữu hoặc các mảnh khóa không đúng. Hãy kiểm tra tên trước: đó phải là một tài khoản nội bộ có vai trò chủ sở hữu. Chưa có gì thay đổi.",
+            "! The sign-in name of the owner or the shares are not right. Check the name first: it has to be a local account with the role owner. Nothing was changed.",
         ),
         "too_large" => (
             "! Dữ liệu nhập quá dài. Làm lại và nhập ngắn hơn. Chưa có gì thay đổi.",

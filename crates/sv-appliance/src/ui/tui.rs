@@ -1,5 +1,5 @@
 //! Full screen form on the Linux console.
-use super::{Lang, Ui};
+use super::{Idle, Lang, Ui};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -7,17 +7,19 @@ use ratatui::text::{Line, Text};
 use ratatui::widgets::{Block, List, ListState, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use std::io;
-use std::time::Duration;
-use zeroize::Zeroize;
+use std::time::{Duration, Instant};
+use zeroize::{Zeroize, Zeroizing};
 
 const REFRESH: Duration = Duration::from_secs(3);
 /// A person who left a password or a form open: go back.
 const IDLE: u32 = 100;
+const LONGEST: usize = 512;
 
 pub struct Tui {
     terminal: DefaultTerminal,
     pub lang: Lang,
     log: Vec<String>,
+    idle: Idle,
 }
 
 impl Tui {
@@ -26,16 +28,22 @@ impl Tui {
             terminal: ratatui::try_init()?,
             lang,
             log: vec![],
+            idle: Idle::default(),
         })
     }
-    fn key(&self, wait: Duration) -> io::Result<Option<KeyEvent>> {
-        if !event::poll(wait)? {
-            return Ok(None);
+    /// The next key. Every screen that waits for a person waits here.
+    fn key(&mut self, wait: Duration) -> io::Result<Option<KeyEvent>> {
+        if event::poll(wait)?
+            && let Event::Key(k) = event::read()?
+            && k.kind != KeyEventKind::Release
+        {
+            self.idle.key();
+            return Ok(Some(k));
         }
-        Ok(match event::read()? {
-            Event::Key(k) if k.kind != KeyEventKind::Release => Some(k),
-            _ => None,
-        })
+        if self.idle.over(Instant::now()) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(None)
     }
 }
 impl Drop for Tui {
@@ -161,13 +169,15 @@ impl Ui for Tui {
             "Enter: nhận   Esc: quay lại   Ctrl+U: xóa dòng",
             "Enter: accept   Esc: back   Ctrl+U: clear",
         );
-        let mut value = start.to_owned();
+        // Room for all of it: a text that grows leaves copies behind.
+        let mut value = Zeroizing::new(String::with_capacity(LONGEST + start.len() + 8));
+        value.push_str(start);
         let mut idle = 0;
         loop {
             let mut shown = if secret {
                 "*".repeat(value.chars().count())
             } else {
-                value.clone()
+                value.to_string()
             };
             self.terminal.draw(|f| {
                 let area = frame(f, title, help);
@@ -200,7 +210,7 @@ impl Ui for Tui {
             };
             idle = 0;
             match k.code {
-                KeyCode::Enter => return Ok(Some(value)),
+                KeyCode::Enter => return Ok(Some(std::mem::take(&mut *value))),
                 KeyCode::Esc => {
                     value.zeroize();
                     return Ok(None);
@@ -210,7 +220,7 @@ impl Ui for Tui {
                     value.zeroize()
                 }
                 KeyCode::Char(c)
-                    if !k.modifiers.contains(KeyModifiers::CONTROL) && value.len() < 512 =>
+                    if !k.modifiers.contains(KeyModifiers::CONTROL) && value.len() < LONGEST =>
                 {
                     value.push(c)
                 }
@@ -245,5 +255,8 @@ impl Ui for Tui {
             );
         })?;
         Ok(())
+    }
+    fn end_when_idle(&mut self, on: bool) {
+        self.idle.set(on);
     }
 }

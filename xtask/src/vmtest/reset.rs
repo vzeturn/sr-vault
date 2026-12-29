@@ -41,11 +41,23 @@ impl Test<'_> {
         self.ok("owner reset: a share given twice is refused at once and does not count");
 
         Self::type_person(&mut vm, "ownr", password.expose())?;
-        vm.expect("The shares or the name of the owner are not right", 60)?;
+        vm.expect("Check the name first", 60)?;
         vault.owner_unchanged(&self.host)?;
         self.ok("owner reset with a mistyped name is refused and changes nothing");
 
-        vm.expect("Keep the shares, type the name and the password again", 10)?;
+        // Everybody has left. The shares do not wait for the next person at the console.
+        vm.expect("Nobody pressed a key for 5 minutes", 330)?;
+        vm.expect("Enter> ", 10)?;
+        vm.send("")?;
+        vault.owner_unchanged(&self.host)?;
+        self.ok("owner reset left alone: after five minutes the typed shares are gone and nothing is changed");
+
+        self.open_reset(&mut vm)?;
+        for value in [one, two, three] {
+            vm.answer("Owner", value)?;
+        }
+        Self::type_person(&mut vm, "ownr", password.expose())?;
+        vm.expect("Keep the shares, type the name and the password again", 60)?;
         vm.expect("#> ", 10)?;
         vm.send("1")?;
         Self::type_person(&mut vm, "owner", password.expose())?;

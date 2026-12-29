@@ -3,8 +3,9 @@
 use crate::console::Backend;
 use crate::owner_reset;
 use crate::share;
-use crate::ui::{Lang, Ui};
+use crate::ui::{Lang, Ui, held};
 use std::io::{self, ErrorKind, Read as _, Write as _};
+use std::mem::take;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
@@ -16,6 +17,8 @@ pub const SOCKET: &str = "/run/sv/recover.sock";
 const MOST_ASKED: usize = 16 * 1024;
 const MOST_ANSWERED: usize = 64 * 1024;
 const TIME: Duration = Duration::from_secs(60);
+/// So many names or passwords are refused before the shares have to be typed again.
+const MOST_NAMES: usize = 5;
 
 /// One line out, one answer back. The errors carry nothing of either.
 pub fn call(path: &Path, r: &ConsoleRequest) -> io::Result<ConsoleAnswer> {
@@ -66,16 +69,22 @@ pub fn run(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang) -> io::Result<()> {
         "Tên đăng nhập của tài khoản nội bộ mới",
         "Sign-in name of the new local account",
     );
-    let shares = now.status.shares_needed.max(1);
-    let Some(recover) = ask_all(ui, l, title, hint, shares)? else {
+    let step = Step {
+        title,
+        name_hint: hint,
+        refusal,
+        request: |typed| ConsoleRequest {
+            recover: Some(RecoverRequest {
+                shares: take(&mut typed.shares),
+                owner_username: take(&mut typed.owner_username),
+                owner_password: take(&mut typed.owner_password),
+            }),
+            reset_owner: None,
+        },
+    };
+    let Some(answer) = step.ask(ui, b, l, now.status.shares_needed.max(1))? else {
         return Ok(());
     };
-    let ask = ConsoleRequest {
-        recover: Some(recover),
-        reset_owner: None,
-    };
-    let answer = b.recovery(&ask);
-    drop(ask);
     match answer {
         Err(_) => ui.message(
             title,
@@ -321,18 +330,103 @@ fn password_fits(name: &str, password: &str) -> bool {
     password.chars().count() >= 14 && !holds
 }
 
-/// All of it: the shares, the name and the password twice.
-fn ask_all(
-    ui: &mut dyn Ui,
-    l: Lang,
-    title: &str,
-    name_hint: &str,
-    shares: u8,
-) -> io::Result<Option<RecoverRequest>> {
-    let Some(mut r) = ask_shares(ui, l, title, shares)? else {
-        return Ok(None);
-    };
-    Ok(ask_person(ui, l, title, name_hint, &mut r)?.then_some(r))
+/// A step that needs the shares, a name and a new password, and what is its own in it.
+pub(crate) struct Step {
+    pub title: &'static str,
+    pub name_hint: &'static str,
+    pub refusal: fn(Lang, &str) -> &'static str,
+    /// Takes what was typed, never copies it: each of the two wipes what it holds when it is dropped.
+    pub request: fn(&mut RecoverRequest) -> ConsoleRequest,
+}
+
+impl Step {
+    /// Asks, sends, and gives the answer. A refused name or password does not cost the shares of several people. They
+    /// wait for the next try only while somebody is at the keys, and only for so many tries. None: nothing was done.
+    pub(crate) fn ask(
+        &self,
+        ui: &mut dyn Ui,
+        b: &mut dyn Backend,
+        l: Lang,
+        shares: u8,
+    ) -> io::Result<Option<io::Result<ConsoleAnswer>>> {
+        held(ui, l, self.title, |ui| {
+            let mut refusals = 0;
+            let Some(mut typed) = ask_shares(ui, l, self.title, shares)? else {
+                return Ok(None);
+            };
+            loop {
+                if !ask_person(ui, l, self.title, self.name_hint, &mut typed)? {
+                    return Ok(None);
+                }
+                let mut ask = (self.request)(&mut typed);
+                let answer = b.recovery(&ask);
+                let code = match &answer {
+                    Ok(a) if a.recovered.is_none() => a.code.as_deref().unwrap_or_default(),
+                    _ => "",
+                };
+                let server = match (code, &answer) {
+                    ("invalid", Ok(a)) => a.message.as_ref(),
+                    // Our words say the same and more.
+                    ("owner_not_proven", _) => None,
+                    _ => return Ok(Some(answer)),
+                };
+                refusals += 1;
+                let kept = refusals < MOST_NAMES;
+                let mut lines = refused(l, (self.refusal)(l, code), server);
+                let mut next: Vec<String> = vec![];
+                if kept {
+                    next.push(
+                        l.t(
+                            "Giữ các mảnh khóa, nhập lại tên và mật khẩu",
+                            "Keep the shares, type the name and the password again",
+                        )
+                        .into(),
+                    );
+                } else {
+                    typed = nothing();
+                    ask = ConsoleRequest::default();
+                    lines.push(
+                        l.t(
+                            "Đã bị từ chối nhiều lần, nên các mảnh khóa đã bị xóa.",
+                            "This was refused several times, so the shares are gone.",
+                        )
+                        .into(),
+                    );
+                }
+                next.push(l.t("Nhập lại tất cả", "Type everything again").into());
+                next.push(l.t("Quay lại", "Go back").into());
+                match ui.menu(self.title, &mut || lines.clone(), &next)? + usize::from(!kept) {
+                    0 => typed.shares = shares_of(&mut ask),
+                    1 => {
+                        drop(ask);
+                        refusals = 0;
+                        let Some(again) = ask_shares(ui, l, self.title, shares)? else {
+                            return Ok(None);
+                        };
+                        typed = again;
+                    }
+                    _ => return Ok(None),
+                }
+            }
+        })
+    }
+}
+
+/// It wipes itself when it is dropped.
+fn nothing() -> RecoverRequest {
+    RecoverRequest {
+        shares: vec![],
+        owner_username: String::new(),
+        owner_password: String::new(),
+    }
+}
+
+fn shares_of(ask: &mut ConsoleRequest) -> Vec<String> {
+    match (&mut ask.recover, &mut ask.reset_owner) {
+        (Some(r), _) => take(&mut r.shares),
+        (_, Some(r)) => take(&mut r.shares),
+        _ => vec![],
+    }
 }
 
 /// The words for a refusal. The server speaks English only, so its own words are left out where they do not fit.

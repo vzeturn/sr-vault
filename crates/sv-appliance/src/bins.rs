@@ -34,7 +34,7 @@ pub fn console() -> ExitCode {
         let mut b = console::Real::default();
         if plain_wanted() {
             loop {
-                console::round(&mut Plain, &mut b)?;
+                console::round(&mut Plain::default(), &mut b)?;
             }
         }
         let mut ui = Tui::new(Lang::Vi)?;
@@ -247,7 +247,7 @@ fn installer_run(ui: &mut dyn Ui, set_lang: &mut dyn FnMut(Lang)) -> io::Result<
 
 pub fn installer() -> ExitCode {
     let r = if plain_wanted() {
-        installer_run(&mut Plain, &mut |_| {})
+        installer_run(&mut Plain::default(), &mut |_| {})
     } else {
         Tui::new(Lang::Vi).and_then(|mut ui| {
             // The screen is one object, so its language is set through a cell.
@@ -285,5 +285,8 @@ impl Ui for Shared<'_> {
     }
     fn progress(&mut self, t: &str, l: &str) -> io::Result<()> {
         self.ui.progress(t, l)
+    }
+    fn end_when_idle(&mut self, on: bool) {
+        self.ui.end_when_idle(on);
     }
 }
