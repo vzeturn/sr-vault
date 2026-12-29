@@ -1,5 +1,7 @@
 //! The real server in the machine: set up over its API as the browser does it, later opened again with the same shares.
 //! All values are made up here and die with the machine.
+mod later;
+
 use crate::Res;
 use crate::vm::Host;
 use serde_json::{Value, json};
@@ -58,6 +60,32 @@ fn call_as(h: &Host, path: &str, body: Option<&Value>, header: &str) -> Res<Valu
 }
 
 fn send(h: &Host, method: &str, path: &str, body: Option<&Value>, header: &str) -> Res<Value> {
+    let (status, answer) = raw(h, method, path, body, header)?;
+    match status.as_str() {
+        "200" => Ok(serde_json::from_str(&answer)?),
+        "204" => Ok(Value::Null),
+        _ => Err(format!("{path}: status {status}{}", refusal(&answer)).into()),
+    }
+}
+
+/// The name of the refusal, for the report. The text of the server stays out of it, but for the seconds of a wrong clock.
+fn refusal(answer: &str) -> String {
+    let v: Value = serde_json::from_str(answer).unwrap_or_default();
+    let name = v["code"].as_str().unwrap_or("no name");
+    match later::seconds_named(answer) {
+        Some(seconds) => format!(" ({name}, {seconds} seconds)"),
+        None => format!(" ({name})"),
+    }
+}
+
+/// The status and the body of the answer, also of a refusal.
+fn raw(
+    h: &Host,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    header: &str,
+) -> Res<(String, String)> {
     let url = format!("https://127.0.0.1:8050/api/v1/{path}");
     let mut a = vec![
         "curl",
@@ -78,10 +106,7 @@ fn send(h: &Host, method: &str, path: &str, body: Option<&Value>, header: &str) 
     a.push(&url);
     let out = h.c.output(&a).map_err(|_| format!("{path}: no answer"))?;
     let (answer, status) = out.rsplit_once('\n').unwrap_or(("", &out));
-    if status != "200" {
-        return Err(format!("{path}: status {status}").into());
-    }
-    Ok(serde_json::from_str(answer)?)
+    Ok((status.to_string(), answer.to_string()))
 }
 
 /// Waits for the server, which starts after the console.
@@ -111,9 +136,18 @@ fn text<'a>(v: &'a Value, name: &str) -> Res<&'a str> {
         .ok_or_else(|| format!("the answer has no {name}").into())
 }
 
-/// The code that the app on the phone shows now. The time is the one of the container, like the clock of the machine.
+/// The time of the phone of the owner: the one of the container, unless the test moved it with the machine.
+fn phone_time(h: &Host) -> Res<u64> {
+    let now: i64 = h.c.output(&["date", "+%s"])?.trim().parse()?;
+    Ok(u64::try_from(now + h.phone.get())?)
+}
+
+/// The code that the app on the phone shows now.
 fn code_now(h: &Host, secret_base32: &str) -> Res<String> {
-    let now: u64 = h.c.output(&["date", "+%s"])?.trim().parse()?;
+    code_at(secret_base32, phone_time(h)?)
+}
+
+fn code_at(secret_base32: &str, now: u64) -> Res<String> {
     let bad = "the server gave a second factor that cannot be used";
     let secret = totp_rs::Secret::try_from_base32(secret_base32).map_err(|_| bad)?;
     let totp = Builder::new()
@@ -130,10 +164,11 @@ fn code_now(h: &Host, secret_base32: &str) -> Res<String> {
 /// A code of a later time step than the last one used.
 fn next_code(h: &Host, secret_base32: &str, used: &Cell<u64>) -> Res<String> {
     loop {
-        let step = h.c.output(&["date", "+%s"])?.trim().parse::<u64>()? / 30;
-        if step > used.get() {
-            used.set(step);
-            return code_now(h, secret_base32);
+        // One look at the clock for both: a code of the step after the noted one would be given, and refused, a second time.
+        let now = phone_time(h)?;
+        if now / 30 > used.get() {
+            used.set(now / 30);
+            return code_at(secret_base32, now);
         }
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -146,15 +181,8 @@ fn wanted(v: &Value, name: &str, value: bool) -> Res<()> {
     Err(format!("the server says {name} = {}, not {value}", v[name]).into())
 }
 
-/// The owner signs in with the password, enrols the second factor with the setup code, keeps a secret, looks at it and makes a
-/// program that may use it, then changes settings. Gives the credentials of the program and the second factor.
-fn keep(
-    h: &Host,
-    password: &str,
-    setup_code: &str,
-    value: &str,
-    step: &Cell<u64>,
-) -> Res<(Value, SecretText)> {
+/// The first sign-in of the owner: the password, then a new second factor, which takes the setup code.
+fn enrol(h: &Host, password: &str, setup_code: &str, step: &Cell<u64>) -> Res<SecretText> {
     h.c.run(&["rm", "-f", "/vm/cookies"])?;
     let first = call(
         h,
@@ -170,8 +198,37 @@ fn keep(
     if me["roles"] != json!(["owner"]) {
         return Err("the person of the setup is not the owner".into());
     }
+    Ok(factor)
+}
+
+/// A later sign-in of the owner: what the server says about him and the header of his session.
+fn session(h: &Host, password: &str, factor: &str, step: &Cell<u64>) -> Res<(Value, String)> {
+    h.c.run(&["rm", "-f", "/vm/cookies"])?;
+    let first = call(
+        h,
+        "auth/local",
+        Some(&json!({ "username": OWNER, "password": password })),
+    )?;
+    let code = next_code(h, factor, step)?;
+    let answer = json!({ "ticket": first["ticket"], "code": code });
+    let me = call(h, "auth/totp", Some(&answer))?;
     let csrf = format!("X-CSRF-Token: {}", text(&me, "csrf")?);
-    let post = |path: &str, body: &Value| call_as(h, path, Some(body), &csrf);
+    Ok((me, csrf))
+}
+
+/// What the guide shows to anybody: the steps that are done and the one that comes next.
+fn progress(h: &Host, done: &[&str], next: Option<&str>) -> Res<()> {
+    let p = call(h, "setup/progress", None)?;
+    if p["open"] == true && p["done"] == json!(done) && p["next"] == json!(next) {
+        return Ok(());
+    }
+    Err(format!("the setup is at {p}, not at {done:?} with {next:?} next").into())
+}
+
+/// The owner keeps a secret, looks at it and makes a program that may use it, then changes settings. Gives the credentials
+/// of the program.
+fn keep(h: &Host, me: &Value, csrf: &str, value: &str) -> Res<Value> {
+    let post = |path: &str, body: &Value| call_as(h, path, Some(body), csrf);
     let grant = |kind: &str, subject: &Value, rights: &[&str]| {
         let body = json!({ "subject_kind": kind, "subject": subject, "subject_display": "", "folder": "test",
             "capabilities": rights, "system_role": null, "expires_at": null });
@@ -199,19 +256,27 @@ fn keep(
     )?;
     grant("machine", &made["machine"]["id"], &["use"])?;
     for (path, chosen) in chosen() {
-        send(h, "PUT", path, Some(&chosen), &csrf)?;
+        send(h, "PUT", path, Some(&chosen), csrf)?;
     }
     settings_kept(h)?;
     let c = &made["credentials"];
     // The program has no cookies.
     h.c.run(&["rm", "-f", "/vm/cookies"])?;
     let program = json!({ "role_id": c["role_id"], "secret_id": c["secret_id"] });
-    Ok((program, factor))
+    Ok(program)
 }
 
 impl Vault {
-    /// `setup_code`: the setup code from the console.
-    pub fn set_up(h: &Host, setup_code: &str) -> Res<Self> {
+    /// Steps 1 to 4 of the guide, up to the restart, which the server is asked for at the end. `setup_code`: the setup code
+    /// from the console.
+    pub fn begin(h: &Host, setup_code: &str) -> Res<Self> {
+        let mut vault = Self::made(h, setup_code)?;
+        vault.second_factor(h, setup_code)?;
+        Ok(vault)
+    }
+
+    /// Steps 1 to 3 of the guide: the key shares and the owner. An installation of 0.1.0-rc.2 takes the same calls.
+    pub fn made(h: &Host, setup_code: &str) -> Res<Self> {
         wanted(&status(h)?, "initialised", false)?;
         let password = code(4)?;
         let mut input = json!({
@@ -230,19 +295,66 @@ impl Vault {
         let last = give(h, "init/confirm", &shares[..usize::from(THRESHOLD)])?;
         wanted(&last, "done", true)?;
         wanted(&status(h)?, "sealed", false)?;
-        let value = code(4)?;
-        let step = Cell::new(0);
-        let (program, factor) = keep(h, password.expose(), setup_code, value.expose(), &step)?;
-        let vault = Self {
+        Ok(Self {
             shares,
-            program,
-            value,
+            program: Value::Null,
+            value: code(4)?,
             password,
-            factor,
-            step,
-        };
-        vault.read(h)?;
-        Ok(vault)
+            factor: SecretText::new(String::new()),
+            step: Cell::new(0),
+        })
+    }
+
+    /// The second factor of the owner and the restart that step 4 asks for.
+    pub fn second_factor(&mut self, h: &Host, setup_code: &str) -> Res<()> {
+        progress(h, &["shares"], Some("second_factor"))?;
+        self.factor = enrol(h, self.password.expose(), setup_code, &self.step)?;
+        progress(h, &["shares", "second_factor"], Some("reopened"))?;
+        let (answer_status, answer) = raw(h, "GET", "secrets", None, "Accept: application/json")?;
+        if answer_status != "409" || !answer.contains("\"setup_not_finished\"") {
+            return Err(format!("secrets before the finish: status {answer_status}, not refused as setup_not_finished").into());
+        }
+        let body = json!({ "setup_code": setup_code });
+        call(h, "setup/restart", Some(&body))?;
+        Ok(())
+    }
+
+    /// Steps 4 to 6 on the machine that started again: the shares, a sign-in, the finish. Then the owner keeps a secret.
+    pub fn finish(&mut self, h: &Host, setup_code: &str) -> Res<()> {
+        wanted(&status(h)?, "sealed", true)?;
+        progress(h, &["shares"], Some("reopened"))?;
+        give(h, "unseal", &self.shares[..usize::from(THRESHOLD)])?;
+        wanted(&status(h)?, "sealed", false)?;
+        progress(
+            h,
+            &["shares", "second_factor", "reopened"],
+            Some("signed_in_again"),
+        )?;
+        let (me, csrf) = session(h, self.password.expose(), self.factor.expose(), &self.step)?;
+        progress(
+            h,
+            &["shares", "second_factor", "reopened", "signed_in_again"],
+            None,
+        )?;
+        send(h, "POST", "setup/finish", None, &csrf)?;
+        wanted(&status(h)?, "setup_open", false)?;
+        let body = json!({ "setup_code": setup_code, "owner_username": OWNER, "owner_password": self.password.expose() });
+        let (answer_status, answer) = raw(
+            h,
+            "POST",
+            "setup/owner",
+            Some(&body),
+            "Accept: application/json",
+        )?;
+        if answer_status != "409" || !answer.contains("The setup is finished.") {
+            return Err(format!(
+                "the setup code after the finish: status {answer_status}, not refused as finished"
+            )
+            .into());
+        }
+        self.program = keep(h, &me, &csrf, self.value.expose())?;
+        // The program has no cookies; the next calls of the owner sign in again.
+        self.read(h)
     }
 
     /// The program signs in and reads its secret, as every application does.

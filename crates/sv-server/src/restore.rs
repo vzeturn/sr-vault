@@ -11,7 +11,7 @@
 use crate::backup::Backups;
 use crate::dispatch::disk;
 use crate::error::Fail;
-use crate::state::App;
+use crate::state::{App, LifeGuard};
 use crate::{people::Known, setup, space};
 use std::fs::{self, File};
 use std::io::BufReader;
@@ -386,10 +386,17 @@ fn commit(
         return Err(disk(e));
     }
     // From here on the next start brings the new vault, whatever else fails.
-    *app.backups.step() = Step::Done;
     if let Err(e) = setup::remove(&setup::waiting_file(dir)) {
         tracing::warn!(kind = %e.kind(), "the file of a restore cannot be removed");
     }
+    replaced(app, ctx, &life);
+    tracing::info!("a backup was restored; the server starts again with it");
+    Ok(())
+}
+
+/// Another vault waits to take the place of this one, which ends here. The process starts again.
+pub fn replaced(app: &App, ctx: &Context, life: &LifeGuard<'_>) {
+    *app.backups.step() = Step::Done;
     app.denials.flush(&app.vault);
     if app.vault.status().initialised
         && let Err(e) = app.vault.seal(&crate::identity::system_for("restore", ctx))
@@ -399,10 +406,8 @@ fn commit(
             "the old vault ends without its seal record"
         );
     }
-    app.sync_auth(&life);
-    tracing::info!("a backup was restored; the server starts again with it");
+    app.sync_auth(life);
     app.restart.notify_one();
-    Ok(())
 }
 
 /// Sessions and codes of the time of the backup: some of them were ended or used since then. Call at the first unseal
@@ -455,7 +460,7 @@ pub fn reviewed(app: &App, ctx: &Context) -> Result<(), Fail> {
 }
 
 /// Only for collections of short-lived rows.
-pub fn empty(vault: &Vault, collection: &str) -> Result<(), Fail> {
+pub(crate) fn empty(vault: &Vault, collection: &str) -> Result<(), Fail> {
     loop {
         let some = vault.kv_list(collection, None, 200)?;
         if some.is_empty() {

@@ -18,6 +18,7 @@ pub static ROUTES: &[Route] = &[
         Access::Open("says only that the process answers"),
         health,
     )
+    .in_setup()
     .pool(Pool::Open)
     .while_sealed(),
     Route::get(
@@ -25,6 +26,7 @@ pub static ROUTES: &[Route] = &[
         Access::Open("the browser needs it before the sign-in"),
         status,
     )
+    .in_setup()
     .pool(Pool::Open)
     .while_sealed(),
     Route::post(
@@ -33,6 +35,7 @@ pub static ROUTES: &[Route] = &[
         "vault.init",
         init,
     )
+    .in_setup()
     .pool(Pool::SignIn)
     .json(SMALL)
     .while_sealed(),
@@ -41,6 +44,7 @@ pub static ROUTES: &[Route] = &[
         Access::Open("says how many shares came back, never which"),
         confirm_state,
     )
+    .in_setup()
     .pool(Pool::Open),
     Route::post(
         "/api/v1/init/confirm",
@@ -48,6 +52,7 @@ pub static ROUTES: &[Route] = &[
         "vault.confirm_share",
         confirm,
     )
+    .in_setup()
     .pool(Pool::SignIn)
     .json(SMALL),
     Route::post(
@@ -56,6 +61,7 @@ pub static ROUTES: &[Route] = &[
         "vault.unseal",
         unseal,
     )
+    .in_setup()
     .pool(Pool::SignIn)
     .json(SMALL)
     .while_sealed(),
@@ -82,6 +88,7 @@ pub(crate) fn state_of(app: &App, s: &SealStatus) -> Status {
         auto_unseal: s.auto_unseal,
         time: app.now(),
         recovery: s.recovery.clone(),
+        setup_open: app.setup_is_open(),
     }
 }
 
@@ -166,7 +173,7 @@ fn confirm(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .as_deref()
         .filter(|_| before.auto_unseal);
     let after = app.vault.confirm_share(&system, &input.share, auto)?;
-    end_setup(app);
+    setup::follow(app);
     with_set(ok(&check_of(&after))?, &set)
 }
 
@@ -184,16 +191,7 @@ fn unseal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let (ctx, set) = share_set(req)?;
     let after = app.vault.unseal_share(&ctx, &input.share)?;
     app.sync_auth(&life);
-    end_setup(app);
     with_set(ok(&state_of(app, &after))?, &set)
-}
-
-/// Shares that open the vault are confirmed by that too. A code file that cannot be removed does no harm: the setup is
-/// refused by the state of the vault, and the next start tries again.
-fn end_setup(app: &App) {
-    if let Err(e) = setup::prepare_code(&app.config.data_dir, &app.vault) {
-        tracing::warn!(error = %e, "the file of the setup code cannot be removed");
-    }
 }
 
 fn seal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {

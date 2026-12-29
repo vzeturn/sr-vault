@@ -1,24 +1,39 @@
 //! Installs from the ISO in virtual machines without internet and checks what the console says.
+mod attack;
+mod clock;
+mod groups;
+mod network;
+mod ntp;
+mod reset;
+mod upgrade;
+
 use crate::image::{Builder, Server};
 use crate::vault::Vault;
 use crate::vm::{Host, Kind, Media, Vm};
 use crate::{Res, iso, root, say, version};
+use groups::{Group, Outcome};
 use std::cell::RefCell;
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use sv_appliance::measure;
 use sv_appliance::secret::{SecretText, code};
-use sv_appliance::slots::ROOT_B;
 
 // Lines of the console menu. Their numbers are read from the screen.
-const NETWORK: &str = "Change network";
 const CLIENTS: &str = "Change allowed networks";
 const UNSEAL: &str = "Unseal with key shares";
 const UPDATE: &str = "Update from medium (label SVUPDATE)";
 const PREVIOUS: &str = "Go back to the previous version";
 const RESTART: &str = "Restart";
 const POWER_OFF: &str = "Power off";
+
+/// The setup code in what the console shows.
+fn setup_code(screen: &str) -> &str {
+    screen
+        .split_once("Setup code: ")
+        .map_or("", |(_, t)| t.get(..23).unwrap_or_default())
+}
 
 /// The number that the menu on the screen gives to this line.
 fn number_of(line: &str, screen: &str) -> Option<usize> {
@@ -39,15 +54,26 @@ enum DiskKey {
     Unsaid,
 }
 
-struct Test {
-    host: Host,
+/// What the groups of one run share.
+struct Run {
     out: PathBuf,
     password: SecretText,
     recovery: SecretText,
     versions: [String; 3],
-    done: RefCell<Vec<String>>,
-    red: RefCell<Vec<String>>,
+    /// The ISO of the release before and the update from it to the version under test, for the group `upgrade`.
+    old_iso: Option<PathBuf>,
+    new_update: PathBuf,
+    /// Disk, firmware variables and TPM of the machine after the good update.
+    state: PathBuf,
     started: Instant,
+}
+
+/// One group: its own container with its own disk, TPM, network and ports.
+struct Test<'a> {
+    run: &'a Run,
+    host: Host,
+    said: RefCell<Outcome>,
+    live: PathBuf,
 }
 
 pub fn run(args: &[String]) -> Res<()> {
@@ -60,12 +86,15 @@ pub fn run(args: &[String]) -> Res<()> {
         .iter()
         .position(|a| a == "--only")
         .map(|i| args.get(i + 1).map_or("", String::as_str));
-    if only.is_some_and(|o| !["uefi", "vmware", "bios", "short"].contains(&o)) {
-        return Err("--only needs uefi, vmware, bios or short".into());
-    }
+    let old_iso = path_argument(args, "--old-iso")?;
+    let given = path_argument(args, "--new-update")?;
+    let wanted = groups::wanted(only, old_iso.is_some())?;
+    let jobs = groups::jobs_argument(args)?;
     if !args.iter().any(|a| a == "--reuse") {
         let b = Builder::new()?;
         let image = b.image(&v, Server::Real)?;
+        // Signed with the key of this run. An ISO that trusts another key needs its update from --new-update.
+        image.write_bundle(&out.join("new.svu"))?;
         fs::rename(iso::make(&b, &image)?, out.join("test.iso"))?;
         b.image(&good, Server::Real)?
             .write_bundle(&out.join("good.svu"))?;
@@ -74,53 +103,105 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     // Building and booting can be two machines: the files in build/vm are what --reuse takes.
     if args.iter().any(|a| a == "--build-only") {
-        say("built: test.iso, good.svu and bad.svu");
+        say("built: test.iso, good.svu, bad.svu and new.svu");
         return Ok(());
     }
-    let t = Test {
-        host: Host::start()?,
+    let new_update = given.unwrap_or_else(|| out.join("new.svu"));
+    if wanted.iter().any(|g| g.name == "upgrade") && !new_update.is_file() {
+        return Err(
+            "no update for the upgrade: build without --reuse or give --new-update PATH".into(),
+        );
+    }
+    if only.is_none() && old_iso.is_none() {
+        say("not run: upgrade (needs --old-iso PATH)");
+    }
+    let run = Run {
+        old_iso,
+        new_update,
+        state: out.join("state.tar"),
         out,
         password: code(4)?,
         recovery: code(8)?,
         versions,
-        done: RefCell::default(),
-        red: RefCell::default(),
         started: Instant::now(),
     };
-    t.host.c.copy_in(&t.out.join("test.iso"), "/vm/test.iso")?;
-    let wanted = |part: &str| only.is_none_or(|o| o == part);
-    if only == Some("short") {
-        t.short()?;
+    fresh_logs(&run.out)?;
+    say("the tools of the virtual machines");
+    let (cores, free_kib) = crate::vm::prepare()?;
+    let jobs = jobs.unwrap_or_else(|| groups::default_jobs(cores, free_kib));
+    say(&format!("{} groups, at most {jobs} at once", wanted.len()));
+    let results = groups::run(&wanted, jobs, |group, state| run.group(group, state));
+    // A copy of a test machine, several gigabytes.
+    if run.state.exists() {
+        fs::remove_file(&run.state)?;
     }
-    // One red kind of machine must not hide the others. VMware last: it builds its firmware first.
-    if wanted("uefi") {
-        t.part("UEFI", t.uefi());
-    }
-    if wanted("bios") {
-        t.part("BIOS", t.bios());
-    }
-    if wanted("vmware") {
-        let firmware = crate::firmware::with_pvscsi()
-            .and_then(|f| t.host.c.copy_in(&f, crate::vm::PVSCSI_FIRMWARE));
-        t.part("VMware", firmware.and_then(|()| t.vmware()));
-    }
-    let red = t.red.borrow();
-    say(&format!(
-        "vm-test {}, {} checks:",
-        if red.is_empty() { "passed" } else { "FAILED" },
-        t.done.borrow().len() + red.len()
-    ));
-    for d in t.done.borrow().iter() {
+    let (ok, red) = groups::verdict(&wanted, &results);
+    say(&if red.is_empty() {
+        format!("vm-test passed, {} checks:", ok.len())
+    } else {
+        format!("vm-test FAILED, {} checks ok, {} red:", ok.len(), red.len())
+    });
+    for d in &ok {
         println!("   ok  {d}");
     }
-    for r in red.iter() {
+    for r in &red {
         println!("   RED {r}");
     }
+    say(&format!("{} s", run.started.elapsed().as_secs()));
     if red.is_empty() {
         Ok(())
     } else {
         Err(format!("FAILED: {}", red.join("; ")).into())
     }
+}
+
+/// Serial logs, check lines and the machine state of an earlier run.
+fn fresh_logs(out: &Path) -> Res<()> {
+    for e in fs::read_dir(out)? {
+        let p = e?.path();
+        if p.extension().is_some_and(|x| x == "log" || x == "tar") {
+            fs::remove_file(p)?;
+        }
+    }
+    Ok(())
+}
+
+impl Run {
+    fn group(&self, group: &'static Group, state: &dyn Fn()) -> Outcome {
+        let test = Host::start(group.name).map(|host| Test {
+            run: self,
+            host,
+            said: RefCell::default(),
+            live: self.out.join(format!("checks-{}.log", group.name)),
+        });
+        match test {
+            Ok(t) => {
+                if let Err(e) = t.flow(group.name, state) {
+                    let e = e.to_string();
+                    t.note(format!("   RED {}: {e}", group.name));
+                    let first = e.lines().next().unwrap_or_default().to_string();
+                    t.said.borrow_mut().red.push(first);
+                }
+                t.said.take()
+            }
+            Err(e) => Outcome {
+                log: vec![format!("   RED {}: {e}", group.name)],
+                red: vec![format!("its container did not start: {e}")],
+                ..Outcome::default()
+            },
+        }
+    }
+}
+
+/// The file behind an argument. A name without a file is an error: a group that needs it must not pass by being left out.
+fn path_argument(args: &[String], name: &str) -> Res<Option<PathBuf>> {
+    let Some(at) = args.iter().position(|a| a == name) else {
+        return Ok(None);
+    };
+    let path = args.get(at + 1).map(PathBuf::from);
+    path.filter(|p| p.is_file())
+        .map(Some)
+        .ok_or_else(|| format!("{name} needs the path of a file").into())
 }
 
 /// Versions of the good and the bad update. After a release candidate comes the release itself.
@@ -129,11 +210,54 @@ fn updates(v: &semver::Version) -> [semver::Version; 2] {
     [first, first + 1].map(|n| semver::Version::new(v.major, v.minor, v.patch + n))
 }
 
-impl Test {
+impl Test<'_> {
+    fn flow(&self, group: &str, state: &dyn Fn()) -> Res<()> {
+        if !matches!(group, "network" | "attack" | "upgrade") {
+            self.host
+                .c
+                .copy_in(&self.run.out.join("test.iso"), "/vm/test.iso")?;
+        }
+        match group {
+            "uefi" => self.uefi(state),
+            "network" => self.network(),
+            "attack" => self.attack(),
+            "bios" => self.bios(),
+            "vmware" => {
+                let firmware = crate::firmware::with_pvscsi()?;
+                self.host.c.copy_in(&firmware, crate::vm::PVSCSI_FIRMWARE)?;
+                self.vmware()
+            }
+            "short" => self.short(),
+            "reset" => self.reset(),
+            "clock" => self.clock(),
+            "upgrade" => {
+                let old = self.run.old_iso.as_ref().ok_or("no --old-iso")?;
+                self.host.c.copy_in(old, "/vm/old.iso")?;
+                self.upgrade()
+            }
+            _ => Err("no such group".into()),
+        }
+    }
+
+    /// A line of this group: kept for its block and written at once, so that a stopped run shows where it was.
+    fn note(&self, line: String) {
+        let live = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.live)
+            .and_then(|mut f| writeln!(f, "{line}"));
+        if let Err(e) = live {
+            println!("   the line of a group could not be written: {e}");
+        }
+        self.said.borrow_mut().log.push(line);
+    }
+    fn say(&self, text: &str) {
+        self.note(format!("== {text}"));
+    }
     fn ok(&self, what: &str) {
-        let line = format!("{what} ({} s)", self.started.elapsed().as_secs());
-        println!("   ok  {line}");
-        self.done.borrow_mut().push(line);
+        let seconds = self.run.started.elapsed().as_secs();
+        self.note(format!("   ok  {what} ({seconds} s)"));
+        self.said.borrow_mut().ok.push((what.to_string(), seconds));
     }
     fn check(&self, good: bool, what: &str) -> Res<()> {
         if !good {
@@ -142,43 +266,22 @@ impl Test {
         self.ok(what);
         Ok(())
     }
-    /// The error of one kind of machine is red at the end; the other kinds still run.
-    fn part(&self, name: &str, result: Res<()>) {
-        if let Err(e) = result {
-            println!("   RED {name}: {e}");
-            let first = e.to_string().lines().next().unwrap_or_default().to_string();
-            self.red.borrow_mut().push(format!("{name}: {first}"));
-        }
-    }
     /// A check that the rest of the run does not depend on: red at the end, after the other checks have run.
     fn check_later(&self, good: bool, what: &str) {
         if good {
             self.ok(what);
         } else {
-            println!("   RED {what}");
-            self.red.borrow_mut().push(what.to_string());
+            self.note(format!("   RED {what}"));
+            self.said.borrow_mut().red.push(what.to_string());
         }
     }
     fn log(&self, name: &str) -> PathBuf {
-        self.out.join(format!("{name}.log"))
-    }
-    fn fresh_logs(&self, start: &str) -> Res<()> {
-        for e in fs::read_dir(&self.out)? {
-            let p = e?.path();
-            if p.extension().is_some_and(|x| x == "log")
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(start))
-            {
-                fs::remove_file(p)?;
-            }
-        }
-        Ok(())
+        self.run.out.join(format!("{name}.log"))
     }
 
     fn setup_medium(&self, kind: Kind, disk_key: DiskKey) -> Res<()> {
         let key = match disk_key {
-            DiskKey::Recovery => format!("recovery_key = \"{}\"\n", self.recovery.expose()),
+            DiskKey::Recovery => format!("recovery_key = \"{}\"\n", self.run.recovery.expose()),
             DiskKey::TpmOff => "tpm = \"off\"\n".into(),
             DiskKey::Unsaid => String::new(),
         };
@@ -186,9 +289,13 @@ impl Test {
             "version = 1\nlanguage = \"en\"\ndisk = \"{}\"\nconsole_password = \"{}\"\nserial_console = true\n{key}timezone = \"Asia/Ho_Chi_Minh\"\nfinish = \"power_off\"\n\
              [network]\nhostname = \"vault\"\naddress = \"10.0.2.50/24\"\ngateway = \"10.0.2.2\"\ndns = [\"10.0.2.3\"]\n[firewall]\nclients = [\"10.0.2.0/24\"]\n",
             kind.disk(),
-            self.password.expose()
+            self.run.password.expose()
         );
-        let f = self.out.join("sv-setup.toml");
+        // Its own file: two groups write one at the same time.
+        let f = self
+            .run
+            .out
+            .join(format!("sv-setup-{}.toml", self.host.c.name));
         fs::write(&f, text)?;
         let r = self
             .host
@@ -208,7 +315,7 @@ impl Test {
         }
         if vm.either(&["--- Console password ---", next], 60)?.0 == 0 {
             vm.expect("> ", 10)?;
-            vm.send(self.password.expose())?;
+            vm.send(self.run.password.expose())?;
             vm.expect(next, 60)?;
         }
         Ok(())
@@ -230,26 +337,15 @@ impl Test {
         Ok(())
     }
 
-    fn change_address(&self, vm: &mut Vm<'_>, address: &str) -> Res<()> {
-        self.action(vm, NETWORK, None, "--- Host name ---")?;
-        vm.expect("> ", 10)?;
-        vm.send("")?;
-        vm.pick("IP address", 1)?;
-        vm.answer("IP address", address)?;
-        for title in ["Gateway", "VLAN", "DNS servers", "Time servers (NTP)"] {
-            vm.answer(title, "")?;
-        }
-        Ok(())
-    }
-
-    fn uefi(&self) -> Res<()> {
-        say("UEFI with Secure Boot and TPM, unattended");
-        self.fresh_logs("uefi")?;
+    /// The chain of one machine: installation, updates and the way back.
+    fn uefi(&self, state: &dyn Fn()) -> Res<()> {
+        self.say("UEFI with Secure Boot and TPM, unattended");
         let kind = Kind::Uefi;
         self.host.new_machine()?;
         let install = Media {
             iso: Some("/vm/test.iso"),
             second: Some("/vm/setup.img"),
+            ..Media::default()
         };
 
         self.setup_medium(kind, DiskKey::Unsaid)?;
@@ -289,7 +385,7 @@ impl Test {
         self.host.medium(
             "/vm/good.img",
             "SVUPDATE",
-            &self.out.join("good.svu"),
+            &self.run.out.join("good.svu"),
             "update.svu",
         )?;
         let mut vm = self.host.boot(
@@ -297,14 +393,15 @@ impl Test {
             Media {
                 iso: None,
                 second: Some("/vm/good.img"),
+                ..Media::default()
             },
             &self.log("uefi-4-update"),
         )?;
         vm.expect("=== Console ===", 300)?;
         let s = vm.wait_state("https://10.0.2.50/", 60)?;
-        vm.picture(&self.out.join("console.png"))?;
+        vm.picture(&self.run.out.join("console.png"))?;
         self.check(
-            s.contains(&format!("SR Vault {}", self.versions[0]))
+            s.contains(&format!("SR Vault {}", self.run.versions[0]))
                 && s.contains("slot: a")
                 && s.contains("host: vault"),
             "first start from the disk, TPM opened the data partition",
@@ -319,7 +416,11 @@ impl Test {
             measure::complete(&self.host.luks_header()?),
             "after the first start the TPM asks for the programs, Secure Boot and the files of the start",
         )?;
-        let vault = self.set_up(&mut vm)?;
+        let with_update = Media {
+            second: Some("/vm/good.img"),
+            ..Media::default()
+        };
+        let (mut vm, vault) = self.set_up(vm, kind, "uefi", with_update)?;
 
         self.action(
             &mut vm,
@@ -336,7 +437,7 @@ impl Test {
             .host
             .boot(kind, Media::default(), &self.log("uefi-5-new-version"))?;
         vm.expect("=== Console ===", 300)?;
-        let s = vm.wait_state(&format!("{}: active", self.versions[1]), 120)?;
+        let s = vm.wait_state(&format!("{}: active", self.run.versions[1]), 120)?;
         self.check(
             s.contains("slot: b"),
             "a good update starts in the other slot and stays",
@@ -350,89 +451,17 @@ impl Test {
         let closed = [8022, 8080, 8111, 8355].iter().all(|p| !self.host.open(*p));
         self.check(closed, "nothing answers on ports 22, 80, 111 and 5355")?;
 
-        for (slot, version) in [("slot: a", 0), ("slot: b", 1)] {
-            let title = "Go back to the previous version";
-            self.action(&mut vm, PREVIOUS, Some(title), "OK")?;
-            vm.wait_off(120)?;
-            drop(vm);
-            let log = self.log(&format!("uefi-5-previous-{version}"));
-            vm = self.host.boot(kind, Media::default(), &log)?;
-            vm.expect("=== Console ===", 300)?;
-            // A closed data partition would show no address.
-            let s = vm.wait_state("https://10.0.2.50/", 60)?;
-            let wanted = format!("SR Vault {}", self.versions[version]);
-            self.check(
-                s.contains(slot) && s.contains(&wanted) && !s.contains("LOCKED"),
-                "the previous version starts and the TPM opens the data for it",
-            )?;
-        }
+        // The other two UEFI groups go on from here, with copies of this disk, TPM and firmware variables.
+        self.action(&mut vm, POWER_OFF, Some("Power off"), "OK")?;
+        vm.wait_off(120)?;
+        drop(vm);
+        self.host.save_state(&self.run.state)?;
+        state();
 
-        self.change_address(&mut vm, "10.0.2.3/24")?;
-        let answer = vm.expect("Enter> ", 60)?;
-        vm.send("")?;
-        self.check(
-            answer.contains("Change network: !"),
-            "an address that another machine uses is refused",
-        )?;
-        self.check(
-            self.host.https(8050),
-            "the old address still answers after the refusal",
-        )?;
-
-        self.change_address(&mut vm, "10.0.2.60/24")?;
-        vm.expect("=== Change network ===", 60)?;
-        vm.expect("#> ", 60)?;
-        let mut there = false;
-        for _ in 0..20 {
-            there = there || self.host.https(8060);
-        }
-        self.check(
-            there && !self.host.https(8050),
-            "the new address answers and the old one is gone",
-        )?;
-        let changed = Instant::now();
-        while !self.host.https(8050) {
-            if changed.elapsed() > self.host.scale(180) {
-                return Err("FAILED: the old address did not return without a confirmation".into());
-            }
-        }
-        self.check(
-            !self.host.https(8060),
-            &format!(
-                "without confirmation the old address returned by itself after about {} s",
-                changed.elapsed().as_secs()
-            ),
-        )?;
-        vm.send("2")?;
-        vm.expect("Enter> ", 30)?;
-        vm.send("")?;
-
-        self.change_address(&mut vm, "10.0.2.60/24")?;
-        vm.pick("Change network", 1)?;
-        vm.expect("Enter> ", 60)?;
-        vm.send("")?;
-        vm.wait_state("https://10.0.2.60/", 60)?;
-        self.check(self.host.https(8060), "a confirmed address stays")?;
-        self.change_address(&mut vm, "10.0.2.50/24")?;
-        vm.pick("Change network", 1)?;
-        vm.expect("Enter> ", 60)?;
-        vm.send("")?;
-        vm.wait_state("https://10.0.2.50/", 60)?;
-
-        self.action(&mut vm, CLIENTS, None, "--- Allowed networks ---")?;
-        vm.expect("> ", 10)?;
-        vm.send("10.99.0.0/16")?;
-        vm.expect("=== Change network ===", 60)?;
-        vm.expect("#> ", 60)?;
-        self.check(
-            !self.host.https(8050),
-            "a client network without the own computer locks it out",
-        )?;
-        vm.power_cut()?;
         self.host.medium(
             "/vm/bad.img",
             "SVUPDATE",
-            &self.out.join("bad.svu"),
+            &self.run.out.join("bad.svu"),
             "update.svu",
         )?;
         let mut vm = self.host.boot(
@@ -440,19 +469,12 @@ impl Test {
             Media {
                 iso: None,
                 second: Some("/vm/bad.img"),
+                ..Media::default()
             },
-            &self.log("uefi-6-after-power-cut"),
+            &self.log("uefi-6-bad-medium"),
         )?;
         vm.expect("=== Console ===", 300)?;
         vm.wait_state("Vault: ", 60)?;
-        let mut there = false;
-        for _ in 0..10 {
-            there = there || self.host.https(8050);
-        }
-        self.check(
-            there,
-            "after a power cut before the confirmation the old settings are back",
-        )?;
 
         self.action(
             &mut vm,
@@ -469,7 +491,7 @@ impl Test {
             .host
             .boot(kind, Media::default(), &self.log("uefi-7-bad-version"))?;
         vm.expect("=== Console ===", 300)?;
-        vm.wait_state(&format!("{}: on trial", self.versions[2]), 60)?;
+        vm.wait_state(&format!("{}: on trial", self.run.versions[2]), 60)?;
         self.ok("the bad update starts on trial");
         vm.wait_off(420)?;
         drop(vm);
@@ -479,34 +501,26 @@ impl Test {
         vm.expect("=== Console ===", 300)?;
         let s = vm.wait_state("the old version is back", 60)?;
         self.check(
-            s.contains(&format!("SR Vault {}", self.versions[1])) && s.contains("slot: b"),
+            s.contains(&format!("SR Vault {}", self.run.versions[1])) && s.contains("slot: b"),
             "a bad update goes back to the old version by itself",
         )?;
         vault.unseal(&self.host)?;
         self.ok("after the way back the same vault is there, closed; its shares open it; secret, owner account and settings are as before");
         self.opens_at_console(&mut vm, &vault)?;
         self.action(&mut vm, POWER_OFF, Some("Power off"), "OK")?;
-        vm.wait_off(120)?;
-        drop(vm);
-
-        self.changed_disk()?;
-
-        // Another TPM is what a copied disk meets.
-        self.host.new_tpm()?;
-        let mut vm = self
-            .host
-            .boot(kind, Media::default(), &self.log("uefi-13-other-tpm"))?;
-        self.locked_until_recovery(&mut vm, "with another TPM")?;
-        vm.power_cut()?;
-        self.opens_by_itself(
-            kind,
-            "uefi-14-new-tpm",
-            "from then on the other TPM opens it",
-        )
+        vm.wait_off(120)
     }
 
-    /// First setup of the real server with the code from the console, which then is gone.
-    fn set_up(&self, vm: &mut Vm<'_>) -> Res<Vault> {
+    /// First setup of the real server with the code from the console, which shows it until the finish of the setup. The
+    /// server restarts the machine on the way, so the caller gets the machine that runs after it.
+    /// `after`: what the machine has after that restart, for example the update medium that stays plugged in.
+    fn set_up<'a>(
+        &'a self,
+        mut vm: Vm<'a>,
+        kind: Kind,
+        name: &str,
+        after: Media<'_>,
+    ) -> Res<(Vm<'a>, Vault)> {
         self.check(
             self.host.https(8050),
             "HTTPS answers on the address of the machine",
@@ -516,21 +530,27 @@ impl Test {
             "the server gives the browser interface, not the placeholder",
         );
         self.host
-            .web_picture(8050, &self.out.join("web-first-setup.png"))?;
+            .web_picture(8050, &self.run.out.join("web-first-setup.png"))?;
         let s = vm.wait_state("Setup code: ", 60)?;
-        let code = s
-            .split_once("Setup code: ")
-            .map_or("", |(_, t)| t.get(..23).unwrap_or_default());
-        let vault = Vault::set_up(&self.host, code)?;
+        let mut vault = Vault::begin(&self.host, setup_code(&s))?;
+        let s = vm.state()?;
+        let shown = s.contains("Setup code: ");
+        vm.wait_off(120)?;
+        drop(vm);
+        let log = self.log(&format!("{name}-setup-restart"));
+        let mut vm = self.host.boot(kind, after, &log)?;
+        vm.expect("=== Console ===", 300)?;
+        let s = vm.wait_state("Setup code: ", 60)?;
+        vault.finish(&self.host, setup_code(&s))?;
         self.ok(
-            "the vault is set up with the setup code from the console, a wrong code is refused; the owner signs in with a second factor and changes settings, a program reads its secret",
+            "the vault is set up in six steps with the setup code from the console: a wrong code is refused, no secret is shown before the finish, the server restarts the machine and the shares open it; the owner signs in with a second factor and changes settings, a program reads its secret",
         );
         let s = vm.state()?;
         self.check(
-            !s.contains("Setup code"),
-            "after the setup the console shows no setup code",
+            shown && !s.contains("Setup code"),
+            "the console shows the setup code until the finish, and none after it, and the old code is refused",
         )?;
-        Ok(vault)
+        Ok((vm, vault))
     }
 
     fn opens_by_itself(&self, kind: Kind, log: &str, what: &str) -> Res<()> {
@@ -541,59 +561,12 @@ impl Test {
         vm.power_cut()
     }
 
-    /// Attack: somebody changes the disk of the switched-off machine and starts it with its own TPM. Slot b is the current one.
-    fn changed_disk(&self) -> Res<()> {
-        const CONFIG: &str = "EFI/debian/grub.cfg";
-        const INITRD: &str = "sv/b/initrd.img";
-        let h = &self.host;
-        let locked = |log: &str, what: &str| -> Res<()> {
-            let mut vm = h.boot(Kind::Uefi, Media::default(), &self.log(log))?;
-            vm.expect("KHÓA", 400)?;
-            vm.expect("#> ", 30)?;
-            self.ok(what);
-            vm.power_cut()
-        };
-
-        // One word that changes nothing: what is refused is the difference, not a word that somebody thought of.
-        h.esp_get(CONFIG, "/vm/grub.cfg")?;
-        h.c.run(&["cp", "/vm/grub.cfg", "/vm/changed"])?;
-        h.c.run(&["sed", "-i", "s/ quiet / quiet sv.test=1 /", "/vm/changed"])?;
-        if h.c.succeeds(&["cmp", "-s", "/vm/grub.cfg", "/vm/changed"]) {
-            return Err("the command line was not changed".into());
-        }
-        h.esp_put("/vm/changed", CONFIG)?;
-        locked(
-            "uefi-9-command-line",
-            "attack: with a changed command line the data partition stays locked",
-        )?;
-        h.esp_put("/vm/grub.cfg", CONFIG)?;
-
-        h.esp_get(INITRD, "/vm/initrd")?;
-        h.c.run(&["cp", "/vm/initrd", "/vm/changed"])?;
-        h.c.run(&["truncate", "-s", "+4", "/vm/changed"])?;
-        h.esp_put("/vm/changed", INITRD)?;
-        locked(
-            "uefi-10-initramfs",
-            "attack: with a changed initramfs the data partition stays locked",
-        )?;
-        h.esp_put("/vm/initrd", INITRD)?;
-
-        h.flip(ROOT_B, 0)?;
-        let mut vm = h.boot(Kind::Uefi, Media::default(), &self.log("uefi-11-root"))?;
-        vm.expect("dm-verity device corrupted", 300)?;
-        self.ok("attack: a changed root file system does not start");
-        vm.power_cut()?;
-        h.flip(ROOT_B, 0)?;
-
-        self.opens_by_itself(
-            Kind::Uefi,
-            "uefi-12-as-before",
-            "the disk as it was before opens again without a key",
-        )
+    fn install_and_start(&self, kind: Kind, name: &str) -> Res<Vm<'_>> {
+        self.install_from(kind, name, "/vm/test.iso", Media::default())
     }
 
-    /// Unattended installation and first start; gives the state of the console.
-    fn install_and_start(&self, kind: Kind, name: &str) -> Res<Vm<'_>> {
+    /// A new machine from an ISO. `start`: what it has when it starts from its disk.
+    fn install_from(&self, kind: Kind, name: &str, iso: &str, start: Media<'_>) -> Res<Vm<'_>> {
         self.host.new_machine()?;
         let disk_key = if kind.tpm().is_some() {
             DiskKey::Recovery
@@ -602,8 +575,10 @@ impl Test {
         };
         self.setup_medium(kind, disk_key)?;
         let install = Media {
-            iso: Some("/vm/test.iso"),
+            iso: Some(iso),
             second: Some("/vm/setup.img"),
+            clock: start.clock,
+            ..Media::default()
         };
         let log = self.log(&format!("{name}-1-install"));
         let mut vm = self.host.boot(kind, install, &log)?;
@@ -613,10 +588,10 @@ impl Test {
         self.ok(&format!("{name}: unattended installation from the ISO"));
 
         let log = self.log(&format!("{name}-2-start"));
-        let mut vm = self.host.boot(kind, Media::default(), &log)?;
+        let mut vm = self.host.boot(kind, start, &log)?;
         vm.expect("=== Console ===", 300)?;
         let s = vm.wait_state("https://10.0.2.50/", 60)?;
-        vm.picture(&self.out.join(format!("{name}.png")))?;
+        vm.picture(&self.run.out.join(format!("{name}.png")))?;
         self.check(
             s.contains("slot: a")
                 && s.contains("host: vault")
@@ -630,17 +605,15 @@ impl Test {
 
     /// The first quarter of an hour of a new machine, for a machine without /dev/kvm.
     fn short(&self) -> Res<()> {
-        say("UEFI with TPM: installation, first start, set up, first secret");
-        self.fresh_logs("short")?;
-        let mut vm = self.install_and_start(Kind::Uefi, "short")?;
-        let vault = self.set_up(&mut vm)?;
+        self.say("UEFI with TPM: installation, first start, set up, first secret");
+        let vm = self.install_and_start(Kind::Uefi, "short")?;
+        let (mut vm, vault) = self.set_up(vm, Kind::Uefi, "short", Media::default())?;
         self.opens_at_console(&mut vm, &vault)?;
         vm.power_cut()
     }
 
     fn vmware(&self) -> Res<()> {
-        say("the devices of VMware with UEFI and TPM, then without the TPM");
-        self.fresh_logs("vmware")?;
+        self.say("the devices of VMware with UEFI and TPM, then without the TPM");
         let mut vm = self.install_and_start(Kind::Vmware, "vmware-tpm")?;
         self.check(
             measure::complete(&self.host.luks_header()?),
@@ -679,7 +652,7 @@ impl Test {
         vm.send("2")?;
         vm.answer(
             "Mở phân vùng dữ liệu bằng khóa khôi phục",
-            self.recovery.expose(),
+            self.run.recovery.expose(),
         )?;
         vm.expect("Enter> ", 120)?;
         vm.send("")?;
@@ -691,14 +664,14 @@ impl Test {
     }
 
     fn bios(&self) -> Res<()> {
-        say("BIOS without TPM, screens of the installer over the serial port");
-        self.fresh_logs("bios")?;
+        self.say("BIOS without TPM, screens of the installer over the serial port");
         self.host.new_machine()?;
         let mut vm = self.host.boot(
             Kind::Bios,
             Media {
                 iso: Some("/vm/test.iso"),
                 second: None,
+                ..Media::default()
             },
             &self.log("bios-1-install"),
         )?;
@@ -735,8 +708,8 @@ impl Test {
         vm.answer("Time servers (NTP)", "-")?;
         vm.answer("Time zone", "")?;
         vm.answer("Allowed networks", "10.0.2.0/24")?;
-        vm.answer("Console password", self.password.expose())?;
-        vm.answer("Console password", self.password.expose())?;
+        vm.answer("Console password", self.run.password.expose())?;
+        vm.answer("Console password", self.run.password.expose())?;
         vm.pick("Console on serial port COM1 too?", 2)?;
         vm.expect("There is no TPM 2.0", 30)?;
         vm.expect("Enter> ", 10)?;
@@ -767,6 +740,7 @@ impl Test {
 
 #[cfg(test)]
 mod tests {
+    use super::path_argument;
     use super::{RESTART, UPDATE, number_of, updates};
 
     #[test]
@@ -775,6 +749,18 @@ mod tests {
         assert_eq!(number_of(UPDATE, screen), Some(5));
         assert_eq!(number_of(RESTART, screen), Some(9));
         assert_eq!(number_of("Power off", screen), None);
+    }
+
+    #[test]
+    fn a_file_argument_without_a_file_is_an_error() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        let here = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let given = path_argument(&args(&["--old-iso", here]), "--old-iso");
+        assert!(given.is_ok_and(|p| p.is_some_and(|p| p.ends_with("Cargo.toml"))));
+        assert!(path_argument(&args(&["--reuse"]), "--old-iso").is_ok_and(|p| p.is_none()));
+        for bad in [&["--old-iso"][..], &["--old-iso", "/no/such.iso"]] {
+            assert!(path_argument(&args(bad), "--old-iso").is_err(), "{bad:?}");
+        }
     }
 
     #[test]

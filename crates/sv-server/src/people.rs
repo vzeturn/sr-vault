@@ -14,7 +14,7 @@ use sv_auth::local::LocalAccount;
 use sv_core::{Actor, Context, KvOp, SecretBytes, Vault};
 use sv_types::{AuthMethod, SubjectKind, SystemRole};
 
-const COLLECTION: &str = "people";
+pub(crate) const COLLECTION: &str = "people";
 /// Each sign-in begins it again. The list changes all day, so with a lasting row every change would be a record of the
 /// audit chain. Without a row the names of the account fall back to its user name.
 const KEEP_MS: i64 = 400 * 86_400_000;

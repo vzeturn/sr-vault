@@ -162,7 +162,7 @@ const LINES: &[Line] = &[
         Vault,
         Good,
         true,
-        "Tài khoản khẩn cấp",
+        "Tài khoản nội bộ",
         "Hai tài khoản đã có mã xác thực.",
         None,
         None,

@@ -24,7 +24,7 @@ Checks in every image build:
 | Good update: other slot, trial, active, HTTPS answers | same |
 | Nothing answers on ports 22, 80, 111, 5355 | same |
 | The server runs with the settings file of the helper; its setup code is on the console | same |
-| Real server: HTTPS answers with the browser interface; a wrong setup code is refused, the one from the console sets the vault up and then is gone | same |
+| Real server, the six steps as the browser does them: a wrong setup code is refused; after the shares and the second factor the console still shows the code; a secret is refused before the finish; the server restarts the machine; shares, sign-in, finish; then the console shows no setup code and the old code is refused | same |
 | Real server: after the update, and after the way back from the bad one, the same vault is there and closed; two of three shares leave it closed, three open it | same |
 | Real server: owner account and changed settings stay over the update and over the way back | same |
 | Real server: closed by the owner, the vault opens with its shares given one by one at the console | same |
@@ -55,8 +55,60 @@ out (build/firmware, about five minutes).
 
 The good update is the release of the version under test when that is a release candidate (0.1.0-rc.1 to 0.1.0), else the next patch.
 
+The checks run in groups, side by side, each in its own container with its own disk, TPM, network and ports (`--jobs`, at most four;
+default from the cores and the free memory of the docker host, two processors and 4 GB for each):
+
+| Group | Starts from | Checks |
+| --- | --- | --- |
+| uefi | an empty disk | installation, first start, setup, good update, ports, bad update and way back, shares at the console |
+| network | a copy of the UEFI machine after the good update | previous version and back, address and client network, power cut |
+| attack | a copy of the same | changed disk, another TPM |
+| bios | an empty disk | the VMware machine with BIOS |
+| vmware | an empty disk | the VMware machines with UEFI |
+
+So the attacks and the changes of the network run on the machine as it is after the good update; the bad update and the way back run on
+the machine without them. Each group writes its lines at once into build/vm/checks-GROUP.log and prints them in one block; one result
+follows. The tools of the machines are a docker image (srvault-vm-tools) that docker keeps from one run to the next.
+
+Cases of the result (unit, `cargo test -p xtask`):
+- Green only when every check of every wanted group passed; the whole run has 46 checks.
+- One red check, or a program error inside a group, makes the run red.
+- A group that never started, because the group it comes after ended without the state, is red, and so is each of its checks.
+- A group that stops early: each check without a result is red. A check that is not in the list is red.
+- Never more groups at once than `--jobs`; a group that comes after another one runs while that one goes on.
+- `--jobs` 0, 5, no number or no value is refused; unknown figures of the docker host mean one group at a time.
+
 Not covered by a machine: Hyper-V (drivers are only checked for presence), VMware itself (the machines above are QEMU with the devices
 of VMware; firmware, TPM and CPU of ESXi are not the real ones), real hardware, the full screen form of the installer (looked at by picture).
+
+## Setting up first (ADR 0006): upgrade, owner reset, clock
+
+Written before the code. `reset` and `clock` are part of the whole run. `upgrade` needs the ISO of the old version:
+`--old-iso PATH` (adds the group to the whole run; without it the run says that the group was not run, and `--only upgrade`
+fails). Its update is the version under test, built and signed in this run, or `--new-update PATH`. A machine accepts only
+what was signed with the key of its own image, so both must fit: an ISO built from the tag v0.1.0-rc.2 with the test key
+and the bundle of this run, or the published ISO and a bundle that the signed release step made.
+
+| Group | Starts from | Cases |
+| --- | --- | --- |
+| upgrade | an empty disk, the ISO of 0.1.0-rc.2 | stuck installation: shares given back, owner account made, one wrong code, nobody signed in. Copied; the copy is updated 1 hour later and another copy 25 hours later: restart, sealed, shares at the console, the setup code is on the console again, the six steps go to the end with the same shares and owner account |
+| upgrade | a second empty disk, the same ISO | vault of rc.2 in use (secret, second factor, program, changed settings): after the update no setup code, the setup is closed to the old setup code, all is there, the second factor works; the way back to rc.2 opens the same |
+| reset | an empty disk, a finished setup | no such menu line while the vault is sealed; a share given twice is refused at once; three shares with a mistyped name change nothing, left alone for five minutes the console drops the shares; a second time the shares are kept and only the name and the password are typed again; then the old password, the old second factor and the old session end; new password and the code shown once set up a new second factor; secret, program and settings are the same; no setup code appears |
+| clock | an empty disk, the machine 7 hours ahead | the right six digits get clock_differs that names the 7 hours; POST /setup/clock with the setup code; the enrolment works; the clock stays right over the restart of the six steps; after the finish the code sets no clock |
+| clock | the same machine, 7 hours ahead again | after the finish nobody gets in; "Change network" with a time server inside the test network (only for this boot the guest may reach its host) puts the clock right and the owner signs in with the same second factor |
+
+Unit tests, no container:
+- Attack: the guest network of every boot is restricted unless the boot asks for the time server.
+- A wrong code that the groups send has six digits and is never the right one.
+- A file argument that names no file is an error, never a group silently left out.
+- The upgrade is in a run only with the ISO of the old version; `--only upgrade` without it fails.
+- The difference of the clocks is read from a `clock_differs` answer with its sign, and from no other answer.
+- The time server of the test answers a request with mode 4, stratum 2, the sender's time as originate time and the clock of
+  its host; a request that is too short gets no answer.
+
+Not built: a copy of a machine made during the setup (password forgotten and phone lost, start again from nothing). A copy
+needs another TPM and the recovery key; both routes are covered on the server level (crates/sv-server/tests/it/setting_up.rs).
+Only a clock that is ahead is tried in a machine; behind is covered on the server level (P6).
 
 ## Release image (unit)
 

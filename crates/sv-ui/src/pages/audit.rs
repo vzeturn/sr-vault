@@ -120,7 +120,7 @@ pub fn page() -> impl IntoView {
                 view! {
                     <tr class="opens" on:click=move |_| open.set(Some(full.clone()))>
                         <td class="nowrap"><button type="button" class="link" on:click=move |e| { e.stop_propagation(); open.set(Some(again.clone())); }>{when(r.time)}</button></td>
-                        <td>{r.actor_display}</td>
+                        <td>{labels::who(&r)}</td>
                         <td>{action_text(r.action)}</td>
                         <td class="opt2 mono">{r.target_name}</td>
                         <td class="opt mono">{r.source_ip}</td>

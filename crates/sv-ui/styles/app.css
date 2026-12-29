@@ -142,7 +142,7 @@ main > section { margin-bottom: var(--s6); }
 .change .icon { width: 14px; height: 14px; }
 .big-count { display: flex; align-items: center; gap: var(--s4); font-size: var(--fs-l); font-weight: 500; }
 .big-count .ring { width: 52px; height: 52px; }
-.system { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: var(--s5); align-items: start; }
+.system { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: var(--s5); align-items: start; }
 .system .sheet { max-width: none; margin: 0; }
 .file-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
 .restore[open] { display: grid; gap: var(--s3); }
@@ -172,7 +172,9 @@ main > section { margin-bottom: var(--s6); }
 .gate aside .brand { margin: 0 0 auto -16px; }
 .gate aside .host { margin-top: auto; font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .gate > main { display: flex; flex-direction: column; padding: var(--s4) var(--s5) var(--s6); background: var(--surface); }
-.gate-top { display: flex; justify-content: flex-end; gap: var(--s3); }
+.gate-top { display: flex; justify-content: flex-end; align-items: center; gap: var(--s3); min-height: 48px; }
+.gate-toast { flex: 1; min-width: 0; }
+.gate-toast .toast { width: fit-content; max-width: 100%; padding: var(--s2) var(--s3); font-size: var(--fs-s); }
 .gate-body { display: grid; gap: var(--s4); width: min(100%, 440px); margin: auto; padding: var(--s5) 0; }
 .gate-body h1 { display: flex; align-items: center; gap: var(--s2); }
 .or { display: flex; align-items: center; gap: var(--s3); color: var(--text-2); font-size: var(--fs-s); }
@@ -184,12 +186,28 @@ main > section { margin-bottom: var(--s6); }
 .shares { display: grid; gap: var(--s2); counter-reset: s; }
 .shares li { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3); background: var(--raised); counter-increment: s; }
 .shares li::before { content: counter(s); font-weight: 600; }
-.shares code { flex: 1; overflow-wrap: anywhere; font-size: var(--fs-xs); }
+.shares code { flex: 1; min-width: 0; word-break: break-all; font-size: var(--fs-xs); }
 .qr { width: 200px; }
 .qr-back { fill: var(--paper); }
 .qr-front { fill: var(--on-paper); }
 .center { display: grid; place-items: center; min-height: 100vh; }
 #boot { padding: var(--s5); }
+
+/* The guide: its steps, its quiet ways out and the clock. */
+.steps { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; }
+.steps li::before { content: counter(step) ". "; font-family: var(--mono); }
+.steps li.done { opacity: 0.7; }
+.steps li.done::after { content: " \2713"; }
+.steps li.now { color: var(--nav-on-text); font-weight: 700; }
+.step-of { margin: 0; color: var(--text-2); font-size: var(--fs-xs); }
+.ways { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); padding-top: var(--s4); font-size: var(--fs-xs); }
+.ways p { flex-basis: 100%; margin: 0; }
+.ticks { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.ticks li { display: grid; grid-template-columns: auto 1fr; gap: var(--s2); align-items: start; }
+.bullets { display: grid; gap: var(--s2); margin: 0; padding-left: 1.3em; list-style: disc; }
+.clock { display: grid; gap: var(--s3); }
+.clock h2 { margin: 0; font-size: var(--fs-l); }
 
 /* Readiness, and the check of the way to Microsoft */
 .first, .from-here { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s5); padding: var(--s4); background: var(--surface); }
@@ -277,6 +295,7 @@ main > section { margin-bottom: var(--s6); }
   .gate { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .gate aside { gap: var(--s2); padding: var(--s4) var(--s5); border-right: 0; border-bottom: 6px solid var(--nav-mark); }
   .gate aside h2 { font-size: var(--fs-l); }
+  .gate aside .steps { display: none; }
   .gate aside .share-ring { width: 84px; height: 84px; }
   .gate aside .share-ring b { font-size: 18px; }
   .gate aside .host, .gate aside > p:not(.brand) { display: none; }
@@ -299,3 +318,11 @@ main > section { margin-bottom: var(--s6); }
   .figures { grid-template-columns: 1fr 1fr; }
   .facts { grid-template-columns: minmax(90px, auto) 1fr; }
 }
+
+/* Way out for a person who cannot get in, and the text that goes to a new person. */
+.lost { display: grid; gap: var(--s2); margin-top: var(--s5); font-size: var(--fs-s); }
+.lost summary { font-weight: 600; }
+.lost details > * + * { margin-top: var(--s2); }
+.lost dt { font-weight: 600; margin-top: var(--s2); }
+.lost dd { margin: 0; }
+.send { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--s4); background: var(--code); color: var(--code-text); font-size: var(--fs-s); line-height: 1.6; }

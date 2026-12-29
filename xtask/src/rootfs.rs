@@ -58,6 +58,8 @@ pub const PACKAGES: &[&str] = &[
     "iputils-arping",
     "kbd",
     "tzdata",
+    // hwclock
+    "util-linux-extra",
 ];
 
 /// Only single files are taken from these: installing them would bring debconf, dbus or keyboard programs.
@@ -312,6 +314,7 @@ pub const NEEDED: &[&str] = &[
     "usr/sbin/e2fsck",
     "usr/sbin/grub-install",
     "usr/sbin/nft",
+    "usr/sbin/hwclock",
     "usr/bin/arping",
     "usr/bin/setfont",
     "usr/share/zoneinfo/Asia/Ho_Chi_Minh",

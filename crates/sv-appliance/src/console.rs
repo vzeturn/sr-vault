@@ -3,7 +3,7 @@ use crate::client::{Client, ClientError};
 use crate::proto::{DataState, ErrorCode, Request, Response, Status, UpdateSource, UpdateState};
 use crate::secret::SecretText;
 use crate::ui::{Lang, Ui};
-use crate::{https, recover, wizard};
+use crate::{https, owner_reset, recover, wizard};
 use std::io;
 use std::path::Path;
 use sv_types::recovery::{ConsoleAnswer, ConsoleRequest};
@@ -53,6 +53,12 @@ fn status(b: &mut dyn Backend) -> Result<Status, ClientError> {
         Response::Status(s) => Ok(*s),
         _ => Err(ClientError::Protocol),
     }
+}
+
+/// The server knows whether the setup is over. The file with the code decides only while the server does not answer: it
+/// can come back with an old copy of the folder.
+fn setup_open(s: &Status, vault: &io::Result<(sv_types::Status, String)>) -> bool {
+    vault.as_ref().map_or(s.setup_open, |(v, _)| v.setup_open)
 }
 
 /// The state lines. In plain text they are "key: value", which the VM test reads too.
@@ -110,19 +116,16 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
                 l.t(", mất cáp", ", no cable")
             }
         ));
-        for ip in &i.addresses {
-            let ip = ip.split('/').next().unwrap_or_default();
-            o.push(if ip.contains(':') {
-                format!("  https://[{ip}]/")
-            } else {
-                format!("  https://{ip}/")
-            });
+        for a in &i.addresses {
+            o.push(format!("  {}", page(a)));
         }
     }
     if s.data != DataState::Open {
         return o;
     }
-    match b.vault() {
+    let vault = b.vault();
+    let setup_open = setup_open(&s, &vault);
+    match vault {
         Ok((v, print)) => {
             let state = match (v.initialised, v.sealed) {
                 (false, _) => l.t("chưa khởi tạo", "not initialised").to_owned(),
@@ -134,32 +137,36 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
                 ),
                 (true, false) => l.t("đang mở", "unsealed").to_owned(),
             };
-            o.push(format!("{}: {state}", l.t("Két", "Vault")));
+            o.push(format!("{}: {state}", l.t("Kho", "Vault")));
             o.push(format!("TLS SHA-256: {print}"));
-            if let Some(reason) = &v.recovery {
+            if v.initialised && v.sealed && v.recovery.is_none() && !setup_open {
+                o.extend(sealed_words(l));
+            }
+            if let Some(reason) = &v.recovery
+                && !setup_open
+            {
                 o.push(format!(
                     "! {}: {reason}",
-                    l.t("Két cần khôi phục", "The vault needs recovery")
+                    l.t("Kho cần khôi phục", "The vault needs recovery")
                 ));
             }
         }
-        Err(_) if s.vault_running => o.push(l.t("Két: đang khởi động", "Vault: starting").into()),
+        Err(_) if s.vault_running => o.push(l.t("Kho: đang khởi động", "Vault: starting").into()),
         Err(_) => o.push(
             l.t(
-                "! Két: dịch vụ không chạy",
+                "! Kho: dịch vụ không chạy",
                 "! Vault: the service is not running",
             )
             .into(),
         ),
     }
-    if s.setup_open
-        && let Ok(Response::SetupCode(Some(c))) = b.call(Request::SetupCode)
-    {
+    if setup_open && let Ok(Response::SetupCode(Some(c))) = b.call(Request::SetupCode) {
         o.push(format!(
             "{}: {}",
-            l.t("Mã thiết lập lần đầu", "Setup code"),
+            l.t("Mã thiết lập", "Setup code"),
             c.expose()
         ));
+        o.extend(setup_words(&s, l));
     }
     if !s.failed_units.is_empty() {
         o.push(format!(
@@ -224,10 +231,10 @@ enum Action {
     Network,
     Clients,
     Unseal,
-    /// The vault asks for it.
+    /// A new owner, and everything else is off (`WaysBack::recover`).
     Recover,
-    /// The vault asks for nothing: for a code that was lost.
-    RecoverAgain,
+    /// A new password for an owner whose account works (`WaysBack::reset_owner`).
+    ResetOwner,
     Update,
     Downgrade,
     Previous,
@@ -261,13 +268,10 @@ impl Action {
             A::Clients => l.t("Đổi mạng được phép kết nối", "Change allowed networks"),
             A::Unseal => l.t("Mở niêm phong bằng mảnh khóa", "Unseal with key shares"),
             A::Recover => l.t(
-                "Khôi phục: tạo tài khoản khẩn cấp mới",
-                "Recovery: make a new emergency account",
+                "Khôi phục: tạo tài khoản nội bộ mới",
+                "Recovery: make a new local account",
             ),
-            A::RecoverAgain => l.t(
-                "Mất mã khôi phục? Làm lại bước khôi phục",
-                "Lost the recovery code? Do the recovery again",
-            ),
+            A::ResetOwner => owner_reset::name(l),
             A::Update => l.t(
                 "Cập nhật từ đĩa (nhãn SVUPDATE)",
                 "Update from medium (label SVUPDATE)",
@@ -286,6 +290,44 @@ impl Action {
             A::PowerOff => l.t("Tắt máy", "Power off"),
         }
         .into()
+    }
+}
+
+impl Action {
+    /// What a person should know before they say yes.
+    fn before(self, l: Lang) -> Vec<String> {
+        let sealed = l.t(
+            "Sau khi khởi động, kho cần các mảnh khóa để mở, nếu không tự mở.",
+            "After the start the vault needs its key shares, unless it opens by itself.",
+        );
+        let medium = l.t(
+            "Đọc tệp update.svu từ đĩa có nhãn SVUPDATE và kiểm tra chữ ký.",
+            "Reads update.svu from the medium labelled SVUPDATE, checks its signature.",
+        );
+        let kept = l.t(
+            "Dữ liệu giữ nguyên. Bản mới chỉ chạy sau khi khởi động lại.",
+            "The data stays. The other version runs only after a restart.",
+        );
+        let words: &[&str] = match self {
+            A::Update => &[medium, kept, l.t("Cập nhật?", "Update?")],
+            A::Downgrade => &[
+                medium,
+                kept,
+                l.t("Cài bản cũ hơn?", "Install an older version?"),
+            ],
+            A::Previous => &[
+                l.t(
+                    "Máy sẽ dùng lại phiên bản trước lần cập nhật gần nhất.",
+                    "The machine goes back to the version before the last update.",
+                ),
+                kept,
+                l.t("Quay về?", "Go back to it?"),
+            ],
+            A::Restart => &[sealed, l.t("Khởi động lại?", "Restart?")],
+            A::PowerOff => &[sealed, l.t("Tắt máy?", "Power off?")],
+            _ => &[],
+        };
+        words.iter().map(|w| (*w).to_owned()).collect()
     }
 }
 
@@ -319,10 +361,11 @@ fn with_login(
     }
 }
 
-fn sure(ui: &mut dyn Ui, l: Lang, title: &str) -> io::Result<bool> {
+/// What the step does, above "No" and "Yes".
+fn sure(ui: &mut dyn Ui, l: Lang, title: &str, words: &[String]) -> io::Result<bool> {
     Ok(ui.menu(
         title,
-        &mut Vec::new,
+        &mut || words.to_vec(),
         &[
             l.t("Không, quay lại", "No, go back").into(),
             l.t("Có", "Yes").into(),
@@ -419,7 +462,8 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
                 None => Ok(()),
             };
         }
-        A::Recover | A::RecoverAgain => return recover::run(ui, b, l),
+        A::Recover => return recover::run(ui, b, l),
+        A::ResetOwner => return owner_reset::run(ui, b, l),
         A::Unseal => {
             let hint = [l
                 .t("Nhập từng mảnh một.", "Give one share at a time.")
@@ -452,7 +496,7 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
                 recovery_key: SecretText::new(k),
             }
         }
-        _ if !sure(ui, l, &name)? => return Ok(()),
+        _ if !sure(ui, l, &name, &a.before(l))? => return Ok(()),
         A::Update => Request::ApplyUpdate {
             source: UpdateSource::Medium,
             allow_downgrade: false,
@@ -468,9 +512,117 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
     // Without the data partition there is no password to check, and these are the only ways on.
     match with_login(ui, b, l, &request)? {
         None => Ok(()),
-        Some(Ok(_)) => ui.message(&name, &["OK".into()]),
+        Some(Ok(_)) => {
+            let mut words = vec!["OK".to_owned()];
+            if matches!(a, A::Update | A::Downgrade | A::Previous) {
+                words.extend(ready_words(b, l));
+            }
+            ui.message(&name, &words)
+        }
         Some(Err(e)) => ui.message(&name, &[format!("! {e}")]),
     }
+}
+
+/// After an update: which version waits, and what is still to do.
+fn ready_words(b: &mut dyn Backend, l: Lang) -> Vec<String> {
+    let mut o = vec![];
+    if let Ok(Status {
+        update: UpdateState::Ready { version },
+        ..
+    }) = status(b)
+    {
+        o.push(format!(
+            "{} {version}.",
+            l.t(
+                "Đã kiểm tra và ghi xong bản",
+                "Checked and written: version"
+            )
+        ));
+    }
+    o.push(
+        l.t(
+            "Chọn \"Khởi động lại\" ở menu để dùng bản này.",
+            "Choose \"Restart\" in the menu to use it.",
+        )
+        .into(),
+    );
+    o.push(
+        l.t(
+            "Sau đó mở kho bằng các mảnh khóa, nếu kho không tự mở.",
+            "Then open the vault with the key shares, unless it opens by itself.",
+        )
+        .into(),
+    );
+    o
+}
+
+/// A sealed vault cannot say whether its setup is finished, and somebody may wait for the code just here.
+fn sealed_words(l: Lang) -> [String; 2] {
+    [
+        l.t(
+            "Mở trang của kho và nhập đủ các mảnh khóa.",
+            "Open the page of the vault and enter the key shares.",
+        )
+        .into(),
+        l.t(
+            "Nếu cài đặt chưa xong, mã thiết lập hiện ở đây sau khi kho mở.",
+            "If the setup is not finished, its code shows here once the vault is open.",
+        )
+        .into(),
+    ]
+}
+
+/// The page of the vault at an address of an interface ("10.0.0.20/24").
+fn page(address: &str) -> String {
+    let ip = address.split('/').next().unwrap_or_default();
+    if ip.contains(':') {
+        format!("https://[{ip}]/")
+    } else {
+        format!("https://{ip}/")
+    }
+}
+
+/// What to do with the setup code.
+fn setup_words(s: &Status, l: Lang) -> [String; 2] {
+    let first = s.interfaces.iter().flat_map(|i| &i.addresses).next();
+    let open = match (first.map(|a| page(a)), l) {
+        (Some(p), Lang::Vi) => format!("Mở {p}, nhập mã này."),
+        (Some(p), Lang::En) => format!("Open {p} and type this code."),
+        (None, Lang::Vi) => "Chưa có địa chỉ mạng: chọn đổi mạng trước.".into(),
+        (None, Lang::En) => "No network address yet: change the network first.".into(),
+    };
+    let until = l.t(
+        "Mã dùng được cho đến khi thiết lập xong.",
+        "The code is good until the setup is finished.",
+    );
+    [open, until.into()]
+}
+
+/// What the menu offers in this state of the machine and of the vault.
+fn offered(b: &mut dyn Backend, s: Option<&Status>) -> Vec<Action> {
+    let mut actions: Vec<Action> = match s.map(|s| s.data) {
+        None => vec![A::Refresh],
+        Some(DataState::Open) => OPEN.to_vec(),
+        Some(DataState::Locked) => LOCKED.to_vec(),
+        Some(DataState::Damaged) => DAMAGED.to_vec(),
+    };
+    if s.is_some_and(|s| s.data == DataState::Open)
+        && let Ok((v, _)) = b.vault()
+        // While the setup is open the setup code is the way.
+        && v.initialised
+        && !v.setup_open
+        && let Ok(now) = b.recovery(&ConsoleRequest::default())
+    {
+        // The rule of the server, so nothing is offered that it would refuse. Where both are open the step that switches
+        // nothing off comes first.
+        match (now.ways.reset_owner, now.ways.recover) {
+            (true, true) => actions.extend([A::ResetOwner, A::Recover]),
+            (true, false) => actions.push(A::ResetOwner),
+            (false, true) => actions.insert(1, A::Recover),
+            (false, false) => {}
+        }
+    }
+    actions
 }
 
 /// One round: state, choice, action, in the language of the installation.
@@ -484,28 +636,21 @@ pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
         }
     });
     ui.language(l);
-    let mut actions: Vec<Action> = match s.as_ref().map(|s| s.data) {
-        None => vec![A::Refresh],
-        Some(DataState::Open) => OPEN.to_vec(),
-        Some(DataState::Locked) => LOCKED.to_vec(),
-        Some(DataState::Damaged) => DAMAGED.to_vec(),
-    };
-    if s.as_ref().is_some_and(|s| s.data == DataState::Open)
-        && let Ok((v, _)) = b.vault()
-        && v.initialised
-    {
-        if v.recovery.is_some() {
-            actions.insert(1, A::Recover);
-        } else if !v.sealed {
-            actions.push(A::RecoverAgain);
-        }
-    }
+    let actions = offered(b, s.as_ref());
     let items: Vec<String> = actions.iter().map(|a| a.name(l)).collect();
-    let n = ui.menu(
-        l.t("Bảng điều khiển", "Console"),
-        &mut || view(b, l),
-        &items,
-    )?;
+    let mut just_made = true;
+    // The vault can be opened or set up in the browser while the menu stands here. The list follows, as the lines above it do.
+    let mut view = || {
+        let fits = std::mem::take(&mut just_made) || {
+            let s = status(b).ok();
+            offered(b, s.as_ref()) == actions
+        };
+        fits.then(|| view(b, l))
+    };
+    let n = ui.menu_while(l.t("Bảng điều khiển", "Console"), &mut view, &items)?;
+    let Some(n) = n else {
+        return Ok(());
+    };
     // The state can have changed while the menu was open.
     if let (Some(a), Ok(s)) = (actions.get(n), status(b)) {
         act(ui, b, l, &s, *a)?;
@@ -523,7 +668,7 @@ pub(crate) mod tests {
     use crate::ui::testing::Script;
 
     pub(crate) struct Fake {
-        status: Status,
+        pub(crate) status: Status,
         password: SecretText,
         login: bool,
         got: Vec<String>,
@@ -567,6 +712,9 @@ pub(crate) mod tests {
             };
             match r {
                 Request::Status => Ok(Response::Status(Box::new(self.status.clone()))),
+                Request::SetupCode => Ok(Response::SetupCode(
+                    self.status.setup_open.then(|| code(4).unwrap()),
+                )),
                 Request::Login { password } if password == self.password => {
                     self.login = true;
                     Ok(Response::Done)
@@ -659,6 +807,40 @@ pub(crate) mod tests {
         assert_eq!(b.got, ["Restart"]);
         round(&mut Script::new(&["3", "a share"]), &mut b).unwrap();
         assert_eq!(b.got[1..], ["share".to_string()]);
+    }
+
+    /// "Yes" and "No" alone are no question, and "OK" alone does not say that a restart is still to come.
+    #[test]
+    fn a_step_says_before_what_it_does_and_an_update_after_what_is_left() {
+        for l in [Lang::Vi, Lang::En] {
+            for a in [
+                A::Update,
+                A::Downgrade,
+                A::Previous,
+                A::Restart,
+                A::PowerOff,
+            ] {
+                let words = a.before(l);
+                assert!(words.last().is_some_and(|w| w.ends_with('?')), "{a:?}");
+                assert!(words.len() > 1, "{a:?}");
+            }
+        }
+        let mut b = fake(DataState::Open);
+        let p = b.password.clone();
+        b.status.update = UpdateState::Ready {
+            version: "1.1.0".into(),
+        };
+        let mut ui = Script::new(&["4", "1", p.expose()]);
+        round(&mut ui, &mut b).unwrap();
+        assert!(ui.seen[1].contains("The data stays."), "{}", ui.seen[1]);
+        let last = ui.seen.last().unwrap();
+        for part in ["OK", "1.1.0", "\"Restart\"", "key shares"] {
+            assert!(last.contains(part), "{last}");
+        }
+        // The restart itself needs no such words.
+        let mut ui = Script::new(&["8", "1"]);
+        round(&mut ui, &mut b).unwrap();
+        assert!(!ui.seen.last().unwrap().contains("1.1.0"));
     }
 
     #[test]

@@ -11,7 +11,7 @@ catalogue! {
     two_codes_why: "Đã có nhiều mã sai với tài khoản này. Vì vậy kho cần hai mã liên tiếp từ ứng dụng của bạn." | "There were many wrong codes for this account, so the vault needs two codes in a row from your app.";
     next_code: "Mã kế tiếp" | "Next code";
     wrong_codes: "Số lần nhập sai mã với tài khoản của bạn từ lần đăng nhập trước: {n}." | "Wrong codes entered for your account since your last sign-in: {n}.";
-    wrong_codes_what: "Nếu không phải bạn nhập, có người đang biết mật khẩu của bạn. Hãy báo quản trị viên và đổi mật khẩu ngay." | "If it was not you, somebody knows your password. Tell an administrator and change it at once.";
+    wrong_codes_what: "Nếu chính bạn gõ nhầm thì không cần làm gì. Nếu không phải bạn nhập, có người đang biết mật khẩu của bạn. Hãy báo quản trị viên và đổi mật khẩu ngay." | "If you mistyped it yourself, there is nothing to do. If it was not you, somebody knows your password. Tell an administrator and change it at once.";
     seen: "Đã hiểu" | "Got it";
 
     finishing: "Đang hoàn tất đăng nhập" | "Finishing the sign-in";
@@ -121,16 +121,16 @@ catalogue! {
     needs: "Nút bật mở khi đủ bốn điều này. Như vậy không ai bị khóa ở ngoài." | "The button opens when these four are true, so that nobody is locked out.";
     need_ids: "Hai ID đã được lưu" | "Both ids are saved";
     need_test: "Đăng nhập thử đã đạt trong vòng một ngày qua" | "A test sign-in has passed within the last day";
-    need_way: "Có tài khoản khẩn cấp đã đăng nhập được bằng mã xác thực" | "An emergency account has signed in with a code";
+    need_way: "Có tài khoản nội bộ đã đăng nhập được bằng Mã 6 số" | "A local account has signed in with a code";
     need_saml: "Đăng nhập SAML đang tắt" | "The SAML sign-in is off";
     need_met: "Đủ" | "Done";
     need_open: "Còn thiếu" | "Missing";
     turn_on: "Bật" | "Turn on";
     is_on: "Đang bật. Trang đăng nhập có nút Microsoft." | "It is on. The sign-in page shows the Microsoft button.";
-    no_way: "Không còn tài khoản khẩn cấp nào dùng được. Hãy tạo và đăng nhập thử một tài khoản ngay, nếu không bạn có thể bị khóa ở ngoài." | "No emergency account works any more. Make one and sign in with it now, or you may be locked out.";
+    no_way: "Không còn tài khoản nội bộ nào dùng được. Hãy tạo và đăng nhập thử một tài khoản ngay, nếu không bạn có thể bị khóa ở ngoài." | "No local account works any more. Make one and sign in with it now, or you may be locked out.";
     back_title: "Khi Microsoft không hoạt động" | "When Microsoft does not work";
     back_1: "Mở địa chỉ của kho, thêm /signin?manual=1 ở cuối." | "Open the address of the vault with /signin?manual=1 at the end.";
-    back_2: "Chọn Truy cập khẩn cấp, nhập tài khoản khẩn cấp và mã xác thực." | "Choose Emergency access, enter the emergency account and its code.";
+    back_2: "Chọn \"Đăng nhập bằng tài khoản nội bộ\", nhập tài khoản và Mã 6 số." | "Choose \"Sign in with a local account\", enter the account and its code.";
     back_3: "Vào trang này và tắt đăng nhập Microsoft." | "Come to this page and turn the Microsoft sign-in off.";
     off: "Tắt" | "Turn off";
     off_title: "Tắt đăng nhập Microsoft?" | "Turn off the Microsoft sign-in?";

@@ -329,5 +329,5 @@ fn punish(app: &App, ip: IpAddr) {
     }
     app.limiter.punish(ip, Instant::now());
     app.denials
-        .add(app.limiter.caller(ip).address(), "http.refused", "misuse");
+        .add(app.limiter.caller(ip), "http.refused", "misuse");
 }

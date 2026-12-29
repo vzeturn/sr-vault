@@ -8,13 +8,14 @@
 //! expects to see that event first. When it is not there, the helper has another list (a new installation, a restored
 //! backup, a lost end of the file). The server then reads the list from the start: no new event is held back by an old
 //! number, and what the list still holds is stored once more at most.
+use crate::machine::{Machine, MachineError};
 use crate::state::App;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use sv_appliance::client::{Client, ClientError};
-use sv_appliance::proto::{Event, Request, Response};
+use sv_appliance::proto::{ErrorCode, Event, Request, Response};
 use sv_core::{AuditEvent, Context, KvOp, SecretBytes};
 use sv_types::{Outcome, Severity, Warning};
 use tokio::sync::watch;
@@ -23,7 +24,7 @@ const EVERY: Duration = Duration::from_secs(10);
 /// The longest pause after failures.
 const SLOW: Duration = Duration::from_secs(60);
 const WARN_AFTER_MS: i64 = 5 * 60 * 1000;
-const COLLECTION: &str = "appliance";
+pub(crate) const COLLECTION: &str = "appliance";
 const KEY: &str = "appliance-events";
 /// The most events that one answer may hold.
 const PAGE: usize = 500;
@@ -46,6 +47,43 @@ impl Place {
             time: e.time,
             action: e.action.clone(),
         }
+    }
+}
+
+/// The machine of the appliance: its root helper restarts it and sets its clock.
+pub struct Helper {
+    socket: PathBuf,
+}
+
+impl Helper {
+    #[must_use]
+    pub const fn new(socket: PathBuf) -> Self {
+        Self { socket }
+    }
+
+    fn ask(&self, request: &Request) -> Result<(), MachineError> {
+        let answer = Client::connect(&self.socket).and_then(|mut c| c.call(request));
+        match answer {
+            Ok(_) => Ok(()),
+            Err(ClientError::Refused {
+                code: ErrorCode::Invalid,
+                ..
+            }) => Err(MachineError::Refused),
+            Err(e) => {
+                tracing::error!(error = %e, "the helper of the machine did not do what was asked");
+                Err(MachineError::Failed)
+            }
+        }
+    }
+}
+
+impl Machine for Helper {
+    fn restart(&self) -> Result<(), MachineError> {
+        self.ask(&Request::Restart)
+    }
+
+    fn set_clock(&self, time: sv_types::TimeMs) -> Result<(), MachineError> {
+        self.ask(&Request::SetClock { time })
     }
 }
 

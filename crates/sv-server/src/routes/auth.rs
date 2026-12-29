@@ -8,12 +8,14 @@ use crate::authstore::{Change, audited};
 use crate::back::HOME;
 use crate::dispatch::{self, COOKIE, CSRF_HEADER, Req, bucket, done, ok, set_cookie};
 use crate::error::Fail;
+use crate::identity::LOCAL;
 use crate::limits::Pool;
 use crate::opened::{close, or_closed};
-use crate::setup::{self, wait};
+use crate::setup::wait;
 use crate::state::{App, Auth};
+use crate::way_in::{is_owner, keep_a_way_in};
 use crate::withdrawals::{settle, taking};
-use crate::{identity, people, settings};
+use crate::{first_owner, identity, people, settings};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
@@ -22,7 +24,7 @@ use sv_auth::saml::{BROWSER_COOKIE, SamlStart};
 use sv_auth::session::{NewSession, Session, StepUpPurpose as Purpose};
 use sv_auth::signin::{Realm, SamlOutcome};
 use sv_auth::store::Table;
-use sv_auth::totp::Codes;
+use sv_auth::totp::{Codes, ENROL_CODE_TTL_MS};
 use sv_auth::{AuthError, Refusal, Secret};
 use sv_core::{AuditEvent, Context};
 use sv_types::{
@@ -34,7 +36,6 @@ use zeroize::Zeroizing;
 
 /// Answers of an identity provider hold two signatures, certificates and up to 150 groups.
 const SAML_ANSWER: usize = 256 * 1024;
-const ENROL_CODE_TTL_MS: i64 = 24 * 3_600_000;
 
 pub static ROUTES: &[Route] = &[
     Route::get(
@@ -42,6 +43,7 @@ pub static ROUTES: &[Route] = &[
         Access::Open("the sign-in page shows them"),
         methods,
     )
+    .in_setup()
     .pool(Pool::Open),
     Route::get(
         "/api/v1/auth/saml/start",
@@ -89,6 +91,7 @@ pub static ROUTES: &[Route] = &[
         "auth.password",
         |app, req| password(app, req, Realm::BreakGlass),
     )
+    .in_setup()
     .pool(Pool::SignIn)
     .json(SMALL),
     Route::post(
@@ -97,6 +100,7 @@ pub static ROUTES: &[Route] = &[
         "auth.sign_in",
         totp,
     )
+    .in_setup()
     .pool(Pool::SignIn)
     .json(SMALL),
     Route::post(
@@ -107,6 +111,7 @@ pub static ROUTES: &[Route] = &[
         "auth.enrol",
         enrol,
     )
+    .in_setup()
     .pool(Pool::SignIn)
     .json(SMALL),
     Route::post(
@@ -115,18 +120,21 @@ pub static ROUTES: &[Route] = &[
         "auth.step_up",
         step_up,
     )
+    .in_setup()
     .json(SMALL),
     Route::post(
         "/api/v1/auth/logout",
         Access::Person("ends the own session"),
         "auth.sign_out",
         logout,
-    ),
+    )
+    .in_setup(),
     Route::get(
         "/api/v1/auth/me",
         Access::Person("shows the own session"),
         me,
-    ),
+    )
+    .in_setup(),
     Route::post(
         "/api/v1/auth/enrol-codes",
         Access::Roles(&[SystemRole::Owner, SystemRole::Admin]),
@@ -449,26 +457,38 @@ fn totp(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let mut input: TotpAnswer = req.json()?;
     let ticket = Secret::new(std::mem::take(&mut input.ticket));
     let typed = Typed::new(std::mem::take(&mut input.code), input.next_code.take());
+    let _turn = first_owner::turn_of_owner(app);
     let auth = app.auth()?;
     let sign_in = &auth.sign_in;
+    first_owner::follow_the_clock(app, &auth, &req.ctx, ticket.expose())?;
+    let refused = |e| refuse(app, req, "auth.sign_in", None, e);
     let mut enrolled = false;
     let new = match sign_in.second_factor(ticket.expose(), typed.codes(), req.ip) {
         Err(AuthError::Refused(Refusal::TicketInvalid)) => {
             enrolled = true;
-            sign_in.enrol_confirm(ticket.expose(), typed.codes().code, req.ip)
+            let code = typed.codes().code;
+            sign_in
+                .enrol_confirm(ticket.expose(), code, req.ip)
+                .map_err(|e| {
+                    // A clock that is hours off would keep the first owner out. The try is refused all the same.
+                    let wrong = matches!(e, AuthError::Refused(Refusal::BadTotp));
+                    let refused = refused(e);
+                    (wrong && app.setup_is_open())
+                        .then(|| sign_in.enrolment_off_by(ticket.expose(), code).ok()?)
+                        .flatten()
+                        .map_or(refused, Fail::clock_differs)
+                })?
         }
-        other => other,
-    }
-    .map_err(|e| refuse(app, req, "auth.sign_in", None, e))?;
+        // Whoever has only the password must not hear what is wrong with the digits (PA15).
+        other => other.map_err(refused)?,
+    };
     let mut event = AuditEvent::new("auth.sign_in", Outcome::Success);
     let link = new.link.as_ref().map(microsoft::link);
     if let Some(l) = &link {
         event = event.detail("link", if l.made { "made" } else { "waits" });
     }
     opened(app, &auth, req, &new, event, |s| {
-        if enrolled {
-            setup::owner_enrolled(app, &req.ctx, &s.principal)?;
-        }
+        first_owner::signed_in(app, &req.ctx, &s.principal.id, enrolled)?;
         ok(&SignedIn {
             me: describe(app, s, new.wrong_codes)?,
             link: link.clone(),
@@ -484,6 +504,7 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .enrol_code
         .take()
         .map(|c| Secret::new(c.trim().to_owned()));
+    let _turn = first_owner::turn_of_owner(app);
     let auth = app.auth()?;
     let (ctx, begun) = match code.filter(|c| !c.is_empty()) {
         // Signed in at Microsoft without a second factor so far: the session stands for the first factor.
@@ -496,8 +517,11 @@ fn enrol(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
                 .oidc_enrol_begin(token.expose(), code.expose(), req.ip);
             (ctx, wait(begun))
         }
+        Some(code) if app.setup_is_open() => {
+            let begun = first_owner::enrol(app, &auth, req, ticket.expose(), code.expose())?;
+            (req.ctx.clone(), begun)
+        }
         Some(code) => {
-            let code = setup::owner_enrol_code(app, code.expose())?.unwrap_or(code);
             let sign_in = &auth.sign_in;
             let begun = sign_in.enrol_begin(ticket.expose(), code.expose(), req.ip);
             (req.ctx.clone(), begun)
@@ -556,6 +580,7 @@ fn me(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn enrol_code(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     const ACTION: &str = "auth.enrol_code";
     let input: EnrolCodeRequest = req.json()?;
+    let _turn = app.accounts();
     settle(app)?;
     let who = people::find(&app.vault, &input.username)?;
     people::guard(app, &req.ctx, &[&who.id], ACTION)?;
@@ -566,6 +591,11 @@ fn enrol_code(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         _ => sign_in.people().person_of(&who.id)?,
     };
     let enrolled = sign_in.totp().is_enrolled(&factor)?;
+    if let Some(id) = who.id.strip_prefix(LOCAL).filter(|_| enrolled)
+        && is_owner(app, &req.ctx, id)?
+    {
+        keep_a_way_in(app, &auth, &req.ctx, id)?;
+    }
     let event = AuditEvent::new(ACTION, Outcome::Success)
         .target(&who.id, Some(&who.login))
         .detail("replaces_factor", enrolled);

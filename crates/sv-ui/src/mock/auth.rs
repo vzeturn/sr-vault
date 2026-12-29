@@ -86,11 +86,11 @@ fn redeem(verifier: String) -> MicrosoftRedeem {
 
 impl Store {
     /// What /settings/microsoft answers. "msoff" is not switched on yet, "mstested" has passed the test as well, and in
-    /// "msnoway" no emergency account works.
+    /// "msnoway" the test has passed but no local account can sign in.
     pub fn microsoft_settings(&mut self, verb: Verb, parts: &[&str], json: &str, now: i64) -> Out {
         let stored = self.settings.get("microsoft").cloned().unwrap_or_default();
         let mut x: MicrosoftSettings = serde_json::from_value(stored).map_err(|_| MISSING)?;
-        let tested = self.scene == "mstested";
+        let tested = matches!(self.scene.as_str(), "mstested" | "msnoway");
         let way_back = self.scene != "msnoway";
         match (verb, parts) {
             (Get, []) => {}
@@ -180,7 +180,7 @@ impl Store {
                 self.linking = Some(same);
                 ok(&MicrosoftLinkFactor {
                     ticket: self.made_up(24),
-                    enrolled: r.username != "moi",
+                    enrolled: r.username != "moi" && !self.setup_without_factor(),
                     microsoft: "minh.anh@corp.example".into(),
                     directory: r.username.clone(),
                     needs_administrator: !same,
@@ -227,8 +227,8 @@ impl Store {
     pub fn auth(&mut self, verb: Verb, parts: &[&str], json: &str, now: i64) -> Out {
         match (verb, parts) {
             (Get, ["methods"]) => ok(&AuthMethods {
-                saml: !matches!(self.scene.as_str(), "auto" | "onlysso"),
-                ldap: self.scene != "onlysso",
+                saml: !matches!(self.scene.as_str(), "auto" | "onlysso" | "onlylocal"),
+                ldap: !matches!(self.scene.as_str(), "onlysso" | "onlylocal"),
                 local: self.scene != "onlysso",
                 sso_label: "Microsoft".into(),
                 microsoft: matches!(self.scene.as_str(), "auto" | "onlysso"),
@@ -245,9 +245,15 @@ impl Store {
                 if r.password.len() < 4 {
                     return Err((401, "bad_credentials"));
                 }
+                // This name stands for a second person, who may see less.
+                let who = if r.username == "vanhanh" {
+                    "vanhanh-"
+                } else {
+                    ""
+                };
                 ok(&NextFactor {
-                    ticket: self.made_up(24),
-                    enrolled: r.username != "moi",
+                    ticket: format!("{who}{}", self.made_up(24)),
+                    enrolled: r.username != "moi" && !self.setup_without_factor(),
                 })
             }
             (Post, ["totp", "enrol"]) => {
@@ -272,6 +278,13 @@ impl Store {
                 let r: TotpAnswer = body(json)?;
                 two_codes(&r.code, r.next_code.as_deref(), 401)?;
                 self.sign_in(now, false);
+                if r.ticket.starts_with("vanhanh-")
+                    && let Some(me) = self.me.as_mut()
+                {
+                    me.id = "u-2".into();
+                    me.roles = vec![SystemRole::Operator];
+                }
+                self.setup_signed_in();
                 let mut me = self.me.clone().ok_or(MISSING)?;
                 me.wrong_codes = if r.next_code.is_some() { 3 } else { 0 };
                 let link = self.linking.take().map(|made| MicrosoftLink {
@@ -296,6 +309,8 @@ impl Store {
                 self.me = None;
                 NONE
             }
+            // "nobody" stands for a name that has never tried to sign in.
+            (Post, ["enrol-codes"]) if json.contains("\"nobody\"") => Err((400, "invalid")),
             (Post, ["enrol-codes"]) => ok(&EnrolCode {
                 code: self.made_up(12),
                 expires_at: now + 24 * HOUR,

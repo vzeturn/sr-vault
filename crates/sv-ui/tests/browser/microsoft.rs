@@ -20,10 +20,7 @@ pub const CASES: &[Case] = &[
         })?;
         run.page("ms-noway", |p| {
             p.open("/?mock=msnoway#/settings/microsoft")?;
-            locked(
-                p,
-                "Có tài khoản khẩn cấp đã đăng nhập được bằng mã xác thực",
-            )
+            locked(p, "Có tài khoản nội bộ đã đăng nhập được bằng Mã 6 số")
         })?;
         run.page("ms-switch", switch)
     }),

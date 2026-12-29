@@ -2,12 +2,11 @@
 catalogue! {
     []
     wait_title: "Kho đang chờ khôi phục" | "The vault waits for its recovery";
-    wait_text: "Kho đang chờ được khôi phục tại máy chủ. Người giữ mảnh khôi phục làm việc này trên màn hình của máy chủ, không nhập mảnh ở trang này." | "The vault waits for its recovery on the console. The holders of recovery shares do this on the screen of the server; no share is entered on this page.";
     wait_after: "Trang này tự chuyển sang đăng nhập khi khôi phục xong." | "This page goes on to the sign-in by itself when the recovery is done.";
     side_title: "Khôi phục" | "Recovery";
-    side_text: "Kho không chứng minh được dữ liệu đã lưu nên chưa cho ai đăng nhập." | "The vault cannot prove its stored data, so nobody can sign in yet.";
+    side_text: "Kho chưa kiểm tra được dữ liệu của mình là đúng nên chưa cho ai đăng nhập." | "The vault cannot yet confirm that its data is genuine, so nobody can sign in.";
 
-    off_ways: "Từ khi khôi phục, các cách đăng nhập sau đang tắt: {ways}. Hãy dùng tài khoản khẩn cấp; chủ sở hữu bật lại bằng cách xác nhận cài đặt." | "Since the recovery these ways to sign in are off: {ways}. Use the emergency account; an owner switches them on again by confirming their settings.";
+    off_ways: "Từ khi khôi phục, các cách đăng nhập sau đang tắt: {ways}. Hãy dùng tài khoản nội bộ; chủ sở hữu bật lại bằng cách xác nhận cài đặt." | "Since the recovery these ways to sign in are off: {ways}. Use a local account; an owner switches them on again by confirming their settings.";
     way_ldap: "tài khoản miền" | "domain account";
 
     title: "Chờ xác nhận sau khôi phục" | "Waiting to be confirmed after the recovery";
@@ -48,6 +47,6 @@ catalogue! {
     act_may_be_lost: "Có bản ghi đã mất, không rõ là bản ghi nào" | "A record is gone, nobody knows which one";
     act_settings_seen: "Chủ kho đã xem lại các cài đặt" | "The owner looked the settings through";
     act_reviewed: "Đã xem lại sau khi phục hồi" | "Looked through after a restore";
-    err_off: "Cách đăng nhập này đang tắt từ khi khôi phục. Chủ sở hữu phải xác nhận cài đặt của nó. Hãy dùng tài khoản khẩn cấp." | "This way to sign in is off since a recovery. An owner must confirm its settings. Use the emergency account.";
+    err_off: "Cách đăng nhập này đang tắt từ khi khôi phục. Chủ sở hữu phải xác nhận cài đặt của nó. Hãy dùng tài khoản nội bộ." | "This way to sign in is off since a recovery. An owner must confirm its settings. Use a local account.";
     err_restarting: "Đã phục hồi bản sao lưu. Máy chủ đang khởi động lại." | "A backup was restored. The server starts again.";
 }

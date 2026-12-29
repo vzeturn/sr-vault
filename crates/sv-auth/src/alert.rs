@@ -74,6 +74,8 @@ pub enum Alert {
     /// So many different key ids that they are not told one by one any more: somebody makes them up, and
     /// a new key of Microsoft could be among them. Raised at most every ten minutes.
     SigningKeysUnknown,
+    /// An owner got a new password and a new enrolment code with shares, at the console.
+    OwnerReset { account: String },
 }
 
 impl Alert {
@@ -95,6 +97,7 @@ impl Alert {
             Self::SigningKeyRemoved { .. } => "signing_key_removed",
             Self::SigningKeyUnknown { .. } => "signing_key_unknown",
             Self::SigningKeysUnknown => "signing_keys_unknown",
+            Self::OwnerReset { .. } => "owner_reset",
         }
     }
 }

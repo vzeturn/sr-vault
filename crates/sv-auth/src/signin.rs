@@ -20,6 +20,7 @@ use sv_types::AuthMethod;
 mod keys;
 mod microsoft;
 mod requests;
+mod setup;
 pub use microsoft::{LinkPreview, OidcOutcome, OidcRefused};
 
 /// Which list of accounts the person chose. The answer never says that a name is on the other one.

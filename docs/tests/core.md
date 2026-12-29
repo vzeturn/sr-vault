@@ -13,6 +13,13 @@ Written before the code. Attack cases are marked (A). "Where" names the test fil
 | E7 | Newer schema on disk is refused; older schema is migrated in one transaction; a failing migration changes nothing | store unit |
 | E8 | The database file is readable by the owner only | seal |
 
+## What the setup asks of the core (setting_up.rs)
+| # | Case | Where |
+|---|---|---|
+| U1 | The contents name every grant, every row that has not ended, and count the secrets, deleted ones too; a sealed vault tells nothing | setting_up |
+| U2 | (A) The time begins again only for the server itself, with a record in the chain; the chain stays good and the time stays over a restart | setting_up |
+| U3 | (A) With one secret, also a deleted one, the time never goes back | setting_up |
+
 ## Seal
 | # | Case | Where |
 |---|---|---|

@@ -23,6 +23,36 @@ fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(ToString::to_string).collect()
 }
 
+fn some_or_none<T: ToString>(v: &[T], l: Lang) -> String {
+    if v.is_empty() {
+        return l.t("không có", "none").into();
+    }
+    v.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A line of the installer in the language of the person. The journal and the serial port keep the English one.
+pub fn progress_words(line: &str, l: Lang) -> String {
+    if l == Lang::En {
+        return line.to_owned();
+    }
+    if let Some(disk) = line.strip_prefix("disk: erasing ") {
+        return format!("Đang xóa ổ đĩa {disk}");
+    }
+    match line {
+        "check: settings and network" => "Đang kiểm tra cấu hình và mạng",
+        "check: system image" => "Đang kiểm tra tệp hệ thống",
+        "system: writing the image" => "Đang ghi hệ thống",
+        "boot: writing the start files" => "Đang ghi phần khởi động",
+        "data: making the encrypted partition" => "Đang tạo phân vùng dữ liệu mã hóa",
+        "data: binding to the TPM" => "Đang gắn khóa dữ liệu với TPM",
+        other => other,
+    }
+    .to_owned()
+}
+
 /// Comma or space separated values.
 fn list<T: std::str::FromStr>(text: &str) -> Result<Vec<T>, String> {
     text.split([',', ' ', ';'])
@@ -388,7 +418,15 @@ pub fn plan(ui: &mut dyn Ui, l: Lang, m: &Machine<'_>) -> io::Result<Option<Plan
             "Bật console trên cổng serial COM1?",
             "Console on serial port COM1 too?",
         ),
-        &mut Vec::new,
+        &mut || {
+            vec![
+                l.t(
+                    "Chỉ cần khi máy không có màn hình. Không chắc thì chọn \"Không\".",
+                    "Only for a machine without a screen. If in doubt, choose \"No\".",
+                )
+                .into(),
+            ]
+        },
         &yes_no,
     )? == 1;
     let mut recovery_key = None;
@@ -405,7 +443,7 @@ pub fn plan(ui: &mut dyn Ui, l: Lang, m: &Machine<'_>) -> io::Result<Option<Plan
             l.t("Khóa khôi phục", "Recovery key"),
             &[
                 l.t("Máy có TPM: phân vùng dữ liệu được gắn với TPM.", "This machine has a TPM: the data partition is bound to it.").into(),
-                l.t("! Hãy chép lại khóa này và cất an toàn. Mất khóa và TPM đổi là mất dữ liệu.", "! Write this key down and keep it safe. If it is lost and the TPM changes, the data is lost.").into(),
+                l.t("! Khóa chỉ hiện một lần. Hãy chép lại và cất an toàn. Mất khóa và TPM đổi là mất dữ liệu.", "! Shown only once. Write this key down and keep it safe. If it is lost and the TPM changes, the data is lost.").into(),
                 key.expose().to_owned(),
                 l.t("Gõ 4 ký tự cuối của khóa:", "Type the last 4 characters of the key:").into(),
             ],
@@ -435,8 +473,8 @@ pub fn plan(ui: &mut dyn Ui, l: Lang, m: &Machine<'_>) -> io::Result<Option<Plan
         ),
         format!(
             "DNS: {}  NTP: {}  VLAN: {}",
-            n.dns.join(", "),
-            n.ntp.join(", "),
+            some_or_none(&n.dns, l),
+            some_or_none(&n.ntp, l),
             n.vlan.unwrap_or(0)
         ),
         format!("{}: {}", l.t("Múi giờ", "Time zone"), config.timezone),
@@ -556,6 +594,29 @@ mod tests {
             "too small disk is not offered"
         );
         assert!(ui.seen.iter().any(|x| x.starts_with("TPM|!")));
+    }
+
+    /// Every line that the installer writes has its Vietnamese words; a warning ("! ...") stays as it is.
+    #[test]
+    fn the_progress_is_read_in_the_language_of_the_person() {
+        let source = include_str!("install.rs");
+        let lines: Vec<&str> = source
+            .split("(self.progress)(")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').nth(1))
+            .filter(|line| !line.starts_with('!'))
+            .collect();
+        assert!(lines.len() >= 6, "{lines:?}");
+        for line in lines {
+            assert_ne!(progress_words(line, Lang::Vi), line);
+            assert_eq!(progress_words(line, Lang::En), line);
+        }
+        assert_eq!(
+            progress_words("disk: erasing /dev/sda", Lang::Vi),
+            "Đang xóa ổ đĩa /dev/sda"
+        );
+        assert_eq!(some_or_none::<u8>(&[], Lang::Vi), "không có");
+        assert_eq!(some_or_none(&[1, 2], Lang::En), "1, 2");
     }
 
     #[test]

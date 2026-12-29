@@ -298,6 +298,9 @@ pub fn editor(
                     {problem(move || replace.get().then_some(k!(change_values_apart)))}
                 })}
                 {job.error_line()}
+                {move || job.err.get().is_some_and(|e| e.is("forbidden")).then(|| view! {
+                    <p class="hint">{t!(secret_no_right)}</p>
+                })}
                 <footer>
                     {button("btn", k!(cancel), move || close.run(()))}
                     <button type="submit" class="btn primary" disabled=move || job.busy.get()>

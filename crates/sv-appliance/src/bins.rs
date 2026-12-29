@@ -34,7 +34,7 @@ pub fn console() -> ExitCode {
         let mut b = console::Real::default();
         if plain_wanted() {
             loop {
-                console::round(&mut Plain, &mut b)?;
+                console::round(&mut Plain::default(), &mut b)?;
             }
         }
         let mut ui = Tui::new(Lang::Vi)?;
@@ -151,7 +151,7 @@ fn unattended(text: &str) -> Result<Plan, InstallError> {
 fn run_install(ui: &mut dyn Ui, p: &Plan) -> Result<(), InstallError> {
     let title = p.language.t("Đang cài đặt", "Installing");
     let mut show = |t: &str| {
-        let _ = ui.progress(title, t);
+        let _ = ui.progress(title, &wizard::progress_words(t, p.language));
         report(t);
     };
     let mut i = Installer {
@@ -247,7 +247,7 @@ fn installer_run(ui: &mut dyn Ui, set_lang: &mut dyn FnMut(Lang)) -> io::Result<
 
 pub fn installer() -> ExitCode {
     let r = if plain_wanted() {
-        installer_run(&mut Plain, &mut |_| {})
+        installer_run(&mut Plain::default(), &mut |_| {})
     } else {
         Tui::new(Lang::Vi).and_then(|mut ui| {
             // The screen is one object, so its language is set through a cell.
@@ -267,14 +267,14 @@ struct Shared<'a> {
     lang: &'a std::cell::Cell<Lang>,
 }
 impl Ui for Shared<'_> {
-    fn menu(
+    fn menu_while(
         &mut self,
         t: &str,
-        v: &mut dyn FnMut() -> Vec<String>,
+        v: &mut dyn FnMut() -> Option<Vec<String>>,
         i: &[String],
-    ) -> io::Result<usize> {
+    ) -> io::Result<Option<usize>> {
         self.ui.lang = self.lang.get();
-        self.ui.menu(t, v, i)
+        self.ui.menu_while(t, v, i)
     }
     fn input(&mut self, t: &str, h: &[String], s: &str, x: bool) -> io::Result<Option<String>> {
         self.ui.lang = self.lang.get();
@@ -285,5 +285,8 @@ impl Ui for Shared<'_> {
     }
     fn progress(&mut self, t: &str, l: &str) -> io::Result<()> {
         self.ui.progress(t, l)
+    }
+    fn end_when_idle(&mut self, on: bool) {
+        self.ui.end_when_idle(on);
     }
 }

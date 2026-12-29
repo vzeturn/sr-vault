@@ -53,13 +53,14 @@ Written before the code. The container tests (LDAP, V9) and V1 are ignored in a 
 V1 all 38 cases of the published AWS suite (string to sign, signature, header form). The suite is not copied into this repository: the test is ignored unless AWS_SIGV4_SUITE names a checkout of it. V2 one changed byte in method, path, query, header, body, date, region, service: refused. V3 skew +-5 min edges. V4 replay. V5 unknown key id answers like a wrong signature. V6 session token: missing, wrong, on a permanent key, expired. V7 x-amz-target not signed; header twice; host not signed; no x-amz-date; presigned query; UNSIGNED-PAYLOAD; wrong content hash. V8 disabled machine, address outside the CIDR list. V9 request signed by the real AWS CLI in a container (tests/sigv4_cli.rs).
 
 ## Throttle, tickets, sessions, TOTP, local accounts, machines (unit tests beside the code, flows in tests/signin/)
-- Throttle: delay doubles and has a ceiling; account and IP apart; success clears; memory bounded under 1 000 000 names; IPv6 counted per /64; parallel guesses cannot pass together; a known good address is not slowed by strangers.
+- Throttle: delay doubles and has a ceiling; account and IP apart; success clears; memory bounded under 1 000 000 names; IPv6 counted per /64; parallel guesses cannot pass together; a known good address is not slowed by strangers; a clock that is put right (hours back) keeps the ordinary wait and the failures, and never a wait of those hours (name, known address, address, starts of a sign-in through Microsoft or SAML).
 - Ticket: one use, expires, 5 tries, purpose bound, two at once give one winner.
 - Session: idle, absolute, unknown, CSRF, step-up window, revoke one and all of a user, token never in the store.
 - TOTP: RFC 6238 vectors, +-1 step, same code twice, older step, two at once, enrolment needs a proof, enrolled user cannot enrol again.
 - Local: Argon2id parameters of the SPEC, wrong password and unknown name cost one hash each, long input, name rules.
 - Machine: wrong secret, unknown role, disabled, outside CIDR, IPv4-mapped address, certificate fingerprint, certificate out of date, delete removes every way in.
 - Secrets have no Debug output; every error text is free of them.
+- Setup (tests/signin/setting_up.rs): an enrolment that the server has proved needs the ticket of a password, once, and ends the factor and the sessions before; digits of another time tell the difference up to a day only to the ticket that has just been shown the secret, never for a factor in use, and open nothing (A); after the clock was set back the next digits work, the same digits never twice (A); an owner reset at the console raises an alert.
 
 ## After the independent review (each case fails on the code before it)
 | # | Case | Expected | Test |
@@ -86,6 +87,7 @@ V1 all 38 cases of the published AWS suite (string to sign, signature, header fo
 | R20 | Undecided attempt after wrong ones, known and unknown address | the earlier failures still count | throttle.rs |
 | R21 | Break-glass account made again under the old name | the old second factor is not used | signin/main.rs |
 | R22 | Enrolment code from before a reset | refused | totp/tests.rs |
+| R22a | Enrolment code typed in small letters, with spaces instead of lines; one letter wrong, only the first groups, nothing; used twice; a code given out by the version before | good once; refused; refused; good | signin/main.rs |
 | R23 | Enrolment from a new SAML session without a step-up | refused; with one made for it, it works and an alert goes out | saml/flow.rs |
 | R24 | Break-glass sign-in while strangers fill all hash places | waits and gets in; more than the line holds: "overloaded" | local.rs |
 | R25 | Many SAML starts from one address, from one /64, while sessions step up | the limits are apart | saml/browser.rs |

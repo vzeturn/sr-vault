@@ -144,14 +144,18 @@ pub(crate) fn parse(der: &[u8]) -> Result<X509Certificate<'_>, TlsError> {
 
 impl TlsState {
     /// Loads the certificate, or makes the CA and a certificate at the first start. A certificate of the internal
-    /// CA is made again when the names have changed or it ends soon.
+    /// CA is made again when the names have changed, when it ends soon, or when it is not valid yet.
     pub fn open(data_dir: &Path, names: &[String]) -> Result<Self, TlsError> {
+        Self::open_at(data_dir, names, OffsetDateTime::now_utc())
+    }
+
+    fn open_at(data_dir: &Path, names: &[String], now: OffsetDateTime) -> Result<Self, TlsError> {
         let dir = data_dir.join("tls");
         private_dir(&dir)?;
         let provider = Arc::new(aws_lc_rs::default_provider());
         let bundle = dir.join("server.pem");
         if !bundle.exists() {
-            write_private(&bundle, issue(&dir, names)?.as_bytes())?;
+            write_private(&bundle, issue(&dir, names, now)?.as_bytes())?;
         }
         let first = load(&provider, &read_private(&bundle)?)?;
         let state = Self {
@@ -160,8 +164,46 @@ impl TlsState {
             current: Arc::new(Current(RwLock::new(Arc::new(first)))),
             changing: Mutex::new(()),
         };
-        state.refresh(names)?;
+        if !state.replace_one_from_the_future(names, now)? {
+            state.refresh_at(names, now)?;
+        }
         Ok(state)
+    }
+
+    /// A certificate that was made while the clock of the machine was ahead opens in no browser until the right
+    /// time has caught up with it. Only [`Self::open`] looks for this: in the running server a clock that was set
+    /// back by mistake must not change the CA that people have installed.
+    fn replace_one_from_the_future(
+        &self,
+        names: &[String],
+        now: OffsetDateTime,
+    ) -> Result<bool, TlsError> {
+        let _one = self.one();
+        if !self.info()?.self_issued {
+            return Ok(false);
+        }
+        let ca_ahead = CertificateDer::from_pem_slice(self.ca_pem()?.as_bytes())
+            .map_err(|_| TlsError::Wrong("ca.pem"))
+            .and_then(|ca| is_ahead(&ca, now))?;
+        // The chain holds the CA too: it is a former one when the server was stopped between the two files.
+        let mut ahead = ca_ahead;
+        for c in &self.current.get().cert {
+            ahead |= is_ahead(c, now)?;
+        }
+        if !ahead {
+            return Ok(false);
+        }
+        if ca_ahead {
+            date_ca_anew(&self.dir, now)?;
+        }
+        self.issue_and_use(names, now)?;
+        tracing::warn!("the certificate was not valid yet and was made again");
+        Ok(true)
+    }
+
+    fn issue_and_use(&self, names: &[String], now: OffsetDateTime) -> Result<(), TlsError> {
+        let bundle = issue(&self.dir, names, now)?;
+        self.store(&bundle, load(&self.provider, &bundle)?)
     }
 
     fn bundle(&self) -> PathBuf {
@@ -216,6 +258,10 @@ impl TlsState {
 
     /// Call at the start, when the names change and once a day.
     pub fn refresh(&self, names: &[String]) -> Result<bool, TlsError> {
+        self.refresh_at(names, OffsetDateTime::now_utc())
+    }
+
+    fn refresh_at(&self, names: &[String], now: OffsetDateTime) -> Result<bool, TlsError> {
         // From the first look to the last write, or an import in between would be lost.
         let _one = self.one();
         let info = self.info()?;
@@ -227,12 +273,11 @@ impl TlsState {
         have.sort();
         want.sort();
         want.dedup();
-        let left = info.not_after - OffsetDateTime::now_utc().unix_timestamp() * 1000;
+        let left = info.not_after - now.unix_timestamp() * 1000;
         if have == want && left > RENEW_DAYS * 86_400_000 {
             return Ok(false);
         }
-        let bundle = issue(&self.dir, names)?;
-        self.store(&bundle, load(&self.provider, &bundle)?)?;
+        self.issue_and_use(names, now)?;
         Ok(true)
     }
 
@@ -322,27 +367,52 @@ fn load(provider: &CryptoProvider, pem: &str) -> Result<CertifiedKey, TlsError> 
     Ok(CertifiedKey::from_der(chain, key, provider)?)
 }
 
+fn is_ahead(der: &[u8], now: OffsetDateTime) -> Result<bool, TlsError> {
+    Ok(parse(der)?.validity().not_before.timestamp() > now.unix_timestamp())
+}
+
+fn ca_certificate(name: &str, key: &KeyPair, now: OffsetDateTime) -> Result<String, TlsError> {
+    let mut p = CertificateParams::new(Vec::new())?;
+    p.distinguished_name.push(DnType::CommonName, name);
+    p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    // Two certificates of one name must differ in the number, or browsers refuse the second. rcgen would take the
+    // number from the key, which stays the same in `date_ca_anew`.
+    p.serial_number = Some(uuid::Uuid::new_v4().into_bytes().to_vec().into());
+    p.not_before = now - Duration::days(1);
+    p.not_after = now + Duration::days(CA_DAYS);
+    Ok(p.self_signed(key)?.pem())
+}
+
+/// The CA with the dates of now. Name and key stay: who has installed the former one goes on trusting this server.
+fn date_ca_anew(dir: &Path, now: OffsetDateTime) -> Result<(), TlsError> {
+    let ca_file = dir.join("ca.pem");
+    let old = fs::read_to_string(&ca_file)?;
+    let old =
+        CertificateDer::from_pem_slice(old.as_bytes()).map_err(|_| TlsError::Wrong("ca.pem"))?;
+    let old = parse(&old)?;
+    let name = old
+        .subject()
+        .iter_common_name()
+        .next()
+        .and_then(|n| n.as_str().ok())
+        .ok_or(TlsError::Wrong("ca.pem has no name"))?;
+    let key = KeyPair::from_pem(&read_private(&dir.join("ca.key"))?)?;
+    write_private(&ca_file, ca_certificate(name, &key, now)?.as_bytes())?;
+    Ok(())
+}
+
 /// A server certificate from the internal CA. Makes the CA when there is none.
-fn issue(dir: &Path, names: &[String]) -> Result<Zeroizing<String>, TlsError> {
-    let now = OffsetDateTime::now_utc();
+fn issue(dir: &Path, names: &[String], now: OffsetDateTime) -> Result<Zeroizing<String>, TlsError> {
     let (ca_file, key_file) = (dir.join("ca.pem"), dir.join("ca.key"));
     if !ca_file.exists() || !key_file.exists() {
         let key = KeyPair::generate()?;
-        let mut p = CertificateParams::new(Vec::new())?;
         // The number tells the CAs of two installations apart.
         let mark = uuid::Uuid::new_v4().simple().to_string();
-        p.distinguished_name.push(
-            DnType::CommonName,
-            format!("SR Vault internal CA {}", &mark[..8]),
-        );
-        p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-        p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-        p.not_before = now - Duration::days(1);
-        p.not_after = now + Duration::days(CA_DAYS);
-        let cert = p.self_signed(&key)?;
+        let cert = ca_certificate(&format!("SR Vault internal CA {}", &mark[..8]), &key, now)?;
         // The key first: a CA certificate without its key is made again.
         write_private(&key_file, Zeroizing::new(key.serialize_pem()).as_bytes())?;
-        write_private(&ca_file, cert.pem().as_bytes())?;
+        write_private(&ca_file, cert.as_bytes())?;
     }
     let ca_pem = fs::read_to_string(&ca_file)?;
     let ca_key = KeyPair::from_pem(&read_private(&key_file)?)?;
@@ -448,6 +518,80 @@ mod tests {
         assert_ne!(new.fingerprint_sha256, old.fingerprint_sha256);
         assert_eq!(new.issuer, old.issuer);
         assert_eq!(t.ca_pem().unwrap(), ca);
+    }
+
+    /// Valid at `now`, every one of the chain that the server sends and the CA that people install.
+    fn all_valid(t: &TlsState, now: OffsetDateTime) -> bool {
+        let ca = CertificateDer::from_pem_slice(t.ca_pem().unwrap().as_bytes()).unwrap();
+        let chain = t.current.get();
+        chain.cert.iter().chain([&ca]).all(|c| {
+            let v = parse(c).unwrap().validity().clone();
+            let now = now.unix_timestamp();
+            v.not_before.timestamp() <= now && now < v.not_after.timestamp()
+        })
+    }
+
+    #[test]
+    fn one_from_a_clock_that_was_ahead_is_made_again_at_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = list(&["one.example"]);
+        let now = OffsetDateTime::now_utc();
+        let ahead = TlsState::open_at(dir.path(), &names, now + Duration::days(2)).unwrap();
+        assert!(!all_valid(&ahead, now));
+        let (old, old_ca) = (ahead.info().unwrap(), ahead.ca_pem().unwrap());
+        let old_key = fs::read(ahead.dir.join("ca.key")).unwrap();
+        // The running server leaves it alone.
+        assert!(!ahead.refresh_at(&names, now).unwrap());
+        assert_eq!(ahead.info().unwrap(), old);
+
+        let t = TlsState::open_at(dir.path(), &names, now).unwrap();
+        assert!(all_valid(&t, now));
+        let new = t.info().unwrap();
+        assert!(new.self_issued && new.fingerprint_sha256 != old.fingerprint_sha256);
+        // The same CA for the people who have installed it, with another number.
+        assert_eq!(new.issuer, old.issuer);
+        assert_eq!(fs::read(t.dir.join("ca.key")).unwrap(), old_key);
+        let ca = t.ca_pem().unwrap();
+        let der = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
+        let (a, b) = (der(&old_ca), der(&ca));
+        let (a, b) = (parse(&a).unwrap(), parse(&b).unwrap());
+        assert_eq!(a.public_key(), b.public_key());
+        assert_ne!(a.raw_serial(), b.raw_serial());
+        // The next start finds nothing to do.
+        let again = TlsState::open_at(dir.path(), &names, now).unwrap();
+        assert_eq!(again.info().unwrap(), new);
+
+        // Stopped between the two files: the CA is new, the certificate and its chain are not.
+        let stopped = tempfile::tempdir().unwrap();
+        let first = TlsState::open_at(stopped.path(), &names, now + Duration::days(2)).unwrap();
+        date_ca_anew(&first.dir, now).unwrap();
+        assert!(all_valid(
+            &TlsState::open_at(stopped.path(), &names, now).unwrap(),
+            now
+        ));
+        // The same with a certificate that is valid and a chain that holds the former CA.
+        let half = tempfile::tempdir().unwrap();
+        let first = TlsState::open_at(half.path(), &names, now + Duration::days(2)).unwrap();
+        first.issue_and_use(&names, now).unwrap();
+        assert!(!all_valid(&first, now));
+        assert!(all_valid(
+            &TlsState::open_at(half.path(), &names, now).unwrap(),
+            now
+        ));
+    }
+
+    #[test]
+    fn a_foreign_certificate_that_is_not_valid_yet_stays() {
+        let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let names = list(&["one.example"]);
+        let now = OffsetDateTime::now_utc();
+        let foreign = TlsState::open_at(other.path(), &names, now + Duration::days(2)).unwrap();
+        let t = TlsState::open_at(dir.path(), &names, now).unwrap();
+        t.install(&fs::read_to_string(foreign.bundle()).unwrap())
+            .unwrap();
+        let put = t.info().unwrap();
+        let t = TlsState::open_at(dir.path(), &names, now).unwrap();
+        assert_eq!(t.info().unwrap(), put);
     }
 
     #[test]

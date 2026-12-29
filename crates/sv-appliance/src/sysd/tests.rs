@@ -28,6 +28,7 @@ fn t(answer: fn(&str) -> Option<Result<String, i32>>) -> T {
         vault: p("vault"),
         networkd: p("networkd"),
         timesyncd: p("timesyncd"),
+        kept_time: p("kept") + "/clock",
         netif: p("x") + "/state",
         zoneinfo: p("zone"),
         esp: p("esp"),
@@ -642,4 +643,66 @@ fn a_locked_machine_can_be_restarted_at_the_console() {
     lock(&t.core).opened();
     let r = ask(&t, Role::Console, &mut 0, Request::Restart);
     assert_eq!(code_of(&r), Some(ErrorCode::LoginNeeded));
+}
+
+/// What SetClock answered, what ran, and what the machine tells of it: (ok, detail).
+fn clock_set(t: &T, time: i64) -> (Response, Vec<String>, Vec<(bool, String)>) {
+    lock(&t.core).runner.lines.borrow_mut().clear();
+    let answer = ask(t, Role::Vault, &mut 0, Request::SetClock { time });
+    let lines = lock(&t.core).runner.lines.borrow().clone();
+    let Response::Events(events) = ask(t, Role::Vault, &mut 0, Request::Events { after: 0 }) else {
+        panic!()
+    };
+    let told = events
+        .into_iter()
+        .filter(|e| e.action.contains("clock"))
+        .map(|e| (e.ok, e.detail))
+        .collect();
+    (answer, lines, told)
+}
+const CLOCK_COMMANDS: [&str; 3] = [
+    "systemctl stop systemd-timesyncd.service",
+    "systemctl start systemd-timesyncd.service",
+    "hwclock --systohc --utc --noadjfile",
+];
+
+#[test]
+fn the_vault_sets_the_clock_only_while_there_is_a_setup_code() {
+    use crate::proto::{CLOCK_FROM_MS, CLOCK_UNTIL_MS};
+    let t = t(|_| None);
+    lock(&t.core).opened();
+    let (answer, lines, told) = clock_set(&t, CLOCK_FROM_MS);
+    assert_eq!(code_of(&answer), Some(ErrorCode::Denied));
+    assert!(lines.is_empty(), "{lines:?}");
+    assert!(told.iter().all(|(ok, _)| !ok));
+
+    let file = t.dir.path().join("vault/setup-code");
+    fs::write(file, "ABCDE-FGH23-JKLMN-PQRST\n").unwrap();
+    for bad in [i64::MIN, 0, CLOCK_FROM_MS - 1, CLOCK_UNTIL_MS, i64::MAX] {
+        let (answer, lines, told) = clock_set(&t, bad);
+        assert_eq!(code_of(&answer), Some(ErrorCode::Invalid), "{bad}");
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(told.iter().all(|(ok, _)| !ok));
+    }
+    let kept = t.dir.path().join("kept/clock");
+    fs::write(&kept, "").unwrap();
+    let (answer, lines, told) = clock_set(&t, CLOCK_FROM_MS);
+    assert_eq!(code_of(&answer), None);
+    assert_eq!(lines, CLOCK_COMMANDS);
+    assert!(!kept.exists(), "the time service would move the clock back");
+    assert!(told.last().unwrap().0);
+}
+
+#[test]
+fn a_machine_without_a_hardware_clock_gets_its_time_all_the_same() {
+    let t = t(|l| l.starts_with("hwclock").then_some(Err(1)));
+    lock(&t.core).opened();
+    let file = t.dir.path().join("vault/setup-code");
+    fs::write(file, "ABCDE-FGH23-JKLMN-PQRST\n").unwrap();
+    let (answer, lines, told) = clock_set(&t, crate::proto::CLOCK_FROM_MS);
+    assert_eq!(code_of(&answer), None);
+    assert_eq!(lines, CLOCK_COMMANDS);
+    let (ok, detail) = told.last().unwrap();
+    assert!(ok);
+    assert!(detail.contains("hardware clock was not set"), "{detail}");
 }

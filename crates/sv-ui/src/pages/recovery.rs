@@ -21,7 +21,7 @@ pub fn waiting() -> impl IntoView {
         view! {
             <div class="stack">
                 <h1>{t!(rec.wait_title)}</h1>
-                {notice("warn", t!(rec.wait_text))}
+                {notice("warn", t!(place.recovery_wait))}
                 <p class="quiet">{t!(rec.wait_after)}</p>
             </div>
         },

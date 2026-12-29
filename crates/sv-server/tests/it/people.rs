@@ -150,6 +150,10 @@ impl Server {
         let c = self.client();
         let first = self.password(way, name, password).await.is(200).json();
         assert_eq!(first["enrolled"], false);
+        let enrol_code = match way {
+            "local" => self.code_for(name, enrol_code),
+            _ => enrol_code.to_owned(),
+        };
         let body = json!({ "ticket": first["ticket"], "enrol_code": enrol_code });
         let begun = c
             .post("/api/v1/auth/totp/enrol", &body)

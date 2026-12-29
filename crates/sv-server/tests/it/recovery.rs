@@ -18,8 +18,8 @@ use tokio::net::UnixStream;
 /// The entry that says that a record may be gone and nobody knows which one. Without its head the chain cannot say that
 /// nothing else is missing, so each recovery here has it.
 pub const MARK: &str = "may-be-lost";
-const NEW: &str = "new.owner";
-const NEW_PASSWORD: &str = "a made up password of the new owner";
+pub const NEW: &str = "new.owner";
+pub const NEW_PASSWORD: &str = "a made up password of the new owner";
 pub const LIST: &str = "/api/v1/recovery/unproven";
 pub const CONFIRM: &str = "/api/v1/recovery/confirm";
 pub const REMOVE: &str = "/api/v1/recovery/remove";
@@ -67,6 +67,10 @@ async fn say(s: &Server, line: impl AsRef<[u8]>) -> Value {
     let mut all = Vec::new();
     let _ = c.read_to_end(&mut all).await;
     serde_json::from_slice(&all).unwrap_or_default()
+}
+
+pub async fn console(s: &Server, ask: Value) -> Value {
+    say(s, ask.to_string()).await
 }
 
 pub async fn recover(s: &Server, shares: &[String], name: &str, password: &str) -> Value {
@@ -267,8 +271,9 @@ async fn the_owner_confirms_or_removes_what_the_list_shows() {
     let r = s.sign_in("local", NEW, NEW_PASSWORD, &p).await.is(200);
     let p = Person::from(&s.client(), &r, p.totp.clone());
     remove_mark(&s, &p).await;
-    // The step itself took away the row without a name; the mark stands in its place.
-    assert_eq!(s.audit("collection.remove").len(), 1);
+    // The step itself took away the row without a name, and the one of the setup, which is over; the mark stands in the
+    // place of the first.
+    assert_eq!(s.audit("collection.remove").len(), 2);
 
     let r = p.get(LIST).await.is(200);
     for secret in &w.planted {
@@ -327,7 +332,7 @@ async fn the_owner_confirms_or_removes_what_the_list_shows() {
         .json();
     let r: Vec<_> = r.as_array().unwrap().iter().map(|r| &r["done"]).collect();
     assert_eq!(json!(r), json!([false, true, true, true]));
-    assert_eq!(s.audit("collection.remove").len(), 1 + 3);
+    assert_eq!(s.audit("collection.remove").len(), 2 + 3);
     let left = list(&p).await;
     assert_eq!(left.len(), items.len() - 6);
     assert!(!left.iter().any(|i| i["id"] == account.as_str()));

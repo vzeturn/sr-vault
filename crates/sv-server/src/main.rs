@@ -91,7 +91,12 @@ async fn run(config: Config) -> ExitCode {
         tracing::error!("no signals");
         return ExitCode::FAILURE;
     };
-    let server = match start(config, Hooks::default()).await {
+    // On the appliance the helper beside the server restarts the machine and sets its clock.
+    let mut hooks = Hooks::default();
+    if let Some(socket) = std::env::var_os("SV_SYSD_SOCKET").filter(|s| !s.is_empty()) {
+        hooks.machine = Some(Arc::new(sv_server::appliance::Helper::new(socket.into())));
+    }
+    let server = match start(config, hooks).await {
         Ok(s) => s,
         Err(e) => {
             tracing::error!(error = %e, "the server cannot start");

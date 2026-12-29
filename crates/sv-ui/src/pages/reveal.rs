@@ -83,14 +83,9 @@ impl Values {
                     if asked.copy {
                         app().copy(&value);
                     } else {
+                        let since = app().moment();
                         self.shown.update(|s| {
-                            s.insert(
-                                asked.field.clone(),
-                                Shown {
-                                    value,
-                                    since: crate::util::pc_now(),
-                                },
-                            );
+                            s.insert(asked.field.clone(), Shown { value, since });
                         });
                     }
                 }

@@ -58,6 +58,7 @@ nothing_to_wipe!(
     Sensitivity,
     Status,
     SystemRole,
+    recovery::WaysBack,
 );
 
 /// `Drop` for a struct: wipes the named fields. Used by the macros that make the types with secrets. "only" leaves the

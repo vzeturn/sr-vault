@@ -7,7 +7,7 @@ use crate::icons::{Icon, countdown_ring, icon};
 use crate::logic::{SHOW_MS, WARN_MS, left, secs};
 use crate::parts::{Part, has, on};
 use crate::route::Route;
-use crate::state::{Look, Phase, app};
+use crate::state::{Look, Phase, Toast, app};
 use crate::ui::{
     Job, Load, blank, button, dialog, fetch, icon_button, notice, secret_name, submit,
 };
@@ -82,13 +82,17 @@ pub fn window() -> impl IntoView {
             if on(Part::Network) && screen.get() == "network-confirm" {
                 return gate::network_confirm().into_any();
             }
+            // The page asked the server to start again: nothing else is shown until the new one answers.
+            if let Some(why) = app().away.get() {
+                return gate::away(why).into_any();
+            }
             if restoring.get() {
                 return pages::restore::page().into_any();
             }
             match phase.get() {
                 Phase::Starting => gate::starting().into_any(),
                 Phase::Unreachable => gate::unreachable().into_any(),
-                Phase::Setup => gate::setup().into_any(),
+                Phase::Setup => pages::guide::setup().into_any(),
                 Phase::Sealed => gate::unseal().into_any(),
                 Phase::Recovery => crate::pages::recovery::waiting().into_any(),
                 Phase::SignIn => signin::page().into_any(),
@@ -96,11 +100,26 @@ pub fn window() -> impl IntoView {
             }
         }}
         <div class="toasts" role="status" aria-live="polite">
-            <For each=move || app().toasts.get() key=|x| x.id let(x)>
-                <div class=if x.good { "toast good" } else { "toast bad" }>
-                    {icon(if x.good { Icon::Check } else { Icon::Alert })}<span>{t(x.text)}</span>
-                </div>
+            <For each=move || floating() key=|x| x.id let(x)>
+                {message(x.good, x.text)}
             </For>
+        </div>
+    }
+}
+
+/// The messages that float over an open vault; a page before sign-in shows its own.
+fn floating() -> Vec<Toast> {
+    if app().frames.get() > 0 {
+        Vec::new()
+    } else {
+        app().toasts.get()
+    }
+}
+
+pub fn message(good: bool, text: L) -> impl IntoView {
+    view! {
+        <div class=if good { "toast good" } else { "toast bad" }>
+            {icon(if good { Icon::Check } else { Icon::Alert })}<span>{t(text)}</span>
         </div>
     }
 }

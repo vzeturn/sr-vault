@@ -94,6 +94,12 @@ checked for every route by `no_route_opens_for_a_wrong_role`, and the fresh code
 | `POST /api/v1/init` | everybody | no | Before the setup only, with the code of the setup. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |
 | `GET /api/v1/init/confirm` | everybody | no | During the setup only. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |
 | `POST /api/v1/init/confirm` | everybody | no | During the setup only, with the new shares. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |
+| `GET /api/v1/setup/progress` | everybody | no | Names the next step of the setup, and nothing after it. | `the_first_owner_comes_all_the_way_with_the_setup_code` |
+| `POST /api/v1/setup/owner` | everybody | no | During the setup only, with the setup code. There is no administrator yet. | `the_setup_code_makes_the_owner_anew` |
+| `POST /api/v1/setup/clock` | everybody | no | During the setup only, with the setup code. | `a_wrong_clock_is_named_and_set` |
+| `POST /api/v1/setup/again` | everybody | no | During the setup only, with the setup code. The old vault stays beside. | `the_setup_starts_again_from_nothing` |
+| `POST /api/v1/setup/restart` | everybody | no | During the setup only, with the setup code. | `the_setup_code_restarts_the_machine` |
+| `POST /api/v1/setup/finish` | owner | yes | Closed. Only the first owner, once. | `the_setup_ends_only_when_all_steps_are_done` |
 | `GET /api/v1/health` | everybody | no | Reads only. | `a_new_server_is_healthy_not_set_up_and_serves_the_page` |
 | `GET /api/v1/status` | everybody | no | Reads only. | `a_new_server_is_healthy_not_set_up_and_serves_the_page` |
 
@@ -160,6 +166,7 @@ machine itself, which no role of the vault gives. The test above checks only tha
 |---|---|---|---|---|
 | Socket of the console: the state | the machine only | no | Reads only. | `the_socket_of_the_console_takes_nothing_strange` |
 | Socket of the console: `recover` | the machine only, with the shares | no | Makes the named person the only owner. It takes the shares, and an administrator has none of them by their role. | `only_the_owner_whom_the_shares_name_gets_in` |
+| Socket of the console: `reset_owner` | the machine only, with the shares | no | Gives an emergency owner a new password. The name of an administrator is refused. | `the_shares_bring_the_only_owner_back` |
 | Console: network, host name, addresses, unblocking | password of the console | no | Can move or cut off the vault. A role stays what it is in the vault. | `login_delay_and_rights` |
 | Console: restart, power off, the slot before | password of the console | no | An outage that everybody sees. The shares open the vault again. | `dangerous_actions_ask_twice_and_need_the_password` |
 | Console: update | password of the console | no | Only a package with the signature of the maker starts. | `bad_updates_never_start` |

@@ -15,13 +15,14 @@ RuntimeDirectory=sv
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 UMask=0022
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_IPC_LOCK CAP_KILL CAP_SYS_RESOURCE
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_IPC_LOCK CAP_KILL CAP_SYS_RESOURCE CAP_SYS_TIME
 NoNewPrivileges=yes
 # No ProtectSystem: the root file system is a read-only image anyway, and the bind mounts it needs would hide the data partition,
 # which is mounted only after this service has opened it.
 ProtectHome=yes
 PrivateTmp=yes
-ProtectClock=yes
+# The helper sets the clock while the vault is set up.
+ProtectClock=no
 DeviceAllow=char-* rw
 DeviceAllow=block-* rw
 ProtectKernelModules=yes
@@ -36,7 +37,7 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6 AF_PACKET AF_ALG
 IPAddressDeny=any
 IPAddressAllow=localhost
 SystemCallArchitectures=native
-SystemCallFilter=@system-service @mount sethostname
+SystemCallFilter=@system-service @mount sethostname clock_settime
 SystemCallErrorNumber=EPERM
 
 [Install]

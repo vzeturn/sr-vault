@@ -1,6 +1,7 @@
 //! State of the whole app: language, look, route, session, messages.
 use crate::api::{self, Fail};
 use crate::entra::Entry;
+use crate::guide;
 use crate::i18n::{L, Lang};
 use crate::logic::{SHOW_MS, SessionStep, session_step};
 use crate::route::Route;
@@ -16,6 +17,13 @@ pub enum Look {
     System,
     Light,
     Dark,
+}
+
+/// What the page asked for that ends the running server.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Away {
+    StartAgain,
+    Restore,
 }
 
 /// What the whole window shows.
@@ -46,6 +54,8 @@ pub struct App {
     pub status: RwSignal<Option<Status>>,
     pub unreachable: RwSignal<bool>,
     pub me: RwSignal<Option<Me>>,
+    /// Id of the last person who was signed in on this page; None after it was loaded anew.
+    person: RwSignal<Option<String>>,
     /// Changes only when the roles do. Each refresh of the session brings a new `me`, and a page that
     /// depends on that would be built again and lose what was typed.
     pub roles: Memo<Vec<SystemRole>>,
@@ -55,6 +65,14 @@ pub struct App {
     pub in_setup: RwSignal<bool>,
     /// The recovery shares were made but not yet entered back.
     pub confirming: RwSignal<bool>,
+    /// Pages before sign-in on the screen; they show the messages themselves.
+    pub frames: RwSignal<u32>,
+    /// The guide waits for the server to start again: not reaching it is expected.
+    pub restarting: RwSignal<bool>,
+    /// This page asked for something that makes the server start again, and waits for the new one.
+    pub away: RwSignal<Option<Away>>,
+    /// The server refused a right code because its clock is off.
+    pub clock_differs: RwSignal<bool>,
     pub brand: RwSignal<Brand>,
     pub toasts: RwSignal<Vec<Toast>>,
     /// The call to repeat after a fresh second factor.
@@ -95,12 +113,17 @@ impl App {
             status: RwSignal::new(None),
             unreachable: RwSignal::new(false),
             me,
+            person: RwSignal::new(None),
             roles: Memo::new(move |_| {
                 me.with(|m| m.as_ref().map(|m| m.roles.clone()).unwrap_or_default())
             }),
             asked_me: RwSignal::new(false),
             in_setup: RwSignal::new(false),
             confirming: RwSignal::new(false),
+            frames: RwSignal::new(0),
+            restarting: RwSignal::new(false),
+            away: RwSignal::new(None),
+            clock_differs: RwSignal::new(false),
             brand: RwSignal::new(Brand::default()),
             toasts: RwSignal::new(vec![]),
             step_up: RwSignal::new(None),
@@ -118,16 +141,17 @@ impl App {
     }
 
     pub fn phase(self) -> Phase {
-        if self.unreachable.get() {
+        if self.unreachable.get() && !self.restarting.get() {
             return Phase::Unreachable;
         }
-        let Some((initialised, sealed, recovering)) = self.status.with(|s| {
+        let Some((initialised, sealed, recovering, setting_up)) = self.status.with(|s| {
             s.as_ref()
-                .map(|s| (s.initialised, s.sealed, s.recovery.is_some()))
+                .map(|s| (s.initialised, s.sealed, s.recovery.is_some(), s.setup_open))
         }) else {
             return Phase::Starting;
         };
-        if !initialised || self.in_setup.get() {
+        // While it is set up the guide has every step, the unsealing after its restart included.
+        if !initialised || self.in_setup.get() || (setting_up && !recovering) {
             Phase::Setup
         } else if sealed {
             Phase::Sealed
@@ -142,6 +166,30 @@ impl App {
         } else {
             Phase::Starting
         }
+    }
+
+    /// The server is about to end because this page asked: nothing of this session holds any more.
+    pub fn server_leaves(self, why: Away) {
+        self.me.set(None);
+        self.confirming.set(false);
+        self.in_setup.set(false);
+        guide::forget();
+        self.away.set(Some(why));
+    }
+
+    /// The new server answers. What the old one said about its vault is forgotten.
+    pub fn server_back(self) {
+        let Some(why) = self.away.get_untracked() else {
+            return;
+        };
+        self.status.set(None);
+        self.unreachable.set(false);
+        self.away.set(None);
+        if why == Away::Restore {
+            self.say(true, k!(bak.returned));
+        }
+        browser::go("#/");
+        self.load_status();
     }
 
     /// Time of the server, reactive.
@@ -188,7 +236,14 @@ impl App {
     pub fn saw_failure(self, fail: &Fail) {
         if fail.is("shares_unconfirmed") {
             self.confirming.set(true);
-        } else if fail.is("sealed") || fail.is("recovery") || fail.is("restarting") {
+        } else if fail.is("restarting") {
+            // Another vault takes the place of this one.
+            guide::forget();
+            self.load_status();
+        } else if fail.is("sealed") || fail.is("recovery") {
+            self.load_status();
+        } else if fail.is("clock_differs") {
+            self.clock_differs.set(true);
             self.load_status();
         } else if fail.is("unauthenticated") && self.me.with_untracked(Option::is_some) {
             self.drop_session(k!(signed_out_ended));
@@ -204,6 +259,17 @@ impl App {
             self.wrong_codes.set(me.wrong_codes);
         }
         crate::signin::allow_auto();
+        // A sign-in: nobody was here just before. The address may still be the page somebody else left.
+        if self.me.with_untracked(Option::is_none) {
+            let same = self
+                .person
+                .with_untracked(|p| p.as_ref().is_none_or(|p| *p == me.id));
+            if !self.route.with_untracked(|r| r.kept_for(&me.roles, same)) {
+                self.route.set(Route::Dashboard);
+                browser::go(&Route::Dashboard.href());
+            }
+        }
+        self.person.set(Some(me.id.clone()));
         self.me.set(Some(me));
     }
 
@@ -230,23 +296,44 @@ impl App {
         });
     }
 
+    /// Every answer with the status goes through here. What the first steps hold is wiped as soon as they are over,
+    /// wherever they ended.
+    pub fn learned(self, now: Status) {
+        if self
+            .status
+            .with_untracked(|before| guide::over(before.as_ref(), &now))
+        {
+            guide::forget();
+        }
+        self.status.set(Some(now));
+    }
+
     pub fn load_status(self) {
         spawn_local(async move {
             match api::get::<Status>("/status").await {
                 Ok(s) => {
-                    self.offset.set(s.time - pc_now());
+                    self.offset.set(s.time.saturating_sub(pc_now()));
                     self.unreachable.set(false);
                     // Nothing answers a session while the vault waits for its recovery.
                     let open = s.initialised && !s.sealed && s.recovery.is_none();
                     if !open {
                         self.me.set(None);
                     }
-                    self.status.set(Some(s));
+                    self.learned(s);
                     if open && self.me.with_untracked(Option::is_none) {
                         self.load_me().await;
                     }
                 }
                 Err(_) => self.unreachable.set(true),
+            }
+        });
+    }
+
+    /// Only the clock of the server is read again. Nothing else of the page changes.
+    pub fn read_clock(self) {
+        spawn_local(async move {
+            if let Ok(s) = api::get::<Status>("/status").await {
+                self.offset.set(s.time.saturating_sub(pc_now()));
             }
         });
     }
@@ -300,12 +387,26 @@ impl App {
         }
     }
 
+    /// The start of a countdown. The clock of the page is read twice a second: without this its last reading
+    /// can lie before the start, and the countdown takes that for a clock that went back, that is, for its end.
+    pub fn moment(self) -> i64 {
+        let now = pc_now();
+        self.pc.set(now);
+        now
+    }
+
     pub fn copy(self, text: &str) {
+        self.copy_then(text, || {});
+    }
+
+    /// Like `copy`; `done` runs only when the text is in the clipboard.
+    pub fn copy_then(self, text: &str, done: impl FnOnce() + 'static) {
         let write = browser::clipboard_write(text);
         spawn_local(async move {
             if write.await {
-                self.clip_since.set(Some(pc_now()));
+                self.clip_since.set(Some(self.moment()));
                 self.say(true, k!(copied));
+                done();
             } else {
                 self.say(false, k!(copy_failed));
             }
@@ -343,3 +444,7 @@ impl App {
 pub fn may(meta: &SecretMeta, cap: Capability) -> bool {
     meta.allowed.contains(&cap)
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "state_tests.rs"]
+mod tests;

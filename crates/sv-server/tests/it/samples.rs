@@ -150,6 +150,7 @@ pub async fn on_disk(disk: &Disk) -> Server {
     let mut hooks = hooks(&clock);
     hooks.directory = Some(Arc::new(Directory));
     hooks.rotate = Some(Arc::new(|_, _, _| Ok(())));
+    hooks.machine = Some(Arc::new(crate::setting_up::TestMachine::of(clock.clone())));
     let options = Options {
         clock: {
             let clock = clock.clone();
@@ -163,7 +164,9 @@ pub async fn on_disk(disk: &Disk) -> Server {
         .unwrap();
     sv_server::tls::private_dir(&config.data_dir).unwrap();
     let vault = Vault::from_database(db, options).unwrap();
-    sv_server::setup::prepare_code(&config.data_dir, &vault).unwrap();
+    sv_server::setup::prepare_code(&config.data_dir, &vault)
+        .1
+        .unwrap();
     let app = App::with_vault(config, hooks, vault).unwrap();
     Server::from_app(app, clock, dir).await
 }
@@ -329,6 +332,7 @@ impl World {
                 "api/v1/health"
                 | "api/v1/status"
                 | "api/v1/init/confirm"
+                | "api/v1/setup/progress"
                 | "api/v1/auth/methods"
                 | "api/v1/brand"
                 | "api/v1/restore",
@@ -361,6 +365,7 @@ impl World {
                 // On a server of its own, see table.rs.
                 return None;
             }
+            ("POST", step) if step.starts_with("api/v1/setup/") => return None,
             ("GET", "brand/{*file}") => {
                 self.owner.upload(LOGO_PATH, LOGO).await.is(200);
                 (nobody(), 200, Value::Null)

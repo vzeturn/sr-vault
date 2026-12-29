@@ -18,8 +18,10 @@ mod audit_check;
 mod audit_read;
 mod backup;
 mod ceremony;
+mod clock;
 mod collection;
 mod confirm;
+mod contents;
 pub mod crypto;
 mod engine;
 mod error;
@@ -42,6 +44,7 @@ mod versions;
 
 pub use archive::verify_archive;
 pub use backup::restore_backup;
+pub use contents::{Contents, RowName};
 pub use crypto::SecretBytes;
 pub use error::{Error, Result};
 pub use model::*;

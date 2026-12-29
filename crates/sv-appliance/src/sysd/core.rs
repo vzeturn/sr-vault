@@ -31,9 +31,9 @@ pub enum After {
     Update(Job),
 }
 
-type Answer = Result<(Response, After), Response>;
+pub(super) type Answer = Result<(Response, After), Response>;
 
-fn error(code: ErrorCode, message: impl Into<String>) -> Response {
+pub(super) fn error(code: ErrorCode, message: impl Into<String>) -> Response {
     Response::Error {
         code,
         message: message.into(),
@@ -42,7 +42,7 @@ fn error(code: ErrorCode, message: impl Into<String>) -> Response {
 fn failed(e: impl ToString) -> Response {
     error(ErrorCode::Failed, e.to_string())
 }
-fn done() -> Answer {
+pub(super) fn done() -> Answer {
     Ok((Response::Done, After::Nothing))
 }
 impl From<Invalid> for Response {
@@ -295,7 +295,7 @@ impl<R: Runner> Core<R> {
 
     /// The first setup is open as long as the server keeps this file. It belongs to the server, so a link is not followed and only the
     /// form of a code is shown: a server that somebody took over cannot bring other files or commands of the terminal to the console.
-    fn setup_code(&self) -> Option<SecretText> {
+    pub(super) fn setup_code(&self) -> Option<SecretText> {
         if self.data != DataState::Open {
             return None;
         }
@@ -580,6 +580,7 @@ impl<R: Runner> Core<R> {
                 Ok((Response::Done, After::Power("reboot")))
             }
             Request::Restart => self.power(by, "reboot"),
+            Request::SetClock { time } => self.set_clock(by, time),
             Request::PowerOff => self.power(by, "poweroff"),
             Request::Login { password } => self.login(login_until, &password),
             Request::SetConsolePassword { new } => {

@@ -178,6 +178,9 @@ dto!(
         /// a recovery on the console. The text is the reason in one word.
         #[serde(default)]
         recovery: Option<String>,
+        /// The vault is still being set up (ADR 0006): it holds nothing, and the setup code on the console opens every way.
+        #[serde(default)]
+        setup_open: bool,
     }
 );
 

@@ -41,7 +41,7 @@ fn rows(disk: &Disk) -> BTreeMap<Vec<u8>, Vec<u8>> {
 }
 
 /// Where a row is in the file: the one that changes when the same content is written again.
-fn place_of(s: &Server, disk: &Disk, name: &str, is: impl Fn(&KvItem) -> bool) -> Vec<u8> {
+pub fn place_of(s: &Server, disk: &Disk, name: &str, is: impl Fn(&KvItem) -> bool) -> Vec<u8> {
     let vault = &s.app().vault;
     let mut of = vault.kv_list(name, None, 1000).unwrap();
     of.retain(is);
@@ -64,7 +64,7 @@ fn place_of(s: &Server, disk: &Disk, name: &str, is: impl Fn(&KvItem) -> bool) -
     changed.into_keys().next().unwrap()
 }
 /// The record of the sign-in part that names `about`.
-fn place(s: &Server, disk: &Disk, table: Table, about: &str) -> Vec<u8> {
+pub fn place(s: &Server, disk: &Disk, table: Table, about: &str) -> Vec<u8> {
     let has = |v: &[u8]| v.windows(about.len()).any(|w| w == about.as_bytes());
     place_of(s, disk, &collection(table), |i| has(i.value.expose()))
 }
@@ -81,7 +81,7 @@ fn forget(s: &Server) {
 }
 
 /// The server stops, one bit of each record turns over, and it starts again. The vault is open.
-async fn damage(s: Server, disk: &Disk, shares: &[String], places: &[Vec<u8>]) -> Server {
+pub async fn damage(s: Server, disk: &Disk, shares: &[String], places: &[Vec<u8>]) -> Server {
     let now = s.now();
     s.running.stop().await;
     {

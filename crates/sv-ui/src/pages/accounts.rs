@@ -1,15 +1,16 @@
 //! Local accounts for emergencies, and one-time codes that let a person enrol the second factor.
+use super::handover::{enrol_code, handover};
 use crate::api::{self, Verb};
 use crate::forms::{check, dialog_end, field, many, problem};
 use crate::icons::Icon;
 use crate::labels;
 use crate::state::app;
-use crate::ui::{
-    Job, ago, blank, code_block, confirm, dialog, fetch, icon_text, notice, show, table, tag, when,
-};
+use crate::ui::{Job, ago, blank, confirm, dialog, fetch, icon_text, show, table, tag};
 use crate::util::enc;
 use crate::{k, t};
 use leptos::prelude::*;
+use serde::de::IgnoredAny;
+use sv_types::admin::LocalAccountMade;
 use sv_types::*;
 use zeroize::Zeroize;
 
@@ -17,6 +18,8 @@ pub fn list() -> impl IntoView {
     let list = fetch::<Page<LocalAccount>>(|| "/local-accounts".into());
     let editing = RwSignal::new(None::<Option<LocalAccount>>);
     let enrolling = RwSignal::new(false);
+    // The answer of a new account: its code is shown in a dialog of its own.
+    let handing = RwSignal::new(None::<LocalAccountMade>);
     let done = Callback::new(move |()| {
         editing.set(None);
         list.reload();
@@ -52,12 +55,18 @@ pub fn list() -> impl IntoView {
                 (k!(col_last_used), ""), (k!(col_state), "")];
             table(k!(local_accounts), heads, rows).into_any()
         })}
-        {move || editing.get().map(|a| editor(a, Callback::new(move |()| editing.set(None)), done))}
+        {move || editing.get().map(|a| editor(a, Callback::new(move |()| editing.set(None)), done, handing))}
+        {move || handing.get().map(|m| handover(m, k!(help.made_title), Callback::new(move |()| handing.set(None))))}
         {move || enrolling.get().then(|| enrol_code(Callback::new(move |()| enrolling.set(false))))}
     }
 }
 
-fn editor(old: Option<LocalAccount>, close: Callback<()>, done: Callback<()>) -> impl IntoView {
+fn editor(
+    old: Option<LocalAccount>,
+    close: Callback<()>,
+    done: Callback<()>,
+    handing: RwSignal<Option<LocalAccountMade>>,
+) -> impl IntoView {
     let is_new = old.is_none();
     let id = StoredValue::new(old.as_ref().map(|a| a.id.clone()));
     let user = RwSignal::new(old.as_ref().map(|a| a.username.clone()).unwrap_or_default());
@@ -89,20 +98,24 @@ fn editor(old: Option<LocalAccount>, close: Callback<()>, done: Callback<()>) ->
                 };
                 async move {
                     match id.get_value() {
-                        Some(i) => {
-                            api::send::<_, LocalAccount>(
-                                Verb::Put,
-                                &format!("/local-accounts/{}", enc(&i)),
-                                &body,
-                            )
+                        Some(i) => api::send::<_, IgnoredAny>(
+                            Verb::Put,
+                            &format!("/local-accounts/{}", enc(&i)),
+                            &body,
+                        )
+                        .await
+                        .map(|_| None),
+                        None => api::post::<_, LocalAccountMade>("/local-accounts", &body)
                             .await
-                        }
-                        None => api::post("/local-accounts", &body).await,
+                            .map(Some),
                     }
                 }
             },
-            move |_| {
+            move |new| {
                 app().say(true, k!(saved));
+                if new.is_some() {
+                    handing.set(new);
+                }
                 done.run(());
             },
         );
@@ -144,41 +157,4 @@ fn editor(old: Option<LocalAccount>, close: Callback<()>, done: Callback<()>) ->
         {move || removing.get().then(|| confirm(k!(account_remove_title), k!(account_remove_text), k!(remove), gone,
             Callback::new(move |()| removing.set(false)), remove))}
     }
-}
-
-fn enrol_code(close: Callback<()>) -> impl IntoView {
-    let user = RwSignal::new(String::new());
-    let made = RwSignal::new(None::<EnrolCode>);
-    let job = Job::new();
-    let send = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        job.run(
-            move || {
-                let body = EnrolCodeRequest {
-                    username: user.get_untracked().trim().to_owned(),
-                };
-                async move { api::post::<_, EnrolCode>("/auth/enrol-codes", &body).await }
-            },
-            move |c| made.set(Some(c)),
-        );
-    };
-    dialog(k!(enrol_make), "narrow", close, move || match made.get() {
-        None => view! {
-            <form on:submit=send>
-                <p>{t!(enrol_make_text)}</p>
-                {field("e-user", k!(domain_user), user).mono().required().focus().view()}
-                {dialog_end(job, k!(enrol_make_send), close)}
-            </form>
-        }
-        .into_any(),
-        Some(c) => {
-            let code = c.code.clone();
-            view! {
-                {notice("info", t!(enrol_made_text))}
-                {code_block(Signal::derive(move || code.clone()), true)}
-                <p class="quiet">{t!(valid_until)}" "{when(c.expires_at)}</p>
-            }
-            .into_any()
-        }
-    })
 }

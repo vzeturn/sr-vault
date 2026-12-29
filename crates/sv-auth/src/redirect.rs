@@ -85,6 +85,12 @@ impl Starts {
     fn count(&self, keys: &[(StartKey, u32)], now: i64) -> Result<(), AuthError> {
         let mut starts = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
         let running = |e: &(i64, u32)| e.0 + REQUEST_TTL_MS > now;
+        // The clock was put right and is now before the window: the window begins now and keeps its count.
+        for (key, _) in keys {
+            if let Some(e) = starts.get_mut(key) {
+                e.0 = e.0.min(now);
+            }
+        }
         for (key, limit) in keys {
             let entry = starts.get(key).filter(|e| running(e));
             if let Some((since, _)) = entry.filter(|e| e.1 >= *limit) {
@@ -94,7 +100,10 @@ impl Starts {
             }
         }
         if starts.len() + keys.len() > MAX_ADDRESSES {
-            starts.retain(|_, e| running(e));
+            starts.retain(|_, e| {
+                e.0 = e.0.min(now);
+                running(e)
+            });
             // Sessions are few and belong to people who signed in: they are always let through.
             let open = keys.iter().all(|k| matches!(k.0, StartKey::Session(_)));
             if starts.len() + keys.len() > MAX_ADDRESSES && !open {
@@ -119,5 +128,28 @@ impl Starts {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// A full window from a clock that was hours ahead ends after its own time, not after those hours.
+    #[test]
+    fn a_clock_that_is_put_right_does_not_lengthen_the_window() {
+        const AHEAD: i64 = 10 * 60 * 60_000;
+        let now = 1_800_000_000_000;
+        let starts = Starts::new(Table::Ticket);
+        let keys = [(StartKey::Session("s".to_owned()), 2)];
+        starts.count(&keys, now + AHEAD).unwrap();
+        starts.count(&keys, now + AHEAD).unwrap();
+        // The count stays: moving back gives no new starts.
+        let refused = starts.count(&keys, now).unwrap_err();
+        assert!(
+            matches!(refused, AuthError::Throttled { retry_after_ms } if retry_after_ms == REQUEST_TTL_MS.unsigned_abs())
+        );
+        starts.count(&keys, now + REQUEST_TTL_MS).unwrap();
     }
 }

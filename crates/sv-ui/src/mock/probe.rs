@@ -56,6 +56,9 @@ fn answer(w: &Window, d: &Document, what: &str, a: &str, b: &str) -> Option<Stri
         }
         "value" => {
             let e = d.get_element_by_id(a)?;
+            if let Some(s) = e.dyn_ref::<HtmlSelectElement>() {
+                return Some(s.value());
+            }
             Some(match e.dyn_ref::<HtmlTextAreaElement>() {
                 Some(t) => t.value(),
                 None => e.dyn_ref::<HtmlInputElement>()?.value(),

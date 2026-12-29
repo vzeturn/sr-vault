@@ -16,6 +16,16 @@ secret_dto! {
     InitRequest { setup_code: String, shares: u8, threshold: u8, auto_unseal: bool, owner_username: String, owner_password: String }
     /// Answer of POST /init. The shares are shown exactly once.
     InitResult { shares: Vec<String> }
+    /// POST /setup/owner, only while `Status::setup_open`: the owner account is made anew. Its old password, second factor and
+    /// sessions end.
+    SetupOwnerRequest { setup_code: String, owner_username: String, owner_password: String }
+    /// POST /setup/clock, only while `Status::setup_open`. `time`: the clock of the browser.
+    SetupClockRequest { setup_code: String, time: TimeMs }
+    /// POST /setup/again and /setup/restart, only while `Status::setup_open`. `again` starts from nothing and keeps the old
+    /// file beside the new one; `restart` restarts the machine.
+    SetupCodeRequest { setup_code: String }
+    /// Answer of POST /local-accounts. The code is shown once.
+    LocalAccountMade { id: Id, username: String, enrol_code: String, expires_at: TimeMs }
     /// POST /unseal, one share per call. The answer is `Status`.
     UnsealRequest { share: String }
     /// POST /auth/totp/enrol. `enrol_code` is the one-time code from an admin. Not needed with an active SAML session that
@@ -46,6 +56,33 @@ secret_dto! {
     /// One-time code that lets a person enrol TOTP. Answer of POST /auth/enrol-codes.
     EnrolCode { code: String, expires_at: TimeMs }
 }
+
+tags!(
+    /// In the order in which they are done.
+    SetupStep {
+        /// Enough new shares were typed back.
+        Shares,
+        /// The owner signed in with a second factor.
+        SecondFactor,
+        /// The vault was opened again after a restart.
+        Reopened,
+        /// The owner signed in once more after the restart.
+        SignedInAgain,
+    }
+);
+dto!(
+    /// GET /setup/progress, without a sign-in. After POST /setup/finish `open` is false and the rest is empty.
+    pub struct SetupProgress {
+        open: bool,
+        done: Vec<SetupStep>,
+        /// The next step; none when only the finish is left.
+        next: Option<SetupStep>,
+        /// The server may restart the machine.
+        can_restart: bool,
+        /// The server may set the clock of the machine.
+        can_set_clock: bool,
+    }
+);
 
 dto!(
     /// Base colours of a brand pack as "#rrggbb". The UI derives all other tones from them and keeps text readable.

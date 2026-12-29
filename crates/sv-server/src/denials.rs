@@ -294,9 +294,10 @@ impl Denials {
         self.lock().merge(caller(ctx), ctx, event, Instant::now());
     }
 
-    /// As [`Self::count`], for an address.
-    pub fn add(&self, ip: IpAddr, action: &'static str, why: &'static str) {
-        self.add_at(ip, action, why, Instant::now());
+    /// As [`Self::count`], for an address. It takes only an address that the limiter has looked up, so that every place
+    /// counts one caller as one.
+    pub fn add(&self, who: crate::limits::Caller, action: &'static str, why: &'static str) {
+        self.add_at(who.address(), action, why, Instant::now());
     }
 
     fn add_at(&self, ip: IpAddr, action: &'static str, why: &'static str, now: Instant) {

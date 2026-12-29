@@ -1,10 +1,17 @@
 //! Text form for a serial line: numbers for choices, an empty line shows the state again.
 use super::Ui;
-use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
+use nix::errno::Errno;
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use nix::sys::termios::{FlushArg, LocalFlags, SetArg, tcflush, tcgetattr, tcsetattr};
 use std::io::{self, BufRead, Write, stdin, stdout};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
-pub struct Plain;
+pub struct Plain {
+    /// How long a line may take while secrets are held.
+    limit: Option<Duration>,
+}
 
 /// Input lines longer than this are cut: nothing here needs more.
 const MAX: usize = 1024;
@@ -19,7 +26,29 @@ fn say(text: &str) -> io::Result<()> {
     o.flush()
 }
 
-fn line() -> io::Result<String> {
+/// Whether something can be read before the time is over. The end of the input counts as something.
+fn comes(from: BorrowedFd<'_>, limit: Duration) -> io::Result<bool> {
+    let end = Instant::now() + limit;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        let wait = PollTimeout::try_from(left).unwrap_or(PollTimeout::MAX);
+        match poll(&mut [PollFd::new(from, PollFlags::POLLIN)], wait) {
+            Ok(0) if left.is_zero() => return Ok(false),
+            Ok(0) | Err(Errno::EINTR) => {}
+            Ok(_) => return Ok(true),
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+fn line(limit: Option<Duration>) -> io::Result<String> {
+    if let Some(limit) = limit
+        && !comes(stdin().as_fd(), limit)?
+    {
+        // Half a line that somebody left behind is not the start of the next one.
+        let _ = tcflush(stdin(), FlushArg::TCIFLUSH);
+        return Err(io::ErrorKind::TimedOut.into());
+    }
     let mut s = String::new();
     if stdin().lock().read_line(&mut s)? == 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());
@@ -37,14 +66,14 @@ fn prompt(p: &str) -> io::Result<()> {
     o.flush()
 }
 
-fn hidden() -> io::Result<String> {
+fn hidden(limit: Option<Duration>) -> io::Result<String> {
     let old = tcgetattr(stdin()).ok();
     if let Some(t) = &old {
         let mut quiet = t.clone();
         quiet.local_flags.remove(LocalFlags::ECHO);
         tcsetattr(stdin(), SetArg::TCSANOW, &quiet)?;
     }
-    let l = line();
+    let l = line(limit);
     if let Some(t) = &old {
         tcsetattr(stdin(), SetArg::TCSANOW, t)?;
         say("")?;
@@ -53,25 +82,28 @@ fn hidden() -> io::Result<String> {
 }
 
 impl Ui for Plain {
-    fn menu(
+    fn menu_while(
         &mut self,
         title: &str,
-        view: &mut dyn FnMut() -> Vec<String>,
+        view: &mut dyn FnMut() -> Option<Vec<String>>,
         items: &[String],
-    ) -> io::Result<usize> {
+    ) -> io::Result<Option<usize>> {
         loop {
+            let Some(lines) = view() else {
+                return Ok(None);
+            };
             say(&format!("\n=== {title} ==="))?;
-            for l in view() {
+            for l in lines {
                 say(&l)?;
             }
             for (i, item) in items.iter().enumerate() {
                 say(&format!(" {}) {item}", i + 1))?;
             }
             prompt("#")?;
-            if let Ok(n) = line()?.trim().parse::<usize>()
+            if let Ok(n) = line(self.limit)?.trim().parse::<usize>()
                 && (1..=items.len()).contains(&n)
             {
-                return Ok(n - 1);
+                return Ok(Some(n - 1));
             }
         }
     }
@@ -94,7 +126,11 @@ impl Ui for Plain {
             }
             .as_str(),
         )?;
-        let l = if secret { hidden()? } else { line()? };
+        let l = if secret {
+            hidden(self.limit)?
+        } else {
+            line(self.limit)?
+        };
         Ok(match l.as_str() {
             "<" => None,
             "" => Some(start.to_owned()),
@@ -104,7 +140,7 @@ impl Ui for Plain {
     fn message(&mut self, title: &str, lines: &[String]) -> io::Result<()> {
         self.progress(title, &lines.join("\n"))?;
         prompt("Enter")?;
-        line().map(drop)
+        line(self.limit).map(drop)
     }
     fn clear(&mut self) -> io::Result<()> {
         // The screen and what has scrolled away.
@@ -114,5 +150,28 @@ impl Ui for Plain {
     }
     fn progress(&mut self, title: &str, text: &str) -> io::Result<()> {
         say(&format!("* {title}: {text}"))
+    }
+    fn end_when_idle(&mut self, on: bool) {
+        self.limit = on.then_some(super::HELD);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_does_not_come_ends_the_wait() {
+        let (from, to) = nix::unistd::pipe().unwrap();
+        let short = Duration::from_millis(30);
+        let start = Instant::now();
+        assert!(!comes(from.as_fd(), short).unwrap());
+        assert!(start.elapsed() >= short);
+        nix::unistd::write(&to, b"x\n").unwrap();
+        assert!(comes(from.as_fd(), Duration::from_secs(60)).unwrap());
+        nix::unistd::read(&from, &mut [0; 8]).unwrap();
+        // A line that was cut off is an end, not a wait.
+        drop(to);
+        assert!(comes(from.as_fd(), Duration::from_secs(60)).unwrap());
     }
 }

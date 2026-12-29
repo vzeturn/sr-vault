@@ -23,8 +23,11 @@ pub mod persons;
 pub mod recovery;
 pub mod secrets;
 pub mod settings;
+pub mod setup;
 pub mod system;
 pub mod tls;
+
+pub(crate) use accounts::remove_without_rights as remove_account;
 
 /// Who may call. The text says why nothing more is asked here; every other check is in the handler or in `sv-core`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +84,8 @@ pub struct Route {
     pub step_up: bool,
     /// Also works before the setup and while the vault is sealed.
     pub while_sealed: bool,
+    /// Also works while the vault is being set up. Every other route is closed until the owner has finished.
+    pub in_setup: bool,
     /// Reads the whole vault or chain: gets the time of an upload.
     pub slow: bool,
     /// A page calls it by itself in the background: the call keeps no session alive.
@@ -102,6 +107,7 @@ impl Route {
             access,
             step_up: false,
             while_sealed: false,
+            in_setup: false,
             slow: false,
             background: false,
             audit: Audit::Read("shows no value"),
@@ -174,6 +180,10 @@ impl Route {
         self.while_sealed = true;
         self
     }
+    pub const fn in_setup(mut self) -> Self {
+        self.in_setup = true;
+        self
+    }
     pub const fn slow(mut self) -> Self {
         self.slow = true;
         self
@@ -200,9 +210,10 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 18] {
+fn tables() -> [&'static [Route]; 19] {
     [
         system::ROUTES,
+        setup::ROUTES,
         recovery::ROUTES,
         auth::ROUTES,
         secrets::ROUTES,

@@ -12,8 +12,8 @@ use sv_core::{AuditEvent, Context};
 use sv_types::{Outcome, SystemRole};
 
 const ME: &str = "/api/v1/auth/me";
-const TOTP: &str = "/api/v1/auth/totp";
-const ENROL: &str = "/api/v1/auth/totp/enrol";
+pub const TOTP: &str = "/api/v1/auth/totp";
+pub const ENROL: &str = "/api/v1/auth/totp/enrol";
 
 #[tokio::test]
 async fn the_owner_signs_in_after_the_setup() {

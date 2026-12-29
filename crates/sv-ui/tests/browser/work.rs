@@ -3,8 +3,66 @@ use crate::Case;
 use crate::cdp::Out;
 use crate::keys::step_up;
 use crate::page::Page;
+use crate::vault::through_a_restart;
+use std::path::Path;
+use std::time::Duration;
+
+const OTHER_FILE: &str = "Gửi tệp sao lưu khác";
+
+/// A new machine that waits for the shares of the wrong file takes another one; a vault in use does not offer it.
+fn restore_again(p: &mut Page) -> Out {
+    p.open("/?mock=setup#/restore")?;
+    send_backup(p, concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))?;
+    p.fill("share", "made-up-share")?;
+    p.press("Gửi mảnh khóa")?;
+    let counted = p.sees("đã nhận 1 mảnh");
+    p.ok("a share of the first file is counted", counted);
+    p.press(OTHER_FILE)?;
+    send_backup(p, concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"))?;
+    let anew = p.sees("đã nhận 0 mảnh");
+    p.ok("the second file waits with no share", anew);
+    p.audit("restore-again")?;
+    p.open("/?mock=restoring#/restore")?;
+    let kept = p.sees("Chủ sở hữu có thể hủy ở trang Hệ thống.");
+    let offered = p.has(OTHER_FILE)?;
+    p.ok(
+        "a vault in use is only cancelled, on its System page",
+        kept && !offered,
+    );
+    // The last share ends this server: the page waits for the next one and goes on to open the restored vault.
+    p.open("/?mock=restoringnew#/restore")?;
+    p.fill("share", "the-last-share")?;
+    p.press("Gửi mảnh khóa")?;
+    let (waited, reached) = through_a_restart(p, |p| {
+        Ok(p.has("kho được khôi phục")? && p.count("#share")? == 1)
+    });
+    p.ok("the page says that the server is starting again", waited);
+    p.ok("it goes on to the restored vault by itself", reached);
+    // One that stays away: after a minute the reload a new certificate needs is offered.
+    p.open("/?mock=restoringnew#/restore")?;
+    p.fill("share", "the-lost-share")?;
+    p.press("Gửi mảnh khóa")?;
+    let early = p.sees("Máy chủ đang khởi động lại") && p.count(".reload")? == 0;
+    p.ok("the page waits without the reload at first", early);
+    let late = p.within(Duration::from_secs(90), &mut |p| {
+        Ok(p.count(".reload")? == 1)
+    });
+    p.ok("then it offers the reload", late);
+    p.audit("restore-waits")
+}
+
+fn send_backup(p: &mut Page, file: &str) -> Out {
+    p.appears("#restore-file")?;
+    p.fill("setup-code", "1234-5678")?;
+    p.choose_file(0, Path::new(file))?;
+    p.press("Gửi tệp sao lưu")?;
+    p.appears("#share")
+}
 
 pub const CASES: &[Case] = &[
+    ("restore-again", |run| {
+        run.page("restore-again", restore_again)
+    }),
     ("reveal", |run| run.page("reveal", reveal)),
     ("reason", |run| run.page("reason", reason)),
     ("grant", |run| run.page("grant", grant)),
@@ -62,8 +120,14 @@ fn reveal(p: &mut Page) -> Out {
     p.rest()?;
     let masked = p.count(".shown")? == 0;
     p.ok("value is masked at first", masked);
+    // Every text the countdown has, from its first one.
+    p.eval("window.__left = []; new MutationObserver(() => document.querySelectorAll('.left').forEach(e => window.__left.push(e.textContent))).observe(document.body, { subtree: true, childList: true, characterData: true })")?;
     p.press("Hiện")?;
     p.appears(".shown")?;
+    p.rest()?;
+    let said = p.eval_text("window.__left.join('|')")?;
+    let full = !said.is_empty() && !said.contains(" 0 giây");
+    p.ok("the countdown starts with the full time", full);
     let value = p.texts(".shown")?.concat();
     p.ok("value is shown", value.len() > 3);
     let runs = p.has("Tự ẩn sau")?;
@@ -263,7 +327,8 @@ fn approved_change(p: &mut Page) -> Out {
     let filled = p.sees("Thay đổi đã được duyệt và được điền sẵn");
     p.ok("the editor says that it is filled in", filled);
     let to = p.value("s-sens")?;
-    p.ok("the approved level is chosen", to == "normal");
+    // The options of a choice are numbered in the order of the levels: the first is the normal one.
+    p.ok("the approved level is chosen", to == "0");
     p.audit("change-filled")?;
     p.press("Lưu")?;
     let saved = p.sees("Đã lưu");

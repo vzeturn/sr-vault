@@ -144,7 +144,12 @@ fn fail_key(code: &str) -> L {
         "bad_credentials" => k!(err_bad_credentials),
         "bad_code" => k!(err_bad_code),
         "bad_share" => k!(err_bad_share),
-        "bad_setup_code" => k!(err_bad_setup_code),
+        "bad_setup_code" => k!(place.err_bad_setup_code),
+        "setup_not_finished" => k!(setup.err_not_finished),
+        "clock_differs" => k!(setup.err_clock),
+        "owner_not_proven" => k!(setup.err_owner_not_proven),
+        // Made by the pages: the server answers `invalid` for a name it does not know.
+        "unknown_person" => k!(help.unknown_person),
         "forbidden" => k!(err_forbidden),
         "not_found" => k!(err_not_found),
         "conflict" => k!(err_conflict),
@@ -190,7 +195,7 @@ fn fail_key(code: &str) -> L {
         "csrf" => k!(live.err_csrf),
         "step_up_required" => k!(live.err_step_up),
         "step_up_too_old" => k!(live.err_step_old),
-        "recovery" => k!(live.err_recovery),
+        "recovery" => k!(place.err_recovery),
         "off_after_recovery" => k!(rec.err_off),
         "restarting" => k!(rec.err_restarting),
         "too_slow" => k!(live.err_slow),
@@ -315,8 +320,18 @@ pub fn icon_button(i: Icon, label: L, on: impl Fn() + Send + Sync + 'static) -> 
 
 /// The send button of a form.
 pub fn submit(class: &'static str, label: L, job: Job) -> impl IntoView {
+    submit_when(class, label, job, || true)
+}
+
+/// The same, shut while the form would send nothing.
+pub fn submit_when(
+    class: &'static str,
+    label: L,
+    job: Job,
+    ready: impl Fn() -> bool + Send + Sync + 'static,
+) -> impl IntoView {
     view! {
-        <button type="submit" class=class aria-busy=move || job.busy.get().to_string() disabled=move || job.busy.get()>
+        <button type="submit" class=class aria-busy=move || job.busy.get().to_string() disabled=move || job.busy.get() || !ready()>
             {move || if job.busy.get() { tx().working } else { label(tx()) }}
         </button>
     }
