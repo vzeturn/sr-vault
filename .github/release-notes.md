@@ -7,7 +7,7 @@ SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
 - **The vault reaches the servers of its settings.** The directory (LDAPS) and the log server that you enter in the settings are let through the firewall of the machine by themselves, and only these. If you use 0.2612.0: update, then run the two tests on the settings pages again.
-- **A steadier console menu.** The numbers of the entries stay the same when the vault offers one more step, a slow vault holds the menu for a few seconds at most, and the time of a console session is counted from the last key.
+- **A steadier console menu.** The numbers of the entries stay the same when the vault offers one more step, a slow vault holds the menu for a few seconds at most, and a console session ends 5 minutes after the last step.
 
 ## Files
 | File | Purpose |

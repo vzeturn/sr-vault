@@ -4,8 +4,9 @@ use crate::Res;
 use crate::vault::Vault;
 
 /// The gateway of the test network, which is the loopback of the container.
-const HOST: &str = "10.0.2.2";
-const PORT: u16 = 6514;
+pub(super) const HOST: &str = "10.0.2.2";
+/// Not the port of the log server that the settings name.
+const PORT: u16 = 6515;
 const REACHED: &str = "/vm/reached";
 
 /// `perl -e SCRIPT PORT MARK`: takes connections on 127.0.0.1:PORT, closes them and adds a line to MARK for each. It goes

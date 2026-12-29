@@ -16,9 +16,11 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 - Firewall: default drop in, out and forward; only the ports 443 and 8443 (client certificates) are open; only configured destinations are reachable; DHCP rules only with DHCP;
   an empty client list means any client, a list limits it; bans and their rest time survive a reload.
 - Servers that the vault may contact: only the vault sends the list, never the console (A). Each entry is one address and one TCP port; a network,
-  the machine itself, broadcast, port 0 and more than 128 entries are refused and the list of before holds (A). A new list closes the old ways.
+  the loopback, link-local addresses, broadcast, port 0 and more than 128 entries are refused and the list of before holds (A). A new list closes the old ways.
   It stays over a restart, a network change and its way back. The same list again loads nothing. Rules that cannot be loaded: the old ones hold.
   A damaged file opens nothing. Every change is an event for the audit.
+  In a real nftables (firewall_real.rs, `--ignored`): the named server answers on the named port, its other port and another server do not (A).
+- Name servers: the second one is asked after one second, so a dead first one stops neither a sign-in nor the ways to the servers.
 - Bans: loopback and own address refused, time limited to 24 h, list limited to 10,000.
 
 - A list of administration networks that differs from the clients: refused with the reason; empty or the same networks: accepted (A).
@@ -36,7 +38,7 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 ## Rights on the socket (unit)
 - Unknown user id: refused before a command is read (A). Server role: no permanent change, no downgrade, no previous slot, no setup code, no unlock (A).
 - Unseal at the console: the server collects the shares under a cookie; the console sends it back with every later share, also after a share that was not taken, and takes no other cookie.
-- Console role without the password: status only. Password: wrong refused, delay grows, expires 5 minutes after the last key or step of a person; the questions that the menu asks by itself keep nothing open, a key after the end opens nothing, and the server cannot say that a person is there (A).
+- Console role without the password: status only. Password: wrong refused, delay grows, expires 5 minutes after the last step of a person; a key after the end opens nothing; the server cannot renew it (A).
 - While the data partition is locked only unlock, status, restart and power off work; restart and power off need no password then (an open machine asks for it).
 - An event that cannot be written to the disk still reaches the audit chain; one damaged line does not lose the other events.
 - A key file on the disk (no TPM): the console says so for as long as the vault runs.

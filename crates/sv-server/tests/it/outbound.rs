@@ -1,4 +1,5 @@
 //! Which servers the machine lets the vault contact (docs/tests/sv-server.md, OUT).
+use crate::backup::{RESTORE, finish, make, send};
 use crate::people::Person;
 use crate::samples::{ldap, syslog};
 use crate::setting_up::TestMachine;
@@ -62,12 +63,20 @@ async fn a_test_opens_the_way_first_and_saves_nothing() {
     directory["urls"] = json!(["ldaps://127.0.0.1:1", "ldaps://[2001:db8::30]:636"]);
     let r = o.post(&format!("{LDAP}/test"), &directory).await.is(200);
     assert_eq!(r.json()["ok"], false);
+    let says = r.json()["message"].as_str().unwrap().to_owned();
+    for part in ["the name 127.0.0.1", "port 1,", "port 636,", "firewall"] {
+        assert!(says.contains(part), "{says}");
+    }
     // The machine itself needs no way out.
     assert_eq!(last(&machine), ["[2001:db8::30]:636"]);
     let ca = directory["ca_pem"].as_str().unwrap();
     let mut log = syslog(6514, ca);
     log["host"] = json!("2001:db8::31");
-    o.post(&format!("{SYSLOG}/test"), &log).await.is(200);
+    let r = o.post(&format!("{SYSLOG}/test"), &log).await.is(200);
+    let says = r.json()["message"].as_str().unwrap().to_owned();
+    for part in ["the name 2001:db8::31", "port 6514", "firewall"] {
+        assert!(says.contains(part), "{says}");
+    }
     // The servers of the test before are closed again.
     assert_eq!(last(&machine), ["[2001:db8::31]:6514"]);
     // Refused values open nothing.
@@ -105,4 +114,29 @@ async fn a_sealed_vault_changes_nothing() {
     let before = machine.ways.lock().unwrap().len();
     minute(&s).await;
     assert_eq!(machine.ways.lock().unwrap().len(), before);
+}
+
+/// The restored vault speaks for itself: the servers of its settings, not the ones of the vault before.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restore_the_servers_of_the_backup_can_be_contacted() {
+    let (s, _) = Server::on_a_machine().await;
+    let code = s.setup_code();
+    let shares = s.set_up().await;
+    let o = s.enrol("local", OWNER, PASSWORD, &code).await;
+    o.step_up(&s).await;
+    let mut directory = ldap();
+    directory["urls"] = json!(["ldaps://10.0.0.30"]);
+    o.put(LDAP, &directory).await.is(200);
+    let (_, file) = make(&s, &o).await;
+    directory["urls"] = json!(["ldaps://10.0.0.99"]);
+    o.put(LDAP, &directory).await.is(200);
+    send(&o.client, RESTORE, &file).await.is(200);
+    let s = finish(s, &shares[..3]).await;
+    let machine = Arc::new(TestMachine::default());
+    let hook = Arc::clone(&machine);
+    let s = s.again_with(|_| {}, |h| h.machine = Some(hook)).await;
+    assert!(machine.clock.set(s.clock.clone()).is_ok());
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    minute(&s).await;
+    assert_eq!(last(&machine), ["10.0.0.30:636"]);
 }

@@ -32,7 +32,7 @@ pub const OTHER_PASSWORD: &str = "another made up password of an owner";
 /// A machine with a clock that can be set, as the appliance has one.
 #[derive(Default)]
 pub struct TestMachine {
-    clock: OnceLock<Arc<ManualClock>>,
+    pub clock: OnceLock<Arc<ManualClock>>,
     pub restarts: AtomicUsize,
     /// The lists of servers, in order.
     pub ways: Mutex<Vec<Vec<SocketAddr>>>,

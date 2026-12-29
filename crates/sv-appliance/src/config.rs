@@ -228,11 +228,19 @@ impl Outbound {
     #[must_use]
     pub fn is_server(&self) -> bool {
         let ip = self.net.addr().to_canonical();
-        let broadcast = matches!(ip, IpAddr::V4(v) if v.is_broadcast());
+        // Link-local: hypervisors and clouds answer there for the machine itself.
+        let (broadcast, link_local) = match ip {
+            IpAddr::V4(v) => (v.is_broadcast(), v.is_link_local()),
+            IpAddr::V6(v) => (false, v.is_unicast_link_local()),
+        };
         self.proto == Proto::Tcp
             && self.port != 0
             && self.net.prefix_len() == self.net.max_prefix_len()
-            && !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || broadcast)
+            && !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || broadcast
+                || link_local)
     }
 }
 

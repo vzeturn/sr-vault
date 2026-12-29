@@ -10,6 +10,8 @@ pub mod commit;
 pub mod config;
 pub mod disks;
 pub mod firewall;
+#[cfg(test)]
+mod firewall_real;
 pub mod measure;
 pub mod proto;
 pub mod render;

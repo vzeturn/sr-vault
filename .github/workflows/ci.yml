@@ -137,6 +137,10 @@ jobs:
             file: crates/sv-auth/tests/ldap_ad.rs
             image: docker build -t sv-test-samba crates/sv-auth/tests/samba
             test: cargo test --locked -p sv-auth --test ldap_ad -- --ignored
+          - name: nftables
+            file: crates/sv-appliance/src/firewall_real.rs
+            image: docker pull -q alpine:latest
+            test: "cargo test --locked -p sv-appliance --lib firewall_real:: -- --ignored"
           - name: AWS CLI
             file: crates/sv-auth/tests/sigv4_cli.rs
             image: docker pull -q amazon/aws-cli:latest

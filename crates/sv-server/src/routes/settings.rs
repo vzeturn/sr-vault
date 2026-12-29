@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use sv_auth::ldap::LdapDirectory;
+use sv_auth::ldap::{LdapDirectory, host_and_port};
 use sv_auth::saml::SamlService;
 use sv_auth::session::SessionPolicy;
 use sv_auth::store::MemoryStore;
@@ -268,6 +268,16 @@ fn put_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     ok(&new.0)
 }
 
+/// What the owner can look at when a directory does not answer.
+fn no_answer(url: &str, reason: &str) -> String {
+    let (name, port) = host_and_port(url).unwrap_or_else(|| (url.to_owned(), 636));
+    format!(
+        "{url}: no answer ({reason}). Check that the name {name} is right, that the server listens on port {port}, that \
+         its certificate is from this CA and for this name, and that a firewall between the vault and the server lets \
+         TCP port {port} through."
+    )
+}
+
 fn test_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let s = given_ldap(req, &ldap(app)?)?;
     let result = match directory(app, &s.0) {
@@ -283,7 +293,7 @@ fn test_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
                 Err(AuthError::Refused(_)) => {
                     format!("{url}: the server refuses the account or its password.")
                 }
-                Err(e) => format!("{url}: no answer ({}).", e.audit_reason()),
+                Err(e) => no_answer(url, e.audit_reason()),
             });
             TestResult {
                 ok: !answers.is_empty() && answers.iter().all(Result::is_ok),

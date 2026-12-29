@@ -77,6 +77,10 @@ pub fn networkd(n: &NetConfig) -> Vec<(String, String)> {
 /// /run/sv/resolv.conf, where /etc/resolv.conf points to.
 pub fn resolv_conf(dns: &[IpAddr], n: &NetConfig) -> String {
     let mut t: String = dns.iter().map(|ip| format!("nameserver {ip}\n")).collect();
+    if !dns.is_empty() {
+        // Without this a dead first server costs 5 seconds, as long as a sign-in waits for the directory.
+        t.push_str("options timeout:1 attempts:2\n");
+    }
     if !n.search_domains.is_empty() {
         let list: Vec<&str> = n.search_domains.iter().map(|d| d.as_str()).collect();
         let _ = writeln!(t, "search {}", list.join(" "));
@@ -148,6 +152,17 @@ mod tests {
                 && !t.contains("[DHCPv4]")
         );
         assert_eq!(timesyncd(&n), "[Time]\nNTP=10.0.0.3\nFallbackNTP=\n");
+    }
+
+    #[test]
+    fn a_dead_name_server_costs_one_second() {
+        let mut n = sample("10.0.0.20/24").network;
+        n.search_domains = vec![];
+        assert_eq!(
+            resolv_conf(&n.dns, &n),
+            "nameserver 10.0.0.2\noptions timeout:1 attempts:2\n"
+        );
+        assert_eq!(resolv_conf(&[], &n), "");
     }
 
     #[test]

@@ -3,8 +3,10 @@ mod attack;
 mod clock;
 mod groups;
 mod network;
+mod next;
 mod ntp;
 mod reset;
+mod servers;
 mod upgrade;
 mod ways;
 
@@ -108,7 +110,7 @@ pub fn run(args: &[String]) -> Res<()> {
         return Ok(());
     }
     let new_update = given.unwrap_or_else(|| out.join("new.svu"));
-    if wanted.iter().any(|g| g.name == "upgrade") && !new_update.is_file() {
+    if wanted.iter().any(|g| matches!(g.name, "upgrade" | "next")) && !new_update.is_file() {
         return Err(
             "no update for the upgrade: build without --reuse or give --new-update PATH".into(),
         );
@@ -213,7 +215,7 @@ fn updates(v: &semver::Version) -> [semver::Version; 2] {
 
 impl Test<'_> {
     fn flow(&self, group: &str, state: &dyn Fn()) -> Res<()> {
-        if !matches!(group, "network" | "attack" | "upgrade") {
+        if !matches!(group, "network" | "attack" | "upgrade" | "next") {
             self.host
                 .c
                 .copy_in(&self.run.out.join("test.iso"), "/vm/test.iso")?;
@@ -235,6 +237,11 @@ impl Test<'_> {
                 let old = self.run.old_iso.as_ref().ok_or("no --old-iso")?;
                 self.host.c.copy_in(old, "/vm/old.iso")?;
                 self.upgrade()
+            }
+            "next" => {
+                let old = self.run.old_iso.as_ref().ok_or("no --old-iso")?;
+                self.host.c.copy_in(old, "/vm/old.iso")?;
+                self.next()
             }
             _ => Err("no such group".into()),
         }

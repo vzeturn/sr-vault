@@ -293,8 +293,8 @@ impl Request {
         }
     }
 
-    /// Whether a person is behind it. The menu asks for the state every few seconds by itself, also when nobody is there,
-    /// so only these keep the login of the console open. A new request keeps nothing open until it is named here.
+    /// Requests that a person starts. Only these renew the login of the console. A new request does not renew it until it
+    /// is named here.
     pub fn from_a_person(&self) -> bool {
         use Request as R;
         matches!(

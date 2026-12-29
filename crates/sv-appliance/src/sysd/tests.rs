@@ -159,7 +159,7 @@ fn login_delay_and_rights() {
     );
 }
 
-/// The menu stands open and nobody is there: its own questions keep nothing open.
+/// The login ends 5 minutes after the last step of a person.
 #[test]
 fn only_a_person_keeps_the_login_open() {
     let t = t(|_| None);

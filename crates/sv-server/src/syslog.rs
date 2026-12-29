@@ -259,7 +259,15 @@ pub async fn test(app: &App, s: &SyslogSettings) -> Result<(), String> {
     let mut data = Vec::new();
     let json = r#"{"test":"SR Vault asks whether this message arrives."}"#;
     frame(&mut data, host_name(app), app.now(), 6, "test", 0, json);
-    deliver(s, &data).await.map_err(|t| t.to_string())
+    deliver(s, &data).await.map_err(|t| match t {
+        Trouble::Unreachable => format!(
+            "{t} Check that the name {} is right, that the server listens for TLS on port {}, and that a firewall between \
+             the vault and the server lets this TCP port through.",
+            s.host.trim(),
+            s.port
+        ),
+        t => t.to_string(),
+    })
 }
 
 /// The same mark outside the database. Whoever puts an old copy of the database back does not change this file with it.
