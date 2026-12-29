@@ -20,7 +20,7 @@ How a change can go wrong is listed first; the attack cases are marked (A).
   It stays over a restart, a network change and its way back. The same list again loads nothing. Rules that cannot be loaded: the old ones hold.
   A damaged file opens nothing. Every change is an event for the audit.
   In a real nftables (firewall_real.rs, `--ignored`): the named server answers on the named port, its other port and another server do not (A).
-- Name servers: the second one is asked after one second, so a dead first one stops neither a sign-in nor the ways to the servers.
+- Name servers: the second one is asked after two seconds, so a dead first one stops neither a sign-in nor the ways to the servers.
 - Bans: loopback and own address refused, time limited to 24 h, list limited to 10,000.
 
 - A list of administration networks that differs from the clients: refused with the reason; empty or the same networks: accepted (A).
