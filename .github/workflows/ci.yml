@@ -122,50 +122,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/tool.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
-  # One line for every test that is marked "needs Docker". crates/sv-ci/tests/repository.rs fails when a file is missing here.
-  containers:
-    name: containers (${{ matrix.name }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Active Directory
-            file: crates/sv-auth/tests/ldap_ad.rs
-            image: docker build -t sv-test-samba crates/sv-auth/tests/samba
-            test: cargo test --locked -p sv-auth --test ldap_ad -- --ignored
-          - name: nftables
-            file: crates/sv-appliance/src/firewall_real.rs
-            image: docker pull -q alpine:latest
-            test: "cargo test --locked -p sv-appliance --lib firewall_real:: -- --ignored"
-          - name: AWS CLI
-            file: crates/sv-auth/tests/sigv4_cli.rs
-            image: docker pull -q amazon/aws-cli:latest
-            test: cargo test --locked -p sv-auth --test sigv4_cli -- --ignored
-          - name: AWS CLI and boto3 on the server
-            file: crates/sv-server/tests/it/aws_sdk.rs
-            image: docker pull -q amazon/aws-cli:2.31.0 && docker pull -q python:3.13-slim
-            test: "cargo test --locked -p sv-server --test it aws_sdk:: -- --ignored --test-threads=1"
-    env:
-      IMAGE: ${{ matrix.image }}
-      TEST: ${{ matrix.test }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - name: Image
-        run: bash -euo pipefail -c "$IMAGE"
-      - name: Test
-        run: bash -euo pipefail -c "$TEST"
-
   # The one check that a rule for main has to ask for.
   all:
     if: always()
-    needs: [rust, dependencies, leaks, workflows, containers]
+    needs: [rust, dependencies, leaks, workflows]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

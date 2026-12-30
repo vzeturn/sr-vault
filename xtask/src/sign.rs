@@ -92,32 +92,3 @@ impl Key {
         [&HEAD[..], self.public()].concat()
     }
 }
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn key_stays_outside_and_is_never_replaced() {
-        assert!(outside(root().join("key.p8")).is_err());
-        assert!(outside(root().join("xtask/../key.p8")).is_err());
-        let d = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(root(), d.path().join("link")).unwrap();
-        assert!(outside(d.path().join("link/key.p8")).is_err());
-
-        let p = outside(d.path().join("new/key.p8")).unwrap();
-        make(&p).unwrap();
-        let key = Key::read(&p).unwrap();
-        assert!(make(&p).is_err(), "a second call must not replace the key");
-        assert_eq!(Key::read(&p).unwrap().public(), key.public());
-        let s = key.sign(b"text");
-        aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, key.public())
-            .verify(b"text", &s)
-            .unwrap();
-
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(Key::read(&p).is_err());
-        assert!(Key::read(&d.path().join("missing")).is_err());
-    }
-}

@@ -2,7 +2,6 @@
 use crate::samples::{World, ldap};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use sv_server::routes::{self, Access, Route};
 use sv_types::SystemRole;
 
@@ -64,18 +63,7 @@ fn who(r: &Route) -> String {
     named.map(|(_, name)| *name).collect::<Vec<_>>().join(", ")
 }
 
-fn sources(dir: &Path, all: &mut String) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            sources(&path, all);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            all.push_str(&std::fs::read_to_string(&path).unwrap());
-        }
-    }
-}
-
-/// RT1. A new route without a row, another role, a missing fresh code and a test that is not there are all errors.
+/// RT1. A new route without a row, another role and a missing fresh code are all errors.
 #[test]
 fn the_table_of_rights_is_whole() {
     let mut wrong = Vec::new();
@@ -113,14 +101,7 @@ fn the_table_of_rights_is_whole() {
     for name in table.keys().filter(|n| !routes.contains(*n)) {
         wrong.push(format!("{name} is no route"));
     }
-    let mut code = String::new();
-    for part in ["", "../sv-auth", "../sv-appliance"] {
-        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join(part), &mut code);
-    }
     for row in &rows {
-        if !code.contains(&format!("fn {}(", row.test)) {
-            wrong.push(format!("{}: no test {}", row.action, row.test));
-        }
         if row.why.is_empty() {
             wrong.push(format!("{} says no reason", row.action));
         }

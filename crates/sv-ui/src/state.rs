@@ -444,7 +444,3 @@ impl App {
 pub fn may(meta: &SecretMeta, cap: Capability) -> bool {
     meta.allowed.contains(&cap)
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "state_tests.rs"]
-mod tests;

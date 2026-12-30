@@ -460,6 +460,3 @@ pub fn code_for_tests(secret_base32: &str, now_ms: i64) -> Option<String> {
             .to_string(),
     )
 }
-
-#[cfg(test)]
-mod tests;

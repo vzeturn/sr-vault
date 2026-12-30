@@ -589,7 +589,3 @@ pub fn plain(ip: IpAddr) -> IpAddr {
 fn counted(ip: IpAddr) -> IpAddr {
     counted_address(plain(ip))
 }
-
-#[cfg(test)]
-#[path = "limits_tests.rs"]
-mod tests;

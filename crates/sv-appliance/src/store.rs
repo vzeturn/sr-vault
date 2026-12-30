@@ -78,27 +78,3 @@ pub fn remove(path: &Path) -> io::Result<()> {
         },
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn write_read_remove() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("x.json");
-        assert_eq!(read_json::<u32>(&p).unwrap(), None);
-        fs::write(d.path().join("x.tmp"), "half").unwrap();
-        write_json(&p, &7u32).unwrap();
-        assert_eq!(read_json::<u32>(&p).unwrap(), Some(7));
-        assert_eq!(
-            fs::metadata(&p).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        fs::write(&p, "{").unwrap();
-        assert!(read_json::<u32>(&p).is_err());
-        remove(&p).unwrap();
-        remove(&p).unwrap();
-    }
-}

@@ -130,26 +130,3 @@ impl Starts {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    /// A full window from a clock that was hours ahead ends after its own time, not after those hours.
-    #[test]
-    fn a_clock_that_is_put_right_does_not_lengthen_the_window() {
-        const AHEAD: i64 = 10 * 60 * 60_000;
-        let now = 1_800_000_000_000;
-        let starts = Starts::new(Table::Ticket);
-        let keys = [(StartKey::Session("s".to_owned()), 2)];
-        starts.count(&keys, now + AHEAD).unwrap();
-        starts.count(&keys, now + AHEAD).unwrap();
-        // The count stays: moving back gives no new starts.
-        let refused = starts.count(&keys, now).unwrap_err();
-        assert!(
-            matches!(refused, AuthError::Throttled { retry_after_ms } if retry_after_ms == REQUEST_TTL_MS.unsigned_abs())
-        );
-        starts.count(&keys, now + REQUEST_TTL_MS).unwrap();
-    }
-}

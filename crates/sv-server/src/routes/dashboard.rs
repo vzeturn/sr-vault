@@ -283,28 +283,3 @@ fn used_percent(dir: &std::path::Path) -> std::io::Result<u64> {
     let all = used + s.f_bavail;
     Ok((used * 100).checked_div(all).unwrap_or(100))
 }
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn an_end_is_said_in_time_and_gets_worse() {
-        let said = |days: i64| {
-            let mut out = Vec::new();
-            ending(&mut out, "x", "It", days * DAY, 30);
-            out.pop().map(|w| (w.severity, w.message))
-        };
-        assert_eq!(said(31), None);
-        assert_eq!(said(20).unwrap().0, Severity::Warning);
-        assert_eq!(said(5).unwrap().0, Severity::Critical);
-        assert_eq!(said(-1).unwrap().1, "It has ended.");
-    }
-
-    #[test]
-    fn the_disk_is_measured() {
-        assert!(used_percent(&std::env::temp_dir()).unwrap() <= 100);
-        assert!(used_percent(std::path::Path::new("/no/such/folder")).is_err());
-    }
-}

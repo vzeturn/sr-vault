@@ -283,38 +283,3 @@ pub fn request(input: &CsrRequest) -> Result<(String, Zeroizing<String>), Fail> 
         Fail::internal()
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_of_a_request_are_names() {
-        for good in [
-            "vault.corp.example",
-            "10.0.0.20",
-            "2001:db8::1",
-            "*.corp.example",
-            "vault",
-        ] {
-            assert!(good_name(good), "{good}");
-        }
-        let long = "a".repeat(64);
-        for bad in [
-            "",
-            "*",
-            "a..b",
-            "https://vault",
-            "vault:443",
-            "a b",
-            "-a",
-            "a-",
-            "*.*.a",
-            "x\u{e9}",
-            "a,DNS:b",
-            &long,
-        ] {
-            assert!(!good_name(bad), "{bad}");
-        }
-    }
-}

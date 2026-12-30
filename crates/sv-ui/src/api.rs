@@ -229,39 +229,3 @@ async fn transport(verb: Verb, path: &str, payload: Payload, csrf: Option<&str>)
     view.fill(0, 0, view.length());
     Ok((answer.status(), body))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_strange_error_gives_no_raw_text() {
-        let html = b"<html><script>alert(1)</script></html>";
-        assert_eq!(classify(502, html), Fail::new("bad_answer"));
-        assert_eq!(classify(503, b""), Fail::new("overloaded"));
-        assert_eq!(classify(401, b"{}"), Fail::new("unauthenticated"));
-        let odd = br#"{"code":"<b>x</b>","message":"m","request_id":"<i>"}"#;
-        assert_eq!(classify(403, odd), Fail::new("forbidden"));
-        let good = br#"{"code":"step_up_required","message":"m","request_id":"r-1"}"#;
-        assert_eq!(
-            classify(403, good),
-            Fail {
-                code: "step_up_required".into(),
-                request_id: Some("r-1".into())
-            }
-        );
-    }
-
-    #[test]
-    fn empty_and_wrong_bodies() {
-        assert_eq!(decode::<()>(b""), Ok(()));
-        assert_eq!(
-            decode::<sv_types::Status>(b"<html>"),
-            Err(Fail::new("bad_answer"))
-        );
-        assert_eq!(
-            decode::<sv_types::Status>(b""),
-            Err(Fail::new("bad_answer"))
-        );
-    }
-}

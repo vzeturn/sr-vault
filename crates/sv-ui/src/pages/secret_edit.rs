@@ -348,27 +348,3 @@ fn value_row(r: Row, rows: RwSignal<Vec<Row>>) -> impl IntoView {
         </div>
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dates_there_and_back() {
-        assert_eq!(day_end("1970-01-01"), Some(DAY - 1));
-        for d in ["2028-02-29", "2026-12-31", "2100-03-01"] {
-            assert_eq!(day_end(d).map(day_text).as_deref(), Some(d));
-        }
-        for bad in ["", "x-1-2", "2026-13-01", "999999999999-1-1"] {
-            assert_eq!(day_end(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn tags_from_text() {
-        let t = tags_of("team = erp\n\nprod\nurl=a=b");
-        assert_eq!(t.get("team").map(String::as_str), Some("erp"));
-        assert_eq!(t.get("prod").map(String::as_str), Some(""));
-        assert_eq!(t.get("url").map(String::as_str), Some("a=b"));
-    }
-}

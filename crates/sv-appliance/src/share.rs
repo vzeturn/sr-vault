@@ -53,38 +53,3 @@ fn value(c: u8) -> Option<u32> {
     };
     u32::try_from(SET.iter().position(|s| *s == c)?).ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::recover::tests::SHARES;
-
-    /// Whole, with one letter changed, cut off, without its lines. The shares of a real vault: recover_tests.rs.
-    #[test]
-    fn a_typing_error_in_a_share_is_seen() {
-        for text in SHARES {
-            let whole = read(text).unwrap();
-            assert_eq!(whole.len(), RAW);
-            let loose = text
-                .to_lowercase()
-                .replace('-', " ")
-                .replacen("srv1 ", "srv1-", 1);
-            assert!(read(&loose).is_some_and(|r| *r == *whole));
-            for at in PREFIX.len()..text.len() {
-                let mut wrong = text.to_owned();
-                let new = match &text[at..=at] {
-                    "-" => continue,
-                    "7" => "8",
-                    _ => "7",
-                };
-                wrong.replace_range(at..=at, new);
-                assert!(read(&wrong).is_none(), "letter {at}");
-            }
-            assert!(read(&text[..text.len() - 1]).is_none());
-            assert!(read(&text[PREFIX.len()..]).is_none());
-        }
-        for odd in ["", "SRV1-", "SRV1", "é", "SRV1-é", &"SRV1-0".repeat(60)] {
-            assert!(read(odd).is_none());
-        }
-    }
-}

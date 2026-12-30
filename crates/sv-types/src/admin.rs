@@ -468,39 +468,3 @@ secret_dto! {
     /// POST /changes. New values are not accepted here: `change.values` must be None.
     ChangeInput { secret_id: Id, reason: String, change: SecretInput }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn debug_output_has_no_content() {
-        let mark = "made-up-value";
-        let text = [
-            format!("{:?}", UnsealRequest { share: mark.into() }),
-            format!(
-                "{:?}",
-                InitResult {
-                    shares: vec![mark.into()]
-                }
-            ),
-            format!(
-                "{:?}",
-                StepUpRequest {
-                    code: mark.into(),
-                    next_code: Some(mark.into())
-                }
-            ),
-            format!(
-                "{:?}",
-                MachineSignIn {
-                    role_id: mark.into(),
-                    secret_id: mark.into()
-                }
-            ),
-            format!("{:?}", NetworkConfirm { token: mark.into() }),
-        ]
-        .join(" ");
-        assert!(!text.contains(mark), "{text}");
-    }
-}

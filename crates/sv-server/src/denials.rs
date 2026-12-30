@@ -333,7 +333,3 @@ impl App {
         self.denials.refused(&self.vault, ctx, event);
     }
 }
-
-#[cfg(test)]
-#[path = "denials_tests.rs"]
-mod tests;

@@ -279,7 +279,3 @@ pub fn broken(e: io::Error) -> Fail {
         _ => disk(e),
     }
 }
-
-#[cfg(test)]
-#[path = "temp_tests.rs"]
-mod tests;

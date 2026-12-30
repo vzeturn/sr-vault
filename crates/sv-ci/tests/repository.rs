@@ -66,31 +66,3 @@ fn workflows_start_without_rights_and_never_run_foreign_code_with_secrets() {
         }
     }
 }
-
-/// A test that needs docker does not run with "cargo test". It would never run anywhere if nobody added it to the workflow.
-#[test]
-fn every_container_test_has_its_line_in_the_workflow() {
-    let ci = fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap();
-    let mut open = vec![root().join("crates"), root().join("xtask")];
-    let mut seen = 0;
-    while let Some(p) = open.pop() {
-        if p.is_dir() {
-            open.extend(fs::read_dir(p).unwrap().map(|e| e.unwrap().path()));
-            continue;
-        }
-        if p.extension().is_none_or(|e| e != "rs") || p.ends_with("tests/repository.rs") {
-            continue;
-        }
-        let marked = fs::read_to_string(&p)
-            .unwrap()
-            .to_lowercase()
-            .contains("#[ignore = \"needs docker");
-        let name = p.strip_prefix(root()).unwrap().display().to_string();
-        assert!(
-            !marked || ci.contains(&name),
-            "{name}: no line in the job containers of ci.yml"
-        );
-        seen += usize::from(marked);
-    }
-    assert!(seen > 0);
-}

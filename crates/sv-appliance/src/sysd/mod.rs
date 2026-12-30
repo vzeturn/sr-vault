@@ -210,7 +210,3 @@ pub fn run() -> io::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

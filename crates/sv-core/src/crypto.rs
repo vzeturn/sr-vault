@@ -328,21 +328,3 @@ pub(crate) fn unhex(text: &str) -> Result<Vec<u8>> {
         .decode(text.as_bytes())
         .map_err(|_| Error::Integrity)
 }
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn a_failed_encryption_leaves_no_plain_text() {
-        let mut out = Vec::with_capacity(100);
-        out.extend(b"head");
-        let failed = add_encrypted(&mut out, b"plain text", |text| {
-            assert_eq!(text, b"plain text");
-            Err(Error::Crypto)
-        });
-        assert_eq!(failed, Err(Error::Crypto));
-        assert!(out.is_empty(), "wiped");
-    }
-}

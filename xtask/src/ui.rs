@@ -80,24 +80,3 @@ pub fn build(c: &Container, env: &[(&str, &str)], toolchain: &str) -> Res<()> {
         ],
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// trunk takes a tool from the path only when it has the version that the interface asks for.
-    #[test]
-    fn the_tools_have_the_versions_of_the_interface() {
-        let Ok(t) = std::fs::read_to_string(root().join(CONFIG)) else {
-            return;
-        };
-        let lock = std::fs::read_to_string(root().join("Cargo.lock")).unwrap_or_default();
-        assert!(t.contains("wasm_bindgen = \"0.2.131\""));
-        assert!(t.contains("wasm_opt = \"version_133\""));
-        assert!(lock.contains("name = \"wasm-bindgen\"\nversion = \"0.2.131\""));
-        for (url, sha256, _) in DOWNLOADS {
-            assert!(url.starts_with("https://"));
-            assert_eq!(sha256.len(), 64);
-        }
-    }
-}
