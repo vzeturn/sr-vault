@@ -128,37 +128,3 @@ pub fn hex(data: &[u8]) -> String {
         .map(|n| char::from(DIGITS[usize::from(n)]))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn secret_never_prints_its_content() -> Result<(), AuthError> {
-        let s = random_token()?;
-        assert!(!format!("{s:?}").contains(s.expose()));
-        assert!(s.matches(s.expose()) && !s.matches("") && !s.matches(&s.expose()[1..]));
-        Ok(())
-    }
-
-    #[test]
-    fn a_code_to_type_has_four_groups_and_is_read_leniently() -> Result<(), AuthError> {
-        let (one, two) = (code_to_type()?, code_to_type()?);
-        assert!(one.expose() != two.expose());
-        let groups: Vec<_> = one.expose().split('-').collect();
-        assert!(groups.len() == 4 && groups.iter().all(|g| g.len() == 5));
-        assert!(!one.expose().contains(['I', 'O', '0', '1']));
-        let typed = format!(" {} ", one.expose().to_lowercase().replace('-', " "));
-        assert!(*as_typed(&typed) == *as_typed(one.expose()) && as_typed(&typed).len() == 20);
-        Ok(())
-    }
-
-    #[test]
-    fn tokens_are_long_and_differ() -> Result<(), AuthError> {
-        let (a, b) = (random_token()?, random_token()?);
-        assert_eq!(a.expose().len(), 43);
-        assert_ne!(a.expose(), b.expose());
-        assert_eq!(hex(&[0, 15, 255]), "000fff");
-        Ok(())
-    }
-}

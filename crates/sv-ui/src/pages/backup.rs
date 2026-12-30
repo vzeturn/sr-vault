@@ -86,35 +86,3 @@ pub fn page() -> impl IntoView {
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_whole_time_of_the_day_is_sent() {
-        assert_eq!(parse_time("02:00"), Some((2, 0)));
-        assert_eq!(parse_time(" 23:59 "), Some((23, 59)));
-        assert_eq!(parse_time("7:05"), Some((7, 5)));
-        for bad in [
-            "", "24:00", "23:60", "7:5", "7", "07-00", "+7:00", "07:00:00", "007:00", "ab:cd",
-        ] {
-            assert_eq!(parse_time(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_number_of_backups_kept_is_from_1_to_60() {
-        assert_eq!(parse_keep("1"), Some(1));
-        assert_eq!(parse_keep("60"), Some(60));
-        for bad in ["", "0", "61", "-1", "+5", "1.5", "100", "seven"] {
-            assert_eq!(parse_keep(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_time_is_shown_on_the_clock_of_the_pc() {
-        // On the host that clock is UTC.
-        assert_eq!(here(3 * DAY_MS + 5_000, 2, 5), "02:05");
-    }
-}

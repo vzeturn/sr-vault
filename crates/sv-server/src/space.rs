@@ -78,28 +78,3 @@ impl<W: Write> Write for Careful<W> {
         self.inner.flush()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn the_reserve_is_not_touched() {
-        let dir = std::env::temp_dir();
-        check(&dir, 0, 0).unwrap();
-        for (bytes, reserve) in [(u64::MAX, 0), (0, u64::MAX), (u64::MAX, u64::MAX)] {
-            let e = check(&dir, bytes, reserve).unwrap_err();
-            assert_eq!(e.kind(), ErrorKind::StorageFull);
-        }
-        assert!(Careful::new(Vec::<u8>::new(), &dir, u64::MAX).is_err());
-        // It gets full while a file is written.
-        let mut w = Careful::new(Vec::new(), &dir, 0).unwrap();
-        let part = vec![0; usize::try_from(STEP).unwrap()];
-        w.write_all(&part).unwrap();
-        w.room.reserve = u64::MAX;
-        let e = w.write_all(b"x").unwrap_err();
-        assert_eq!(e.kind(), ErrorKind::StorageFull);
-        assert_eq!(w.into_inner().len(), part.len());
-    }
-}

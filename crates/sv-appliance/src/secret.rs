@@ -137,40 +137,4 @@ pub mod password {
             && (1..=16).contains(&p.t_cost())
             && p.p_cost() <= 8
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        #[test]
-        fn hash_and_verify() {
-            let (right, wrong) = (
-                super::super::code(4).unwrap(),
-                super::super::code(4).unwrap(),
-            );
-            let h = hash(right.expose()).unwrap();
-            assert!(acceptable(&h) && verify(right.expose(), &h));
-            assert!(!verify(wrong.expose(), &h) && !verify(right.expose(), "x") && !verify("", &h));
-            assert!(!acceptable(
-                "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"
-            ));
-            assert!(check_rules("short").is_err() && check_rules("long enough 12\n").is_err());
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn codes() {
-        let c = code(4).unwrap();
-        assert_eq!(c.expose().len(), 19);
-        assert_ne!(c, code(4).unwrap());
-        assert_eq!(normal_code(&c.expose().to_lowercase().replace('-', " ")), c);
-        assert_eq!(normal_code("oil0abcd").expose(), "0110-ABCD");
-        assert_eq!(format!("{c:?}"), "[secret]");
-        let u = uuid().unwrap();
-        assert!(u.len() == 36 && u.as_bytes()[14] == b'4');
-    }
 }

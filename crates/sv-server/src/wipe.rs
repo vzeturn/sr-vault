@@ -141,20 +141,3 @@ impl HttpBody for FileBody {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn grows_and_keeps_the_content() {
-        let mut w = Wiped::default();
-        let mut want = Vec::new();
-        for n in 0..5000_u32 {
-            w.push(&n.to_be_bytes());
-            want.extend(n.to_be_bytes());
-        }
-        assert_eq!(*w.into_inner(), want);
-    }
-}

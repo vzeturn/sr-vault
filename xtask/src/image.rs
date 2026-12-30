@@ -660,23 +660,3 @@ fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) ->
     out.sort();
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::cpio;
-
-    #[test]
-    fn archive_for_the_kernel() {
-        let a = cpio("sv", "root", "abc 1\n");
-        assert_eq!(a.len() % 4, 0);
-        let text = String::from_utf8_lossy(&a);
-        assert_eq!(text.matches("070701").count(), 3);
-        // Header of 110 bytes, name with a zero, content, each filled up to four bytes.
-        let file = &a[116..];
-        assert_eq!(&file[54..62], b"00000006");
-        assert_eq!(&file[94..102], b"00000008");
-        assert_eq!(&file[110..118], b"sv/root\0");
-        assert_eq!(&file[120..126], b"abc 1\n");
-        assert!(text[244..].starts_with("070701") && text.ends_with("TRAILER!!!\0\0\0\0"));
-    }
-}

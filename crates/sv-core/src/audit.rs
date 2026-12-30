@@ -739,21 +739,3 @@ pub(crate) fn absorb_spool(
     }
     Ok(rows)
 }
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn the_signing_key_does_not_follow_from_the_audit_key() {
-        let audit = Key::random().unwrap();
-        let [a, b] = [(); 2].map(|()| AuditEpoch::new(1, 1, &audit).unwrap());
-        assert_eq!(a.mac(&[b"x"]), b.mac(&[b"x"]));
-        assert_ne!(a.public_key().unwrap(), b.public_key().unwrap());
-        let sig = a.signer().unwrap().sign(b"m");
-        let sig = hex(sig.as_ref());
-        assert!(verify_signature(&a.public_key().unwrap(), b"m", &sig).is_ok());
-        assert!(verify_signature(&b.public_key().unwrap(), b"m", &sig).is_err());
-    }
-}

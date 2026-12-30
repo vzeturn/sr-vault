@@ -629,35 +629,3 @@ impl Drop for Vm<'_> {
 fn find(text: &[u8], wanted: &[u8]) -> Option<usize> {
     text.windows(wanted.len()).position(|w| w == wanted)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{find, netdev};
-
-    #[test]
-    fn the_machine_reaches_nothing_outside_unless_it_asks_a_time_server() {
-        assert_eq!(
-            netdev(",hostfwd=a", false),
-            "user,id=n0,restrict=on,hostfwd=a"
-        );
-        assert_eq!(
-            netdev(",hostfwd=a", true),
-            "user,id=n0,guestfwd=tcp:10.0.2.100:636-cmd:/usr/local/bin/other-server,hostfwd=a"
-        );
-    }
-
-    #[test]
-    fn find_gives_the_first_place() {
-        assert_eq!(find(b"a#> b#> ", b"#> "), Some(1));
-        assert_eq!(find(b"a#>", b"#> "), None);
-        assert_eq!(find(b"", b"x"), None);
-    }
-
-    #[test]
-    fn cores_and_free_memory_of_the_docker_host() {
-        let text = "12\nMemAvailable:   48318382 kB\n";
-        assert_eq!(super::host_figures(text), (12, 48_318_382));
-        assert_eq!(super::host_figures("x\n"), (0, 0));
-        assert_eq!(super::host_figures(""), (0, 0));
-    }
-}

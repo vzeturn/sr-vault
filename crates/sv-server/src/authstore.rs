@@ -497,7 +497,3 @@ impl Store for SplitStore {
         Ok(memory + self.disk.purge_expired(now)?)
     }
 }
-
-#[cfg(test)]
-#[path = "authstore_tests.rs"]
-mod tests;

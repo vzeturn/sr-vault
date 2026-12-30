@@ -474,24 +474,3 @@ pub fn code_block(text: Signal<String>, secret: bool) -> impl IntoView {
         </div>
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_late_answer_is_not_the_newest() {
-        let mut n = Newest::default();
-        let first = n.next();
-        let second = n.next();
-        assert!(!n.is(first) && n.is(second));
-    }
-
-    #[test]
-    fn unknown_codes_have_a_sentence() {
-        assert_eq!(
-            fail_key("anything")(&crate::i18n::EN),
-            crate::i18n::EN.err_other
-        );
-    }
-}

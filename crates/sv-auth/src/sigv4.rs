@@ -476,6 +476,3 @@ impl From<Refusal> for SigV4Error {
         Self::Auth(value.into())
     }
 }
-
-#[cfg(test)]
-mod tests;

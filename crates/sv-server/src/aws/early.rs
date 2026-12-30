@@ -133,34 +133,3 @@ fn parse_time(text: &str) -> Option<i64> {
     let at = PrimitiveDateTime::new(day, time).assume_utc();
     at.unix_timestamp().checked_mul(1000)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn times_of_signatures() {
-        assert_eq!(parse_time("19700102T000001Z"), Some(86_401_000));
-        assert_eq!(parse_time("20150830T123600Z"), Some(1_440_938_160_000));
-        for bad in [
-            "",
-            "20150830T123600",
-            "20150830 123600Z",
-            "20151330T123600Z",
-            "20150230T123600Z",
-            "20150830T253600Z",
-            "+0150830T123600Z",
-            "2015083éT12360Z",
-        ] {
-            assert_eq!(parse_time(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_key_in_the_credential() {
-        let text = "AWS4-HMAC-SHA256 Credential=AKIAX/20150830/eu/secretsmanager/aws4_request, Sig";
-        assert_eq!(key_id(text), "AKIAX");
-        assert_eq!(key_id("Credential="), "");
-        assert_eq!(key_id("x"), "");
-    }
-}

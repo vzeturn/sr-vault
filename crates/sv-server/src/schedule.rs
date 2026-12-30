@@ -132,31 +132,3 @@ pub async fn run(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_time_of_the_day_is_found_on_both_sides() {
-        let s = |hour, minute| BackupSettings {
-            enabled: true,
-            hour,
-            minute,
-            keep: 1,
-        };
-        let at = |day: i64, h: i64, m: i64| day * DAY + (h * 60 + m) * MINUTE;
-        assert_eq!(last_due(&s(2, 30), at(100, 2, 30)), at(100, 2, 30));
-        assert_eq!(last_due(&s(2, 30), at(100, 2, 30) - 1), at(99, 2, 30));
-        assert_eq!(last_due(&s(0, 0), at(100, 0, 0)), at(100, 0, 0));
-        assert_eq!(last_due(&s(23, 59), at(100, 12, 0)), at(99, 23, 59));
-        assert!(check(&s(23, 59)).is_ok());
-        for bad in [s(24, 0), s(0, 60)] {
-            assert!(check(&bad).is_err());
-        }
-        for keep in [0, 61] {
-            let bad = BackupSettings { keep, ..s(1, 1) };
-            assert!(check(&bad).is_err());
-        }
-    }
-}

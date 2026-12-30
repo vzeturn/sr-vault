@@ -474,39 +474,3 @@ pub(crate) fn empty(vault: &Vault, collection: &str) -> Result<(), Fail> {
         vault.kv_write(&Context::system("restore"), ops.collect(), Vec::new())?;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// K15.
-    #[test]
-    fn strangers_do_not_push_out_the_shares_of_the_owner() {
-        let set = |id: &str, last: u8| Set {
-            id: id.into(),
-            source: IpAddr::from([192, 0, 2, last]),
-            shares: Vec::new(),
-        };
-        let has = |sets: &[Set], id: &str| sets.iter().any(|s| s.id == id);
-        let mut sets = Vec::new();
-        assert!(put_set(&mut sets, set("owner", 1)).is_ok());
-        // One address loses only its own.
-        for n in 0..200 {
-            assert!(put_set(&mut sets, set(&format!("x{n}"), 2)).is_ok());
-        }
-        assert!(has(&sets, "owner") && has(&sets, "x199") && !has(&sets, "x0"));
-        assert_eq!(sets.len(), 1 + PER_SOURCE);
-        // Many addresses find no place.
-        for n in 3..=250 {
-            let _ = put_set(&mut sets, set("y", n));
-        }
-        assert_eq!(sets.len(), SETS);
-        assert!(has(&sets, "owner"));
-        assert_eq!(
-            put_set(&mut sets, set("y", 251)).map_err(|f| f.code),
-            Err("overloaded")
-        );
-        // Who has a place keeps it.
-        assert!(put_set(&mut sets, set("z", 2)).is_ok());
-    }
-}

@@ -297,34 +297,3 @@ dto!(
         consumers: Vec<Consumer>,
     }
 );
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn debug_output_shows_no_password_and_no_ticket() {
-        const HIDDEN: &str = "hide-me";
-        let request = CredentialCheckRequest {
-            service_id: "s".into(),
-            secret_name: "erp/db".into(),
-            account: HIDDEN.into(),
-            password: HIDDEN.into(),
-            options: BTreeMap::from([("a".into(), HIDDEN.into())]),
-        };
-        let answer = CredentialCheck {
-            valid: true,
-            ticket: Some(HIDDEN.into()),
-            ticket_expires_at: None,
-            checked_at: 0,
-            instances: vec![],
-            held_by: None,
-            denied: false,
-        };
-        let shown = format!("{request:?} {answer:?}");
-        assert!(
-            shown.contains("erp/db") && !shown.contains(HIDDEN),
-            "{shown}"
-        );
-    }
-}

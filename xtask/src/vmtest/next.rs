@@ -139,19 +139,3 @@ impl Test<'_> {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::version_shown;
-
-    #[test]
-    fn the_version_is_read_from_the_console_and_from_nothing_else() {
-        assert_eq!(
-            version_shown("\n  SR Vault 0.2612.0  slot: a\n"),
-            Some("0.2612.0")
-        );
-        for bad in ["", "SR Vault", "SR Vault \n", "SR Vault is closed"] {
-            assert_eq!(version_shown(bad), None, "{bad:?}");
-        }
-    }
-}

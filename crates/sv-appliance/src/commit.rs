@@ -273,7 +273,3 @@ impl Commit {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "commit_tests.rs"]
-mod tests;

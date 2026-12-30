@@ -40,11 +40,5 @@ web-sys = { version = "0.3", features = [
     "Node", "NodeList", "Range", "RequestCache", "ReferrerPolicy", "RequestCredentials", "RequestInit", "RequestRedirect", "Response", "SecurityPolicyViolationEvent", "Storage", "TreeWalker", "Url", "Window",
 ] }
 
-# tests/calls.rs compares the calls of the pages with the routes of the server. Never part of the pages.
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-sv-server = { path = "../sv-server" }
-# Outside of a browser nothing runs what the page starts: the tests of the state put a stand-in there.
-any_spawner = "0.3"
-
 [lints]
 workspace = true

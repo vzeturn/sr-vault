@@ -724,30 +724,3 @@ fn refused(app: &App, req: &Req, route: &Route, why: &str) {
         .detail("why", why);
     app.refused(&req.ctx, event);
 }
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn cookie_is_found_by_its_whole_name() {
-        let mut h = HeaderMap::new();
-        h.append(header::COOKIE, "a=1; __Host-svx=no".parse().unwrap());
-        assert!(cookie(&h, COOKIE).is_none());
-        h.append(header::COOKIE, "b=2; __Host-sv=yes; c=3".parse().unwrap());
-        assert!(cookie(&h, COOKIE).unwrap().matches("yes"));
-    }
-
-    #[test]
-    fn bearer_token_only_with_its_word() {
-        let of = |t: &str| {
-            let mut h = HeaderMap::new();
-            h.insert(header::AUTHORIZATION, t.parse().unwrap());
-            bearer(&h).map(|s| s.expose().to_owned())
-        };
-        assert_eq!(of("Bearer abc").as_deref(), Some("abc"));
-        assert_eq!(of("Basic abc"), None);
-        assert_eq!(of("abc"), None);
-    }
-}

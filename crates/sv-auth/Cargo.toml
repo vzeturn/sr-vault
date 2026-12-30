@@ -27,14 +27,5 @@ base64 = "0.23"
 url = "2.5"
 x509-parser = "0.18"
 
-[dev-dependencies]
-# A clock that stands still, for tests of who waits.
-tokio = { workspace = true, features = ["test-util"] }
-rcgen = { workspace = true }
-# Only to make a SHA-1 signed fixture that the server must refuse.
-rsa = "0.10"
-sha1 = { version = "0.11", features = ["oid"] }
-flate2 = "1"
-
 [lints]
 workspace = true

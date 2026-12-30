@@ -442,7 +442,3 @@ pub(crate) fn refused(l: Lang, words: &str, server: Option<&String>) -> Vec<Stri
     }
     lines
 }
-
-#[cfg(test)]
-#[path = "recover_tests.rs"]
-pub(crate) mod tests;

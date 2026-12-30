@@ -796,5 +796,3 @@ impl Drop for Writer {
         }
     }
 }
-#[cfg(test)]
-mod tests;

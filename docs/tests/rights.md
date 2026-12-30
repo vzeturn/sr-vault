@@ -13,6 +13,8 @@ checked for every route by `no_route_opens_for_a_wrong_role`, and the fresh code
 
 ## Accounts, grants, links and second factors
 
+The tests that the column Test names were removed on 30/12/2026; they are in the tag `before-test-cut-20261230`, and nothing checks any more that they exist.
+
 | Action | Who | Fresh code | Why an administrator is no owner with it | Test |
 |---|---|---|---|---|
 | `GET /api/v1/local-accounts` | owner | no | Closed to an administrator. | `no_route_opens_for_a_wrong_role` |

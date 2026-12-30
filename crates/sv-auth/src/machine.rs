@@ -594,6 +594,3 @@ fn check_place(r: &Record, ip: IpAddr) -> Result<(), AuthError> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

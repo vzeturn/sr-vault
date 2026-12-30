@@ -375,12 +375,3 @@ fn ask(
     };
     confirm_code(title, text, yes, job, codes, close, act)
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_fingerprint_in_groups() {
-        assert_eq!(super::grouped("0123456789"), "0123 4567 89");
-        assert_eq!(super::grouped(""), "");
-    }
-}

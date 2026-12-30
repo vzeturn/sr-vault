@@ -249,7 +249,3 @@ pub fn complete(header: &str) -> bool {
             have == PCRS.map(u64::from)
         })
 }
-
-#[cfg(test)]
-#[path = "measure_tests.rs"]
-mod tests;

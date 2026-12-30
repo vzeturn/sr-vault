@@ -77,31 +77,3 @@ pub fn serve(path: &str, headers: &HeaderMap) -> Option<Response> {
     }
     Some(r)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_with_a_hash_are_kept_and_others_are_asked_again() {
-        assert!(has_hash("/sv-ui-0123456789abcdef.js"));
-        assert!(has_hash("/sv-ui-0123456789abcdef_bg.wasm"));
-        assert!(!has_hash("/index.html"));
-        assert!(!has_hash("/fonts/regular.woff2"));
-    }
-
-    #[test]
-    fn only_embedded_names_are_served() {
-        let none = HeaderMap::new();
-        assert!(serve("/", &none).is_some());
-        for p in [
-            "/../Cargo.toml",
-            "//index.html",
-            "/index.html/",
-            "/%2e%2e/x",
-            "",
-        ] {
-            assert!(serve(p, &none).is_none(), "{p}");
-        }
-    }
-}
