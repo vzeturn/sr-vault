@@ -6,6 +6,7 @@ use crate::labels;
 use crate::logic::{password_from, secret_name_ok, weakened};
 use crate::pages::changes;
 use crate::pages::secret_panel::save;
+use crate::rows::{Row, Rows};
 use crate::state::app;
 use crate::ui::{Job, button, dialog, icon_button, icon_text, notice};
 use crate::{browser, k, t};
@@ -13,16 +14,8 @@ use leptos::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use sv_types::*;
-use zeroize::Zeroize;
 
 const DAY: i64 = 86_400_000;
-
-#[derive(Clone, Copy)]
-struct Row {
-    n: u32,
-    name: RwSignal<String>,
-    value: RwSignal<String>,
-}
 
 fn usual_fields(kind: SecretKind) -> &'static [&'static str] {
     match kind {
@@ -100,58 +93,23 @@ pub fn editor(
     let sensitivity = RwSignal::new(old.as_ref().map_or(Sensitivity::Normal, |m| m.sensitivity));
     let reason = RwSignal::new(old.as_ref().is_some_and(|m| m.require_reason));
     let approval = RwSignal::new(old.as_ref().is_some_and(|m| m.require_approval));
-    let count = StoredValue::new(0u32);
-    let row = move |name: &str| {
-        count.update_value(|c| *c += 1);
-        Row {
-            n: count.get_value(),
-            name: RwSignal::new(name.to_owned()),
-            value: RwSignal::new(String::new()),
-        }
+    let rows = match &old {
+        Some(m) => Rows::new(m.fields.iter().map(String::as_str)),
+        None => Rows::new(usual_fields(SecretKind::Login).iter().copied()),
     };
-    let first: Vec<Row> = match &old {
-        Some(m) => m.fields.iter().map(|f| row(f)).collect(),
-        None => usual_fields(SecretKind::Login)
-            .iter()
-            .map(|f| row(f))
-            .collect(),
-    };
-    let rows = RwSignal::new(first);
     let replace = RwSignal::new(is_new);
     let tried = RwSignal::new(false);
     let job = Job::new();
-    on_cleanup(move || {
-        rows.try_with_untracked(|r| {
-            r.iter().for_each(|r| {
-                r.value.try_update(|v| v.zeroize());
-            })
-        });
-    });
     Effect::new(move |before: Option<SecretKind>| {
         let k = kind.get();
         // The usual fields of a kind come in only while nothing has been typed.
-        let empty =
-            rows.with_untracked(|r| r.iter().all(|r| r.value.with_untracked(String::is_empty)));
-        if is_new && empty && before.is_some_and(|b| b != k) {
-            rows.set(usual_fields(k).iter().map(|f| row(f)).collect());
+        if is_new && before.is_some_and(|b| b != k) && rows.untouched() {
+            rows.replace(usual_fields(k).iter().copied());
         }
         k
     });
     let name_ok = move || name.with(|n| secret_name_ok(n.trim()));
-    let rows_ok = move || {
-        !replace.get()
-            || rows.with(|r| {
-                let mut names: Vec<String> = r
-                    .iter()
-                    .map(|r| r.name.with(|n| n.trim().to_owned()))
-                    .collect();
-                names.sort();
-                names.dedup();
-                let filled = r.iter().all(|r| !r.value.with(String::is_empty))
-                    && names.iter().all(|n| !n.is_empty());
-                !r.is_empty() && names.len() == r.len() && filled
-            })
-    };
+    let rows_ok = move || !replace.get() || rows.complete();
     // Everything but the values.
     let input = move || SecretInput {
         name: name.get().trim().to_owned(),
@@ -237,7 +195,7 @@ pub fn editor(
             return;
         }
         let values = replace.get_untracked().then(|| {
-            rows.with_untracked(|r| {
+            rows.list.with_untracked(|r| {
                 r.iter()
                     .map(|r| {
                         (
@@ -278,8 +236,8 @@ pub fn editor(
                     <legend>{t!(values)}</legend>
                     {(!is_new).then(|| check("s-replace", k!(values_replace), replace, Some(k!(values_replace_hint))))}
                     {move || replace.get().then(|| view! {
-                        <For each=move || rows.get() key=|r| r.n let(r)>{value_row(r, rows)}</For>
-                        {icon_text("btn small", Icon::Plus, k!(value_add), move || rows.update(|x| x.push(row(""))))}
+                        <For each=move || rows.list.get() key=|r| r.n let(r)>{value_row(r, rows)}</For>
+                        {icon_text("btn small", Icon::Plus, k!(value_add), move || rows.add(""))}
                     })}
                     {problem(move || (tried.get() && !rows_ok()).then_some(k!(values_bad)))}
                 </fieldset>
@@ -316,22 +274,23 @@ pub fn editor(
     )
 }
 
-fn value_row(r: Row, rows: RwSignal<Vec<Row>>) -> impl IntoView {
+fn value_row(r: Row, rows: Rows) -> impl IntoView {
+    let (n, name, value) = (r.n, RwSignal::from(r.name), RwSignal::from(r.value));
     let seen = RwSignal::new(false);
     let generate = move || match browser::random(256).and_then(|b| password_from(&b, 24)) {
-        Some(p) => r.value.set(p),
+        Some(p) => value.set(p),
         None => app().say(false, k!(random_failed)),
     };
-    let many = Memo::new(move |_| r.name.with(|n| long(n)));
+    let many = Memo::new(move |_| name.with(|n| long(n)));
     view! {
         <div class="value-edit">
-            <input class="mono" aria-label=t!(value_name) placeholder=t!(value_name) autocomplete="off" spellcheck="false" bind:value=r.name />
+            <input class="mono" aria-label=t!(value_name) placeholder=t!(value_name) autocomplete="off" spellcheck="false" bind:value=name />
             {move || if many.get() {
-                view! { <textarea class="mono" rows="4" aria-label=t!(value) placeholder=t!(value) spellcheck="false" autocomplete="off" bind:value=r.value></textarea> }.into_any()
+                view! { <textarea class="mono" rows="4" aria-label=t!(value) placeholder=t!(value) spellcheck="false" autocomplete="off" bind:value=value></textarea> }.into_any()
             } else {
                 view! {
                     <input class="mono" type=move || if seen.get() { "text" } else { "password" } aria-label=t!(value) placeholder=t!(value)
-                        autocomplete="new-password" spellcheck="false" bind:value=r.value />
+                        autocomplete="new-password" spellcheck="false" bind:value=value />
                 }.into_any()
             }}
             <span class="value-actions">
@@ -340,10 +299,7 @@ fn value_row(r: Row, rows: RwSignal<Vec<Row>>) -> impl IntoView {
                         on:click=move |_| seen.update(|s| *s = !*s)>{move || crate::icons::icon(if seen.get() { Icon::EyeOff } else { Icon::Eye })}</button>
                     {icon_button(Icon::Rotate, k!(value_generate), generate)}
                 })}
-                {icon_button(Icon::Trash, k!(value_remove), move || {
-                    r.value.update(|v| v.zeroize());
-                    rows.update(|x| x.retain(|y| y.n != r.n));
-                })}
+                {icon_button(Icon::Trash, k!(value_remove), move || rows.remove(n))}
             </span>
         </div>
     }

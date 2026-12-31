@@ -152,3 +152,8 @@ How it can go wrong: run twice (double click, finish twice), two tabs at once, s
 | 139 | While the key shares are shown the page says not to close it and the browser asks before it leaves; on the next page neither, there it says how to get new shares, and nothing about a forgotten password | the walk of sv-server (`shares_kept`) |
 | 140 | A person without a right opens the secrets: the page does not say that there are none | the walk of sv-server (picture 22) |
 | 141 | Lists name nobody "unknown" or by a part of the server | review, picture |
+| 142 | "Loại" is changed again and again in the editor of a secret, before and after typing, adding a row and a refused save: the rows follow, nothing stops. Fields made by an effect live as long as a row holds them | `tests/rows.rs`, browser |
+| 143 | A row that goes, a new set of rows and a closed editor wipe the values | `tests/rows.rs` |
+| 144 | The page fails all the same: nothing that was shown stays, a page says so in the language of the person and has a way to load again and one to the overview; both work | browser, picture |
+| 145 | Every button of every page is pressed, every list, box and field in the dialog behind it is changed twice: no failure in the browser console | browser |
+| 146 | An empty or wrong colour is no value for the colour picker: it shows black, the text field keeps what was typed | browser |
