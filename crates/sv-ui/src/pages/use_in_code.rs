@@ -173,6 +173,7 @@ fn coloured(lang: Lang, code: &str) -> Vec<(&'static str, String)> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::i18n::{EN, VI};

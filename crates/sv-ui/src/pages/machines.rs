@@ -1,6 +1,6 @@
 //! Machine identities, and ready code to read a secret.
 use crate::api::{self, Verb};
-use crate::forms::{check, dialog_end, field, problem, segmented};
+use crate::forms::{check, dialog_end, field, problem};
 use crate::i18n::t;
 use crate::icons::Icon;
 use crate::logic::subnet_ok;
@@ -10,7 +10,7 @@ use crate::ui::{
     show, table, tag,
 };
 use crate::util::{enc, lines};
-use crate::{browser, k, t};
+use crate::{k, t};
 use leptos::prelude::*;
 use std::sync::Arc;
 use sv_types::*;
