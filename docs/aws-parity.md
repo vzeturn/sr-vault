@@ -187,9 +187,9 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | SDK with cache | missing | no cache library was run |
 | JDBC | missing | not run |
 | CLI | met | CLI 2.41.2 |
-| Kubernetes CSI | missing | not built |
+| Kubernetes CSI | missing | not built. A pod can sign in with the token of its service account (MI9) |
 | Local agent | missing | not built; the API for applications answers `If-None-Match` (AP3) |
-| GitHub Actions, GitLab | missing | not built |
+| GitHub Actions, GitLab | done another way | a job signs in with its own token, without a stored password: docs/manual/machines-without-a-password.md. Run with a token of github.com (MI9); GitLab not run. No ready-made action |
 | Terraform or CloudFormation | missing | not built |
 | AI coding agents | missing | not built |
 

@@ -3,8 +3,6 @@
 name: real tokens
 on:
   workflow_dispatch:
-  push:
-    branches: [test/real-tokens]
 
 permissions: {}
 
