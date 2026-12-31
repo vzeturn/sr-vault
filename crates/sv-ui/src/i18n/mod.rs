@@ -18,6 +18,7 @@ mod place;
 mod ready;
 mod rec;
 mod setup;
+mod start;
 mod texts;
 pub use texts::{EN, Texts, VI};
 
@@ -35,6 +36,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             ready::ALL,
             rec::ALL,
             setup::ALL,
+            start::ALL,
         ]
         .concat()
     })

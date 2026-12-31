@@ -7,6 +7,7 @@ use crate::logic::{host_ok, overlay, subnet_ok};
 use crate::pages::{backup, branding, microsoft, missing, network, saml, tls};
 use crate::parts::{Part, has, on};
 use crate::route::Route;
+use crate::said::said;
 use crate::shell::admin_only;
 use crate::state::app;
 use crate::ui::{Job, fetch, notice, page_head, show};
@@ -157,7 +158,7 @@ pub fn form_then<T: Serialize + 'static>(
             {move || draft.get().then(|| notice("info", t!(ready.draft)))}
             {fields}
             {move || answer.get().map(|r| {
-                let text = r.message;
+                let text = move || said(app().lang.get(), &r.message).unwrap_or_else(|| r.message.clone());
                 notice(if r.ok { "good" } else { "bad" }, view! { <b>{if r.ok { t!(test_ok).into_any() } else { t!(test_bad).into_any() }}</b>" "{text} })
             })}
             {probe.error_line()}
@@ -172,7 +173,7 @@ pub fn form_then<T: Serialize + 'static>(
     }
 }
 
-fn ldap() -> impl IntoView {
+pub fn ldap() -> impl IntoView {
     let now = fetch::<LdapSettings>(|| "/settings/ldap".into());
     show(now, |x: LdapSettings| {
         let x = prefilled("/settings/ldap", x);
@@ -333,7 +334,7 @@ fn firewall() -> impl IntoView {
     })
 }
 
-fn syslog() -> impl IntoView {
+pub fn syslog() -> impl IntoView {
     let now = fetch::<SyslogSettings>(|| "/settings/syslog".into());
     show(now, |x: SyslogSettings| {
         let x = prefilled("/settings/syslog", x);

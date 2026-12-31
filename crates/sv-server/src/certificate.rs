@@ -242,7 +242,7 @@ pub fn read(
 }
 
 /// As browsers and CAs take it: an address, or a name of letters, digits and hyphens, perhaps with one star in front.
-fn good_name(name: &str) -> bool {
+pub(crate) fn good_name(name: &str) -> bool {
     let label = |l: &str| {
         (1..=63).contains(&l.len())
             && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')

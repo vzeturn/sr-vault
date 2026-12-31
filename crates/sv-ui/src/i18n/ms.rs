@@ -106,6 +106,9 @@ catalogue! {
     client_hint: "Cùng trang đó, dòng Application (client) ID." | "On the same page, line Application (client) ID.";
     id_bad: "Mỗi ID có dạng 8-4-4-4-12 ký tự, ví dụ 1b2c3d4e-0000-4000-8000-0123456789ab." | "Each id has the form 8-4-4-4-12 characters, for example 1b2c3d4e-0000-4000-8000-0123456789ab.";
     redirect: "Địa chỉ cần thêm vào Entra" | "Address to add in Entra";
+    moved: "Địa chỉ của kho đã đổi. Mọi người vẫn đăng nhập qua địa chỉ cũ cho tới khi địa chỉ mới dưới đây được thêm vào Entra và thử đạt. Lúc này nút Microsoft chỉ dùng được khi mở kho ở địa chỉ cũ. Đang dùng:" | "The address of the vault has changed. People still sign in over the old one until the new one below is added in Entra and has passed a test. Until then the Microsoft button works only when the vault is opened at the old address. In use:";
+    move_text: "Sau khi lần thử với địa chỉ mới đạt, chuyển mọi người sang địa chỉ đó. Địa chỉ cũ trong Entra xóa sau." | "Once a test with the new address has passed, move everybody to it. Remove the old address in Entra afterwards.";
+    move_now: "Dùng địa chỉ mới" | "Use the new address";
     redirect_1: "Trong Entra mở Authentication, chọn Add a platform, chọn Single-page application." | "In Entra open Authentication, choose Add a platform, choose Single-page application.";
     redirect_2: "Dán địa chỉ trên rồi lưu. Loại Web không dùng được." | "Paste the address above and save. The type Web does not work.";
     redirect_3: "Không sửa gì khác: các secret, địa chỉ và quyền đang có của ứng dụng giữ nguyên." | "Change nothing else: existing secrets, addresses and permissions of the app stay as they are.";

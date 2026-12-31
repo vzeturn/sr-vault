@@ -157,3 +157,6 @@ How it can go wrong: run twice (double click, finish twice), two tabs at once, s
 | 144 | The page fails all the same: nothing that was shown stays, a page says so in the language of the person and has a way to load again and one to the overview; both work | browser, picture |
 | 145 | Every button of every page is pressed, every list, box and field in the dialog behind it is changed twice: no failure in the browser console | browser |
 | 146 | An empty or wrong colour is no value for the colour picker: it shows black, the text field keeps what was typed | browser |
+| 147 | "Thiết lập ban đầu": each of the five steps says done or not from the settings of now; the line on the overview goes when all are done; only an owner has the page | browser, picture, `tests/said.rs` (menu) |
+| 148 | The certificate has not the address in the browser: a red line says so, the form is filled so that its button repairs it; a name with a star covers one part only | `tests/said.rs`, browser |
+| 149 | The vault has a new address, SAML was saved for the old one: the page says so and one button changes both values | browser |

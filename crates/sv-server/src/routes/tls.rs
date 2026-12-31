@@ -3,16 +3,20 @@ use super::{Access, NORMAL, Route, SMALL};
 use crate::certificate::{self, Import};
 use crate::dispatch::{Req, disk, ok};
 use crate::error::Fail;
+use crate::settings;
 use crate::state::App;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use sv_core::AuditEvent;
-use sv_types::{CsrAnswer, CsrRequest, Outcome, SystemRole};
+use sv_types::{CsrAnswer, CsrRequest, Outcome, SamlSettings, SystemRole};
 
 const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
 const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
+/// The address also decides where the answers of an identity provider go.
+const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
 const IMPORT: &str = "tls.import";
+const ADDRESS: &str = "tls.address";
 
 pub static ROUTES: &[Route] = &[
     Route::get("/api/v1/tls", READERS, |app, _| ok(&app.tls.info()?)),
@@ -21,6 +25,12 @@ pub static ROUTES: &[Route] = &[
         Access::Person("everybody installs the certificate of the internal CA; it is public"),
         ca,
     ),
+    Route::get("/api/v1/tls/address", READERS, |app, _| {
+        ok(&app.tls.address.get())
+    }),
+    Route::put("/api/v1/tls/address", OWNER, ADDRESS, address)
+        .json(SMALL)
+        .step_up(),
     Route::post("/api/v1/tls/csr", SETTERS, "tls.csr", csr)
         .json(SMALL)
         .step_up(),
@@ -47,6 +57,37 @@ fn csr(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     app.vault.record(&req.ctx, event)?;
     app.tls.keep_request_key(&key).map_err(disk)?;
     ok(&CsrAnswer { csr_pem })
+}
+
+/// Where people come back to from Microsoft or a SAML provider at this moment.
+fn sign_in_addresses(app: &App) -> Result<Vec<String>, Fail> {
+    let saml: Option<SamlSettings> = settings::readable(&app.vault, settings::SAML)?;
+    let microsoft = crate::microsoft::load(app)?;
+    let saml = saml.filter(|s| s.enabled).map(|s| s.acs_url);
+    let microsoft = microsoft.enabled.then_some(microsoft.redirect_uri);
+    Ok(saml.into_iter().chain(microsoft).collect())
+}
+
+fn address(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let new = crate::address::check(&req.json()?)?;
+    let _one = app.changes();
+    let new = crate::address::keeping(new, &sign_in_addresses(app)?, &app.tls.info()?.names)?;
+    let (url, names) = (new.url.clone(), new.names.join(", "));
+    let event = |outcome| {
+        AuditEvent::new(ADDRESS, outcome)
+            .detail("address", url.as_str())
+            .detail("names", names.as_str())
+    };
+    let mut recorded = false;
+    let done = app.tls.set_address(new, &app.config, || {
+        app.vault.record(&req.ctx, event(Outcome::Success))?;
+        recorded = true;
+        Ok(())
+    });
+    if done.is_err() && recorded {
+        app.vault.record(&req.ctx, event(Outcome::Failure))?;
+    }
+    ok(&done?)
 }
 
 fn import(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {

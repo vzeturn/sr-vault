@@ -6,8 +6,11 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **The editor of a secret no longer stops the page.** Changing the kind of a secret a second time stopped the whole interface in 0.2612.1 and before.
-- **A page that stops says so.** It removes what was shown and offers to load again.
+- **First steps.** One page leads through the address of the vault, its certificate, the sign-in of the company (Microsoft, SAML or a directory), backup and log.
+- **The certificate follows the address.** An owner says how people open the vault, and the vault's own CA writes a certificate for it at once. A new address by DHCP is followed without a restart.
+- **A new address does not break the sign-in with Microsoft.** People go on with the tested address until the new one has passed a test.
+- **Reasons in plain words.** Every refusal of the server has a sentence in English and Vietnamese, and the menu shows only pages that a person may open.
+- **The console** shows its address on the first screen, keeps its state current, and says when a restart is still needed.
 
 ## Files
 | File | Purpose |

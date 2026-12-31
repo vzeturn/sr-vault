@@ -311,7 +311,7 @@ pub fn admin_fail(e: AuthError) -> Fail {
                     "The password needs 14 or more characters and must not hold the user name.",
                 )
             } else {
-                Fail::invalid()
+                Fail::invalid_text(text)
             }
         }
         AuthError::Refused(Refusal::InvalidInput) => Fail::invalid(),

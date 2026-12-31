@@ -311,7 +311,7 @@ impl App {
             proxies: config.proxies()?,
             limiter: Limiter::new(&config.limits),
             temp: Temp::open(&config)?,
-            tls: TlsState::open(&config.data_dir, &config.tls_names)?,
+            tls: TlsState::open(&config)?,
             vault: Arc::new(vault),
             denials: Denials::default(),
             machine_tries: MachineTries::new(Arc::clone(&hooks.clock))?,
@@ -535,7 +535,7 @@ impl App {
             }
         }
         let alerts: Arc<dyn AlertSink> = Arc::new(AuditAlerts(Arc::clone(&self.vault)));
-        let (oidc, trial) = crate::microsoft::services(self, &wanted, &store, &alerts).unzip();
+        let (oidc, trial) = crate::microsoft::services(self, &wanted, &store, &alerts);
         let microsoft = oidc.as_ref().is_some_and(|o| o.is_enabled());
         let methods = AuthMethods {
             saml: saml.is_some(),

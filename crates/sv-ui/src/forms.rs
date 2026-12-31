@@ -34,6 +34,11 @@ pub fn field(id: &'static str, label: L, value: RwSignal<String>) -> Field {
     }
 }
 
+/// The browser points at a field that is not filled in, but it cannot point at one in a closed part of the page.
+fn show(e: leptos::ev::Event) {
+    crate::browser::open_around(&event_target(&e));
+}
+
 impl Field {
     pub fn hint(self, l: L) -> Self {
         Field {
@@ -105,7 +110,7 @@ impl Field {
         let input = if rows > 0 {
             view! {
                 <textarea id=id class=class rows=rows required=required autocomplete="off" spellcheck="false"
-                    aria-describedby=described bind:value=value></textarea>
+                    aria-describedby=described on:invalid=show bind:value=value></textarea>
             }
             .into_any()
         } else if kind == "password" {
@@ -114,7 +119,7 @@ impl Field {
                 <span class="with-eye">
                     <input id=id class=class required=required autocomplete=auto spellcheck="false" autocapitalize="off"
                         type=move || if seen.get() { "text" } else { "password" } autofocus=focus
-                        aria-describedby=described bind:value=value />
+                        aria-describedby=described on:invalid=show bind:value=value />
                     <button type="button" class="icon-btn" aria-pressed=move || seen.get().to_string()
                         aria-label=t!(show_typed) title=t!(show_typed) on:click=move |_| seen.update(|s| *s = !*s)>
                         {move || icon(if seen.get() { Icon::EyeOff } else { Icon::Eye })}
@@ -127,7 +132,7 @@ impl Field {
             view! {
                 <input id=id class=class type=kind required=required autocomplete=auto spellcheck="false" autocapitalize="off"
                     inputmode=digits.then_some("numeric") maxlength=digits.then_some("6") autofocus=focus
-                    aria-describedby=described bind:value=value />
+                    aria-describedby=described on:invalid=show bind:value=value />
             }
             .into_any()
         };

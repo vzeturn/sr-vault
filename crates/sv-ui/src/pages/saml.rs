@@ -3,7 +3,8 @@ use super::microsoft::auto_sheet;
 use super::settings::{form, prefilled, s, text};
 use crate::entra::tenant_of;
 use crate::forms::{check, field, problem};
-use crate::ui::{code_block, fetch, notice, show, when};
+use crate::i18n::{fill, tx};
+use crate::ui::{button, code_block, fetch, notice, show, when};
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -15,6 +16,13 @@ pub fn page() -> impl IntoView {
         {show(now, content)}
         {auto_sheet()}
     }
+}
+
+/// "https://host:port" of an address; None for a name that is no web address.
+pub fn origin_of(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let end = rest.find('/').unwrap_or(rest.len());
+    Some(&url[..url.len() - rest.len() + end])
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,6 +92,28 @@ fn content(x: SamlSettings) -> impl IntoView {
                 .into_any()
         }
     };
+    let vault = fetch::<VaultAddress>(|| "/tls/address".into());
+    // Values saved for an earlier address: the identity provider would send people where the vault is no longer.
+    let old_address = move || {
+        let new = vault.ready()?.url;
+        let new = new.trim_end_matches('/').to_owned();
+        let old = [acs, entity]
+            .into_iter()
+            .filter_map(|v| v.with(|v| origin_of(v).map(str::to_owned)))
+            .find(|o| !o.eq_ignore_ascii_case(&new))?;
+        (!new.is_empty()).then_some((old, new))
+    };
+    let use_new = move || {
+        if let Some((old, new)) = old_address() {
+            for v in [acs, entity] {
+                v.update(|v| {
+                    if let Some(rest) = v.strip_prefix(old.as_str()) {
+                        *v = format!("{new}{rest}");
+                    }
+                });
+            }
+        }
+    };
     let ready = move || !on.get() || xml.with(|x| !x.trim().is_empty());
     form(
         k!(set_saml),
@@ -94,6 +124,10 @@ fn content(x: SamlSettings) -> impl IntoView {
         read,
         view! {
             {check("on", k!(saml_on), on, Some(k!(ms.on_hint)))}
+            {move || old_address().map(|(old, new)| view! {
+                {notice("warn", fill(tx().start.moved, &[("old", &old), ("new", &new)]))}
+                <div>{button("btn", k!(start.moved_use), use_new)}</div>
+            })}
             <h3>{t!(ms.saml_copy)}</h3>
             <div class="stack">
                 <p class="copy-name">{t!(saml_entity)}</p>

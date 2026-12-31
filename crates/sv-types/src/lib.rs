@@ -181,6 +181,9 @@ dto!(
         /// The vault is still being set up (ADR 0006): it holds nothing, and the setup code on the console opens every way.
         #[serde(default)]
         setup_open: bool,
+        /// This request carried the cookie of a session, which may be over. Without it there is no session to ask for.
+        #[serde(default)]
+        session: bool,
     }
 );
 
@@ -521,6 +524,16 @@ dto!(
         host: String,
         port: u16,
         ca_pem: String,
+    }
+);
+dto!(
+    /// GET and PUT /tls/address: how people open this vault.
+    #[derive(Default)]
+    pub struct VaultAddress {
+        /// "https://vault.example.com", with a port only when it is not 443. Empty: nobody told it yet.
+        url: String,
+        /// Further names and addresses for the certificate of the internal CA.
+        names: Vec<String>,
     }
 );
 dto!(

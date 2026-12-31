@@ -44,10 +44,17 @@ fn items() -> Vec<Item> {
             Icon::Sliders,
             k!(nav_settings),
         ),
+        item(Route::Start(String::new()), Icon::Arrow, k!(start.nav)),
         item(Route::Readiness(false), Icon::Pulse, k!(ready.title)),
         item(Route::System, Icon::Disk, k!(nav_system)),
     ];
     all.into_iter().filter(|i| has(i.route.part())).collect()
+}
+
+/// Of these, the pages that have something for the person who is signed in.
+fn mine() -> impl Iterator<Item = Item> {
+    let roles = app().roles.get();
+    items().into_iter().filter(move |i| i.route.open_to(&roles))
 }
 
 pub fn title(r: &Route) -> L {
@@ -165,7 +172,7 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
             <nav class=move || if menu.get() { "nav open" } else { "nav" } aria-label=t!(nav_label)>
                 <a class="brand" href="#/">{brand_slot(true)}</a>
                 <ul>
-                    {items().into_iter().map(|i| {
+                    {move || mine().map(|i| {
                         let here = i.route.screen();
                         let approvals = i.route == Route::Approvals;
                         view! {
@@ -195,6 +202,7 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
                         "access" => pages::access::page().into_any(),
                         "settings" => pages::settings::page().into_any(),
                         "system" => pages::system::page().into_any(),
+                        "start" => pages::start::page().into_any(),
                         "readiness" if on(Part::Readiness) => pages::readiness::page().into_any(),
                         "missing" => pages::missing().into_any(),
                         _ => pages::dashboard::page().into_any(),
@@ -323,8 +331,7 @@ fn palette() -> impl IntoView {
             _ => vec![],
         });
         out.extend(
-            items()
-                .into_iter()
+            mine()
                 .map(|i| (i.route.href(), (i.label)(tx()).to_owned(), false))
                 .filter(|(_, label, _)| label.to_lowercase().contains(&q)),
         );

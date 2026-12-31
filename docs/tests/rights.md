@@ -56,6 +56,8 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/auth/microsoft/keys` | owner, administrator | no | A report opens nothing. The second report opens the key only when one of the two reporters is an owner at that moment. | `two_administrators_wait_for_an_owner` |
 | `POST /api/v1/auth/microsoft/keys/{kid}` | owner, administrator | yes | Accepting asks for an owner, in the route and in the sign-in. Removing only closes. | `an_administrator_does_not_become_an_owner_with_a_key_of_their_own` |
 | `GET /api/v1/tls` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/tls/address` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/tls/address` | owner | yes | Closed: the answers of an identity provider go to this address. | `an_address_no_browser_opens_changes_nothing` |
 | `GET /api/v1/tls/ca` | every person | no | Reads only: a public certificate. | `a_request_is_answered_and_its_key_never_leaves` |
 | `POST /api/v1/tls/csr` | owner, administrator | yes | The new key stays on the machine. | `a_request_is_answered_and_its_key_never_leaves` |
 | `POST /api/v1/tls/import` | owner, administrator | yes | Weighed. Somebody who brings a certificate with its key had both before: they could answer in the name of the vault without this step, if the browsers trust the certificate. If they do not, every browser warns. The import gives no new power over an owner, what is left is a visible outage, and the fingerprint is on record. | `a_certificate_nobody_would_take_changes_nothing` |
