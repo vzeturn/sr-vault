@@ -112,7 +112,7 @@ fn open_accounts(people: &[Person], method: AuthMethod) -> Vec<(Id, String)> {
         .collect()
 }
 
-fn pick(
+pub(super) fn pick(
     id: &'static str,
     label: L,
     value: RwSignal<String>,
