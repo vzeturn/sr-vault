@@ -51,6 +51,10 @@ fn parts<'a>(pattern: &'a str, line: &'a str) -> Option<Vec<(&'a str, &'a str)>>
 /// English, Vietnamese.
 pub const SENTENCES: &[(&str, &str)] = &[
     (
+        "No code can be written for this secret.",
+        "Bí mật này không viết được mã mẫu.",
+    ),
+    (
         "The address begins with https:// and holds only a name or an IP address, perhaps with a port.",
         "Địa chỉ bắt đầu bằng https:// và chỉ gồm tên hoặc địa chỉ IP, có thể thêm cổng.",
     ),
