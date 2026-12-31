@@ -1,12 +1,13 @@
 //! The operations on one secret.
+use super::lifecycle;
 use super::model::{self, Hidden, Shown, Tag, arn, find, input, seconds};
 use super::{AwsFail, Call, Done, ok};
 use crate::state::App;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use sv_core::{AuditEvent, NewVersion, Opened, SecretRef, VersionRecord, VersionSelector};
-use sv_types::{Capability, Outcome, SecretInput, SecretKind, SecretMeta, Sensitivity};
+use sv_core::{NewVersion, Opened, SecretRef, VersionRecord, VersionSelector};
+use sv_types::{SecretInput, SecretKind, SecretMeta, Sensitivity};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
@@ -44,6 +45,10 @@ impl<'a> Value<'a> {
 /// Opens one value; sv-core writes the record first.
 pub fn open(app: &App, call: &Call, i: &Get) -> Result<Opened, AwsFail> {
     let mut on = model::target(app, call, &i.secret_id)?;
+    // GetSecretValue itself is asked by sv-core, with the stages of the version that is read.
+    if call.action != "GetSecretValue" {
+        model::find_for(app, call, &i.secret_id, &["AWSCURRENT".to_owned()])?;
+    }
     let version = match (&i.version_id, &i.version_stage) {
         (None, None) => VersionSelector::Current,
         (None, Some(s)) => VersionSelector::Stage(s.clone()),
@@ -74,8 +79,8 @@ pub fn get(app: &Arc<App>, call: &Call) -> Done {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
-struct OnlyId {
-    secret_id: String,
+pub struct OnlyId {
+    pub secret_id: String,
 }
 
 /// Labels of every version that has one.
@@ -85,6 +90,10 @@ type Stages = BTreeMap<String, Vec<String>>;
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Entry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_accessed_date: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rotation_rules: Option<lifecycle::Rules>,
     #[serde(rename = "ARN")]
     arn: String,
     name: String,
@@ -116,7 +125,10 @@ impl Entry {
             false => (Some(stages), None),
         };
         let r = s.rotation.as_ref();
+        let aws = app.vault.aws_meta(&call.ctx, &s.id)?;
         Ok(Self {
+            last_accessed_date: aws.last_accessed.map(seconds),
+            rotation_rules: aws.rotation.map(lifecycle::Rules::from),
             arn: arn(call, &s.name, &s.id),
             name: s.name.clone(),
             description: s.description.clone(),
@@ -142,19 +154,19 @@ pub fn describe(app: &Arc<App>, call: &Call) -> Done {
 /// The answer of every change.
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
-struct Changed<'a> {
+pub struct Changed<'a> {
     #[serde(rename = "ARN")]
     arn: String,
     name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    version_id: Option<&'a str>,
+    pub version_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     version_stages: Option<&'a [String]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    deletion_date: Option<f64>,
+    pub deletion_date: Option<f64>,
 }
 impl<'a> Changed<'a> {
-    fn new(call: &Call, s: &'a SecretMeta) -> Self {
+    pub fn new(call: &Call, s: &'a SecretMeta) -> Self {
         Self {
             arn: arn(call, &s.name, &s.id),
             name: &s.name,
@@ -175,10 +187,24 @@ struct Create {
     secret_binary: Option<Hidden>,
     #[serde(default)]
     tags: Vec<Tag>,
+    kms_key_id: Option<String>,
+}
+
+/// AWS says something else when the name belongs to a secret that waits for its removal.
+fn taken(app: &App, call: &Call, name: String, e: sv_core::Error) -> AwsFail {
+    let of = |name| app.vault.get_secret(&call.ctx, &SecretRef::Name(name));
+    if e == sv_core::Error::Conflict("the name is taken")
+        && of(name).is_ok_and(|s| s.meta.deleted_at.is_some())
+    {
+        return AwsFail::request("A secret with this name is scheduled for deletion.");
+    }
+    e.into()
 }
 
 pub fn create(app: &Arc<App>, call: &Call) -> Done {
     let i: Create = input(call)?;
+    model::version_id(i.client_request_token.as_deref())?;
+    model::kms_key(call, i.kms_key_id.as_deref())?;
     let values = model::values(i.secret_string, i.secret_binary)?;
     let has = |f: &str| values.as_ref().is_some_and(|v| v.get(f).is_some());
     let kind = match has("username") && has("password") {
@@ -194,12 +220,13 @@ pub fn create(app: &Arc<App>, call: &Call) -> Done {
         expires_at: None,
         require_reason: false,
         require_approval: false,
-        values: values.map(sv_core::SecretValues::into_plain),
+        values: None,
     };
-    let s = app
+    let name = new.name.clone();
+    let made = app
         .vault
-        .create_secret(&call.ctx, new, i.client_request_token)?
-        .meta;
+        .create_secret_exact(&call.ctx, new, values, i.client_request_token);
+    let s = made.map_err(|e| taken(app, call, name, e))?.meta;
     let all = app.vault.versions(&call.ctx, &s.id)?;
     let mut out = Changed::new(call, &s);
     out.version_id = all.first().map(|v| v.token.as_str());
@@ -215,10 +242,20 @@ struct Put {
     secret_binary: Option<Hidden>,
     #[serde(default)]
     version_stages: Vec<String>,
+    /// For rotation by another account at AWS. There is no such account here.
+    rotation_token: Option<String>,
 }
 
 pub fn put(app: &Arc<App>, call: &Call) -> Done {
     let i: Put = input(call)?;
+    model::version_id(i.client_request_token.as_deref())?;
+    if i.rotation_token
+        .is_some_and(|t| !(36..=256).contains(&t.len()))
+    {
+        return Err(AwsFail::parameter(
+            "RotationToken must have 36 to 256 characters.",
+        ));
+    }
     let values = model::values(i.secret_string, i.secret_binary)?
         .ok_or(AwsFail::parameter("Give SecretString or SecretBinary."))?;
     let s = find(app, call, &i.secret_id)?.meta;
@@ -242,27 +279,23 @@ struct Update {
     description: Option<String>,
     secret_string: Option<Hidden>,
     secret_binary: Option<Hidden>,
+    kms_key_id: Option<String>,
 }
 
 /// Two steps with a record each. An SDK that has to repeat the request does both again, with the same result.
 pub fn update(app: &Arc<App>, call: &Call) -> Done {
     let i: Update = input(call)?;
+    model::version_id(i.client_request_token.as_deref())?;
+    model::kms_key(call, i.kms_key_id.as_deref())?;
     let values = model::values(i.secret_string, i.secret_binary)?;
     let old = find(app, call, &i.secret_id)?;
     let s = old.meta;
     // Also without any change the right is checked and a record is written.
     if i.description.is_some() || values.is_none() {
-        let new = SecretInput {
-            name: s.name.clone(),
-            kind: s.kind,
-            sensitivity: s.sensitivity,
-            description: i.description.unwrap_or_else(|| s.description.clone()),
-            tags: s.tags.clone(),
-            expires_at: s.expires_at,
-            require_reason: s.require_reason,
-            require_approval: s.require_approval,
-            values: None,
-        };
+        let mut new = unchanged(&s);
+        if let Some(d) = i.description {
+            new.description = d;
+        }
         app.vault
             .update_secret(&call.ctx, &s.id, new, Some(old.revision))?;
     }
@@ -281,74 +314,17 @@ pub fn update(app: &Arc<App>, call: &Call) -> Done {
     ok(&out)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-struct Delete {
-    secret_id: String,
-    recovery_window_in_days: Option<i64>,
-    #[serde(default)]
-    force_delete_without_recovery: bool,
-}
-
-/// Every deleted secret stays at least for 30 days, and the answer says so, also when the caller has asked for less.
-pub fn delete(app: &Arc<App>, call: &Call) -> Done {
-    let i: Delete = input(call)?;
-    if i.force_delete_without_recovery {
-        return Err(AwsFail::parameter(
-            "ForceDeleteWithoutRecovery is not supported: a deleted secret stays for 30 days or more.",
-        ));
+/// The metadata as it is, for an edit of one part of it. The values stay.
+pub fn unchanged(s: &SecretMeta) -> SecretInput {
+    SecretInput {
+        name: s.name.clone(),
+        kind: s.kind,
+        sensitivity: s.sensitivity,
+        description: s.description.clone(),
+        tags: s.tags.clone(),
+        expires_at: s.expires_at,
+        require_reason: s.require_reason,
+        require_approval: s.require_approval,
+        values: None,
     }
-    if i.recovery_window_in_days
-        .is_some_and(|d| !(7..=30).contains(&d))
-    {
-        return Err(AwsFail::parameter("RecoveryWindowInDays must be 7 to 30."));
-    }
-    let id = find(app, call, &i.secret_id)?.meta.id;
-    let s = app.vault.delete_secret(&call.ctx, &id, None)?.meta;
-    let mut out = Changed::new(call, &s);
-    out.deletion_date = s.deleted_at.map(|t| seconds(t + model::KEPT_MS));
-    ok(&out)
-}
-
-pub fn restore(app: &Arc<App>, call: &Call) -> Done {
-    let i: OnlyId = input(call)?;
-    let id = find(app, call, &i.secret_id)?.meta.id;
-    let s = app.vault.restore_secret(&call.ctx, &id)?.meta;
-    ok(&Changed::new(call, &s))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-struct Rotate {
-    secret_id: String,
-    /// The rotation has its own number here.
-    #[serde(rename = "ClientRequestToken")]
-    _token: Option<String>,
-    rotate_immediately: Option<bool>,
-}
-
-/// Starts the rotation that people have set up. How a password is changed is not set through this endpoint.
-pub fn rotate(app: &Arc<App>, call: &Call) -> Done {
-    let i: Rotate = input(call)?;
-    if i.rotate_immediately == Some(false) {
-        return Err(AwsFail::parameter(
-            "RotateImmediately must be true: the times are set in the rotation of the secret.",
-        ));
-    }
-    let s = find(app, call, &i.secret_id)?.meta;
-    let event = |o| AuditEvent::new("rotation.request", o).target(&s.id, Some(&s.name));
-    if !s.allowed.contains(&Capability::Rotate) {
-        let event = event(Outcome::Denied).detail("why", "no_capability");
-        app.refused(&call.ctx, event);
-        return Err(AwsFail::new("AccessDeniedException", "Not allowed."));
-    }
-    let start = app
-        .hooks
-        .rotate
-        .as_ref()
-        .filter(|_| s.rotation.is_some() && s.deleted_at.is_none());
-    let start = start.ok_or(AwsFail::request("No rotation is set up for this secret."))?;
-    app.vault.record(&call.ctx, event(Outcome::Success))?;
-    start(app, &call.ctx, &s.id)?;
-    ok(&Changed::new(call, &s))
 }

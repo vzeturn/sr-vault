@@ -18,10 +18,13 @@ use sv_core::{AuditEvent, Context};
 use sv_types::Outcome;
 
 mod early;
+mod labels;
+mod lifecycle;
 mod list;
 mod model;
 mod ops;
 mod password;
+mod policies;
 
 pub use early::{REFUSED, WRITE_AHEAD_MS};
 
@@ -77,16 +80,61 @@ pub static OPERATIONS: &[Operation] = &[
         Audit::Record("secret.put_version"),
         ops::update,
     ),
-    op("DeleteSecret", Audit::Record("secret.delete"), ops::delete),
+    op(
+        "DeleteSecret",
+        Audit::Record("secret.delete"),
+        lifecycle::delete,
+    ),
     op(
         "RestoreSecret",
         Audit::Record("secret.restore"),
-        ops::restore,
+        lifecycle::restore,
     ),
     op(
         "RotateSecret",
         Audit::Record("rotation.request"),
-        ops::rotate,
+        lifecycle::rotate,
+    ),
+    op(
+        "CancelRotateSecret",
+        Audit::Record("secret.rotation_rules"),
+        lifecycle::cancel,
+    ),
+    op(
+        "UpdateSecretVersionStage",
+        Audit::Record("secret.change_stages"),
+        labels::stage,
+    ),
+    op("TagResource", Audit::Record("secret.update"), labels::tag),
+    op(
+        "UntagResource",
+        Audit::Record("secret.update"),
+        labels::untag,
+    ),
+    op(
+        "PutResourcePolicy",
+        Audit::Record("secret.policy"),
+        policies::put,
+    ),
+    op(
+        "GetResourcePolicy",
+        Audit::Read("a policy holds no value"),
+        policies::get,
+    ),
+    op(
+        "DeleteResourcePolicy",
+        Audit::Record("secret.policy_delete"),
+        policies::delete,
+    ),
+    op(
+        "ValidateResourcePolicy",
+        Audit::Read("checks a text and stores nothing"),
+        policies::validate,
+    ),
+    op(
+        "ListResourcePolicies",
+        Audit::Read("names only"),
+        policies::list,
     ),
     op(
         "GetRandomPassword",
@@ -98,6 +146,8 @@ pub static OPERATIONS: &[Operation] = &[
 /// A request whose signature is right.
 struct Call<'a> {
     ctx: Context,
+    /// The name of the operation: resource policies are about it.
+    action: &'static str,
     region: &'a str,
     body: &'a [u8],
 }
@@ -210,10 +260,12 @@ impl From<sv_core::Error> for AwsFail {
             Conflict("the name is taken") => {
                 Self::new(EXISTS, "A secret with this name exists already.")
             }
-            Conflict("this token was used for other values") => Self::new(
-                EXISTS,
-                "This ClientRequestToken was used for another value.",
-            ),
+            Conflict("this token was used for other values" | "this token was already used") => {
+                Self::new(
+                    EXISTS,
+                    "This ClientRequestToken was used for another value.",
+                )
+            }
             other => Fail::from(other).into(),
         }
     }
@@ -280,6 +332,7 @@ fn signed(app: &Arc<App>, req: &Req) -> Done {
     };
     let call = Call {
         ctx,
+        action: op.name,
         region: region(req.header("authorization").unwrap_or_default()),
         body: &req.body,
     };

@@ -1,6 +1,7 @@
 //! Secrets: metadata and soft delete. Values are only read in `reveal.rs`.
 use crate::{
     access::parse_id,
+    aws_meta::AwsMeta,
     engine::{Tx, rd},
     error::{Error, Result},
     model::*,
@@ -8,7 +9,7 @@ use crate::{
     protect::change_of,
     store::T,
     vault::Vault,
-    versions::{USED_TOKEN, check_new, version_key},
+    versions::{USED_TOKEN, check_new},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -45,6 +46,9 @@ pub(crate) struct SecretRec {
     /// Set by a recovery: the full protection is on and programs get nothing until an owner confirms it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unproven: Option<Doubt>,
+    /// What only the AWS endpoint knows.
+    #[serde(default, skip_serializing_if = "AwsMeta::is_empty")]
+    pub aws: AwsMeta,
 }
 /// Why a secret is not proven, and what its row said before the protection was put on.
 #[derive(Clone, Serialize, Deserialize)]
@@ -214,8 +218,21 @@ impl Vault {
         mut input: SecretInput,
         token: Option<String>,
     ) -> Result<Secret> {
-        let new = input.values.take().map(|v| NewVersion {
-            values: SecretValues::new(v),
+        let values = input.values.take().map(SecretValues::new);
+        self.create_secret_exact(ctx, input, values, token)
+    }
+
+    /// The same with values that keep their exact text. `input.values` is not used.
+    pub fn create_secret_exact(
+        &self,
+        ctx: &Context,
+        mut input: SecretInput,
+        values: Option<SecretValues>,
+        token: Option<String>,
+    ) -> Result<Secret> {
+        input.values.take().map(SecretValues::new);
+        let new = values.map(|values| NewVersion {
+            values,
             stages: Vec::new(),
             token,
         });
@@ -272,6 +289,7 @@ impl Vault {
                 versions: Vec::new(),
                 rotated: Vec::new(),
                 unproven: None,
+                aws: AwsMeta::default(),
             };
             if let Some(n) = &new {
                 tx.add_version(&ctx, &id, &mut rec, n, action)?;
@@ -452,8 +470,14 @@ impl Vault {
             id,
             Capability::Manage,
             "secret.restore",
-            |rec, _| match rec.deleted_at.take() {
-                Some(_) => Ok(()),
+            |rec, now| match rec.deleted_at.take() {
+                Some(_) if rec.aws.recover_until.is_some_and(|end| now >= end) => {
+                    Err(Error::Conflict("the recovery window is over"))
+                }
+                Some(_) => {
+                    rec.aws.recover_until = None;
+                    Ok(())
+                }
                 None => Err(Error::Conflict("the secret is not deleted")),
             },
         )
@@ -476,7 +500,7 @@ impl Vault {
             },
         )
     }
-    fn manage(
+    pub(crate) fn manage(
         &self,
         ctx: &Context,
         id: &str,
@@ -514,13 +538,7 @@ impl Vault {
                 .map(|(id, r)| (*id, r.clone()))
                 .collect();
             for (id, rec) in &old {
-                for v in &rec.versions {
-                    tx.remove(T::Versions, &version_key(id, v.version));
-                }
-                tx.remove(T::Secrets, id.as_bytes());
-                Arc::make_mut(&mut tx.cache.secrets).remove(id);
-                tx.forget_name(id, &rec.name);
-                tx.log(&ctx, done("secret.purge", rec));
+                tx.remove_for_good(&ctx, *id, rec, "secret.purge");
             }
             Ok(old.len() as u64)
         })

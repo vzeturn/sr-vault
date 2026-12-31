@@ -139,42 +139,68 @@ impl AuditEvent {
 /// Field values of one version. Wiped on drop, no Debug output of the content.
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct SecretValues(BTreeMap<String, String>);
+pub struct SecretValues {
+    fields: BTreeMap<String, String>,
+    /// The text that an application sent, when printing the fields would not give the same bytes.
+    #[serde(skip)]
+    original: Option<String>,
+}
 
 impl SecretValues {
     pub fn new(values: BTreeMap<String, String>) -> Self {
-        Self(values)
+        Self {
+            fields: values,
+            original: None,
+        }
+    }
+    /// Keeps the exact text that the fields were read from.
+    pub fn with_original(mut self, text: String) -> Self {
+        self.drop_original();
+        self.original = Some(text);
+        self
+    }
+    pub fn original(&self) -> Option<&str> {
+        self.original.as_deref()
+    }
+    fn drop_original(&mut self) {
+        self.original.take().iter_mut().for_each(Zeroize::zeroize);
     }
     pub fn get(&self, field: &str) -> Option<&str> {
-        self.0.get(field).map(String::as_str)
+        self.fields.get(field).map(String::as_str)
     }
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+        self.fields.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
     pub fn fields(&self) -> Vec<String> {
-        self.0.keys().cloned().collect()
+        self.fields.keys().cloned().collect()
     }
     /// Hands the plain map over, for the answer to the caller. It is no longer wiped.
     pub fn into_plain(mut self) -> BTreeMap<String, String> {
-        std::mem::take(&mut self.0)
+        std::mem::take(&mut self.fields)
     }
     pub(crate) fn keep_only(&mut self, fields: &[String]) {
-        for (k, v) in &mut self.0 {
+        // The exact text holds every field: it stays only when every field stays.
+        if self.fields.keys().all(|k| fields.contains(k)) {
+            return;
+        }
+        self.drop_original();
+        for (k, v) in &mut self.fields {
             if !fields.contains(k) {
                 v.zeroize();
             }
         }
-        self.0.retain(|k, _| fields.contains(k));
+        self.fields.retain(|k, _| fields.contains(k));
     }
 }
 impl Drop for SecretValues {
     fn drop(&mut self) {
-        self.0.values_mut().for_each(Zeroize::zeroize);
+        self.drop_original();
+        self.fields.values_mut().for_each(Zeroize::zeroize);
     }
 }
 impl std::fmt::Debug for SecretValues {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "SecretValues({} fields)", self.0.len())
+        write!(f, "SecretValues({} fields)", self.fields.len())
     }
 }
 

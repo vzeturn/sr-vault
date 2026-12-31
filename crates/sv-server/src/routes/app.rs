@@ -40,13 +40,16 @@ fn read(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             let wanted = stage.as_deref().unwrap_or("AWSCURRENT");
             let all = app.vault.versions(&req.ctx, &s.id)?;
             let now = all.iter().find(|v| v.stages.iter().any(|l| l == wanted));
-            let tag = now.map(|v| format!("{}-{}", s.id, v.version));
-            if let Some(tag) = tag
+            let tag = now.map(|v| (format!("{}-{}", s.id, v.version), &v.stages));
+            if let Some((tag, stages)) = tag
                 && seen.split(',').any(|t| {
                     let t = t.trim();
                     t.strip_prefix("W/").unwrap_or(t).trim_matches('"') == tag
                 })
             {
+                // A resource policy refuses this answer too.
+                let action = "GetSecretValue";
+                app.vault.check_policy(&req.ctx, &s.id, action, stages)?;
                 return tagged(StatusCode::NOT_MODIFIED.into_response(), &tag);
             }
         }
