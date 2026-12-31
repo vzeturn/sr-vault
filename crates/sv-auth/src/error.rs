@@ -154,6 +154,9 @@ pub enum AuthError {
     Unavailable(&'static str),
     #[error("configuration: {0}")]
     Config(String),
+    /// The change does not fit what is stored now. The text is for an administrator.
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
     #[error("internal error ({0})")]
     Internal(&'static str),
     #[error(transparent)]
@@ -200,6 +203,7 @@ impl AuthError {
             Self::Overloaded => "overloaded",
             Self::Unavailable(_) => "sign_in_unavailable",
             Self::Config(_) => "not_configured",
+            Self::Conflict(_) => "conflict",
             Self::Store(e) if e.is_lost() => "record_damaged",
             Self::Internal(_) | Self::Store(_) => "internal_error",
         }

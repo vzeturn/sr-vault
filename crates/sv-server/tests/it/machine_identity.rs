@@ -1,9 +1,10 @@
-//! Cases MI1 to MI4 of docs/tests/sv-server.md, over real TLS.
+//! Cases MI1 to MI8 of docs/tests/sv-server.md, over real TLS.
 use super::support::Server;
 use crate::samples::World;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
+use sv_core::Context;
 
 const MACHINES: &str = "/api/v1/machines";
 const SIGN_IN: &str = "/api/v1/auth/machine";
@@ -133,4 +134,134 @@ async fn a_machine_signs_in_with_a_signed_token() {
         let signature = secret.rsplit('.').next().unwrap();
         assert!(!audit.contains(signature));
     }
+}
+
+/// The head of a backup says the schema of the vault file in clear.
+fn schema(s: &Server) -> u32 {
+    let mut data = Vec::new();
+    s.app()
+        .vault
+        .backup(&Context::system("test"), &mut data)
+        .unwrap();
+    let head = String::from_utf8_lossy(&data[..data.len().min(4096)]).into_owned();
+    let after = head.split_once("\"schema\":").unwrap().1;
+    let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().unwrap()
+}
+
+fn pasted() -> Value {
+    let x = URL_SAFE_NO_PAD.encode(Ed25519KeyPair::generate().unwrap().public_key().as_ref());
+    let jwks = json!({ "keys": [{ "kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": x }] });
+    json!({ "issuer": "https://issuer.example", "audience": "sr-vault", "jwks": jwks.to_string(),
+        "claims": [{ "name": "sub", "value": "repo:example/app:*" }, { "name": "ref", "value": "refs/heads/main" }] })
+}
+
+/// MI5
+#[tokio::test(flavor = "multi_thread")]
+async fn only_limits_or_trust_close_the_file_for_the_version_before() {
+    for more in [json!({}), json!({ "secret_days": 0, "jwt": pasted() })] {
+        let w = World::new().await;
+        w.owner.step_up(&w.s).await;
+        let (_, c) = made(&w, "old", json!({ "secret_days": 0 })).await;
+        let before = schema(&w.s);
+        assert!(before < 3, "{before}");
+        // The use of a machine without them raises nothing, nor does a stranger with a token.
+        sign_in(&w.s, &c["role_id"], &c["secret_id"]).await.is(200);
+        let stranger = json!({ "machine": "old", "token": "a.b.c" });
+        let refused = w.s.client().post(TOKEN_SIGN_IN, &stranger).await;
+        refused.fails(401, "bad_credentials");
+        assert_eq!(schema(&w.s), before);
+        made(&w, "new", more).await;
+        assert_eq!(schema(&w.s), 3);
+    }
+}
+
+/// MI6
+#[tokio::test(flavor = "multi_thread")]
+async fn the_audit_says_who_is_trusted() {
+    let w = World::new().await;
+    w.owner.step_up(&w.s).await;
+    let trust = pasted();
+    made(&w, "ci", json!({ "jwt": trust })).await;
+    let audit = serde_json::to_string(&w.s.audit("machine.create")).unwrap();
+    let jwks = trust["jwks"].as_str().unwrap();
+    let print = sv_auth::crypto::sha256_hex(jwks.as_bytes());
+    for part in ["sub=repo:example/app:*, ref=refs/heads/main", &print] {
+        assert!(audit.contains(part), "{part}: {audit}");
+    }
+    assert!(!audit.contains("token_ca_sha256"), "{audit}");
+    let ca = rcgen::generate_simple_self_signed(vec!["issuer.example".to_owned()]).unwrap();
+    let ca = ca.cert.pem();
+    let mut other = trust.clone();
+    other["jwks"] = json!("");
+    other["jwks_url"] = json!("https://issuer.example/jwks");
+    other["ca"] = json!(ca);
+    made(&w, "cd", json!({ "jwt": other })).await;
+    let audit = serde_json::to_string(&w.s.audit("machine.create")).unwrap();
+    assert!(audit.contains(&sv_auth::crypto::sha256_hex(ca.as_bytes())));
+}
+
+/// MI7
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_new_secret_waits_for_the_end_of_the_old_one() {
+    let w = World::new().await;
+    w.owner.step_up(&w.s).await;
+    let (id, c) = made(&w, "ci", json!({})).await;
+    let path = format!("{MACHINES}/{id}/secret");
+    let body = json!({ "overlap_hours": 1 });
+    let first = w.owner.post(&path, &body).await.is(200).json();
+    let again = w.owner.post(&path, &body).await.fails(409, "conflict");
+    assert!(again.text().contains("old secret id still works"));
+    // Nothing changed.
+    for secret in [&c["secret_id"], &first["secret_id"]] {
+        sign_in(&w.s, &c["role_id"], secret).await.is(200);
+    }
+    let at_once = json!({ "overlap_hours": 0 });
+    let last = w.owner.post(&path, &at_once).await.is(200).json();
+    for secret in [&c["secret_id"], &first["secret_id"]] {
+        sign_in(&w.s, &c["role_id"], secret)
+            .await
+            .fails(401, "bad_credentials");
+    }
+    sign_in(&w.s, &c["role_id"], &last["secret_id"])
+        .await
+        .is(200);
+}
+
+/// MI8
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_page_says_which_secret_ends_soon() {
+    const DAY: i64 = 86_400_000;
+    let w = World::new().await;
+    w.owner.step_up(&w.s).await;
+    let new = w.owner.post(MACHINES, &machine("ci", json!({}))).await;
+    let new = new.is(200).json();
+    let end = new["machine"]["secret_expires_at"].as_i64().unwrap();
+    assert!((end - w.s.now() - 90 * DAY).abs() < DAY);
+    made(&w, "near", json!({ "secret_days": 31 })).await;
+    made(&w, "off", json!({ "secret_days": 2, "enabled": false })).await;
+    made(&w, "free", json!({ "secret_days": 0 })).await;
+    made(&w, "token", json!({ "secret_days": 1, "jwt": pasted() })).await;
+    let warnings = || {
+        let app = w.s.app();
+        let list = app.auth().unwrap().machines.list().unwrap();
+        sv_server::routes::dashboard::secret_ends(&list, w.s.now())
+            .into_iter()
+            .map(|w| w.message)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        warnings(),
+        ["The secret id of the machine token ends in 1 days."]
+    );
+    let page = w.owner.get("/api/v1/dashboard").await.is(200).text();
+    assert!(page.contains("machine_secret_ending"), "{page}");
+    w.s.clock.advance(2 * DAY);
+    // The machine with a trusted issuer goes on without its secret.
+    assert_eq!(
+        warnings(),
+        ["The secret id of the machine near ends in 29 days."]
+    );
+    w.s.clock.advance(29 * DAY);
+    assert_eq!(warnings(), ["The secret id of the machine near has ended."]);
 }

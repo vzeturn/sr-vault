@@ -1,4 +1,5 @@
-//! K1 to K4 of docs/tests/sv-server.md: the key list at an address, against a TLS server of this test.
+//! K1 to K4 and K6 of docs/tests/sv-server.md: the key list at an address, against a TLS server of this test.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -158,4 +159,59 @@ async fn an_old_list_is_not_used_and_a_changed_address_forgets_it() {
     assert_eq!(ask(&held, there.trust(), "k1", 0).await, Some(true));
     let other = issuer(list(&["k9"])).await;
     assert_eq!(ask(&held, other.trust(), "k1", 1).await, Some(false));
+}
+
+/// K6
+#[tokio::test(flavor = "multi_thread")]
+async fn the_address_is_not_asked_for_a_wrong_place_or_a_disabled_machine() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sv_auth::clock::ManualClock;
+    use sv_auth::store::MemoryStore;
+    use sv_types::admin::ClaimRule;
+    let there = issuer(list(&["k1"])).await;
+    let clock = Arc::new(ManualClock::new(1_800_000_000_000));
+    let machines = Arc::new(Machines::new(
+        Arc::new(MemoryStore::default()),
+        clock.clone(),
+    ));
+    let trust = JwtTrust {
+        issuer: "https://issuer.example".into(),
+        audience: "sr-vault".into(),
+        claims: vec![ClaimRule {
+            name: "sub".into(),
+            value: "repo:example/app:*".into(),
+        }],
+        ..there.trust()
+    };
+    let input = sv_auth::machine::MachineInput {
+        name: "ci".into(),
+        allowed_cidrs: vec!["10.0.0.0/8".into()],
+        cert_fingerprints: Vec::new(),
+        token_ttl_secs: 900,
+        secret_days: None,
+        secret_max_uses: None,
+        jwt: Some(trust),
+    };
+    let (made, _) = machines.create(&input).unwrap();
+    let token = format!(
+        "{}.e30.e30",
+        URL_SAFE_NO_PAD.encode(br#"{"alg":"EdDSA","kid":"k1"}"#)
+    );
+    let held = Arc::new(IssuerKeys::default());
+    let from = |ip: &str| {
+        let (held, machines) = (Arc::clone(&held), Arc::clone(&machines));
+        let (clock, token, ip) = (clock.clone(), token.clone(), ip.parse().unwrap());
+        async move {
+            let ask = move || held.sign_in(&machines, clock.as_ref(), ("", "ci"), &token, ip);
+            let found = tokio::task::spawn_blocking(ask).await.unwrap();
+            found.map(|_| ()).unwrap_err().audit_reason()
+        }
+    };
+    assert_eq!(from("192.168.1.5").await, "address_not_allowed");
+    machines.update(&made.id, &input, false).unwrap();
+    assert_eq!(from("10.0.0.5").await, "machine_disabled");
+    assert_eq!(there.times(), 0);
+    machines.update(&made.id, &input, true).unwrap();
+    from("10.0.0.5").await;
+    assert_eq!(there.times(), 1);
 }

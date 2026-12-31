@@ -32,6 +32,8 @@ pub(super) struct SecretLimits {
     /// Sign-ins that were counted. Only counted while there is a limit.
     pub uses: u32,
     previous: Option<OldSecret>,
+    /// The access key made with this secret id signs nothing more, until new credentials bring another key.
+    pub key_ended: bool,
 }
 
 /// Which secret id was shown.
@@ -63,7 +65,21 @@ impl SecretLimits {
             max_uses,
             uses: 0,
             previous: None,
+            key_ended: false,
         }
+    }
+
+    /// A version before these fields would drop something that shuts somebody out.
+    pub fn in_use(&self) -> bool {
+        self.days > 0
+            || self.expires_at.is_some()
+            || self.max_uses > 0
+            || self.previous.is_some()
+            || self.key_ended
+    }
+
+    pub fn ended(&self, now: i64) -> bool {
+        self.expires_at.is_some_and(|e| now >= e)
     }
 
     /// The end counts from the day the secret was made; for an older record, from now.
@@ -79,8 +95,21 @@ impl SecretLimits {
         *self = Self::new(self.days, self.max_uses, now);
     }
 
-    /// A new secret id beside the old one, which keeps its own end and count.
-    pub fn rotate(&mut self, old_hash: &str, overlap_hours: u32, now: i64) {
+    /// A new secret id beside the old one, which keeps its own end and count. Only one old one is kept, so with an
+    /// overlap this waits until it has ended: its applications still use it. The access key goes on with the new
+    /// secret id, but not without an overlap, and not when it had ended already.
+    pub fn rotate(
+        &mut self,
+        old_hash: &str,
+        overlap_hours: u32,
+        now: i64,
+    ) -> Result<(), AuthError> {
+        if overlap_hours > 0 && self.previous_until().is_some_and(|until| now < until) {
+            return Err(AuthError::Conflict(
+                "The old secret id still works. Wait for its end, or end every old one now with an overlap of 0.",
+            ));
+        }
+        let key_ended = self.key_ended || overlap_hours == 0 || self.ended(now);
         let overlap = now.saturating_add(i64::from(overlap_hours) * HOUR_MS);
         let until = self.expires_at.map_or(overlap, |e| e.min(overlap));
         let previous = (until > now).then(|| OldSecret {
@@ -90,6 +119,8 @@ impl SecretLimits {
         });
         self.renew(now);
         self.previous = previous;
+        self.key_ended = key_ended;
+        Ok(())
     }
 
     pub fn drop_previous(&mut self) {
@@ -113,7 +144,7 @@ impl SecretLimits {
         let max = self.max_uses;
         let uses = match shown {
             Shown::Current => {
-                if self.expires_at.is_some_and(|e| now >= e) {
+                if self.ended(now) {
                     return Err(Refusal::SecretExpired);
                 }
                 &mut self.uses

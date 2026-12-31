@@ -221,10 +221,14 @@ The same with a wrong bit in the file of a running server (crates/sv-server/test
 | M4 | Wrong secret, wrong address, switched off, with a limit | refused, no use is counted |
 | M5 | Stored record without the new fields (old data) | signs in as before, no end, no limit |
 | M6 | New secret with an overlap of 1 hour | new and old get in until the hour ends, then only the new one; tokens go on |
-| M7 | Overlap 0; overlap 25 h; twice within the overlap | old one and tokens end at once; config error; only the last but one still works |
+| M7 | Overlap 0; overlap 25 h; a second new secret while the old one still works | old one and tokens end at once; config error; conflict and nothing changes, unless overlap 0 is asked, which ends every old one |
 | M8 | Overlap longer than the life of the old secret; old secret already used up | ends with its own end date; stays used up |
 | M9 | New secret while the machine is unknown; full new credentials or switching off during an overlap | refused; the old secret is dead |
 | M10 | Days changed; other settings saved without days | end counted from the day the secret was made; unchanged |
+| M11 | The access key after the end of the secret, after a new secret with overlap 0, after a new secret made in time | refused `secret_expired`; refused at once and until full new credentials; goes on until the end of the new secret |
+| M12 | New secret asked by eight at once with an overlap | one is made, the others get a conflict; the first and the new one work |
+| M13 | New secret with an overlap for a disabled machine | the old one and the access key end at once |
+| M14 | Which stored records an older version must not open: end, limit, trust, overlap, ended access key, unreadable; none of them | yes; no |
 
 ## Token sign-in of a machine (src/machine/jwt_tests.rs)
 | Case | Expected |
@@ -239,4 +243,6 @@ The same with a wrong bit in the file of a running server (crates/sv-server/test
 | J8 No claim rule on who runs, a beginning everybody has, no or two key sources, private or HMAC key, address not https, no usable CA | Not saved |
 | J9 Trust changed or removed | Tokens given before end; absent in an edit means unchanged |
 | J10 Record from before, without the field | No token sign-in |
+| J11 Address outside the range, or disabled, before anything is read from the issuer | Refused with the trust not given out |
+| J12 A beginning that names no owner or repository (`repository_owner:*`, `environment:*`, `repo:/*`), or a subject that names only a branch or an environment; whole values and `repo:owner/*` | Not saved; saved |
 

@@ -66,6 +66,13 @@ fn event(action: &str, id: &str, input: &MachineInput) -> AuditEvent {
             .detail("token_issuer", &t.issuer)
             .detail("token_audience", &t.audience)
             .detail("token_key_address", &t.jwks_url);
+        let rules = t.claims.iter().map(|r| format!("{}={}", r.name, r.value));
+        e = e.detail("token_claims", rules.collect::<Vec<_>>().join(", "));
+        for (name, text) in [("token_keys_sha256", &t.jwks), ("token_ca_sha256", &t.ca)] {
+            if !text.is_empty() {
+                e = e.detail(name, sv_auth::crypto::sha256_hex(text.as_bytes()));
+            }
+        }
     }
     e.target_id = (!id.is_empty()).then(|| id.to_owned());
     e.target_name = Some(input.name.trim().to_owned());

@@ -1,4 +1,4 @@
-//! Cases M1 to M10 of docs/tests/sv-auth.md.
+//! Cases M1 to M14 of docs/tests/sv-auth.md.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::*;
 use crate::clock::ManualClock;
@@ -205,10 +205,23 @@ fn m7_no_overlap_ends_at_once_and_only_one_old_secret_is_kept() {
         Err(AuthError::Config(_))
     ));
     let third = w.machines.rotate_secret(&m.id, 24).unwrap();
-    let fourth = w.machines.rotate_secret(&m.id, 24).unwrap();
     let is = |s: &RotatedSecret| why(sign(&w, &c.role_id, s.secret_id.expose()));
-    assert_eq!(is(&second), "bad_credentials");
+    // The applications of the second one got a day: a further change does not take it away unsaid.
+    w.clock.advance(DAY - 1);
+    assert!(matches!(
+        w.machines.rotate_secret(&m.id, 24),
+        Err(AuthError::Conflict(_))
+    ));
+    assert_eq!((is(&second), is(&third)), ("in", "in"));
+    // At its end the way is free.
+    w.clock.advance(1);
+    let fourth = w.machines.rotate_secret(&m.id, 24).unwrap();
     assert_eq!((is(&third), is(&fourth)), ("in", "in"));
+    // Asked for: everything before ends now.
+    let last = w.machines.rotate_secret(&m.id, 0).unwrap();
+    let all = [&second, &third, &fourth].map(is);
+    assert_eq!(all, ["bad_credentials"; 3]);
+    assert_eq!(is(&last), "in");
 }
 
 #[test]
@@ -230,11 +243,10 @@ fn m9_full_renewal_and_switching_off_end_the_old_secret() {
     let w = world();
     assert!(w.machines.rotate_secret("nobody", 1).is_err());
     let (m, c) = w.machines.create(&input("a")).unwrap();
-    w.machines.rotate_secret(&m.id, 24).unwrap();
+    let second = w.machines.rotate_secret(&m.id, 24).unwrap();
     w.machines.update(&m.id, &input("a"), false).unwrap();
     w.machines.update(&m.id, &input("a"), true).unwrap();
     assert_eq!(why(sign(&w, &c.role_id, &c.secret_id)), "bad_credentials");
-    let second = w.machines.rotate_secret(&m.id, 24).unwrap();
     let third = w.machines.rotate_secret(&m.id, 24).unwrap();
     let all = w.machines.renew_credentials(&m.id).unwrap();
     for gone in [second, third] {
@@ -261,4 +273,120 @@ fn m10_days_count_from_the_day_the_secret_was_made() {
     assert_eq!(set(Some(30)), Some(NOW + 30 * DAY));
     assert_eq!(set(Some(30)), Some(NOW + 30 * DAY));
     assert_eq!(set(Some(0)), None);
+}
+
+/// A request that is signed with this access key, after its signature was found right.
+fn signed(w: &World, access_key_id: &str) -> &'static str {
+    match w.machines.signing_key(access_key_id).unwrap() {
+        Some(key) => why(w.machines.admit_signed(&key, ip())),
+        None => "no key",
+    }
+}
+
+/// M11
+#[test]
+fn m11_the_access_key_ends_with_the_secret_id() {
+    let w = world();
+    let (m, c) = w.machines.create(&limited(Some(1), None)).unwrap();
+    w.clock.advance(DAY - 1);
+    assert_eq!(signed(&w, &c.access_key_id), "in");
+    w.clock.advance(1);
+    assert_eq!(signed(&w, &c.access_key_id), "secret_expired");
+    // The machine is still known, so its refusals get a record of their own.
+    assert!(w.machines.has_key(&c.access_key_id).unwrap());
+    // A new secret id does not bring an ended key back, only a new key does.
+    w.machines.rotate_secret(&m.id, 1).unwrap();
+    assert_eq!(signed(&w, &c.access_key_id), "credentials_replaced");
+    let all = w.machines.renew_credentials(&m.id).unwrap();
+    assert_eq!(signed(&w, &c.access_key_id), "no key");
+    assert_eq!(signed(&w, &all.access_key_id), "in");
+    // Overlap 0 means that something leaked.
+    w.machines.rotate_secret(&m.id, 0).unwrap();
+    assert_eq!(signed(&w, &all.access_key_id), "credentials_replaced");
+    w.machines.rotate_secret(&m.id, 1).unwrap();
+    assert_eq!(signed(&w, &all.access_key_id), "credentials_replaced");
+}
+
+/// M11: with an overlap the key goes on, to the end of the new secret id.
+#[test]
+fn m11_a_planned_change_keeps_the_access_key() {
+    let w = world();
+    let (m, c) = w.machines.create(&limited(Some(2), None)).unwrap();
+    w.clock.advance(DAY);
+    w.machines.rotate_secret(&m.id, 1).unwrap();
+    w.clock.advance(2 * DAY - 1);
+    assert_eq!(signed(&w, &c.access_key_id), "in");
+    w.clock.advance(1);
+    assert_eq!(signed(&w, &c.access_key_id), "secret_expired");
+    let (_, forever) = w
+        .machines
+        .create(&MachineInput {
+            secret_days: Some(0),
+            ..input("b")
+        })
+        .unwrap();
+    w.clock.advance(4000 * DAY);
+    assert_eq!(signed(&w, &forever.access_key_id), "in");
+}
+
+/// M12
+#[test]
+fn m12_two_at_once_make_one_new_secret() {
+    let w = world();
+    let (m, c) = w.machines.create(&input("a")).unwrap();
+    let made: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..8)
+            .map(|_| s.spawn(|| w.machines.rotate_secret(&m.id, 1)))
+            .collect();
+        all.into_iter()
+            .filter_map(|t| t.join().unwrap().ok())
+            .collect()
+    });
+    assert_eq!(made.len(), 1);
+    assert_eq!(why(sign(&w, &c.role_id, &c.secret_id)), "in");
+    assert_eq!(why(sign(&w, &c.role_id, made[0].secret_id.expose())), "in");
+}
+
+/// M13
+#[test]
+fn m13_a_disabled_machine_gets_no_overlap() {
+    let w = world();
+    let (m, c) = w.machines.create(&input("a")).unwrap();
+    w.machines.update(&m.id, &input("a"), false).unwrap();
+    let new = w.machines.rotate_secret(&m.id, 24).unwrap();
+    assert_eq!(new.previous_until, None);
+    w.machines.update(&m.id, &input("a"), true).unwrap();
+    assert_eq!(why(sign(&w, &c.role_id, &c.secret_id)), "bad_credentials");
+    assert_eq!(signed(&w, &c.access_key_id), "credentials_replaced");
+    assert_eq!(why(sign(&w, &c.role_id, new.secret_id.expose())), "in");
+}
+
+/// M14
+#[test]
+fn m14_only_a_machine_with_limits_or_trust_needs_a_new_version() {
+    let w = world();
+    let needs = |id: &str| {
+        let raw = w.store.get(Table::Machine, id, NOW).unwrap().unwrap();
+        needs_new_version(&raw)
+    };
+    let none = |name: &str| MachineInput {
+        secret_days: Some(0),
+        ..input(name)
+    };
+    let (days, _) = w.machines.create(&input("days")).unwrap();
+    let (free, _) = w.machines.create(&none("free")).unwrap();
+    let uses = MachineInput {
+        secret_max_uses: Some(5),
+        ..none("uses")
+    };
+    let (uses, _) = w.machines.create(&uses).unwrap();
+    assert!(needs(&days.id) && needs(&uses.id) && !needs(&free.id));
+    // An overlap and an ended access key are lost in an older version too.
+    w.machines.rotate_secret(&free.id, 1).unwrap();
+    assert!(needs(&free.id));
+    w.machines.rotate_secret(&free.id, 0).unwrap();
+    assert!(needs(&free.id));
+    w.machines.renew_credentials(&free.id).unwrap();
+    assert!(!needs(&free.id));
+    assert!(needs_new_version(b"") && needs_new_version(b"{}"));
 }

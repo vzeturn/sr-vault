@@ -628,10 +628,15 @@ Attacks:
 ## Token sign-in of a machine
 
 - MI4 (tests/it/machine_identity.rs): pasted keys; by name and by role id; both or none, a wrong audience, a machine without trust and an unknown machine are all `401 bad_credentials`; the audit has the reason and not the token.
+- MI5: a machine without an end, a limit and a trust, its sign-in and a stranger with a token leave the schema of the file; the first machine with one of them raises it to 3.
+- MI6: the audit has the claim rules as `name=value` and the SHA-256 of the pasted keys and of the CA.
+- MI7: a second new secret while the old one works is 409 and changes nothing; with overlap 0 it ends every old one.
+- MI8: the first page names the machines in use whose secret ends within 30 days; not disabled ones, not those without an end, and after the end not those that sign in with tokens.
 - K1 (src/issuer_keys/tests.rs): the list at an address is read over TLS with the pasted CA and kept; no second reading within the hour.
 - K2: an unknown key id reads again, at most once a minute.
 - K3: another CA, plain HTTP, a redirect, more than 256 KiB and a body that is no key list are refused.
 - K4: a list older than an hour is not used when the address fails (fail closed); another address or CA forgets the list.
+- K6 (src/issuer_keys/tests.rs): from a wrong address, or for a disabled machine, the key address is not asked at all.
 - K5 (src/outbound.rs): the server of a key address is one of the servers the firewall lets the vault reach; pasted keys add none.
 - U1 (crates/sv-ui/tests/claim_rules.rs): the claim rules of the form are one per line, `name = value`; reading what the form shows gives the same rules.
 - U2: a line that is no rule stops the form.

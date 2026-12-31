@@ -47,7 +47,7 @@ impl IssuerKeys {
         token: &str,
         ip: IpAddr,
     ) -> Result<MachineIdentity, AuthError> {
-        let (id, trust) = machines.token_trust(by.0, by.1)?;
+        let (id, trust) = machines.token_trust(by.0, by.1, ip)?;
         let keys = if trust.jwks_url.is_empty() {
             Arc::new(Keys::read(&trust.jwks)?)
         } else {

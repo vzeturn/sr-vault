@@ -309,13 +309,18 @@ impl VaultStore {
     }
 
     /// False: somebody else was faster.
-    fn write(&self, change: Change, ops: Vec<KvOp>) -> Result<bool, StoreError> {
+    /// `new`: an older version must not open the file after this write.
+    fn write(&self, change: Change, ops: Vec<KvOp>, new: bool) -> Result<bool, StoreError> {
         let attached = ATTACHED.with_borrow_mut(|a| a.take_if(|a| a.to == change));
         let (ctx, events) = match &attached {
             Some(a) => (a.ctx.clone(), vec![a.event.clone()]),
             None => (Context::system("auth"), Vec::new()),
         };
-        let done = self.vault.kv_write(&ctx, ops, events);
+        let done = if new {
+            self.vault.kv_write_identity(&ctx, ops, events)
+        } else {
+            self.vault.kv_write(&ctx, ops, events)
+        };
         if done.is_err() && attached.is_some() {
             // Nothing was written, so the audit record waits for the next try.
             ATTACHED.set(attached);
@@ -326,6 +331,11 @@ impl VaultStore {
             Err(e) => Err(broken(e)),
         }
     }
+}
+
+/// Limits and trusted issuers of machines: an older version would drop them (ADR 0008).
+fn is_new(table: Table, value: &[u8]) -> bool {
+    table == Table::Machine && sv_auth::machine::needs_new_version(value)
 }
 
 impl Store for VaultStore {
@@ -351,7 +361,7 @@ impl Store for VaultStore {
         let expires_at = expires_at.map(|end| end.saturating_add(ahead));
         let _turn = self.turn(table);
         let ops = self.rows(table, key, value, expires_at, None);
-        self.write(Change::Put(table), ops)
+        self.write(Change::Put(table), ops, is_new(table, value))
     }
 
     fn replace(
@@ -370,7 +380,7 @@ impl Store for VaultStore {
             return Ok(false);
         }
         let ops = self.rows(table, key, value, old.expires_at, Some(&old));
-        self.write(Change::Put(table), ops)
+        self.write(Change::Put(table), ops, is_new(table, value))
     }
 
     fn take(&self, table: Table, key: &str, _now: i64) -> Result<Option<Bytes>, StoreError> {
@@ -386,7 +396,7 @@ impl Store for VaultStore {
             };
             let mut ops = vec![delete(collection(table), old.revision)];
             ops.extend(old.using.map(|was| delete(using(table), was)));
-            if self.write(Change::Delete(table), ops)? {
+            if self.write(Change::Delete(table), ops, false)? {
                 return Ok(Some(old.value));
             }
         }

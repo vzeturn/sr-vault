@@ -1,4 +1,4 @@
-//! Cases J1 to J10 of docs/tests/sv-auth.md. Keys are made for each run.
+//! Cases J1 to J12 of docs/tests/sv-auth.md. Keys are made for each run.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::jwt::check_trust;
 use super::tests::{World, ip, world};
@@ -175,11 +175,11 @@ fn a_machine_is_found_by_name_or_role_id() {
     let (made, c) = w.machines.create(&input(Some(t.clone()))).unwrap();
     let role = c.role_id.as_str();
     for (role_id, name) in [(role, ""), ("", "ci-build"), ("", "CI-Build")] {
-        let (found, seen) = w.machines.token_trust(role_id, name).unwrap();
+        let (found, seen) = w.machines.token_trust(role_id, name, ip()).unwrap();
         assert!(found == made.id && seen == t);
     }
     for (role_id, name) in [("", "nobody"), ("nobody", ""), ("", ""), (role, "ci-build")] {
-        let unknown = w.machines.token_trust(role_id, name);
+        let unknown = w.machines.token_trust(role_id, name, ip());
         assert!(matches!(
             unknown,
             Err(AuthError::Refused(Refusal::UnknownAccount))
@@ -482,7 +482,7 @@ fn a_changed_trust_ends_the_tokens() {
         Refusal::TokenNotTrusted
     );
     assert!(matches!(
-        w.machines.token_trust("", "ci-build"),
+        w.machines.token_trust("", "ci-build", ip()),
         Err(AuthError::Refused(Refusal::TokenNotTrusted))
     ));
 }
@@ -496,4 +496,76 @@ fn a_record_from_before_has_no_token_sign_in() {
     let key = Signer::ed();
     let answer = sign_in(&w, &machine.id, &trust(&key), &key.token("k1", &claims()));
     assert_eq!(refusal(answer), Refusal::TokenNotTrusted);
+}
+
+/// J11: a caller who may not sign in does not make the vault ask for keys.
+#[test]
+fn the_place_is_checked_before_the_trust_is_given_out() {
+    let w = world();
+    let t = trust(&Signer::ed());
+    let (made, c) = w.machines.create(&input(Some(t.clone()))).unwrap();
+    let elsewhere = "192.0.2.9".parse().unwrap();
+    for (role, name) in [(c.role_id.as_str(), ""), ("", "ci-build")] {
+        let found = w.machines.token_trust(role, name, elsewhere);
+        assert!(matches!(
+            found,
+            Err(AuthError::Refused(Refusal::AddressNotAllowed))
+        ));
+    }
+    w.machines.update(&made.id, &input(Some(t)), false).unwrap();
+    assert!(matches!(
+        w.machines.token_trust("", "ci-build", ip()),
+        Err(AuthError::Refused(Refusal::MachineDisabled))
+    ));
+}
+
+/// J12: a customer of the same issuer can give himself a subject that names only a branch or an environment.
+#[test]
+fn a_subject_that_names_no_owner_is_not_saved() {
+    let good = trust(&Signer::ed());
+    let ok = |name: &str, value: &str| {
+        let mut t = good.clone();
+        t.claims = vec![rule(name, value)];
+        check_trust(&t).is_ok()
+    };
+    for wide in [
+        "repository_owner:*",
+        "repository:*",
+        "repository_id:*",
+        "repo:/*",
+        "repo::*",
+        "repo:/x/*",
+        "environment:*",
+        "environment:prod:*",
+        "environment:prod",
+        "ref:*",
+        "ref:refs/heads/*",
+        "ref:refs/heads/main",
+        "event_name:push:*",
+        "job_workflow_ref:*",
+        "context:*",
+        "namespace_id:*",
+        "system:serviceaccount::*",
+        "system:serviceaccount:/*",
+        "https://*",
+    ] {
+        assert!(!ok("sub", wide), "{wide}");
+    }
+    for wide in ["/*", ":*", "//*"] {
+        assert!(!ok("repository", wide), "{wide}");
+    }
+    for narrow in [
+        "repo:example/*",
+        "repo:example/app:*",
+        "repo:example/app:environment:prod",
+        "repository_owner:example:*",
+        "repository_id:42:*",
+        "project_path:group/app:*",
+        "system:serviceaccount:ns:*",
+        "system:serviceaccount:ns:app",
+        "b1946ac9",
+    ] {
+        assert!(ok("sub", narrow), "{narrow}");
+    }
+    assert!(ok("repository", "example/*") && ok("project_path", "group/sub/*"));
 }

@@ -39,14 +39,34 @@ const IDENTITY_CLAIMS: [&str; 9] = [
     "namespace_path",
     "namespace_id",
 ];
-/// Beginnings that everybody of an issuer has.
-const TOO_WIDE: [&str; 6] = [
-    "/",
-    ":",
+/// Words in a subject with the owner, the repository or the namespace after them.
+const OWNER_WORDS: [&str; 9] = [
     "repo:",
+    "repository:",
+    "repository_id:",
+    "repository_owner:",
+    "repository_owner_id:",
     "project_path:",
-    "system:",
+    "project_id:",
+    "namespace_path:",
     "system:serviceaccount:",
+];
+/// A subject that starts with one of these says how a job runs. Every customer of the issuer can have the same.
+const NAMES_NOBODY: [&str; 14] = [
+    "actor:",
+    "base_ref:",
+    "context:",
+    "environment:",
+    "event_name:",
+    "head_ref:",
+    "ref:",
+    "ref_name:",
+    "ref_protected:",
+    "ref_type:",
+    "repository_visibility:",
+    "runner_environment:",
+    "workflow:",
+    "pull_request",
 ];
 
 enum Material {
@@ -279,10 +299,22 @@ fn matches(rule: &str, value: &str) -> bool {
     }
 }
 
-/// Says who runs, and not only which service signed.
+/// Says who runs, and not only which service signed. A beginning holds the whole name of the owner.
 fn narrows(name: &str, value: &str) -> bool {
-    let narrow = |head: &str| head.ends_with(['/', ':']) && !TOO_WIDE.contains(&head);
-    IDENTITY_CLAIMS.contains(&name) && value.strip_suffix('*').is_none_or(narrow)
+    if !IDENTITY_CLAIMS.contains(&name) {
+        return false;
+    }
+    let subject = name == "sub";
+    let Some(head) = value.strip_suffix('*') else {
+        return !(subject && NAMES_NOBODY.iter().any(|w| value.starts_with(w)));
+    };
+    let owner = if subject {
+        OWNER_WORDS.iter().find_map(|w| head.strip_prefix(w))
+    } else {
+        Some(head)
+    };
+    // Something before the first "/" or ":", and one of them at the end.
+    head.ends_with(['/', ':']) && owner.is_some_and(|o| o.find(['/', ':']).is_some_and(|at| at > 0))
 }
 
 /// Is this a trust that can be saved?
@@ -300,7 +332,7 @@ pub fn check_trust(trust: &JwtTrust) -> Result<(), AuthError> {
     }
     if !rules.iter().any(|r| narrows(&r.name, &r.value)) {
         return Err(refused(
-            "a rule on the subject, repository, project or namespace is needed; a beginning ends in / or : before the *",
+            "a rule on the subject, repository, project or namespace is needed; a beginning names the owner and ends in / or : before the *",
         ));
     }
     match (trust.jwks.is_empty(), trust.jwks_url.is_empty()) {
@@ -395,7 +427,12 @@ fn check_times(claims: &Claims, now: i64) -> Result<(), Refusal> {
 
 impl Machines {
     /// The machine that a token sign-in names, and what it trusts. Exactly one of the two is given.
-    pub fn token_trust(&self, role_id: &str, name: &str) -> Result<(String, JwtTrust), AuthError> {
+    pub fn token_trust(
+        &self,
+        role_id: &str,
+        name: &str,
+        ip: IpAddr,
+    ) -> Result<(String, JwtTrust), AuthError> {
         let index = match (role_id.is_empty(), name.is_empty()) {
             (false, true) => format!("role:{role_id}"),
             (true, false) => format!("name:{}", name.to_ascii_lowercase()),
@@ -403,6 +440,8 @@ impl Machines {
         };
         let found = self.lookup(&index, self.clock.now_ms())?;
         let r = found.ok_or(Refusal::UnknownAccount)?;
+        // First of all: who may not sign in must not make the vault ask another server for keys.
+        check_place(&r, ip)?;
         let trust = r.jwt.ok_or(Refusal::TokenNotTrusted)?;
         Ok((r.id, trust))
     }

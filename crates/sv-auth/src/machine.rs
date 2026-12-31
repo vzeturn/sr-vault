@@ -435,7 +435,7 @@ impl Machines {
     }
 
     /// A new secret id only. With an overlap the old one and the tokens go on; with 0 the old one and
-    /// every token and temporary key end at once. The access key stays.
+    /// every token, temporary key and the access key end at once. A disabled machine has no overlap.
     pub fn rotate_secret(&self, id: &str, overlap_hours: u32) -> Result<RotatedSecret, AuthError> {
         if overlap_hours > MAX_OVERLAP_HOURS {
             return Err(AuthError::Config("overlap: 0 to 24 hours".into()));
@@ -445,10 +445,11 @@ impl Machines {
         let hash = sha256_hex(secret_id.expose().as_bytes());
         let (role_id, previous_until) =
             update(&*self.store, Table::Machine, id, now, |r: &mut Record| {
-                if overlap_hours == 0 {
+                let overlap = if r.enabled { overlap_hours } else { 0 };
+                r.secret.rotate(&r.secret_hash, overlap, now)?;
+                if overlap == 0 {
                     r.generation = r.generation.wrapping_add(1);
                 }
-                r.secret.rotate(&r.secret_hash, overlap_hours, now);
                 r.secret_hash.clone_from(&hash);
                 Ok::<_, AuthError>((r.role_id.clone(), r.secret.previous_until()))
             })?
@@ -691,13 +692,24 @@ impl Machines {
         let current = if temporary {
             r.generation == key.generation
         } else {
-            r.access_key_id == key.access_key_id
+            r.access_key_id == key.access_key_id && !r.secret.key_ended
         };
         if !current {
             return Err(Refusal::CredentialsReplaced.into());
         }
+        // The key came with the secret id and lives as long. A temporary one has an end of its own.
+        if !temporary && r.secret.ended(self.clock.now_ms()) {
+            return Err(Refusal::SecretExpired.into());
+        }
         self.admit(&r, ip, AuthMethod::SigV4, key.expires_at, temporary)
     }
+}
+
+/// Does this stored machine hold limits or a trusted issuer? A version before them would drop them at its next
+/// write, so the file must refuse it. What cannot be read counts as yes.
+#[must_use]
+pub fn needs_new_version(stored: &[u8]) -> bool {
+    decode::<Record>(stored).map_or(true, |r| r.jwt.is_some() || r.secret.in_use())
 }
 
 fn machine_id(identity: &str) -> &str {
