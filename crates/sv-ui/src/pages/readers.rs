@@ -48,6 +48,7 @@ pub fn section(m: &SecretMeta) -> impl IntoView + use<> {
                 list.reload();
             })))}
         {move || made.get().map(|new| {
+            // Read once: the clock ticks, and with each tick the dialog would be built again.
             let since = untrack(|| app().now()) - CLOCK_SLACK_MS;
             let asks = path.with_value(|p| p(Some(since)));
             once(new, asks, Callback::new(move |()| {
@@ -187,7 +188,7 @@ fn editor(
                 <p><code>{shown}</code></p>
                 {approval.then(|| notice("warn", t!(code.reader_no_approval)))}
                 {field("r-name", k!(col_name), name).required().view()}
-                {field("r-cidr", k!(col_addresses), cidrs).area(2).mono().hint(k!(code.reader_cidr_hint)).view()}
+                {field("r-cidr", k!(col_addresses), cidrs).area(2).mono().required().hint(k!(code.reader_cidr_hint)).view()}
                 {problem(move || if !good() {
                     Some(k!(subnet_bad))
                 } else {
