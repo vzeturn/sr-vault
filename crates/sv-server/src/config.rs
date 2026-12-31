@@ -29,6 +29,12 @@ pub struct Config {
     pub disk_reserve_mib: u64,
     /// Names and addresses in the certificate of the internal CA.
     pub tls_names: Vec<String>,
+    /// The address comes from DHCP: the one in use goes into the certificate too.
+    pub tls_own_address: bool,
+    /// Where these settings came from. The names are read again from there: the appliance writes them new when the
+    /// network of the machine changes, and the server goes on.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
     /// Only from these addresses is `X-Forwarded-For` believed. Normally empty.
     pub trusted_proxies: Vec<String>,
     /// Keep all memory out of swap. Needs LimitMEMLOCK=infinity in the service unit.
@@ -55,6 +61,8 @@ impl Default for Config {
             keep_backups: 7,
             disk_reserve_mib: 512,
             tls_names: vec!["localhost".into()],
+            tls_own_address: false,
+            file: None,
             trusted_proxies: Vec::new(),
             memory_lock: true,
             log: "info".into(),
@@ -160,13 +168,24 @@ pub enum ConfigError {
 impl Config {
     /// A missing file means the default settings; a file with a fault stops the start.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let config = match std::fs::read_to_string(path) {
+        let mut config = match std::fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(e) => return Err(e.into()),
         };
         config.check()?;
+        config.file = Some(path.to_owned());
         Ok(config)
+    }
+
+    /// The names of the machine, and whether its own address belongs to them, as the file says now. While the file is
+    /// missing or cannot be read: as at the start.
+    #[must_use]
+    pub fn machine_now(&self) -> (Vec<String>, bool) {
+        let file = self.file.as_deref().filter(|f| f.is_file());
+        let new = file.and_then(|f| Self::load(f).ok());
+        let c = new.as_ref().unwrap_or(self);
+        (c.tls_names.clone(), c.tls_own_address)
     }
 
     pub fn check(&self) -> Result<(), ConfigError> {

@@ -1,4 +1,6 @@
 //! Calls to /api/v1. Answers that may hold a value are read into memory that is wiped after use.
+use crate::i18n::Lang;
+use crate::said::said;
 use crate::state::app;
 use leptos::prelude::GetUntracked;
 use serde::{Serialize, de::DeserializeOwned};
@@ -28,11 +30,14 @@ impl Verb {
     }
 }
 
-/// Why a call did not work. Holds no text from the server except a checked code and the request id.
+/// Why a call did not work. Holds no text from the server except a checked code, the request id and a sentence that the
+/// page has in its own list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Fail {
     pub code: String,
     pub request_id: Option<String>,
+    /// In English, as the server said it.
+    pub said: Option<String>,
 }
 
 impl Fail {
@@ -40,6 +45,7 @@ impl Fail {
         Fail {
             code: code.to_owned(),
             request_id: None,
+            said: None,
         }
     }
     pub fn is(&self, code: &str) -> bool {
@@ -59,6 +65,10 @@ pub fn classify(status: u16, body: &[u8]) -> Fail {
         .as_ref()
         .map(|e| e.request_id.clone())
         .filter(|r| short(r, b"-_"));
+    let said = parsed
+        .as_ref()
+        .map(|e| e.message.clone())
+        .filter(|m| said(Lang::En, m).is_some());
     let code = parsed
         .map(|e| e.code)
         .filter(|c| short(c, b"_"))
@@ -75,7 +85,11 @@ pub fn classify(status: u16, body: &[u8]) -> Fail {
             }
             .to_owned()
         });
-    Fail { code, request_id }
+    Fail {
+        code,
+        request_id,
+        said,
+    }
 }
 
 /// An empty body stands for "nothing".

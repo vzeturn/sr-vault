@@ -131,13 +131,12 @@ fn saml(app: &App) -> Result<SamlSettings, Fail> {
     if let Some(s) = stored::readable(&app.vault, SAML)? {
         return Ok(s);
     }
-    let host = app.config.tls_names.first();
-    let host = host.map_or("localhost", String::as_str);
+    let origin = app.tls.address.origin(&app.config);
     Ok(SamlSettings {
         enabled: false,
         label: String::new(),
-        entity_id: format!("https://{host}/"),
-        acs_url: format!("https://{host}/api/v1/auth/saml/acs"),
+        entity_id: format!("{origin}/"),
+        acs_url: format!("{origin}/api/v1/auth/saml/acs"),
         idp_metadata_xml: String::new(),
         group_attribute: String::new(),
         object_guid_claim: String::new(),
@@ -297,7 +296,7 @@ fn test_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             });
             TestResult {
                 ok: !answers.is_empty() && answers.iter().all(Result::is_ok),
-                message: lines.collect::<Vec<_>>().join(" "),
+                message: lines.collect::<Vec<_>>().join("\n"),
             }
         }
     };

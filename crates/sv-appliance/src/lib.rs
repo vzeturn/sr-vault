@@ -31,6 +31,8 @@ pub mod owner_reset;
 #[cfg(feature = "bins")]
 pub mod recover;
 #[cfg(feature = "bins")]
+pub mod refused;
+#[cfg(feature = "bins")]
 pub mod setup;
 #[cfg(feature = "bins")]
 pub mod share;

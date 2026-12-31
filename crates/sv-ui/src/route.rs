@@ -18,6 +18,8 @@ pub enum Route {
     Access,
     Settings(String),
     System,
+    /// What a new vault still needs, with the name of the step.
+    Start(String),
     /// True right after the first setup.
     Readiness(bool),
     /// Opened from the new address; carries the token of the change.
@@ -31,13 +33,14 @@ pub enum Route {
 }
 
 impl Route {
-    /// Whether these roles have anything to see here. The server decides what may be done; this only says
-    /// where a person is taken after a sign-in.
+    /// Whether these roles have anything to see here. The server decides what may be done; this only says what
+    /// the menu offers and where a person is taken after a sign-in.
     pub fn open_to(&self, roles: &[SystemRole]) -> bool {
         use SystemRole::{Admin, Auditor, Owner};
         let one_of = |of: &[SystemRole]| roles.iter().any(|r| of.contains(r));
         match self {
             Route::Audit => one_of(&[Owner, Auditor]),
+            Route::Start(_) => one_of(&[Owner]),
             Route::Access | Route::Machines => one_of(&[Owner, Admin, Auditor]),
             Route::Settings(_) | Route::System | Route::Readiness(_) | Route::NetworkConfirm(_) => {
                 one_of(&[Owner, Admin])
@@ -107,6 +110,7 @@ impl Route {
             "access" => Route::Access,
             "settings" => Route::Settings(rest),
             "system" => Route::System,
+            "start" => Route::Start(rest),
             "readiness" => Route::Readiness(rest == "setup"),
             "network-confirm" => Route::NetworkConfirm(rest),
             "signin-failed" => Route::SignInFailed,
@@ -134,6 +138,8 @@ impl Route {
             Route::Settings(tab) if tab.is_empty() => "#/settings".into(),
             Route::Settings(tab) => format!("#/settings/{}", enc(tab)),
             Route::System => "#/system".into(),
+            Route::Start(step) if step.is_empty() => "#/start".into(),
+            Route::Start(step) => format!("#/start/{}", enc(step)),
             Route::Readiness(first) => if *first {
                 "#/readiness/setup"
             } else {
@@ -159,6 +165,7 @@ impl Route {
             Route::Access => "access",
             Route::Settings(_) => "settings",
             Route::System => "system",
+            Route::Start(_) => "start",
             Route::Readiness(_) => "readiness",
             Route::NetworkConfirm(_) => "network-confirm",
             Route::Restore => "restore",

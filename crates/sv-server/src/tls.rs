@@ -3,7 +3,9 @@
 //!
 //! The keys are files with mode 0600 on the encrypted data partition: the server has to speak TLS while the vault
 //! is still sealed.
+use crate::address::Address;
 use crate::certificate;
+use crate::config::Config;
 use crate::error::Fail;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
@@ -22,7 +24,7 @@ use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
-use sv_types::{TlsImport, TlsInfo};
+use sv_types::{TlsImport, TlsInfo, VaultAddress};
 use time::{Duration, OffsetDateTime};
 use x509_parser::prelude::{FromDer as _, GeneralName, X509Certificate};
 use zeroize::Zeroizing;
@@ -71,6 +73,8 @@ pub struct TlsState {
     dir: PathBuf,
     provider: Arc<CryptoProvider>,
     current: Arc<Current>,
+    /// How people reach the server.
+    pub address: Address,
     /// One change of files at a time.
     changing: Mutex<()>,
 }
@@ -145,13 +149,16 @@ pub(crate) fn parse(der: &[u8]) -> Result<X509Certificate<'_>, TlsError> {
 impl TlsState {
     /// Loads the certificate, or makes the CA and a certificate at the first start. A certificate of the internal
     /// CA is made again when the names have changed, when it ends soon, or when it is not valid yet.
-    pub fn open(data_dir: &Path, names: &[String]) -> Result<Self, TlsError> {
-        Self::open_at(data_dir, names, OffsetDateTime::now_utc())
+    pub fn open(config: &Config) -> Result<Self, TlsError> {
+        Self::open_at(config, OffsetDateTime::now_utc())
     }
 
-    fn open_at(data_dir: &Path, names: &[String], now: OffsetDateTime) -> Result<Self, TlsError> {
-        let dir = data_dir.join("tls");
+    fn open_at(config: &Config, now: OffsetDateTime) -> Result<Self, TlsError> {
+        let dir = config.data_dir.join("tls");
         private_dir(&dir)?;
+        let address = Address::open(&dir);
+        let (names, sure) = address.wanted(config);
+        let names = names.as_slice();
         let provider = Arc::new(aws_lc_rs::default_provider());
         let bundle = dir.join("server.pem");
         if !bundle.exists() {
@@ -162,10 +169,11 @@ impl TlsState {
             dir,
             provider,
             current: Arc::new(Current(RwLock::new(Arc::new(first)))),
+            address,
             changing: Mutex::new(()),
         };
         if !state.replace_one_from_the_future(names, now)? {
-            state.refresh_at(names, now)?;
+            state.refresh_at(names, sure, now)?;
         }
         Ok(state)
     }
@@ -257,11 +265,44 @@ impl TlsState {
     }
 
     /// Call at the start, when the names change and once a day.
-    pub fn refresh(&self, names: &[String]) -> Result<bool, TlsError> {
-        self.refresh_at(names, OffsetDateTime::now_utc())
+    pub fn refresh(&self, config: &Config) -> Result<bool, TlsError> {
+        let (names, sure) = self.address.wanted(config);
+        self.refresh_at(&names, sure, OffsetDateTime::now_utc())
     }
 
-    fn refresh_at(&self, names: &[String], now: OffsetDateTime) -> Result<bool, TlsError> {
+    /// Takes a new address: from the next connection on the certificate of the internal CA holds it. One from outside
+    /// stays. `record` writes the audit; if it fails, nothing changes.
+    pub fn set_address(
+        &self,
+        new: VaultAddress,
+        config: &Config,
+        record: impl FnOnce() -> Result<(), Fail>,
+    ) -> Result<TlsInfo, Fail> {
+        let _one = self.one();
+        record()?;
+        self.address.set(new).map_err(crate::dispatch::disk)?;
+        if self.info()?.self_issued {
+            let (mut names, sure) = self.address.wanted(config);
+            if !sure {
+                // The machine does not know its own address in this moment, so nothing is taken out.
+                let have = self.info()?.names;
+                names.extend(
+                    have.into_iter()
+                        .filter(|n| !names.contains(n))
+                        .collect::<Vec<_>>(),
+                );
+            }
+            self.issue_and_use(&names, OffsetDateTime::now_utc())?;
+        }
+        Ok(self.info()?)
+    }
+
+    fn refresh_at(
+        &self,
+        names: &[String],
+        sure: bool,
+        now: OffsetDateTime,
+    ) -> Result<bool, TlsError> {
         // From the first look to the last write, or an import in between would be lost.
         let _one = self.one();
         let info = self.info()?;
@@ -269,7 +310,12 @@ impl TlsState {
             return Ok(false);
         }
         let mut have = info.names;
-        let mut want: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        let mut want: Vec<String> = names.to_vec();
+        if !sure {
+            want.extend(have.iter().filter(|n| !names.contains(n)).cloned());
+        }
+        let whole = want.clone();
+        let names = whole.as_slice();
         have.sort();
         want.sort();
         want.dedup();
@@ -418,14 +464,12 @@ fn issue(dir: &Path, names: &[String], now: OffsetDateTime) -> Result<Zeroizing<
     let ca_key = KeyPair::from_pem(&read_private(&key_file)?)?;
     let issuer = Issuer::from_ca_cert_pem(&ca_pem, ca_key)?;
 
-    let mut names: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
-    names.sort();
-    names.dedup();
     let key = KeyPair::generate()?;
-    let mut p = CertificateParams::new(names.clone())?;
+    let mut p = CertificateParams::new(names.to_vec())?;
     let first = names.first().ok_or(TlsError::Wrong("no server name"))?;
-    p.distinguished_name
-        .push(DnType::CommonName, first.as_str());
+    // A common name has at most 64 letters; browsers read only the list of names.
+    let first = if first.len() > 64 { "SR Vault" } else { first };
+    p.distinguished_name.push(DnType::CommonName, first);
     p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
     p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     p.use_authority_key_identifier_extension = true;

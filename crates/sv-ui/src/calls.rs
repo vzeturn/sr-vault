@@ -106,6 +106,8 @@ pub const CALLS: &[Call] = &[
     call(Delete, "/settings/brand"),
     call(Put, "/settings/brand/assets/{}"),
     call(Delete, "/settings/brand/assets/{}"),
+    call(Get, "/tls/address"),
+    call(Put, "/tls/address"),
     call(Get, "/settings/saml"),
     call(Put, "/settings/saml"),
     call(Post, "/settings/saml/test"),

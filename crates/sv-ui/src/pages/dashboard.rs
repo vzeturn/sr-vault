@@ -15,6 +15,7 @@ pub fn page() -> impl IntoView {
     let data = fetch::<Dashboard>(|| "/dashboard".into());
     view! {
         {page_head(k!(nav_dashboard), k!(dash_lead), ())}
+        {crate::pages::start::overview_line()}
         {on(Part::Readiness).then(crate::pages::readiness::overview_line)}
         {crate::pages::recovery::unproven()}
         {show(data, move |d| content(d, data))}
@@ -140,7 +141,10 @@ fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
     view! {
         <li>
             {tag(tone, level)}
-            <span>{move || known.map_or_else(|| text.clone(), |l| l(crate::i18n::tx()).to_owned())}</span>
+            <span>{move || known.map_or_else(
+                || crate::said::said(app().lang.get(), &text).unwrap_or_else(|| text.clone()),
+                |l| l(crate::i18n::tx()).to_owned(),
+            )}</span>
             {(Route::parse(to) != Route::Missing).then(|| view! { <a href=to>{t!(look)}</a> })}
             {confirm.then(|| reviewed(data))}
         </li>

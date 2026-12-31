@@ -37,6 +37,7 @@ pub struct Store {
     pub settings: BTreeMap<String, Value>,
     pub network: NetworkState,
     pub tls: TlsInfo,
+    pub address: VaultAddress,
     pub update: UpdateInfo,
     /// Shared state of the number source.
     pub seed: u64,
@@ -289,6 +290,10 @@ impl Store {
             network: NetworkState {
                 current: network(),
                 pending: None,
+            },
+            address: VaultAddress {
+                url: "https://vault.corp.example".into(),
+                names: vec![],
             },
             tls: TlsInfo {
                 subject: "CN=vault.corp.example".into(),

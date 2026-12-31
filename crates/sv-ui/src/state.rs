@@ -316,12 +316,17 @@ impl App {
                     self.unreachable.set(false);
                     // Nothing answers a session while the vault waits for its recovery.
                     let open = s.initialised && !s.sealed && s.recovery.is_none();
+                    let session = s.session;
                     if !open {
                         self.me.set(None);
                     }
                     self.learned(s);
                     if open && self.me.with_untracked(Option::is_none) {
-                        self.load_me().await;
+                        if session {
+                            self.load_me().await;
+                        } else {
+                            self.asked_me.set(true);
+                        }
                     }
                 }
                 Err(_) => self.unreachable.set(true),

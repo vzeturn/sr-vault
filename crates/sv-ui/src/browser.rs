@@ -105,6 +105,15 @@ pub fn focused() -> Option<HtmlElement> {
     window()?.document()?.active_element()?.dyn_into().ok()
 }
 
+/// Opens the `<details>` that this element is in.
+pub fn open_around(e: &web_sys::Element) {
+    if let Ok(Some(closed)) = e.closest("details:not([open])")
+        && closed.set_attribute("open", "").is_err()
+    {
+        leptos::logging::warn!("a part of the page did not open");
+    }
+}
+
 pub fn focus_id(id: &str) {
     if let Some(e) = window()
         .and_then(|w| w.document())

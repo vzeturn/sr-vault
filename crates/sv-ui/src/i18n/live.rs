@@ -114,5 +114,6 @@ catalogue! {
     act_data_unproven: "Có dữ liệu của kho không chứng minh được" | "Data of the vault could not be proven";
     act_data_lost: "Mất dữ liệu của kho" | "Lost data of the vault";
     act_csr: "Tạo yêu cầu chứng chỉ" | "Made a certificate request";
+    act_tls_address: "Đổi địa chỉ mở kho" | "Changed the address of the vault";
     act_tls: "Thay chứng chỉ của máy chủ" | "Changed the certificate of the server";
 }

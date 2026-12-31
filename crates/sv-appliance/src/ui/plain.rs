@@ -81,34 +81,46 @@ fn hidden(limit: Option<Duration>) -> io::Result<String> {
     l
 }
 
-/// The menu. Each picture but the first comes after a line that a person has typed, and `view` is told so.
+/// How often the menu looks whether the state has changed. Longer than on a screen: here every change adds lines.
+const REFRESH: Duration = Duration::from_secs(3);
+
+/// The menu. It is written again after each line that a person has typed, and `view` is told so; while nobody types, only
+/// when the state has changed. `line` gives None when nothing was typed for a while.
 fn choose(
     title: &str,
     view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
     items: &[String],
-    line: &mut dyn FnMut() -> io::Result<String>,
+    line: &mut dyn FnMut() -> io::Result<Option<String>>,
 ) -> io::Result<Option<usize>> {
     let mut pressed = false;
+    let mut shown = None;
     loop {
         let Some(lines) = view(pressed) else {
             return Ok(None);
         };
-        say(&format!("\n=== {title} ==="))?;
-        for l in lines {
-            say(&l)?;
+        if pressed || shown.as_ref() != Some(&lines) {
+            picture(title, &lines, items)?;
+            shown = Some(lines);
         }
-        for (i, item) in items.iter().enumerate() {
-            say(&format!(" {}) {item}", i + 1))?;
-        }
-        prompt("#")?;
         let typed = line()?;
-        pressed = true;
-        if let Ok(n) = typed.trim().parse::<usize>()
+        pressed = typed.is_some();
+        if let Some(Ok(n)) = typed.map(|t| t.trim().parse::<usize>())
             && (1..=items.len()).contains(&n)
         {
             return Ok(Some(n - 1));
         }
     }
+}
+
+fn picture(title: &str, lines: &[String], items: &[String]) -> io::Result<()> {
+    say(&format!("\n=== {title} ==="))?;
+    for l in lines {
+        say(l)?;
+    }
+    for (i, item) in items.iter().enumerate() {
+        say(&format!(" {}) {item}", i + 1))?;
+    }
+    prompt("#")
 }
 
 impl Ui for Plain {
@@ -118,7 +130,17 @@ impl Ui for Plain {
         view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
         items: &[String],
     ) -> io::Result<Option<usize>> {
-        choose(title, view, items, &mut || line(self.limit))
+        let mut since = Instant::now();
+        choose(title, view, items, &mut || {
+            if comes(stdin().as_fd(), REFRESH)? {
+                since = Instant::now();
+                return line(self.limit).map(Some);
+            }
+            match self.limit {
+                Some(limit) if since.elapsed() >= limit => Err(io::ErrorKind::TimedOut.into()),
+                _ => Ok(None),
+            }
+        })
     }
     fn input(
         &mut self,
@@ -166,5 +188,39 @@ impl Ui for Plain {
     }
     fn end_when_idle(&mut self, on: bool) {
         self.limit = on.then_some(super::HELD);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_looks_again_while_nobody_types_and_then_takes_the_choice() {
+        let mut typed = [None, None, Some("9".to_owned()), Some("2".to_owned())].into_iter();
+        let mut asked = vec![];
+        let items = ["a".to_owned(), "b".to_owned()];
+        let got = choose(
+            "t",
+            &mut |pressed| {
+                asked.push(pressed);
+                Some(vec![format!("state {}", asked.len())])
+            },
+            &items,
+            &mut || Ok(typed.next().flatten()),
+        );
+        assert_eq!(got.ok().flatten(), Some(1));
+        assert_eq!(asked, [false, false, false, true]);
+    }
+
+    #[test]
+    fn a_list_that_no_longer_fits_goes_without_a_key() {
+        let mut left = 2;
+        let mut view = |_| {
+            left -= 1;
+            (left > 0).then(Vec::new)
+        };
+        let got = choose("t", &mut view, &["a".to_owned()], &mut || Ok(None));
+        assert_eq!(got.ok(), Some(None));
     }
 }

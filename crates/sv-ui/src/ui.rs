@@ -2,6 +2,7 @@
 use crate::api::{self, Fail};
 use crate::i18n::{L, fill, t, tx};
 use crate::icons::{Icon, icon};
+use crate::said::said;
 use crate::state::app;
 use crate::{browser, k, t};
 use leptos::prelude::*;
@@ -212,10 +213,11 @@ pub fn is_known(code: &str) -> bool {
 /// A plain sentence, and the request id to look up in the audit log.
 pub fn fail_text(e: Fail) -> impl Fn() -> String + Send + Sync + 'static {
     move || {
-        let text = fail_key(&e.code)(tx());
+        let said = e.said.as_deref().and_then(|s| said(app().lang.get(), s));
+        let text = said.unwrap_or_else(|| fail_key(&e.code)(tx()).to_owned());
         match &e.request_id {
             Some(id) => format!("{text} {}", fill(tx().err_request, &[("id", id)])),
-            None => text.to_owned(),
+            None => text,
         }
     }
 }

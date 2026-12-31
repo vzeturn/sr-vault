@@ -385,6 +385,13 @@ and every secret has the full protection. It does not matter what the audit chai
   certificates that do not belong to it are left out.
 - Q6 The daily look and an import at the same moment: the import stays.
 - Q7 Request and import: owner or administrator with a fresh second factor.
+- Q8 The owner tells the address people open (a forwarded port, a name in the DNS): the next connection has a certificate for it, and
+  the addresses given to an identity provider begin with it. It is on record. It holds after a restart with a sealed vault.
+- Q9 Refused, and nothing changes: no https, a path, a name of a person in it, port 0, a star, half an address, too many names; an
+  administrator who is not an owner.
+- Q10 The network of the machine changes while the server runs: the certificate follows within a minute, without a restart.
+- Q11 With DHCP the address in use is in the certificate; while there is none, nothing is taken out.
+- Q12 A certificate from outside stays, whatever the address is.
 
 ## Who reads a secret (consumers.rs)
 - V1 An application with the right to use is listed with the folder of the grant, before and after its first read.
@@ -594,3 +601,15 @@ Attacks:
 - AP2 Version stages: a move without RemoveFromVersionId, a wrong one, AWSCURRENT removed, an unknown version: all refused.
 - AP3 (A) A resource policy with Deny is enforced over the AWS endpoint (also by ARN, partial ARN, batch) and the API for applications, also its "not modified" answer. The denied machine is refused after a rename, and so is a new machine with the old name. Reading and writing the policy needs `manage`. A `Deny` with a condition on a tag holds once the secret has the tag.
 - AP4 (A) A write signed in the first 30 s after the vault was opened is answered ThrottlingException, a read is answered. The TLS key exchange is X25519MLKEM768.
+
+## Address of the vault (address.rs)
+- AD1 The owner tells an address and further names: the certificate of the vault's own CA holds them at once, the SAML and Microsoft
+  pages show them, and the next daily look writes nothing new.
+- AD2 No https, a path, a user, port 0, a wildcard, half an IP address, more than 20 names, and hosts that a browser writes in another
+  way or refuses ("0x7f.1", "vault.10"): 400, and the certificate stays. Somebody who is not an owner: 403.
+- AD3 The network of the machine changes while the server runs: names and the flag for the own address come from the same look at the
+  file; a broken or missing file leaves those of the start.
+- AD4 Microsoft is on and the address changes: people go on with the tested redirect address, also after another save and after new
+  services; the test tries the new one; a save moves people only after that test has passed. The certificate holds the host of every
+  sign-in address in use (Microsoft, SAML) as long as it is in use.
+- AD5 The address cannot be written: 500, the old one stays, and the audit has a record of the failure.

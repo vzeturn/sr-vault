@@ -95,7 +95,7 @@ pub fn timesyncd(n: &NetConfig) -> String {
 }
 
 /// /run/sv/sr-vaultd.toml, the settings of the server. The names go into the certificate of the internal CA (SPEC section 11): the host
-/// name comes first, also with every search domain, then the fixed addresses. The address of a DHCP lease is not in it. Without
+/// name comes first, also with every search domain, then the fixed addresses. The address of a DHCP lease changes, so the server looks for it itself. Without
 /// network settings (damaged file) the server still starts, for the console.
 pub fn vaultd(n: Option<&NetConfig>) -> String {
     let mut names = Vec::new();
@@ -116,8 +116,9 @@ pub fn vaultd(n: Option<&NetConfig>) -> String {
     } else {
         names.push("localhost".into());
     }
+    let own = n.is_some_and(|n| !matches!(n.ipv4, Ipv4::Static { .. }));
     format!(
-        "listen = \"[::]:443\"\nlisten_client_cert = \"[::]:8443\"\ndata_dir = \"{}\"\ntls_names = {names:?}\n",
+        "listen = \"[::]:443\"\nlisten_client_cert = \"[::]:8443\"\ndata_dir = \"{}\"\ntls_names = {names:?}\ntls_own_address = {own}\n",
         crate::VAULT_DIR
     )
 }
