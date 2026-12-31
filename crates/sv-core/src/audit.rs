@@ -122,6 +122,8 @@ pub(crate) struct Chain {
     /// Damaged parts that somebody accepted with shares. They stay in this list for ever.
     pub gaps: Arc<Vec<Gap>>,
     pub epochs: Arc<Vec<AuditEpoch>>,
+    /// A record names a method that an older version cannot read: the commit raises the schema.
+    signed_token: bool,
 }
 
 /// Newest state of the chain, rewritten with every commit.
@@ -349,6 +351,7 @@ impl Chain {
             recovery: None,
             gaps: Arc::default(),
             epochs: Arc::new(epochs),
+            signed_token: false,
         }
     }
     pub fn anchor(&self) -> AuditAnchor {
@@ -426,6 +429,7 @@ impl Chain {
         let sealed = seal_box(&keys.boxed, keys.epoch, place(T::Audit, &key), &plain)?;
         self.seq = seq;
         self.hash = hash;
+        self.signed_token |= body.method == Some(AuthMethod::MachineToken);
         Ok((seq, sealed))
     }
 
@@ -452,6 +456,9 @@ impl Chain {
             for (seq, sealed) in &rows {
                 table.insert(seq.to_be_bytes().as_slice(), sealed.as_slice())?;
             }
+        }
+        if std::mem::take(&mut self.signed_token) {
+            store::raise(txn, store::WITH_IDENTITY)?;
         }
         if checkpoint && self.seq > self.cp_seq {
             let keys = epoch_of(&self.epochs, self.seq)?;
@@ -682,6 +689,10 @@ impl Engine {
                     spool.insert(key.to_be_bytes().as_slice(), json.as_slice())?;
                     if *n > SPOOL_EACH {
                         *merged = Some(key);
+                    }
+                    drop(spool);
+                    if body.method == Some(AuthMethod::MachineToken) {
+                        store::raise(&txn, store::WITH_IDENTITY)?;
                     }
                 } else {
                     drop(spool);
