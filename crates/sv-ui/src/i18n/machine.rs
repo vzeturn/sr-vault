@@ -2,7 +2,7 @@
 catalogue! {
     []
     days: "Số ngày dùng được của mật mã" | "Days the secret works";
-    days_hint: "Tính từ ngày cấp mật mã. 0 là không có ngày hết hạn." | "Counted from the day the secret was made. 0 means no end date.";
+    days_hint: "Tính từ ngày cấp mật mã. 0 là không có ngày hết hạn. Tăng số ngày thì mật mã và khóa đã hết hạn có thể dùng lại được." | "Counted from the day the secret was made. 0 means no end date. More days can make an ended secret and key work again.";
     days_bad: "Nhập từ 0 đến 3650 ngày." | "Enter 0 to 3650 days.";
     uses: "Số lần đăng nhập tối đa" | "Most sign-ins with the secret";
     uses_hint: "0 là không giới hạn. Mật mã mới được đếm lại từ đầu." | "0 means no limit. A new secret counts from the start.";
@@ -20,7 +20,7 @@ catalogue! {
     overlap: "Số giờ mật mã cũ còn dùng được" | "Hours the old secret still works";
     overlap_hint: "Từ 0 đến 24. 0 là ngừng ngay, kể cả các thẻ đang dùng và khóa truy cập. Danh tính đang tắt luôn là 0." | "0 to 24. 0 stops it at once, with the tokens in use and the access key. For an identity that is switched off it is always 0.";
     overlap_bad: "Nhập từ 0 đến 24 giờ." | "Enter 0 to 24 hours.";
-    token_lead: "Đăng nhập bằng mã đã ký của Kubernetes, GitHub Actions hoặc GitLab. Để trống tất cả nếu không dùng." | "Sign-in with a signed token of Kubernetes, GitHub Actions or GitLab. Leave all empty if not used.";
+    token_lead: "Đăng nhập không cần mật mã: Kubernetes, GitHub Actions, GitLab" | "Sign-in without a secret: Kubernetes, GitHub Actions, GitLab";
     issuer: "Nơi cấp mã (issuer)" | "Issuer";
     audience: "Đối tượng nhận (audience)" | "Audience";
     claims: "Điều kiện trên mã" | "Claim rules";

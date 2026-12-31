@@ -52,19 +52,26 @@ const OWNER_WORDS: [&str; 9] = [
     "system:serviceaccount:",
 ];
 /// A subject that starts with one of these says how a job runs. Every customer of the issuer can have the same.
-const NAMES_NOBODY: [&str; 14] = [
+const NAMES_NOBODY: [&str; 21] = [
     "actor:",
+    "actor_id:",
     "base_ref:",
     "context:",
     "environment:",
     "event_name:",
     "head_ref:",
+    "job_workflow_ref:",
+    "job_workflow_sha:",
     "ref:",
     "ref_name:",
     "ref_protected:",
     "ref_type:",
     "repository_visibility:",
+    "run_attempt:",
+    "run_id:",
+    "run_number:",
     "runner_environment:",
+    "sha:",
     "workflow:",
     "pull_request",
 ];
@@ -306,7 +313,8 @@ fn narrows(name: &str, value: &str) -> bool {
     }
     let subject = name == "sub";
     let Some(head) = value.strip_suffix('*') else {
-        return !(subject && NAMES_NOBODY.iter().any(|w| value.starts_with(w)));
+        let plain = value.trim().to_lowercase();
+        return !(subject && NAMES_NOBODY.iter().any(|w| plain.starts_with(w)));
     };
     let owner = if subject {
         OWNER_WORDS.iter().find_map(|w| head.strip_prefix(w))

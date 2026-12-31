@@ -67,8 +67,15 @@ fn event(action: &str, id: &str, input: &MachineInput) -> AuditEvent {
             .detail("token_audience", &t.audience)
             .detail("token_key_address", &t.jwks_url);
         let rules = t.claims.iter().map(|r| format!("{}={}", r.name, r.value));
-        e = e.detail("token_claims", rules.collect::<Vec<_>>().join(", "));
-        for (name, text) in [("token_keys_sha256", &t.jwks), ("token_ca_sha256", &t.ca)] {
+        let rules = rules.collect::<Vec<_>>();
+        // A long text is cut in the audit; the hash of all rules is not.
+        e = e.detail("token_claims", rules.join(", "));
+        let rules = rules.join("\n");
+        for (name, text) in [
+            ("token_claims_sha256", &rules),
+            ("token_keys_sha256", &t.jwks),
+            ("token_ca_sha256", &t.ca),
+        ] {
             if !text.is_empty() {
                 e = e.detail(name, sv_auth::crypto::sha256_hex(text.as_bytes()));
             }

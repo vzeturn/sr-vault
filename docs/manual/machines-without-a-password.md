@@ -13,7 +13,7 @@ Open Machines, make or edit a machine, and fill in "Sign-in with a signed token"
 |---|---|
 | Issuer | exactly the `iss` of the tokens |
 | Audience | a word of your choice for this vault, for example its address; the job asks for it |
-| Claim rules | one per line, `name = value`; a value may end in `*`. One must name the subject, repository, project or namespace. Before the `*` stands the owner, and `/` or `:` last: `repo:my-org/*` |
+| Claim rules | one per line, `name = value`; a value may end in `*`. One must name the subject, repository, project or namespace. Before the `*` stands the owner, and `/` or `:` last: `repo:my-org/*`. A subject of another form (`organization:...`, `spiffe://...`) must be written out in full; for GitHub with a changed subject use `repository` |
 | Keys (JWKS) | the key list of the issuer, pasted |
 | or: key address and CA | an `https://` address of the key list and the CA certificate that signed its server certificate |
 

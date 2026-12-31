@@ -146,8 +146,9 @@ impl TokenFields {
 
     fn view(self) -> impl IntoView {
         view! {
-            <div class="more">
-                <p class="hint">{t!(machine.token_lead)}</p>
+            <details open=!self.issuer.get_untracked().is_empty()>
+                <summary>{t!(machine.token_lead)}</summary>
+                <div class="stack">
                 {field("m-issuer", k!(machine.issuer), self.issuer).mono().view()}
                 {field("m-aud", k!(machine.audience), self.audience).mono().view()}
                 {field("m-claims", k!(machine.claims), self.claims).area(3).mono().hint(k!(machine.claims_hint)).view()}
@@ -155,7 +156,8 @@ impl TokenFields {
                 {field("m-jwks", k!(machine.jwks), self.jwks).area(3).mono().hint(k!(machine.jwks_hint)).view()}
                 {field("m-jwks-url", k!(machine.jwks_url), self.url).mono().view()}
                 {field("m-jwks-ca", k!(machine.jwks_ca), self.ca).area(3).mono().view()}
-            </div>
+                </div>
+            </details>
         }
     }
 }
