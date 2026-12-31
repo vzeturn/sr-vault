@@ -26,6 +26,16 @@ The certificate of the server is always checked, against the trusted fingerprint
 
 A new password is stored as `AWSPENDING` before it is set at the server, and becomes `AWSCURRENT` only after it signed in. The old one stays as `AWSPREVIOUS`. A run that was stopped with the vault process is said on the page and in the audit (`rotation.run`, failure, `interrupted`) once the vault is open again, and is then finished by itself.
 
+A run that failed while a server may have its new value stays open. The timer goes on with it, also when the period is 0; until its end rotation cannot be switched off and the service cannot be unbound (`rotation_running`). A new check of the login tries the waiting values too, so the run can go on after a person wrote another version, or after the service got a new address and was trusted, checked and tried again. The run ends when the new value is current, or when it was seen that no server has it and it is dropped. There is no button that ends it by hand. So that no account is locked, the vault stops asking after one value was refused twice, or after the admin login was refused or got no answer; the run then stays open with a warning until a person saves the right password.
+
+Deletion by the page or by the AWS API switches rotation off; it stays off after a restore. When a new secret is created together with a service and the attaching fails, the secret exists without a service: attach it again on its page.
+
+## Limits of a check
+
+- The name of a service is resolved once for each connection. An address that leads back to the vault itself (loopback, link-local, unspecified, multicast) is refused, and the connection goes to the address that was looked at. The address of the vault in its own network is not recognised.
+- One account can be tried 3 times in 15 minutes, 2 of them by the same person.
+- A new check of the same account at the same service keeps the time at which a person last saw the password. A read through the AWS API does not count as seeing it.
+
 ## Proof against a real SQL Server
 
 Cases of `crates/sv-server/tests/it/rotation_sql.rs`, with made-up logins. Times are of one run on one machine.

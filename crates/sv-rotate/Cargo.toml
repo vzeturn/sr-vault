@@ -26,6 +26,7 @@ tiberius = { workspace = true, features = ["tds73"] } # TLS is ours, see src/dri
 
 [dev-dependencies]
 rcgen = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

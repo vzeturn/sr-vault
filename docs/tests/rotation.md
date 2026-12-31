@@ -17,3 +17,11 @@ Cases 1 to 5 are in `crates/sv-server/tests/it/rotation.rs`, cases 6 to 9 in `ro
 | 11 | A trial that was stopped with the vault is said in its report and in the audit, once; a trial that runs is not called stopped | test `stopped_work_is_said` |
 | 12 | A failed rotation is sent to the page as a reason code, never as text of the engine or an address; an unknown or old value gets one general sentence | unit test in `sv-ui` |
 | 13 | The page of a secret gets what happened to its rotation (newest first) only for a person who may rotate; others get an empty list | tests `rights_and_refusals`, `stopped_work_is_said` |
+| 14 | A run failed and a server may have its new value: switch off, unbind and attach are refused, the timer goes on after its waiting time, also with period 0; once the engine has dropped the value the run is over. Rows of an older version, a run without such a value and a run that cannot be read | `rotation_open.rs`: `failed_with_a_value_that_may_be_live`, `failed_in_an_older_version`, `failed_without_a_value`, `a_run_that_cannot_be_read` |
+| 15 | An open run is proven by any of its values: the current, the waiting and the kept ones | unit test `an_open_run_is_proven_by_any_of_its_values` |
+| 16 | The mark of a stopped run is not taken for a change by a person | `rotation_open.rs`: `a_mark_is_no_edit` |
+| 17 | Deleted by the AWS API or the page and restored by either: rotation is off; a restore of a secret that was not deleted changes nothing | `aws.rs`: `deleted_and_restored_is_not_rotated` |
+| 18 | A host name that leads back to the vault is refused after it was resolved | unit test `attack_a_name_that_leads_back_to_the_vault` |
+| 19 | One person cannot use up the tries of an account | unit test `attack_one_person_uses_up_the_tries_of_an_account` |
+| 20 | A new check of the same account keeps the time of the last reveal; another account starts without one | unit test `a_new_check_does_not_forget_who_saw_the_password` |
+| 21 | Random faults, killed runs and edits by people: the rules of the engine hold, and the timer alone ends every open run | `crates/sv-rotate/tests/invariants.rs` |
