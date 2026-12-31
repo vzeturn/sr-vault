@@ -18,8 +18,9 @@ use sv_types::*;
 /// What was just made and is shown one time.
 #[derive(Clone)]
 enum Made {
-    All(MachineCreated),
-    Secret(MachineSecret),
+    All(Box<MachineCreated>),
+    /// With the end of the new secret.
+    Secret(MachineSecret, Option<i64>),
 }
 
 pub fn page() -> impl IntoView {
@@ -90,6 +91,17 @@ fn secret_state(ends: Option<i64>, uses: u32, max: u32, old: Option<i64>) -> imp
         <div class="nowrap">{end}</div>
         {(max > 0).then(|| view! { <div class="hint">{t!(machine.used)}" "{uses}"/"{max}</div> })}
         {old.filter(|at| *at > now).map(|at| view! { <div class="hint">{t!(machine.old_until)}" "{when(at)}</div> })}
+    }
+}
+
+/// Shown with new credentials: from this day on they do not work any more.
+pub fn ends_line(ends: Option<i64>) -> impl IntoView {
+    match ends {
+        None => view! { <p>{t!(machine.no_end)}</p> }.into_any(),
+        Some(at) => {
+            view! { <p>{t!(machine.ends)}": "<b>{when(at)}</b>". "{t!(machine.ends_what)}</p> }
+                .into_any()
+        }
     }
 }
 
@@ -169,6 +181,12 @@ fn editor(
     let ttl = RwSignal::new(old.as_ref().map_or(900, |m| m.token_ttl_secs).to_string());
     let on = RwSignal::new(old.as_ref().is_none_or(|m| m.enabled));
     let days = RwSignal::new(old.as_ref().map_or(90, |m| m.secret_days).to_string());
+    // The new secret gets the days that are saved, not what stands in the field.
+    let saved_days = old.as_ref().map_or(0, |m| m.secret_days);
+    let end_now = old.as_ref().map(|m| {
+        let (used, max) = (m.secret_uses, m.secret_max_uses);
+        (m.secret_expires_at, used, max, m.previous_secret_until)
+    });
     let uses = RwSignal::new(old.as_ref().map_or(0, |m| m.secret_max_uses).to_string());
     let overlap = RwSignal::new("1".to_owned());
     let token = TokenFields::of(old.as_ref().and_then(|m| m.jwt.clone()).unwrap_or_default());
@@ -207,7 +225,7 @@ fn editor(
                     if path.is_empty() {
                         api::post::<_, MachineCreated>("/machines", &*body)
                             .await
-                            .map(|new| Some(Made::All(new)))
+                            .map(|new| Some(Made::All(Box::new(new))))
                     } else {
                         api::send::<_, Machine>(Verb::Put, &path, &*body)
                             .await
@@ -226,7 +244,7 @@ fn editor(
             move || async move {
                 api::post::<_, MachineCreated>(&format!("{}/credentials", path()), &()).await
             },
-            move |r| done.run(Some(Made::All(r))),
+            move |r| done.run(Some(Made::All(Box::new(r)))),
         );
     };
     let new_secret = move |_| {
@@ -240,7 +258,11 @@ fn editor(
                 };
                 api::post::<_, MachineSecret>(&format!("{}/secret", path()), &body).await
             },
-            move |r| done.run(Some(Made::Secret(r))),
+            move |r| {
+                let end = (saved_days > 0)
+                    .then(|| untrack(|| app().now()) + i64::from(saved_days) * 86_400_000);
+                done.run(Some(Made::Secret(r, end)));
+            },
         );
     };
     let remove = Callback::new(move |()| {
@@ -263,6 +285,9 @@ fn editor(
                 {problem(move || (!ttl_ok()).then_some(k!(machine_ttl_bad)))}
                 {field("m-days", k!(machine.days), days).number().hint(k!(machine.days_hint)).required().view()}
                 {problem(move || (!days_ok()).then_some(k!(machine.days_bad)))}
+                {end_now.map(|(ends, used, max, old)| view! {
+                    <div class="hint">{t!(machine.ends)}": "{secret_state(ends, used, max, old)}</div>
+                })}
                 {field("m-uses", k!(machine.uses), uses).number().hint(k!(machine.uses_hint)).required().view()}
                 {problem(move || (!uses_ok()).then_some(k!(machine.uses_bad)))}
                 {token.view()}
@@ -295,7 +320,7 @@ fn once(made: Made, close: Callback<()>) -> impl IntoView {
     let part = |label, value: String| {
         view! { <dt>{t(label)}</dt><dd>{code_block(Signal::derive(move || value.clone()), true)}</dd> }
     };
-    let (parts, old_until) = match &made {
+    let (parts, ends, old_until) = match &made {
         Made::All(m) => {
             let c = &m.credentials;
             let parts = vec![
@@ -304,14 +329,14 @@ fn once(made: Made, close: Callback<()>) -> impl IntoView {
                 (k!(access_key), c.access_key_id.clone()),
                 (k!(cred_aws_secret), c.secret_access_key.clone()),
             ];
-            (parts, None)
+            (parts, m.machine.secret_expires_at, None)
         }
-        Made::Secret(m) => {
+        Made::Secret(m, ends) => {
             let parts = vec![
                 (k!(cred_role), m.role_id.clone()),
                 (k!(cred_secret), m.secret_id.clone()),
             ];
-            (parts, m.previous_until)
+            (parts, *ends, m.previous_until)
         }
     };
     // Escape does nothing until the person has confirmed: these values cannot be shown again.
@@ -329,6 +354,7 @@ fn once(made: Made, close: Callback<()>) -> impl IntoView {
             <dl class="once">
                 {parts.into_iter().map(|(label, value)| part(label, value)).collect_view()}
             </dl>
+            {ends_line(ends)}
             {old_until.map(|at| view! { <p>{t!(machine.old_until)}" "{when(at)}</p> })}
             {check("kept", k!(once_kept), kept, None)}
             <footer>

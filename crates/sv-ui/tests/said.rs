@@ -136,6 +136,44 @@ fn parts_that_differ_are_kept() {
     );
 }
 
+/// The texts of the machine identities come from the library for sign-in and from the first page.
+#[test]
+fn the_texts_of_machine_identities_have_a_pair() {
+    let vi = |text: &str| said(Lang::Vi, text);
+    let auth = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sv-auth/src");
+    let read = |name: &str| std::fs::read_to_string(auth.join(name)).unwrap();
+    let jwt = read("machine/jwt.rs");
+    let mut asked: Vec<String> = after(&jwt, "refused(")
+        .iter()
+        .map(|t| format!("token sign-in: {t}"))
+        .collect();
+    assert!(asked.len() >= 10, "{asked:?}");
+    for file in ["machine.rs", "machine/limits.rs"] {
+        let text = read(file);
+        asked.extend(after(&text, "AuthError::Config("));
+        asked.extend(after(&text, "AuthError::Conflict("));
+    }
+    let missing: Vec<_> = asked.iter().filter(|t| vi(t).is_none()).collect();
+    assert!(missing.is_empty(), "{missing:#?}");
+    for text in [
+        "The secret id of the machine ci 1 has ended.",
+        "The secret id of the machine ci 1 ends within a day.",
+        "The secret id of the machine ci 1 ends in 5 days.",
+    ] {
+        assert!(vi(text).unwrap().contains("máy ci 1 "), "{text}");
+    }
+}
+
+/// The text that is the first thing after every `call`.
+fn after(source: &str, call: &str) -> Vec<String> {
+    source
+        .split(call)
+        .skip(1)
+        .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split_once('"'))
+        .map(|(text, _)| text.to_owned())
+        .collect()
+}
+
 #[test]
 fn the_menu_has_no_page_that_is_closed_to_the_person() {
     let open = |route: &str, roles: &[SystemRole]| Route::parse(route).open_to(roles);
