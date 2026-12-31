@@ -1,0 +1,2 @@
+#!/bin/sh
+exec pwsh -NoProfile -NonInteractive -File main.ps1

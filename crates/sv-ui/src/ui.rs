@@ -140,6 +140,13 @@ pub fn blank(i: Icon, title: L, text: L, action: impl IntoView) -> impl IntoView
 
 fn fail_key(code: &str) -> L {
     match code {
+        "no_sample_origin" => k!(code.no_sample_origin),
+        "no_sample_name" => k!(code.no_sample_name),
+        "no_sample_field_name" => k!(code.no_sample_field_name),
+        "no_sample_missing_field" => k!(code.no_sample_missing_field),
+        "no_sample_engine" => k!(code.no_sample_engine),
+        "no_sample_connection_string_argument" => k!(code.no_sample_connection_string_argument),
+        "no_sample_binary_value" => k!(code.no_sample_binary_value),
         "offline" => k!(err_offline),
         "unauthenticated" => k!(err_unauthenticated),
         "bad_credentials" => k!(err_bad_credentials),

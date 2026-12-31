@@ -1,0 +1,5 @@
+#!/bin/sh
+# Not main.sh, which is the driver. Left out: SC2034, variables that the caller uses; SC2041 and SC2043, a loop over the
+# fields of a secret that has only one; SC1112 and SC2016, a typographic quote and "$HOME" in a hostile name.
+export LC_ALL=C.UTF-8
+exec shellcheck --exclude SC1112,SC2016,SC2034,SC2041,SC2043 --shell bash $(find . -name '*.sh' ! -name main.sh)

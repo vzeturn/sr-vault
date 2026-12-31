@@ -22,6 +22,7 @@ path = "src/bin/sv-ui-dist.rs"
 mock = []
 
 [dependencies]
+sv-samples = { workspace = true }
 sv-types = { workspace = true }
 leptos = { workspace = true }
 serde = { workspace = true }

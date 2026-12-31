@@ -111,9 +111,24 @@ main > section { margin-bottom: var(--s6); }
 .row-error { color: var(--danger); font-size: var(--fs-s); }
 .run-now { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s3); background: var(--raised); }
 
-.samples { display: grid; gap: var(--s3); margin-top: var(--s6); }
-.samples-bar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s4); }
-.samples-bar .field { flex: 0 1 300px; }
+.reader-list, .uses { list-style: none; margin: 0 0 var(--s3); padding: 0; }
+.reader-list li, .uses li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s3); padding: 6px 0; border-bottom: 1px solid var(--line); }
+.reader-list span, .uses span:not(.tag) { color: var(--text-2); font-size: var(--fs-s); overflow-wrap: anywhere; }
+.uses li p { flex-basis: 100%; margin: 0; font-size: var(--fs-s); }
+
+.use-code { display: grid; gap: var(--s3); }
+.use-code .segmented { justify-self: start; max-width: 100%; }
+.code-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.code-actions code { margin-right: auto; overflow-wrap: anywhere; }
+.code.lines { display: flex; max-height: 70vh; overflow-y: auto; }
+.code.lines .numbers { flex: none; padding: var(--s4) var(--s2); text-align: right; white-space: pre; user-select: none; color: var(--code-dim); font-family: var(--mono); font-size: var(--fs-s); line-height: 1.6; }
+.code.lines pre { flex: 1; min-width: 0; margin: 0; padding: var(--s4) var(--s4) var(--s4) 0; height: max-content; }
+.code.lines pre code { font-size: inherit; }
+.tk-keyword { color: var(--code-keyword); }
+.tk-string { color: var(--code-string); }
+.tk-comment { color: var(--code-dim); font-style: italic; }
+.tk-type { color: var(--code-type); }
+.tk-number { color: var(--code-number); }
 .once { display: grid; gap: var(--s1); }
 .once dt { font-weight: 600; font-size: var(--fs-s); }
 .once dd { margin-bottom: var(--s2); }
@@ -327,6 +342,7 @@ main > section { margin-bottom: var(--s6); }
   .dialog > header { padding-left: var(--s4); }
   .dialog > :not(header) { margin-inline: var(--s4); }
   .code pre { padding-top: 48px; padding-right: var(--s4); }
+  .code.lines pre { padding-top: var(--s4); }
   .figures { grid-template-columns: 1fr 1fr; }
   .facts { grid-template-columns: minmax(90px, auto) 1fr; }
 }

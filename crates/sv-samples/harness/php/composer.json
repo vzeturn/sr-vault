@@ -1,0 +1,6 @@
+{
+    "require": {
+        "aws/aws-sdk-php": "3.415.6",
+        "phpseclib/phpseclib": "4.0.5"
+    }
+}

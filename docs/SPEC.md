@@ -25,6 +25,7 @@ On-prem secrets vault, shipped as one ISO, for one VM on a network with no inter
 | sv-server | `sr-vaultd`: axum HTTP, TLS, limits, AWS endpoint, scheduler, serves the UI |
 | sv-ui | Leptos CSR app |
 | sv-appliance | `sv-installer` (ISO TUI), `sv-console` (tty1 TUI), `sv-sysd` (root helper) |
+| sv-samples | The code of "Use in code" as text, for ten languages. wasm-safe, no I/O. Its test drivers are never shipped (ADR 0002) |
 | xtask | Builds rootfs, ISO, signed update bundle, SBOM |
 
 sv-core, sv-auth and sv-rotate do not depend on each other's internals. sv-auth and sv-rotate take storage through small traits they define themselves; sv-server implements the adapters.

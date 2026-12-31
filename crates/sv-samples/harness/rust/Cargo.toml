@@ -1,0 +1,22 @@
+[package]
+name = "harness"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[profile.dev]
+debug = false
+
+[dependencies]
+aws-config = "=1.15.0"
+aws-sdk-secretsmanager = "=1.134.0"
+reqwest = { version = "=0.13.5", features = ["json"] }
+russh = "=0.67.1"
+rustls = "=0.23.49"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sqlx = { version = "=0.9.1", features = ["postgres", "mysql", "runtime-tokio", "tls-rustls-aws-lc-rs-native-roots"] }
+tiberius = { version = "=0.13.0", default-features = false, features = ["rustls", "tds80"] }
+tokio = { version = "=1.55.0", features = ["full"] }
+tokio-util = { version = "=0.7.20", features = ["compat"] }

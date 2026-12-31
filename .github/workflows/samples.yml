@@ -1,0 +1,53 @@
+# Runs every sample of "Use in code" in a container of its language, against a test server and real databases, before
+# and after a rotation: docs/services.md section 3. The same program runs on a developer's machine:
+# crates/sv-samples/harness/README.md.
+name: samples
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/samples.yml
+      - crates/sv-samples/**
+      - crates/sv-types/**
+      - Cargo.lock
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: samples-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  crate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p sv-samples
+      - run: cargo check --locked -p sv-samples --lib --target wasm32-unknown-unknown
+      - name: The drivers in other languages are never shipped (ADR 0002)
+        run: |
+          cargo package --list --locked -p sv-samples >list
+          test -s list
+          ! grep harness list
+  run:
+    needs: crate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [csharp, csharp_framework, java, python, node, go, php, rust, powershell, bash]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --file crates/sv-samples/harness/Dockerfile --tag sv-samples-harness .
+      - name: Run
+        shell: bash
+        run: |
+          docker run --rm --name sv-samples-harness --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume sv-samples-work:/work sv-samples-harness --lang ${{ matrix.lang }} | tee -a "$GITHUB_STEP_SUMMARY"
