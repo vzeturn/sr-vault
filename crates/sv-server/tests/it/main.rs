@@ -7,6 +7,7 @@
 )]
 mod address;
 mod idp;
+mod pages;
 mod people;
 mod rights;
 mod samples;

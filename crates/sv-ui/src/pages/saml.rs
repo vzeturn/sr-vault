@@ -25,6 +25,9 @@ pub fn origin_of(url: &str) -> Option<&str> {
     Some(&url[..url.len() - rest.len() + end])
 }
 
+/// The name that the server takes when none is given. Shown, so that nobody has to look for it.
+const GROUPS: &str = "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum File {
     None,
@@ -40,7 +43,11 @@ fn content(x: SamlSettings) -> impl IntoView {
         s(&x.entity_id),
         s(&x.acs_url),
         s(&x.idp_metadata_xml),
-        s(&x.group_attribute),
+        s(if x.group_attribute.is_empty() {
+            GROUPS
+        } else {
+            &x.group_attribute
+        }),
         x.object_guid_claim.clone(),
     );
     let guid = StoredValue::new(guid);

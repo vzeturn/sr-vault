@@ -10,6 +10,8 @@ SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 - **An identity for one application** is made at the secret itself. Its right opens exactly this secret, and nothing below its name.
 - **Test the connection.** The page waits for the first read of the application and names the reason when the vault refused it.
 - **Who read this secret.** The same page lists the last reads and refusals.
+- **Repaired: the way in when the identity provider is down.** The address /signin?manual=1 answered "not found". It opens the sign-in page with all ways again, and links to a page of the vault work.
+- The SAML form fills in the usual name of the groups attribute.
 
 ## Files
 | File | Purpose |
@@ -50,7 +52,6 @@ Not tested by this run: Hyper-V, VMware, Proxmox, real hardware, BIOS.
 ## Not in this version
 These parts are in work and switched off. The interface does not show them, and the server refuses their calls.
 - Password rotation, and the guided set-up of the systems whose passwords are rotated
-- Code samples in the secret page
 - The check of the environment (readiness)
 - Updates and network settings in the browser: both are done at the console of the machine
 
