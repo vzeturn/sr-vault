@@ -1,4 +1,5 @@
 //! The claim rules of a signed token, typed one per line (cases U1 and U2 of docs/tests/sv-server.md).
+#![allow(clippy::unwrap_used)]
 use sv_ui::logic::{claim_rules, claim_text};
 
 /// U1
