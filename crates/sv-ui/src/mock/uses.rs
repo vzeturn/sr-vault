@@ -35,8 +35,9 @@ impl Store {
             .iter()
             .filter(|g| g.subject_kind == SubjectKind::Machine)
             .filter(|g| {
-                name.strip_prefix(g.folder.as_str())
-                    .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+                let below = name.strip_prefix(g.folder.as_str());
+                g.folder.strip_prefix('#') == Some(name)
+                    || below.is_some_and(|r| r.is_empty() || r.starts_with('/'))
             })
             .map(|g| g.subject.as_str())
             .collect();
@@ -55,6 +56,7 @@ impl Store {
             .collect();
         let event = |n: i64, good: bool, action: &str, why: Option<&str>| SecretUse {
             time: crate::util::pc_now() - n * 60_000,
+            who_id: readers.last().map(|r| r.id.clone()).unwrap_or_default(),
             who: readers.last().map(|r| r.name.clone()).unwrap_or_default(),
             kind: ActorKind::Machine,
             source_ip: Some("192.0.2.10".into()),
@@ -75,6 +77,10 @@ impl Store {
                 event(9, false, "auth.machine", Some("address_not_allowed")),
             ]
         };
-        ok(&SecretUses { readers, events })
+        ok(&SecretUses {
+            readers,
+            events,
+            more: false,
+        })
     }
 }

@@ -270,6 +270,8 @@ dto!(
         readers: Vec<SecretReader>,
         /// The newest first.
         events: Vec<SecretUse>,
+        /// There are older records that were not looked at.
+        more: bool,
     }
 );
 dto!(
@@ -286,6 +288,8 @@ dto!(
     /// One read, one sign-in of an application, or a refusal.
     pub struct SecretUse {
         time: TimeMs,
+        /// The application or the person. A refused sign-in has the application whose name was sent.
+        who_id: Id,
         who: String,
         kind: ActorKind,
         source_ip: Option<String>,
@@ -405,6 +409,7 @@ dto!(
         subject_kind: SubjectKind,
         subject: String,
         subject_display: String,
+        /// A folder, "/" for everything, or "#" and the name of a secret for this one secret.
         folder: String,
         capabilities: Vec<Capability>,
         system_role: Option<SystemRole>,

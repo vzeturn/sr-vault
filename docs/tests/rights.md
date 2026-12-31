@@ -142,7 +142,7 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/secrets/{id}/restore` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `GET /api/v1/secrets/{id}/versions` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `GET /api/v1/secrets/{id}/sample` | every person | no | The core asks the grants of the person for the folder. Holds names and the address, never a value. | `only_who_may_see_the_secret_gets_the_code_and_no_value_counts_as_read` |
-| `GET /api/v1/secrets/{id}/uses` | every person | no | Asks `manage` on this one secret. Shows its readers and their last reads and refusals, nothing of another secret. | `who_manages_a_secret_sees_its_applications_and_no_others` |
+| `GET /api/v1/secrets/{id}/uses` | every person | no | Asks `manage` on this one secret. Shows its readers, their sign-ins and their reads and refusals here. An application with a right on a folder signs in for its other secrets too: that sign-in shows, their names do not. | `who_manages_a_secret_sees_its_applications_and_no_others` |
 | `POST /api/v1/secrets/{id}/versions` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `POST /api/v1/secrets/{id}/reveal` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_value_after_reason_approval_and_second_factor` |
 | `GET /api/v1/folders` | every person | no | Reads only the folders with a grant. | `a_secret_from_first_to_last_day` |

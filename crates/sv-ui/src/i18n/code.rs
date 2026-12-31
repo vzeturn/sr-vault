@@ -10,7 +10,7 @@ catalogue! {
     readers_ask: "Người quản lý bí mật này tạo danh tính cho ứng dụng của bạn. Hãy gửi cho họ địa chỉ IP của máy chủ ứng dụng." | "Who manages this secret creates the identity for your application. Send them the IP address of the application server.";
     readers_none: "Chưa có ứng dụng nào được đọc." | "No application may read it yet.";
     reader_add: "Tạo danh tính cho ứng dụng" | "Create an identity for an application";
-    reader_add_text: "Ứng dụng chỉ đọc được đúng bí mật này, không đọc được bí mật khác:" | "The application can read exactly this secret and no other:";
+    reader_add_text: "Ứng dụng chỉ đọc được đúng bí mật này, không đọc được bí mật khác, kể cả bí mật nằm dưới tên này:" | "The application can read exactly this secret and no other, also none below its name:";
     reader_no_approval: "Người xem bí mật này phải được duyệt. Ứng dụng đọc không qua bước duyệt, nên chỉ cấp cho máy chủ thật sự cần." | "People need an approval to see this secret. An application reads it without one, so give the right only to a server that needs it.";
     reader_cidr_hint: "Địa chỉ IP của máy chủ ứng dụng, mỗi dòng một địa chỉ hoặc một dải, ví dụ 192.0.2.10 hoặc 192.0.2.0/24." | "IP address of the application server, one address or range per line, for example 192.0.2.10 or 192.0.2.0/24.";
     reader_cidr_need: "Hãy nhập ít nhất một địa chỉ." | "Enter at least one address.";
@@ -26,6 +26,10 @@ catalogue! {
     test_lost: "Không hỏi được kho. Trang tự thử lại." | "The vault did not answer. This page tries again.";
     uses: "Lần đọc và từ chối gần đây" | "Recent reads and refusals";
     uses_none: "Chưa có lần nào." | "None yet.";
+    uses_none_new: "Không có trong những bản ghi mới nhất. Bản ghi cũ hơn xem ở trang Nhật ký." | "None in the newest records. For older ones see the audit page.";
+    reader_left: "đã được tạo nhưng chưa có quyền nào. Bấm lại để tạo lại từ đầu, hoặc xóa ở trang Máy và ứng dụng." | "was created but has no right. Press the button again to start over, or delete it on the page Machines.";
+    why_signature: "Khóa AWS sai. Kiểm tra lại AWS_ACCESS_KEY_ID và AWS_SECRET_ACCESS_KEY." | "The AWS key is wrong. Check AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.";
+    why_clock: "Đồng hồ của máy chủ ứng dụng lệch quá năm phút." | "The clock of the application server is more than five minutes off.";
     use_read: "Đã đọc" | "Read";
     use_read_refused: "Từ chối đọc" | "Read refused";
     use_signed_in: "Đã đăng nhập" | "Signed in";

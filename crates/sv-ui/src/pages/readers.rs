@@ -39,7 +39,7 @@ pub fn section(m: &SecretMeta) -> impl IntoView + use<> {
                 {move || app().is_admin().then(|| icon_text("btn small", Icon::Plus, k!(code.reader_add), move || adding.set(true)))}
             </div>
             <p class="hint">{t!(code.readers_lead)}</p>
-            {show(list, |u: SecretUses| view! { {people(u.readers)} {events(u.events)} })}
+            {show(list, |u: SecretUses| view! { {people(u.readers)} {events(u.events, u.more)} })}
         </section>
         {move || adding.get().then(|| editor(secret.get_value(), approval, Callback::new(move |()| adding.set(false)),
             Callback::new(move |new| {
@@ -81,7 +81,7 @@ fn people(list: Vec<SecretReader>) -> impl IntoView {
 fn what(e: &SecretUse) -> L {
     match (e.action.as_str(), e.outcome) {
         ("auth.machine", Outcome::Success) => k!(code.use_signed_in),
-        ("auth.machine", _) => k!(code.use_sign_in_refused),
+        ("auth.machine" | "aws.refused", _) => k!(code.use_sign_in_refused),
         (_, Outcome::Success) => k!(code.use_read),
         _ => k!(code.use_read_refused),
     }
@@ -93,16 +93,23 @@ fn why(code: &str) -> L {
         "address_not_allowed" => k!(code.why_address),
         "bad_credentials" | "unknown_account" | "credentials_replaced" => k!(code.why_credentials),
         "machine_disabled" => k!(code.why_disabled),
+        "sigv4_wrong" => k!(code.why_signature),
+        "sigv4_skew" => k!(code.why_clock),
         "no_capability" => k!(code.why_right),
         _ => k!(code.why_other),
     }
 }
 
-fn events(list: Vec<SecretUse>) -> impl IntoView {
+fn events(list: Vec<SecretUse>, more: bool) -> impl IntoView {
+    let none = if more {
+        k!(code.uses_none_new)
+    } else {
+        k!(code.uses_none)
+    };
     view! {
         <h4>{t!(code.uses)}</h4>
         {if list.is_empty() {
-            view! { <p class="quiet">{t!(code.uses_none)}</p> }.into_any()
+            view! { <p class="quiet">{t(none)}</p> }.into_any()
         } else {
             view! { <ol class="uses">{list.into_iter().map(event).collect_view()}</ol> }.into_any()
         }}
@@ -140,6 +147,8 @@ fn editor(
     let cidrs = RwSignal::new(String::new());
     let tried = RwSignal::new(false);
     let job = Job::new();
+    // An identity that could be neither given its right nor taken away again.
+    let left = RwSignal::new(None::<Machine>);
     let shown = secret.clone();
     let secret = StoredValue::new(secret);
     let given = move || cidrs.with(|c| !lines(c).is_empty());
@@ -160,7 +169,7 @@ fn editor(
         job.run(
             move || {
                 let body = body.clone();
-                async move { create(&body, secret.get_value()).await }
+                async move { create(&body, secret.get_value(), left).await }
             },
             move |new| done.run(new),
         );
@@ -182,21 +191,31 @@ fn editor(
                     (tried.get() && !given()).then_some(k!(code.reader_cidr_need))
                 })}
                 {move || job.error_line()}
+                {move || left.get().map(|m| notice("warn", view! { <b>{m.name}</b>" "{t!(code.reader_left)} }))}
                 {dialog_end(job, k!(code.reader_make), close)}
             </form>
         },
     )
 }
 
-/// The identity, and its right to exactly this one secret. Without the right the identity goes away again.
-async fn create(body: &MachineInput, secret: String) -> Result<MachineCreated, api::Fail> {
+/// The identity, and its right to exactly this one secret. Without the right the identity goes away again, now or at
+/// the next try.
+async fn create(
+    body: &MachineInput,
+    secret: String,
+    left: RwSignal<Option<Machine>>,
+) -> Result<MachineCreated, api::Fail> {
+    if let Some(old) = left.get_untracked() {
+        api::delete(&format!("/machines/{}", enc(&old.id))).await?;
+        left.set(None);
+    }
     let new: MachineCreated = api::post("/machines", body).await?;
     let grant = Grant {
         id: String::new(),
         subject_kind: SubjectKind::Machine,
         subject: new.machine.id.clone(),
         subject_display: new.machine.name.clone(),
-        folder: secret,
+        folder: format!("#{secret}"),
         capabilities: vec![Capability::Use],
         system_role: None,
         expires_at: None,
@@ -206,7 +225,7 @@ async fn create(body: &MachineInput, secret: String) -> Result<MachineCreated, a
         Err(e) => {
             let gone = api::delete(&format!("/machines/{}", enc(&new.machine.id))).await;
             if gone.is_err() {
-                leptos::logging::warn!("the identity without a right is still there");
+                left.set(Some(new.machine));
             }
             Err(e)
         }
@@ -239,7 +258,7 @@ fn once(new: MachineCreated, asks: String, close: Callback<()>) -> impl IntoView
             <h3>{t!(code.once_aws)}</h3>
             {code_block(Signal::derive(move || aws.clone()), true)}
             <p class="hint">{t!(code.once_where)}</p>
-            {connection(new.machine.name.clone(), asks)}
+            {connection(new.machine.id.clone(), asks)}
             {check("kept", k!(once_kept), kept, None)}
             <footer>
                 <button type="button" class="btn primary" disabled=move || !kept.get() on:click=move |_| close.run(())>{t!(close)}</button>
@@ -249,7 +268,7 @@ fn once(new: MachineCreated, asks: String, close: Callback<()>) -> impl IntoView
 }
 
 /// Asks the vault what it saw of this application. The secret id never leaves the application for this.
-fn connection(name: String, asks: String) -> impl IntoView {
+fn connection(app: String, asks: String) -> impl IntoView {
     let on = RwSignal::new(false);
     let seen = RwSignal::new(Vec::<SecretUse>::new());
     let failed = RwSignal::new(false);
@@ -257,12 +276,12 @@ fn connection(name: String, asks: String) -> impl IntoView {
         if !on.get_untracked() {
             return;
         }
-        let (asks, name) = (asks.clone(), name.clone());
+        let (asks, app) = (asks.clone(), app.clone());
         leptos::task::spawn_local(async move {
             let answer = api::get::<SecretUses>(&asks).await;
             failed.try_set(answer.is_err());
             if let Ok(mut u) = answer {
-                u.events.retain(|e| e.who == name);
+                u.events.retain(|e| e.who_id == app);
                 seen.try_set(u.events);
             }
         });
@@ -274,7 +293,7 @@ fn connection(name: String, asks: String) -> impl IntoView {
     let read = move || {
         seen.with(|s| {
             s.iter()
-                .any(|e| e.action != "auth.machine" && e.outcome == Outcome::Success)
+                .any(|e| e.action == "secret.use" && e.outcome == Outcome::Success)
         })
     };
     let start = move || {

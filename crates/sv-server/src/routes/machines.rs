@@ -106,17 +106,7 @@ fn mine(app: &App, req: &Req, action: &str) -> Result<(Machine, Vec<Grant>), Fai
         return Ok((machine, grants));
     }
     for g in &grants {
-        // The same question as `sv-core` asks when somebody gives a grant. A name that nobody has used can be reached
-        // only through "/".
-        let inside = match g.folder.as_str() {
-            "/" => uuid::Uuid::new_v4().to_string(),
-            f => f.to_owned(),
-        };
-        if !app
-            .vault
-            .capabilities(me, &inside)?
-            .contains(&Capability::Manage)
-        {
+        if !app.vault.may_give_on(me, &g.folder)? {
             let event = AuditEvent::new(action, Outcome::Denied)
                 .target(&machine.id, Some(&machine.name))
                 .detail("why", "no_capability")

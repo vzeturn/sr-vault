@@ -54,7 +54,7 @@ Refusals of one actor are recorded one by one up to 20 in a minute; the others a
 Events while sealed go to a plain spool (no secrets in it) and enter the chain at unseal. The record of a restore is written into the chain itself.
 
 ## 5. Access control
-Deny by default. A grant binds a subject (SAML group/role, LDAP group DN, user, machine identity) to a folder prefix with capabilities: list, reveal, use, write, rotate, manage. System roles: owner, admin (configures, cannot reveal unless granted), auditor (reads audit only), operator.
+Deny by default. A grant binds a subject (SAML group/role, LDAP group DN, user, machine identity) to a folder prefix, or with `#` before a name to this one secret and nothing below it, with capabilities: list, reveal, use, write, rotate, manage. System roles: owner, admin (configures, cannot reveal unless granted), auditor (reads audit only), operator.
 A secret can demand a reason and/or approval by a second person (never the requester), with a time-limited release. One request or release per person and secret at a time; taking it back ends the right.
 Less protection (a switch off, a lower sensitivity, a protected secret into another folder, or a new name at which somebody else has a right) needs a second person too, or recovery shares on the console: ADR 0003.
 Versions: at most 100 per secret. Versions with a label, younger than 24 hours or belonging to a rotation in progress are never removed; if all are, the write is refused. A removed version is named in the record. A request token may be repeated only by its creator with the same value and labels; every other use gets the same answer, is recorded, and 10 in 10 minutes block the actor's tokens for that time.

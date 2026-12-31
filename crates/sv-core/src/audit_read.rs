@@ -111,6 +111,36 @@ impl Vault {
         Ok(Page { items, next_cursor })
     }
 
+    /// The newest first, in one pass that ends at the first record from before `since`. True: there are older records
+    /// that were not looked at. System only; the caller asks for the right.
+    pub fn audit_recent(
+        &self,
+        ctx: &Context,
+        since: Option<TimeMs>,
+        limit: usize,
+        wanted: impl Fn(&AuditRecord) -> bool,
+    ) -> Result<(Vec<AuditRecord>, bool)> {
+        self.authorize(ctx, &[], "audit.read")?;
+        let since = since.unwrap_or(TimeMs::MIN);
+        let (mut items, mut seen, mut more) = (Vec::new(), 0, false);
+        self.newest_first(u64::MAX, |r| {
+            if seen == MAX_SCAN || items.len() == limit {
+                more = true;
+                return false;
+            }
+            seen += 1;
+            if r.time < since {
+                // Events from the sealed time are older than their neighbours.
+                return r.details.contains_key("spooled");
+            }
+            if wanted(&r) {
+                items.push(r);
+            }
+            true
+        })?;
+        Ok((items, more))
+    }
+
     /// Oldest first from `seq`, for the syslog forwarder. System only.
     pub fn audit_since(&self, ctx: &Context, seq: u64, limit: usize) -> Result<Vec<AuditRecord>> {
         self.authorize(ctx, &[], "audit.read")?;

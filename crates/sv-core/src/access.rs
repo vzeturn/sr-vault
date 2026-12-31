@@ -58,12 +58,12 @@ impl Vault {
         let rights = Rights::new(grants, actor, self.shared.now());
         Ok(rights.roles().into_iter().collect())
     }
-    /// Active capabilities of an actor on a name.
-    pub fn capabilities(&self, actor: &Actor, name: &str) -> Result<Vec<Capability>> {
+    /// The same question as `put_grant` asks: does this actor manage all that a grant with this folder reaches?
+    pub fn may_give_on(&self, actor: &Actor, folder: &str) -> Result<bool> {
         let view = self.shared.view()?;
         let grants = view.grants.values().map(Arc::as_ref);
         let rights = Rights::new(grants, actor, self.shared.now());
-        Ok(rights.on(name).into_iter().collect())
+        Ok(rights.on_folder(folder).contains(&Capability::Manage))
     }
     /// Ok for the system and for holders of one of the roles; otherwise records the denial under `action`.
     pub fn authorize(&self, ctx: &Context, roles: &[SystemRole], action: &str) -> Result<()> {
@@ -92,7 +92,7 @@ impl Vault {
         Ok(view.grants.values().map(|g| g.as_ref().clone()).collect())
     }
 
-    /// Empty id creates. The folder "/" means everything. Owner may give all; admin only capabilities on
+    /// Empty id creates. The folder "/" means everything, "#" before a name only the secret with this name. Owner may give all; admin only capabilities on
     /// folders where the admin has `manage`, never to themself and never a system role.
     pub fn put_grant(&self, ctx: &Context, mut grant: Grant) -> Result<Grant> {
         if grant.folder.len() > 1 {

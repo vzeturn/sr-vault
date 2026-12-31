@@ -1,6 +1,6 @@
 //! Who may do what: grants on folders, system roles, and local accounts.
 use crate::api::{self, Verb};
-use crate::forms::{choice, dialog_end, field, many, problem, segmented};
+use crate::forms::{check, choice, dialog_end, field, many, problem, segmented};
 use crate::i18n::t;
 use crate::icons::Icon;
 use crate::labels;
@@ -59,7 +59,9 @@ fn row(g: Grant, editing: RwSignal<Option<Option<Grant>>>) -> AnyView {
             <td class="opt2">{t(labels::subject(g.subject_kind))}</td>
             <td>{if g.system_role.is_some() { t!(whole_system).into_any() }
                 else if matches!(g.folder.as_str(), "" | "/") { t!(all_folders).into_any() }
-                else { view! { <span class="mono">{g.folder}</span> }.into_any() }}</td>
+                else if let Some(one) = g.folder.strip_prefix('#') {
+                    view! { <span class="mono">{one.to_owned()}</span>" "{tag("plain", k!(grant_one_tag))} }.into_any()
+                } else { view! { <span class="mono">{g.folder}</span> }.into_any() }}</td>
             <td><span class="tags">
                 {g.system_role.map(|r| tag("ink", labels::role(r)))}
                 {g.capabilities.into_iter().map(|c| tag("plain", labels::capability(c))).collect_view()}
@@ -110,9 +112,11 @@ fn editor(
     let on_folder = RwSignal::new(old.as_ref().is_none_or(|g| g.system_role.is_none()));
     let folder = RwSignal::new(
         old.as_ref()
-            .map(|g| g.folder.trim_matches('/').to_owned())
+            .map(|g| g.folder.trim_matches(['/', '#']).to_owned())
             .unwrap_or_default(),
     );
+    // Without its mark the name of one secret would be a folder, and the right wider than before.
+    let one = RwSignal::new(old.as_ref().is_some_and(|g| g.folder.starts_with('#')));
     let caps = RwSignal::new(
         old.as_ref()
             .map(|g| g.capabilities.clone())
@@ -145,10 +149,13 @@ fn editor(
         RwSignal::new(false),
     );
     let caps_ok = move || !on_folder.get() || caps.with(|c| !c.is_empty());
+    let one_ok = move || {
+        !on_folder.get() || !one.get() || folder.with(|f| !f.trim().trim_matches('/').is_empty())
+    };
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         tried.set(true);
-        if !caps_ok() {
+        if !caps_ok() || !one_ok() {
             return;
         }
         let on_folder = on_folder.get_untracked();
@@ -166,6 +173,7 @@ fn editor(
                 // The server wants "/" for everything, so an empty field cannot mean it by mistake.
                 match folder.get_untracked().trim().trim_matches('/') {
                     "" => "/".to_owned(),
+                    f if one.get_untracked() => format!("#{f}"),
                     f => f.to_owned(),
                 }
             } else {
@@ -227,6 +235,8 @@ fn editor(
                 {move || if on_folder.get() {
                     view! {
                         {field("g-folder", k!(folder), folder).mono().hint(k!(grant_folder_hint)).view()}
+                        {check("g-one", k!(grant_one), one, None)}
+                        {problem(move || (tried.get() && !one_ok()).then_some(k!(grant_one_bad)))}
                         {many(k!(col_rights), caps, rights.clone())}
                         {problem(move || (tried.get() && !caps_ok()).then_some(k!(grant_caps_bad)))}
                     }.into_any()

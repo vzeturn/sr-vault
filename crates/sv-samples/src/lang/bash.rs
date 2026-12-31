@@ -47,7 +47,7 @@ secret() {
 "#;
 
 const FIELD: &str = r#"
-field() { jq -er ".$1" <<<"$values"; }
+field() { printf '%s' "$values" | jq -er ".$1"; }
 "#;
 
 /// Runs one statement with $values. The password is in no argument.
@@ -65,7 +65,7 @@ run_sql() {
         Engine::MySql => {
             r#"
 run_sql() {
-  mysql --defaults-extra-file=<(jq -r '"[client]\nuser=\(.username | @json)\npassword=\(.password | @json)"' <<<"$values") \
+  mysql --defaults-extra-file=<(printf '%s' "$values" | jq -r '"[client]\nuser=\(.username | @json)\npassword=\(.password | @json)"') \
     --host "$DB_HOST" --ssl-mode VERIFY_IDENTITY --ssl-ca "$DB_CA_FILE" \
     --batch --skip-column-names --execute "$1" "$DB_NAME"
 }
@@ -183,7 +183,7 @@ pub fn write(plan: &Plan) -> Written {
                 false => "",
             };
             let text = format!(
-                "# Gives the key to the ssh-agent for five minutes.{more}\nload_key() {{\n  {}\n  jq -er .private_key <<<\"$values\" | ssh-add -q -t 300 -\n}}",
+                "# Gives the key to the ssh-agent for five minutes.{more}\nload_key() {{\n  {}\n  printf '%s' \"$values\" | jq -er .private_key | ssh-add -q -t 300 -\n}}",
                 read(" \"${1:-}\"")
             );
             ("ssh_key.sh", vec![text])
@@ -201,7 +201,7 @@ read_fields() {{
   local name
   {}
   for name in {}; do
-    fields[$name]=$(jq -er --arg name "$name" '.[$name]' <<<"$values") || return
+    fields[$name]=$(printf '%s' "$values" | jq -er --arg name "$name" '.[$name]') || return
   done
 }}"#,
                 read(" \"${1:-}\""),

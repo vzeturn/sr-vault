@@ -24,7 +24,11 @@ name and the address of the vault. A value never takes part.
 ## The page (crates/sv-ui)
 - P1 The part is on: the tab "Use in code" stands at every secret.
 - P4 Who manages the secret creates an identity for one application there, with a right to exactly this secret.
-  If the right cannot be given, the identity goes away again.
+  If the right cannot be given, the identity goes away again; if that fails too, the page names it.
+- P4a (attack) That right opens no secret below the name, made before or after the right, by REST and by AWS. A right
+  on the folder with the same name does. A mark at another place of a folder is refused.
+- P4b (attack) Who manages one secret cannot give a right on the folder with its name.
+- P5a A call with a wrong AWS key, or from a wrong address, shows at the secret of that application and at no other.
 - P5 The page shows the sign-in, the read, or the refusal of that application with what to do about it.
 - P6 (attack) Without `manage` on the secret nobody sees its readers, their addresses or their refusals; an
   application of another secret does not appear.

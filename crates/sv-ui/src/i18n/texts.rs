@@ -468,6 +468,9 @@ catalogue! {
     grant_subject_hint: "Người dùng: tên đăng nhập. Máy: tên máy. Nhóm SAML: mã nhóm hoặc vai trò. Nhóm LDAP: DN đầy đủ." | "User: the sign-in name. Machine: its name. SAML group: its id or role. LDAP group: the full DN.";
     grant_shown: "Tên dễ đọc" | "Readable name";
     grant_scope: "Phạm vi" | "Scope";
+    grant_one: "Chỉ một bí mật có đúng tên này, không gồm bí mật nằm dưới" | "Only the one secret with this name, none below it";
+    grant_one_bad: "Hãy nhập tên đầy đủ của bí mật." | "Enter the full name of the secret.";
+    grant_one_tag: "chỉ một bí mật" | "one secret";
     grant_folder_hint: "Ví dụ: erp/prod. Để trống nghĩa là tất cả thư mục." | "For example erp/prod. Empty means all folders.";
     grant_caps_bad: "Chọn ít nhất một quyền." | "Choose at least one right.";
     grant_remove_title: "Thu hồi quyền này?" | "Take this access away?";
