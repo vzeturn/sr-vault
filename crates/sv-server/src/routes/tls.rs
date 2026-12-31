@@ -60,13 +60,22 @@ fn csr(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn address(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new = crate::address::check(&req.json()?)?;
-    let event = AuditEvent::new(ADDRESS, Outcome::Success)
-        .detail("address", new.url.as_str())
-        .detail("names", new.names.join(", "));
-    ok(&app.tls.set_address(new, &app.config, || {
-        app.vault.record(&req.ctx, event)?;
+    let (url, names) = (new.url.clone(), new.names.join(", "));
+    let event = |outcome| {
+        AuditEvent::new(ADDRESS, outcome)
+            .detail("address", url.as_str())
+            .detail("names", names.as_str())
+    };
+    let mut recorded = false;
+    let done = app.tls.set_address(new, &app.config, || {
+        app.vault.record(&req.ctx, event(Outcome::Success))?;
+        recorded = true;
         Ok(())
-    })?)
+    });
+    if done.is_err() && recorded {
+        app.vault.record(&req.ctx, event(Outcome::Failure))?;
+    }
+    ok(&done?)
 }
 
 fn import(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {

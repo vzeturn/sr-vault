@@ -29,7 +29,9 @@ pub fn redirect_uri(app: &App) -> String {
     format!("{}{CALLBACK_PATH}", app.tls.address.origin(&app.config))
 }
 
-/// What is stored, or empty settings. The redirect address is always the one of now.
+/// What is stored, or empty settings. While Microsoft is on, the redirect address stays the one that was tested: a new
+/// address of the vault must not send people to Microsoft with an address that is not registered there. Off, it is the
+/// one of now.
 pub fn load(app: &App) -> Result<MicrosoftSettings, Fail> {
     let stored = settings::readable(&app.vault, MICROSOFT)?;
     let mut s = stored.unwrap_or_else(|| MicrosoftSettings {
@@ -40,8 +42,34 @@ pub fn load(app: &App) -> Result<MicrosoftSettings, Fail> {
         redirect_uri: String::new(),
         fetch_keys: false,
     });
-    s.redirect_uri = redirect_uri(app);
+    if !s.enabled || s.redirect_uri.is_empty() {
+        s.redirect_uri = redirect_uri(app);
+    }
     Ok(s)
+}
+
+/// The same settings with the redirect address of now: what a test sign-in tries.
+#[must_use]
+pub fn with_address_of_now(app: &App, s: &MicrosoftSettings) -> MicrosoftSettings {
+    MicrosoftSettings {
+        redirect_uri: redirect_uri(app),
+        ..s.clone()
+    }
+}
+
+/// Which redirect address a save takes: the one of now. While Microsoft is on with the same ids and nobody has tested the
+/// one of now, the tested one stays, so that a new label moves nobody to an address that was never tried.
+pub fn choose_address(
+    app: &App,
+    old: &MicrosoftSettings,
+    new: &mut MicrosoftSettings,
+) -> Result<(), Fail> {
+    new.redirect_uri = redirect_uri(app);
+    let same_ids = (&old.tenant_id, &old.client_id) == (&new.tenant_id, &new.client_id);
+    if old.enabled && new.enabled && same_ids && test_valid_until(app, new)?.is_none() {
+        new.redirect_uri.clone_from(&old.redirect_uri);
+    }
+    Ok(())
 }
 
 fn guid(text: &str) -> Option<Uuid> {
@@ -183,6 +211,12 @@ pub struct Trial {
 }
 
 impl Trial {
+    /// False after a change of the address of the vault: then the test would try the old one.
+    #[must_use]
+    pub fn is_of_now(&self, app: &App) -> bool {
+        self.of.redirect_uri == redirect_uri(app)
+    }
+
     /// The change that notes a passed test.
     pub fn passed(&self, now: i64) -> Result<KvOp, Fail> {
         let of = self.of.clone();
@@ -200,12 +234,13 @@ pub fn services(
     s: &MicrosoftSettings,
     store: &Arc<SplitStore>,
     alerts: &Arc<dyn AlertSink>,
-) -> Option<(Arc<OidcService>, Trial)> {
+) -> (Option<Arc<OidcService>>, Option<Trial>) {
     if s.tenant_id.is_empty() && s.client_id.is_empty() && !s.enabled {
-        return None;
+        return (None, None);
     }
+    let tried = with_address_of_now(app, s);
     let trial_store = Arc::new(store.beside());
-    let make = |enabled: bool, store: Arc<dyn Store>| {
+    let make = |s: &MicrosoftSettings, enabled: bool, store: Arc<dyn Store>| {
         let of = OidcSettings {
             enabled,
             tenant_id: s.tenant_id.clone(),
@@ -216,25 +251,20 @@ pub fn services(
         let clock: Arc<dyn Clock> = Arc::clone(&app.hooks.clock);
         let by_role = Arc::new(ByRole(Arc::clone(&app.vault)));
         OidcService::new(&of, store, clock, by_role, Arc::clone(alerts))
+            .inspect_err(|e| {
+                let reason = match e {
+                    AuthError::Config(text) => text,
+                    other => other.audit_reason(),
+                };
+                tracing::error!(reason, address = %s.redirect_uri, "Microsoft is off for this address");
+            })
+            .ok()
     };
-    let both = make(s.enabled, store.clone())
-        .and_then(|real| Ok((real, make(true, trial_store.clone())?)));
-    match both {
-        Ok((real, service)) => {
-            let trial = Trial {
-                service,
-                of: s.clone(),
-                store: trial_store,
-            };
-            Some((Arc::new(real), trial))
-        }
-        Err(e) => {
-            let reason = match &e {
-                AuthError::Config(text) => text,
-                other => other.audit_reason(),
-            };
-            tracing::error!(reason, "Microsoft is off");
-            None
-        }
-    }
+    let real = make(s, s.enabled, store.clone()).map(Arc::new);
+    let trial = make(&tried, true, trial_store.clone()).map(|service| Trial {
+        service,
+        of: tried.clone(),
+        store: trial_store,
+    });
+    (real, trial)
 }

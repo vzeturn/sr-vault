@@ -139,6 +139,7 @@ impl Store {
         ok(&MicrosoftStatus {
             settings: x,
             test_valid_until: tested.then_some(now + 20 * HOUR),
+            next_redirect_uri: None,
             way_back,
         })
     }

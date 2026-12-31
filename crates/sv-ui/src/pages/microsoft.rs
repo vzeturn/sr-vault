@@ -25,7 +25,7 @@ pub fn page() -> impl IntoView {
     let changed = RwSignal::new(false);
     view! {
         {show(now, move |x: MicrosoftStatus| view! {
-            {ids(x.settings.clone(), now, changed)}
+            {ids(x.settings.clone(), x.next_redirect_uri.clone(), now, changed)}
             {trial(&x, changed)}
             {switch(x, saml, now, changed)}
         })}
@@ -36,6 +36,7 @@ pub fn page() -> impl IntoView {
 
 fn ids(
     stored: MicrosoftSettings,
+    next: Option<String>,
     now: Fetch<MicrosoftStatus>,
     changed: RwSignal<bool>,
 ) -> impl IntoView {
@@ -43,6 +44,9 @@ fn ids(
     let before = StoredValue::new((stored.tenant_id.clone(), stored.client_id.clone()));
     let x = prefilled(PATH, stored);
     let (label, tenant, client) = (s(&x.label), s(&x.tenant_id), s(&x.client_id));
+    // On, and the vault has another address since: that one is to be registered, people still go over the tested one.
+    let moved = next.as_ref().map(|_| x.redirect_uri.clone());
+    let to_add = StoredValue::new(next.unwrap_or_else(|| x.redirect_uri.clone()));
     let redirect = StoredValue::new(x.redirect_uri);
     Effect::new(move |_| {
         let (t, c) = (tenant.get(), client.get());
@@ -92,7 +96,8 @@ fn ids(
             {field("label", k!(saml_label), label).hint(k!(saml_label_hint)).required().view()}
             {problem(wrong)}
             <h3>{t!(ms.redirect)}</h3>
-            {code_block(Signal::derive(move || redirect.get_value()), false)}
+            {moved.map(|used| notice("warn", view! { {t!(ms.moved)}" "<code>{used}</code> }))}
+            {code_block(Signal::derive(move || to_add.get_value()), false)}
             <ol class="numbered">
                 <li>{t!(ms.redirect_1)}</li>
                 <li>{t!(ms.redirect_2)}</li>
@@ -181,6 +186,7 @@ fn switch(
     ];
     let job = Job::new();
     let ending = RwSignal::new(false);
+    let moved = x.next_redirect_uri.is_some();
     let stored = StoredValue::new(x.settings);
     let set = move |enabled: bool| {
         job.run(
@@ -222,6 +228,11 @@ fn switch(
                     <h3>{t!(ms.back_title)}</h3>
                     <ol class="numbered"><li>{t!(ms.back_1)}</li><li>{t!(ms.back_2)}</li><li>{t!(ms.back_3)}</li></ol>
                     {refused}
+                    {moved.then(|| view! {
+                        <p>{t!(ms.move_text)}</p>
+                        <p><button type="button" class="btn primary" disabled=move || job.busy.get() || !still_counts(until, app().now())
+                            on:click=move |_| set(true)>{t!(ms.move_now)}</button></p>
+                    })}
                     <footer>{button("btn quiet-danger", k!(ms.off), move || ending.set(true))}</footer>
                     {move || ending.get().then(|| confirm(k!(ms.off_title), k!(ms.off_text), k!(ms.off), job,
                         Callback::new(move |()| ending.set(false)), Callback::new(move |()| set(false))))}

@@ -57,11 +57,18 @@ fn parts(url: &str) -> Option<(String, Option<u16>)> {
 
 /// A name that a browser can open: "10.0.2" is no address and no name.
 fn usable(name: &str) -> bool {
-    let numbers = name.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-    match name.parse::<IpAddr>() {
+    let good = match name.parse::<IpAddr>() {
         Ok(ip) => !ip.is_unspecified() && !ip.is_multicast(),
-        Err(_) => good_name(name) && !name.starts_with('*') && !numbers,
-    }
+        Err(_) => good_name(name) && !name.starts_with('*'),
+    };
+    good && as_browsers_write_it(name)
+}
+
+/// Browsers write some hosts in another way ("0x7f.1" becomes "127.0.0.1") and refuse others ("vault.10"). An identity
+/// provider would then see another address than the one that was told.
+fn as_browsers_write_it(host: &str) -> bool {
+    let told = format!("{}/", origin(host, None));
+    url::Url::parse(&told).is_ok_and(|u| u.as_str() == told)
 }
 
 fn origin(host: &str, port: Option<u16>) -> String {
@@ -142,7 +149,8 @@ impl Address {
     pub fn origin(&self, config: &Config) -> String {
         let told = self.get().url;
         if told.is_empty() {
-            let own = config.tls_names.first().map_or("localhost", String::as_str);
+            let (names, _) = config.machine_now();
+            let own = names.first().map_or("localhost", String::as_str);
             return origin(&tidy(own), None);
         }
         told
@@ -153,7 +161,8 @@ impl Address {
     #[must_use]
     pub fn wanted(&self, config: &Config) -> (Vec<String>, bool) {
         let told = self.get();
-        let (own, sure) = match config.tls_own_address.then(own_address) {
+        let (machine, with_own) = config.machine_now();
+        let (own, sure) = match with_own.then(own_address) {
             None => (None, true),
             Some(found) => (found.map(|a| a.to_string()), found.is_some()),
         };
@@ -161,7 +170,7 @@ impl Address {
         let mut out: Vec<String> = Vec::new();
         for name in first
             .into_iter()
-            .chain(config.names_now().iter().map(|n| tidy(n)))
+            .chain(machine.iter().map(|n| tidy(n)))
             .chain(own)
             .chain(told.names)
         {
