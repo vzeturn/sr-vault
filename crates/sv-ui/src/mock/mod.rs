@@ -4,6 +4,7 @@ mod answer;
 mod auth;
 mod data;
 mod extra;
+mod machines;
 mod probe;
 mod ready;
 mod second;

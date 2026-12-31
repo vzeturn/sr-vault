@@ -165,6 +165,8 @@ fn editor(
             cert_fingerprints: Vec::new(),
             token_ttl_secs: 900,
             enabled: true,
+            secret_days: None,
+            secret_max_uses: None,
         });
         job.run(
             move || {

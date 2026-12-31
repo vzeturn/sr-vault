@@ -426,8 +426,36 @@ dto!(
         token_ttl_secs: u32,
         enabled: bool,
         last_used: Option<TimeMs>,
+        /// Days a secret id lives, 0 for no end.
+        #[serde(default)]
+        secret_days: u32,
+        #[serde(default)]
+        secret_expires_at: Option<TimeMs>,
+        /// Sign-ins one secret id allows, 0 for no limit.
+        #[serde(default)]
+        secret_max_uses: u32,
+        #[serde(default)]
+        secret_uses: u32,
+        /// Until then the secret id before this one works too.
+        #[serde(default)]
+        previous_secret_until: Option<TimeMs>,
     }
 );
+dto!(
+    /// POST /machines/{id}/secret
+    pub struct MachineSecretInput {
+        overlap_hours: u32,
+    }
+);
+secret_dto!(
+    /// Answer of POST /machines/{id}/secret. Shown once.
+    pub struct MachineSecret {
+        role_id: String,
+        secret_id: String,
+        previous_until: Option<TimeMs>,
+    }
+);
+shown!(MachineSecret, role_id, previous_until);
 secret_dto!(
     /// Shown exactly once, at creation.
     pub struct MachineCredentials {

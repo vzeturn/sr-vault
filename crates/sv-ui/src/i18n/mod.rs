@@ -14,6 +14,7 @@ mod bak;
 mod code;
 mod help;
 mod live;
+mod machine;
 mod ms;
 mod place;
 mod ready;
@@ -33,6 +34,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             code::ALL,
             help::ALL,
             live::ALL,
+            machine::ALL,
             ms::ALL,
             place::ALL,
             ready::ALL,

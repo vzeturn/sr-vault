@@ -157,6 +157,7 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `PUT /api/v1/machines/{id}` | owner, administrator | yes | A machine never has a role, so its key is never the right of an owner. The AWS key of a machine is made here too. | `machines_and_who_may_touch_them` |
 | `DELETE /api/v1/machines/{id}` | owner, administrator | yes | A machine never has a role, so its key is never the right of an owner. The AWS key of a machine is made here too. | `machines_and_who_may_touch_them` |
 | `POST /api/v1/machines/{id}/credentials` | owner, administrator | yes | A machine never has a role, so its key is never the right of an owner. The AWS key of a machine is made here too. | `machines_and_who_may_touch_them` |
+| `POST /api/v1/machines/{id}/secret` | owner, administrator | yes | As for new credentials: a new secret id is a way to become that machine, so the same rights on its folders count. | `the_new_secret_of_a_machine_is_guarded` |
 | `GET /api/v1/app/secrets/{*name}` | machine | no | The core asks the grants of the machine. | `an_application_reads_its_secret` |
 | `POST /` | AWS key | no | The signature, then the grants of the machine. | `every_operation_is_checked_and_recorded` |
 | `GET /api/v1/audit` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |

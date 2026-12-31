@@ -26,7 +26,7 @@ pub fn at<T>(list: &mut [T], id: &str, key: fn(&T) -> &str) -> Result<usize, (u1
 }
 
 /// Joins what was sent with the fields the server adds.
-fn merge<T: DeserializeOwned>(json: &str, extra: Value) -> Result<T, (u16, &'static str)> {
+pub fn merge<T: DeserializeOwned>(json: &str, extra: Value) -> Result<T, (u16, &'static str)> {
     let mut v: Value = body(json)?;
     if let (Some(v), Value::Object(e)) = (v.as_object_mut(), extra) {
         v.extend(e);
@@ -196,31 +196,7 @@ impl Store {
             (_, ["approvals", rest @ ..]) => self.approval_routes(verb, rest, json, now),
             (_, ["audit", rest @ ..]) => self.audit_routes(verb, rest, query, now),
             (_, ["settings", rest @ ..]) => self.setting_routes(verb, rest, json, now),
-            (Get, ["machines"]) => page(&self.machines),
-            (Post, ["machines"]) => {
-                let id = format!("m-{}", self.number() % 100_000);
-                let m = merge(
-                    json,
-                    json!({ "id": id, "access_key_id": null, "last_used": null }),
-                )?;
-                self.machines.push(m);
-                self.credentials(&id)
-            }
-            (Post, ["machines", id, "credentials"]) => self.credentials(id),
-            (Put, ["machines", id]) => {
-                let i = at(&mut self.machines, id, |m| &m.id)?;
-                let old = &self.machines[i];
-                self.machines[i] = merge(
-                    json,
-                    json!({ "id": id, "access_key_id": old.access_key_id, "last_used": old.last_used }),
-                )?;
-                ok(&self.machines[i])
-            }
-            (Delete, ["machines", id]) => {
-                let i = at(&mut self.machines, id, |m| &m.id)?;
-                self.machines.remove(i);
-                NONE
-            }
+            (_, ["machines", rest @ ..]) => self.machine_routes(verb, rest, json, now),
             (Get, ["rotation-targets"]) => page(&self.targets),
             (Post | Put, ["rotation-targets", rest @ ..]) => {
                 let id = rest.first().map_or_else(
@@ -367,28 +343,6 @@ impl Store {
             .as_ref()
             .map(|m| m.display.clone())
             .unwrap_or_default()
-    }
-
-    fn credentials(&mut self, id: &str) -> Out {
-        let i = at(&mut self.machines, id, |m| &m.id)?;
-        let access_key_id = format!(
-            "SRV{}",
-            self.made_up(17)
-                .to_uppercase()
-                .replace(['-', '_', '+', '='], "7")
-        );
-        self.machines[i].access_key_id = Some(access_key_id.clone());
-        let machine = self.machines[i].clone();
-        let credentials = MachineCredentials {
-            role_id: machine.id.clone(),
-            secret_id: self.made_up(43),
-            access_key_id,
-            secret_access_key: self.made_up(40),
-        };
-        ok(&MachineCreated {
-            machine,
-            credentials,
-        })
     }
 
     fn dashboard(&self) -> Dashboard {

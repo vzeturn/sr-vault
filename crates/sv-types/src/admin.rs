@@ -195,6 +195,12 @@ dto!(
         cert_fingerprints: Vec<String>,
         token_ttl_secs: u32,
         enabled: bool,
+        /// Absent: 90 days for a new machine, else unchanged. 0: no end date.
+        #[serde(default)]
+        secret_days: Option<u32>,
+        /// Absent: no limit for a new machine, else unchanged. 0: no limit.
+        #[serde(default)]
+        secret_max_uses: Option<u32>,
     }
 );
 dto!(

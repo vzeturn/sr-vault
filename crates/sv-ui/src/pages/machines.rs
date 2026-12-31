@@ -7,7 +7,7 @@ use crate::logic::subnet_ok;
 use crate::state::app;
 use crate::ui::{
     Job, ago, blank, button, code_block, confirm, dialog, fetch, icon_text, notice, page_head,
-    show, table, tag,
+    show, table, tag, when,
 };
 use crate::util::{enc, lines};
 use crate::{k, t};
@@ -15,10 +15,17 @@ use leptos::prelude::*;
 use std::sync::Arc;
 use sv_types::*;
 
+/// What was just made and is shown one time.
+#[derive(Clone)]
+enum Made {
+    All(MachineCreated),
+    Secret(MachineSecret),
+}
+
 pub fn page() -> impl IntoView {
     let list = fetch::<Page<Machine>>(|| "/machines".into());
     let editing = RwSignal::new(None::<Option<Machine>>);
-    let made = RwSignal::new(None::<MachineCreated>);
+    let made = RwSignal::new(None::<Made>);
     let add = move || editing.set(Some(None));
     view! {
         {page_head(k!(nav_machines), k!(machines_lead),
@@ -29,7 +36,7 @@ pub fn page() -> impl IntoView {
             rows(p.items, editing).into_any()
         })}
         {move || editing.get().map(|m| editor(m, Callback::new(move |()| editing.set(None)),
-            Callback::new(move |new: Option<MachineCreated>| {
+            Callback::new(move |new: Option<Made>| {
                 editing.set(None);
                 made.set(new);
                 list.reload();
@@ -51,6 +58,7 @@ fn rows(list: Vec<Machine>, editing: RwSignal<Option<Option<Machine>>>) -> impl 
                     <td class="opt2">{if from.is_empty() { t!(any_address).into_any() } else { view! { <span class="mono">{from}</span> }.into_any() }}</td>
                     <td class="opt mono">{m.access_key_id}</td>
                     <td class="opt">{t(if cert { k!(with_cert) } else { k!(with_secret) })}</td>
+                    <td class="opt">{secret_state(m.secret_expires_at, m.secret_uses, m.secret_max_uses, m.previous_secret_until)}</td>
                     <td class="nowrap">{ago(m.last_used)}</td>
                     <td>{if m.enabled { tag("good", k!(enabled)) } else { tag("plain", k!(disabled)) }}</td>
                 </tr>
@@ -63,16 +71,32 @@ fn rows(list: Vec<Machine>, editing: RwSignal<Option<Option<Machine>>>) -> impl 
         (k!(col_addresses), "opt2"),
         (k!(access_key), "opt"),
         (k!(col_signin), "opt"),
+        (k!(machine.ends), "opt"),
         (k!(col_last_used), ""),
         (k!(col_state), ""),
     ];
     table(k!(nav_machines), heads, rows)
 }
 
+/// When the secret ends, how much of its number is used, and how long the one before still works.
+fn secret_state(ends: Option<i64>, uses: u32, max: u32, old: Option<i64>) -> impl IntoView {
+    let now = app().now();
+    let end = match ends {
+        None => t!(machine.no_end).into_any(),
+        Some(at) if at <= now => tag("bad", k!(machine.ended)).into_any(),
+        Some(at) => when(at).into_any(),
+    };
+    view! {
+        <div class="nowrap">{end}</div>
+        {(max > 0).then(|| view! { <div class="hint">{t!(machine.used)}" "{uses}"/"{max}</div> })}
+        {old.filter(|at| *at > now).map(|at| view! { <div class="hint">{t!(machine.old_until)}" "{when(at)}</div> })}
+    }
+}
+
 fn editor(
     old: Option<Machine>,
     close: Callback<()>,
-    done: Callback<Option<MachineCreated>>,
+    done: Callback<Option<Made>>,
 ) -> impl IntoView {
     let id = StoredValue::new(old.as_ref().map(|m| m.id.clone()));
     let is_new = old.is_none();
@@ -89,11 +113,17 @@ fn editor(
     );
     let ttl = RwSignal::new(old.as_ref().map_or(900, |m| m.token_ttl_secs).to_string());
     let on = RwSignal::new(old.as_ref().is_none_or(|m| m.enabled));
+    let days = RwSignal::new(old.as_ref().map_or(90, |m| m.secret_days).to_string());
+    let uses = RwSignal::new(old.as_ref().map_or(0, |m| m.secret_max_uses).to_string());
+    let overlap = RwSignal::new("1".to_owned());
     let job = Job::new();
     let renew = Job::new();
     let removing = RwSignal::new(false);
     let cidrs_ok = move || cidrs.with(|c| lines(c).iter().all(|l| subnet_ok(l)));
     let ttl_ok = move || ttl.with(|t| t.parse::<u32>().is_ok_and(|n| (60..=86_400).contains(&n)));
+    let days_ok = move || days.with(|d| d.parse::<u32>().is_ok_and(|n| n <= 3650));
+    let uses_ok = move || uses.with(|u| u.parse::<u32>().is_ok());
+    let overlap_ok = move || overlap.with(|h| h.parse::<u32>().is_ok_and(|n| n <= 24));
     let path = move || {
         id.get_value()
             .map(|i| format!("/machines/{}", enc(&i)))
@@ -101,7 +131,7 @@ fn editor(
     };
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
-        if !(cidrs_ok() && ttl_ok()) {
+        if !(cidrs_ok() && ttl_ok() && days_ok() && uses_ok()) {
             return;
         }
         let body = Arc::new(MachineInput {
@@ -110,6 +140,8 @@ fn editor(
             cert_fingerprints: lines(&certs.get_untracked()),
             token_ttl_secs: ttl.get_untracked().parse().unwrap_or(900),
             enabled: on.get_untracked(),
+            secret_days: days.get_untracked().parse().ok(),
+            secret_max_uses: uses.get_untracked().parse().ok(),
         });
         job.run(
             move || {
@@ -118,7 +150,7 @@ fn editor(
                     if path.is_empty() {
                         api::post::<_, MachineCreated>("/machines", &*body)
                             .await
-                            .map(Some)
+                            .map(|new| Some(Made::All(new)))
                     } else {
                         api::send::<_, Machine>(Verb::Put, &path, &*body)
                             .await
@@ -137,7 +169,21 @@ fn editor(
             move || async move {
                 api::post::<_, MachineCreated>(&format!("{}/credentials", path()), &()).await
             },
-            move |r| done.run(Some(r)),
+            move |r| done.run(Some(Made::All(r))),
+        );
+    };
+    let new_secret = move |_| {
+        if !overlap_ok() {
+            return;
+        }
+        renew.run(
+            move || async move {
+                let body = MachineSecretInput {
+                    overlap_hours: overlap.get_untracked().parse().unwrap_or(0),
+                };
+                api::post::<_, MachineSecret>(&format!("{}/secret", path()), &body).await
+            },
+            move |r| done.run(Some(Made::Secret(r))),
         );
     };
     let remove = Callback::new(move |()| {
@@ -158,8 +204,18 @@ fn editor(
                 {field("m-cert", k!(machine_certs), certs).area(2).mono().hint(k!(machine_certs_hint)).view()}
                 {field("m-ttl", k!(machine_ttl), ttl).number().hint(k!(machine_ttl_hint)).required().view()}
                 {problem(move || (!ttl_ok()).then_some(k!(machine_ttl_bad)))}
+                {field("m-days", k!(machine.days), days).number().hint(k!(machine.days_hint)).required().view()}
+                {problem(move || (!days_ok()).then_some(k!(machine.days_bad)))}
+                {field("m-uses", k!(machine.uses), uses).number().hint(k!(machine.uses_hint)).required().view()}
+                {problem(move || (!uses_ok()).then_some(k!(machine.uses_bad)))}
                 {check("m-on", k!(enabled), on, Some(k!(machine_on_hint)))}
                 {(!is_new).then(|| view! {
+                    <div class="more">
+                        {field("m-overlap", k!(machine.overlap), overlap).number().hint(k!(machine.overlap_hint)).view()}
+                        {problem(move || (!overlap_ok()).then_some(k!(machine.overlap_bad)))}
+                        <button type="button" class="btn" on:click=new_secret>{t!(machine.new_secret)}</button>
+                        <p class="hint">{t!(machine.new_secret_hint)}</p>
+                    </div>
                     <div class="more">
                         {icon_text("btn", Icon::Rotate, k!(machine_renew), new_keys)}
                         {icon_text("btn quiet-danger", Icon::Trash, k!(remove), move || removing.set(true))}
@@ -175,12 +231,30 @@ fn editor(
     }
 }
 
-/// The credentials, shown one time.
-fn once(m: MachineCreated, close: Callback<()>) -> impl IntoView {
+/// The credentials, or only the new secret, shown one time.
+fn once(made: Made, close: Callback<()>) -> impl IntoView {
     let kept = RwSignal::new(false);
-    let c = &m.credentials;
     let part = |label, value: String| {
         view! { <dt>{t(label)}</dt><dd>{code_block(Signal::derive(move || value.clone()), true)}</dd> }
+    };
+    let (parts, old_until) = match &made {
+        Made::All(m) => {
+            let c = &m.credentials;
+            let parts = vec![
+                (k!(cred_role), c.role_id.clone()),
+                (k!(cred_secret), c.secret_id.clone()),
+                (k!(access_key), c.access_key_id.clone()),
+                (k!(cred_aws_secret), c.secret_access_key.clone()),
+            ];
+            (parts, None)
+        }
+        Made::Secret(m) => {
+            let parts = vec![
+                (k!(cred_role), m.role_id.clone()),
+                (k!(cred_secret), m.secret_id.clone()),
+            ];
+            (parts, m.previous_until)
+        }
     };
     // Escape does nothing until the person has confirmed: these values cannot be shown again.
     let guarded = Callback::new(move |()| {
@@ -195,11 +269,9 @@ fn once(m: MachineCreated, close: Callback<()>) -> impl IntoView {
         view! {
             {notice("warn", t!(once_text))}
             <dl class="once">
-                {part(k!(cred_role), c.role_id.clone())}
-                {part(k!(cred_secret), c.secret_id.clone())}
-                {part(k!(access_key), c.access_key_id.clone())}
-                {part(k!(cred_aws_secret), c.secret_access_key.clone())}
+                {parts.into_iter().map(|(label, value)| part(label, value)).collect_view()}
             </dl>
+            {old_until.map(|at| view! { <p>{t!(machine.old_until)}" "{when(at)}</p> })}
             {check("kept", k!(once_kept), kept, None)}
             <footer>
                 <button type="button" class="btn primary" disabled=move || !kept.get() on:click=move |_| close.run(())>{t!(close)}</button>

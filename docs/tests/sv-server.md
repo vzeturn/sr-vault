@@ -611,3 +611,10 @@ Attacks:
   services; the test tries the new one; a save moves people only after that test has passed. The certificate holds the host of every
   sign-in address in use (Microsoft, SAML) as long as it is in use.
 - AD5 The address cannot be written: 500, the old one stays, and the audit has a record of the failure.
+
+## Secret of a machine (tests/it/machine_identity.rs)
+| No. | Case | Expected |
+|---|---|---|
+| MI1 | `POST /machines/{id}/secret` as auditor, without CSRF token, without step-up | refused, the secret stays |
+| MI2 | Right call with overlap; the list of machines | old and new secret sign in; the list says when it ends and how many sign-ins were used |
+| MI3 | Secret past its limit at the sign-in route | the same 401 `bad_credentials`; the audit has the reason |

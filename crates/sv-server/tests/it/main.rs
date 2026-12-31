@@ -7,6 +7,7 @@
 )]
 mod address;
 mod idp;
+mod machine_identity;
 mod pages;
 mod people;
 mod rights;

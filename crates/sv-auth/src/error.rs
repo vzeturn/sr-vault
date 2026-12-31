@@ -35,6 +35,8 @@ refusals! {
     CsrfMismatch => "csrf_mismatch",
     StepUpMismatch => "step_up_mismatch",
     MachineDisabled => "machine_disabled",
+    SecretExpired => "secret_expired",
+    SecretUsedUp => "secret_used_up",
     AddressNotAllowed => "address_not_allowed",
     CertificateUnknown => "certificate_unknown",
     CertificateOutOfDate => "certificate_out_of_date",
