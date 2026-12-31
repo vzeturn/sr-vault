@@ -182,3 +182,27 @@ machine itself, which no role of the vault gives. The test above checks only tha
 | The daily look at the certificate | the server | no | Renews only its own certificate, never an imported one. | `the_daily_look_does_not_undo_an_import` |
 | A link that waits ends | the server | no | Only closes. | `a_link_that_waits_can_be_refused_and_ends_by_itself` |
 | Records go to syslog | the server | no | Sends to the target that an owner set. | `every_record_arrives_once_and_in_order` |
+
+## Rotation and services
+
+| Action | Who | Fresh code | Why | Test |
+|--------|-----|------------|-----|------|
+| `GET /api/v1/services` | every person | no | Names and kinds only, to choose one for a secret. | none yet |
+| `POST /api/v1/services` | owner, administrator | yes | Needs `reveal` on both logins of the service: a password is sent to the server that is named here. | `rights_and_refusals` |
+| `GET /api/v1/services/{id}` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/services/{id}` | owner, administrator | yes | As for a new service. | `rights_and_refusals` |
+| `DELETE /api/v1/services/{id}` | owner, administrator | yes | Removes the registration, not a secret. | `rights_and_refusals` |
+| `POST /api/v1/services/{id}/probe` | owner, administrator | no | Reads the certificate, sends no password. | `rights_and_refusals` |
+| `POST /api/v1/services/{id}/trust` | owner, administrator | yes | Decides which certificate gets a password. | `rights_and_refusals` |
+| `GET /api/v1/services/{id}/reports` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/services/{id}/check` | owner, administrator | no | Signs in only after trust, changes nothing. | `rights_and_refusals` |
+| `POST /api/v1/services/{id}/trial` | owner, administrator | yes | Changes the password of the trial login only. | `rights_and_refusals` |
+| `GET /api/v1/rotation/denied` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/rotation/denied` | owner, administrator | yes | Adds names; the fixed names cannot be removed. | `rights_and_refusals` |
+| `POST /api/v1/credentials/check` | every person | no | The handler asks for `write` at this name. | none yet |
+| `POST /api/v1/secrets/{id}/service` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |
+| `GET /api/v1/secrets/{id}/rotation` | every person | no | The core asks the grants of the person for the folder. | none yet |
+| `PUT /api/v1/secrets/{id}/rotation` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |
+| `DELETE /api/v1/secrets/{id}/rotation` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |
+| `POST /api/v1/secrets/{id}/rotate` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |
+| `GET /api/v1/secrets/{id}/consumers` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |

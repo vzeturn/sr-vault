@@ -1,7 +1,7 @@
 //! All texts. One line per key: Vietnamese | English. "{name}" marks are filled in by `fill`.
 
 catalogue! {
-    [bak code help live ms place ready rec setup start]
+    [rot bak code help live ms place ready rec setup start]
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";
@@ -366,17 +366,17 @@ catalogue! {
     rotation_window: "Chỉ đổi trong khung giờ" | "Change only in a time window";
     window_from: "Bắt đầu lúc (giờ)" | "Start hour";
     window_hours: "Kéo dài (giờ)" | "Length in hours";
-    window_text: "Từ {from} đến {to}, theo giờ của máy chủ." | "From {from} to {to}, in the time zone of the server.";
+    window_text: "Từ {from} đến {to}, theo giờ của máy này." | "From {from} to {to}, in the time of this computer.";
     rotation_after: "Đổi sau khi có người xem" | "Change after someone has viewed it";
     rotation_after_hint: "Mật khẩu người đã thấy sẽ hết tác dụng." | "A password a person has seen stops working.";
-    rotation_bad: "Ngày: 1 đến 3650. Độ dài: 16 đến 128. Giờ bắt đầu: 0 đến 23. Kéo dài: 1 đến 24 giờ." | "Days: 1 to 3650. Length: 16 to 128. Start: 0 to 23. Window: 1 to 24 hours.";
+    rotation_bad: "Ngày: 1 đến 730. Độ dài: 16 đến 128. Giờ bắt đầu: 0 đến 23. Kéo dài: 1 đến 24 giờ." | "Days: 1 to 730. Length: 16 to 128. Start: 0 to 23. Window: 1 to 24 hours.";
     rotate_now: "Đổi ngay" | "Change now";
     rotate_now_text: "Đổi mật khẩu này ngay bây giờ, ngoài lịch." | "Change this password now, outside the plan.";
     rotation_started: "Đã bắt đầu đổi mật khẩu." | "The change has started.";
     strat_single: "Một tài khoản" | "One account";
     strat_two: "Hai tài khoản luân phiên" | "Two accounts in turn";
     strat_single_hint: "Đơn giản nhất. Kết nối mới có thể lỗi trong vài giây khi đang đổi." | "The simplest way. New connections may fail for a few seconds during the change.";
-    strat_two_hint: "Không gián đoạn. Cần hai tài khoản có quyền như nhau trên hệ thống đích." | "No interruption. Needs two accounts with the same rights on the target.";
+    strat_two_hint: "Không gián đoạn. Cần hai tài khoản có quyền như nhau; ghi tên tài khoản thứ hai vào trường alternate_username của bí mật." | "No interruption. Needs two accounts with the same rights; write the second one in the field alternate_username of the secret.";
     last_success: "Lần đổi gần nhất" | "Last change";
     next_run: "Lần tới" | "Next change";
     rot_idle: "Theo lịch" | "Planned";
@@ -385,21 +385,6 @@ catalogue! {
     rot_tested: "Đã thử xong" | "Tested";
     rot_finished: "Đã đổi" | "Done";
     rot_failed: "Bị lỗi" | "Failed";
-    targets: "Hệ thống đích" | "Target systems";
-    target: "Hệ thống đích" | "Target system";
-    targets_text: "Những hệ thống mà kho có thể đổi mật khẩu." | "Systems on which the vault can change passwords.";
-    targets_none: "Chưa có hệ thống đích" | "No target systems yet";
-    targets_none_text: "Thêm máy chủ cơ sở dữ liệu, máy Linux hoặc Active Directory." | "Add a database server, a Linux machine or Active Directory.";
-    targets_needed: "Trước tiên hãy thêm một hệ thống đích." | "Add a target system first.";
-    target_add: "Thêm hệ thống" | "Add system";
-    target_edit: "Sửa hệ thống" | "Edit system";
-    target_admin: "Tài khoản dùng để đổi" | "Account that makes the change";
-    target_admin_none: "Chính tài khoản đó tự đổi" | "Each account changes its own password";
-    target_admin_hint: "Chọn một bí mật có quyền đổi mật khẩu của tài khoản khác." | "Choose a secret that may change the passwords of other accounts.";
-    target_options: "Tùy chọn" | "Options";
-    target_options_hint: "Mỗi dòng một mục, ví dụ instance=PROD." | "One per line, for example instance=PROD.";
-    target_remove_title: "Xóa hệ thống này?" | "Remove this system?";
-    target_remove_text: "Các mật khẩu trên hệ thống này sẽ không được tự đổi nữa." | "Passwords on this system are no longer changed.";
     host: "Tên máy hoặc địa chỉ" | "Host name or address";
     port: "Cổng" | "Port";
     host_bad: "Nhập tên máy hoặc địa chỉ IP, và cổng từ 1 đến 65535." | "Enter a host name or IP address, and a port from 1 to 65535.";

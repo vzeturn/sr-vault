@@ -221,3 +221,58 @@ pub fn weakened(old: &SecretMeta, new: &SecretInput) -> Vec<Weakening> {
     .filter_map(|(yes, w)| yes.then_some(w))
     .collect()
 }
+
+/// The sentence for a reason code of the server. Anything else, also text an older version kept, gets one general
+/// sentence: the page never shows what came from the other side.
+pub fn rotation_reason(code: &str) -> crate::i18n::L {
+    use crate::k;
+    match code {
+        "account_blocked" => k!(rot.why_account_blocked),
+        "account_disabled" => k!(rot.why_account_disabled),
+        "account_locked" => k!(rot.why_account_locked),
+        "account_not_found" => k!(rot.why_account_not_found),
+        "account_taken" => k!(rot.why_account_taken),
+        "changed_meanwhile" => k!(rot.why_changed),
+        "clock_differs" => k!(rot.why_clock),
+        "config" => k!(rot.why_config),
+        "denied" => k!(rot.why_denied),
+        "denied_account" => k!(rot.why_denied_account),
+        "interrupted" => k!(rot.why_interrupted),
+        "missing_right" => k!(rot.why_missing_right),
+        "no_account" => k!(rot.why_no_account),
+        "no_answer" => k!(rot.why_no_answer),
+        "no_working_password" => k!(rot.why_no_password),
+        "not_checked" => k!(rot.why_not_checked),
+        "not_proven" => k!(rot.why_not_proven),
+        "not_ready" => k!(rot.why_not_ready),
+        "not_supported" => k!(rot.why_not_supported),
+        "password_policy" => k!(rot.why_policy),
+        "password_rejected" => k!(rot.why_rejected),
+        "privileged_account" => k!(rot.why_privileged),
+        "read_only" => k!(rot.why_read_only),
+        "refused" => k!(rot.why_refused),
+        "rotation_account_refused" => k!(rot.why_rotation_refused),
+        "rotation_account_stopped" => k!(rot.why_rotation_stopped),
+        "rotation_off" => k!(rot.why_off),
+        "sign_in_limit" => k!(rot.why_sign_in_limit),
+        "store" => k!(rot.why_store),
+        "tls_not_offered" => k!(rot.why_tls_not_offered),
+        "tls_not_trusted" => k!(rot.why_tls_not_trusted),
+        "too_recent" => k!(rot.why_too_recent),
+        "unreachable" => k!(rot.why_unreachable),
+        "busy" => k!(rot.why_busy),
+        "held" => k!(rot.why_held),
+        _ => k!(rot.why_other),
+    }
+}
+
+/// Hours between the clock of this computer and UTC at one moment, from their parts.
+pub fn hour_offset(local: [u32; 6], utc: [u32; 6]) -> i64 {
+    let minutes = |p: [u32; 6]| i64::from(p[3]) * 60 + i64::from(p[4]);
+    (minutes(local) - minutes(utc) + 30).div_euclid(60)
+}
+
+/// An hour of the day moved by some hours.
+pub fn shift_hour(hour: u8, by: i64) -> u8 {
+    u8::try_from((i64::from(hour) + by).rem_euclid(24)).unwrap_or(0)
+}

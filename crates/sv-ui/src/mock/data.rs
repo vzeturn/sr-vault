@@ -1,5 +1,6 @@
 //! Made-up data. No name, address or value here belongs to a real system.
 use super::extra::{audit, network, settings};
+use super::rotation::Rot;
 use super::second::Second;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -17,9 +18,8 @@ pub struct Store {
     pub shares_given: u8,
     pub me: Option<Me>,
     pub secrets: Vec<SecretMeta>,
-    pub rotations: BTreeMap<Id, RotationConfig>,
+    pub rot: Rot,
     pub machines: Vec<Machine>,
-    pub targets: Vec<RotationTarget>,
     pub approvals: Vec<Approval>,
     pub grants: Vec<Grant>,
     pub accounts: Vec<LocalAccount>,
@@ -272,9 +272,8 @@ impl Store {
                     .map(|(i, r)| secret(i, r, now))
                     .collect()
             },
-            rotations: BTreeMap::new(),
+            rot: Rot::default(),
             machines: if empty { vec![] } else { machines(now) },
-            targets: if empty { vec![] } else { targets() },
             approvals: if empty { vec![] } else { approvals(now) },
             grants: if empty { vec![] } else { grants(now) },
             accounts: if empty { vec![] } else { accounts(now) },
@@ -323,26 +322,7 @@ impl Store {
             linking: None,
             run: None,
         };
-        for (name, target, driver) in ROTATED {
-            if let Some(m) = s.secrets.iter().find(|m| m.name == *name) {
-                s.rotations.insert(
-                    m.id.clone(),
-                    RotationConfig {
-                        driver: *driver,
-                        strategy: if *target == "t-1" {
-                            RotationStrategy::AlternatingUsers
-                        } else {
-                            RotationStrategy::SingleUser
-                        },
-                        target_id: (*target).into(),
-                        interval_days: 30,
-                        window: Some((2, 3)),
-                        password_length: 32,
-                        after_reveal: true,
-                    },
-                );
-            }
-        }
+        s.rot = Rot::seed(scene, &mut s.secrets, now);
         s.second = Second::new(empty, &s.secrets, now);
         if !super::setup::signed_out(scene) {
             s.sign_in(now, scene == "noperm");
@@ -400,18 +380,6 @@ pub fn hash(n: u64) -> String {
         .collect()
 }
 
-const ROTATED: &[(&str, &str, RotationDriver)] = &[
-    ("erp/prod/sql-app", "t-1", RotationDriver::Mssql),
-    (
-        "ha-tang/ad/svc-backup",
-        "t-3",
-        RotationDriver::ActiveDirectory,
-    ),
-    ("ha-tang/linux/web-01-root", "t-4", RotationDriver::Linux),
-    ("kho-du-lieu/pg-etl", "t-2", RotationDriver::Postgres),
-    ("kho-du-lieu/pg-bao-cao", "t-2", RotationDriver::Postgres),
-];
-
 fn secret(i: usize, r: &Row, now: i64) -> SecretMeta {
     let (
         name,
@@ -424,30 +392,6 @@ fn secret(i: usize, r: &Row, now: i64) -> SecretMeta {
         require_reason,
         require_approval,
     ) = *r;
-    let rotation = ROTATED
-        .iter()
-        .find(|(n, ..)| *n == name)
-        .map(|(_, _, driver)| {
-            let failed = name == "ha-tang/ad/svc-backup";
-            RotationSummary {
-                driver: *driver,
-                state: if failed {
-                    RotationState::Failed
-                } else {
-                    RotationState::Finished
-                },
-                last_success: Some(now - changed * DAY - 5 * HOUR),
-                next_run: Some(
-                    now + if failed {
-                        40 * MINUTE
-                    } else {
-                        (30 - changed) * DAY
-                    },
-                ),
-                last_error: failed
-                    .then(|| "0000052D: password does not meet the policy of the domain".into()),
-            }
-        });
     SecretMeta {
         id: format!("s-{}", i + 1),
         name: name.into(),
@@ -473,7 +417,7 @@ fn secret(i: usize, r: &Row, now: i64) -> SecretMeta {
         deleted_at: None,
         require_reason,
         require_approval,
-        rotation,
+        rotation: None,
         // Its values stay hidden, but it may be changed: a change of it waits for approval.
         allowed: if name == "web/thanh-toan/webhook" {
             vec![List, Write]
@@ -549,62 +493,6 @@ fn machines(now: i64) -> Vec<Machine> {
             false,
             true,
             false,
-            None,
-        ),
-    ]
-}
-
-fn targets() -> Vec<RotationTarget> {
-    let one = |id: &str,
-               name: &str,
-               driver,
-               host: &str,
-               port,
-               options: &[(&str, &str)],
-               admin: Option<&str>| RotationTarget {
-        id: id.into(),
-        name: name.into(),
-        driver,
-        host: host.into(),
-        port,
-        options: tags(options),
-        admin_secret_id: admin.map(Into::into),
-    };
-    vec![
-        one(
-            "t-1",
-            "SQL Server ERP",
-            RotationDriver::Mssql,
-            "sql-erp.corp.example",
-            1433,
-            &[("instance", "PROD")],
-            Some("s-2"),
-        ),
-        one(
-            "t-2",
-            "PostgreSQL báo cáo",
-            RotationDriver::Postgres,
-            "pg01.corp.example",
-            5432,
-            &[],
-            None,
-        ),
-        one(
-            "t-3",
-            "Active Directory",
-            RotationDriver::ActiveDirectory,
-            "dc01.corp.example",
-            636,
-            &[("ou", "Dich vu")],
-            Some("s-6"),
-        ),
-        one(
-            "t-4",
-            "Máy web Linux",
-            RotationDriver::Linux,
-            "web-01.corp.example",
-            22,
-            &[],
             None,
         ),
     ]

@@ -41,6 +41,7 @@ pub mod restore;
 pub mod routes;
 pub mod schedule;
 pub mod server;
+pub mod services;
 pub mod settings;
 pub mod setup;
 pub mod space;

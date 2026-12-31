@@ -1,54 +1,135 @@
-//! Rotation plan of one secret, and "change now".
+//! Automatic rotation of one secret, switched on and off at the secret itself, and "change now".
 use crate::api::{self, Verb};
 use crate::forms::{check, choice, dialog_end, field, problem};
-use crate::i18n::{fill, tx};
+use crate::i18n::{fill, t, tx};
 use crate::icons::Icon;
 use crate::labels;
+use crate::logic::{hour_offset, rotation_reason, shift_hour};
 use crate::state::app;
-use crate::ui::{Fetch, Job, Load, dialog, fail_text, fetch, icon_text, notice, skeleton};
-use crate::util::enc;
+use crate::ui::{Job, Load, dialog, fail_text, fetch, icon_text, notice, skeleton};
+use crate::util::{enc, local_parts, utc_parts};
 use crate::{k, t};
 use leptos::prelude::*;
+use std::sync::Arc;
 use sv_types::*;
 
+/// The form. Hours are those of this computer; the vault keeps them in UTC.
+#[derive(Clone, Copy)]
+struct Plan {
+    on: RwSignal<bool>,
+    service: RwSignal<String>,
+    strategy: RwSignal<RotationStrategy>,
+    days: RwSignal<String>,
+    length: RwSignal<String>,
+    window: RwSignal<bool>,
+    from: RwSignal<String>,
+    hours: RwSignal<String>,
+    after: RwSignal<bool>,
+    offset: i64,
+}
+
+fn number(s: RwSignal<String>, r: std::ops::RangeInclusive<u16>) -> Option<u16> {
+    s.with(|t| t.trim().parse::<u16>().ok())
+        .filter(|n| r.contains(n))
+}
+
+impl Plan {
+    fn new(old: Option<&RotationConfig>, service: String) -> Self {
+        // The clock ticks: read without untrack it would build the form again and lose what was typed.
+        let now = untrack(|| app().now());
+        let offset = hour_offset(local_parts(now), utc_parts(now));
+        let window = old.and_then(|c| c.window);
+        let (from, hours) = window.map_or((2, 3), |(at, len)| (shift_hour(at, offset), len));
+        Plan {
+            on: RwSignal::new(old.is_some()),
+            service: RwSignal::new(service),
+            strategy: RwSignal::new(old.map_or(RotationStrategy::SingleUser, |c| c.strategy)),
+            days: RwSignal::new(old.map_or(30, |c| c.interval_days).to_string()),
+            length: RwSignal::new(old.map_or(32, |c| c.password_length).to_string()),
+            window: RwSignal::new(old.is_none_or(|c| c.window.is_some())),
+            from: RwSignal::new(from.to_string()),
+            hours: RwSignal::new(hours.to_string()),
+            after: RwSignal::new(old.is_some_and(|c| c.after_reveal)),
+            offset,
+        }
+    }
+
+    /// None: something in the form is not right.
+    fn config(self) -> Option<RotationConfig> {
+        let window = if self.window.get() {
+            let hour = |s, r| number(s, r).and_then(|n| u8::try_from(n).ok());
+            let at = shift_hour(hour(self.from, 0..=23)?, -self.offset);
+            Some((at, hour(self.hours, 1..=24)?))
+        } else {
+            None
+        };
+        Some(RotationConfig {
+            driver: RotationDriver::Mssql,
+            strategy: self.strategy.get(),
+            target_id: self.service.get(),
+            interval_days: number(self.days, 1..=730)?,
+            window,
+            password_length: number(self.length, 16..=128)?,
+            after_reveal: self.after.get(),
+        })
+    }
+
+    fn view(self, services: Vec<ServiceItem>) -> impl IntoView {
+        let two = move || self.strategy.get() == RotationStrategy::AlternatingUsers;
+        view! {
+            <div class="field">
+                <label for="r-service">{t!(rot.service)}</label>
+                <select id="r-service" on:change=move |e| self.service.set(event_target_value(&e))>
+                    <option value="">{t!(rot.pick)}</option>
+                    {services.into_iter().map(|s| {
+                        let here = self.service.with_untracked(|x| *x == s.id);
+                        view! { <option value=s.id selected=here>{s.name}</option> }
+                    }).collect_view()}
+                </select>
+            </div>
+            {choice("r-strategy", k!(rotation_strategy), self.strategy, labels::options(labels::strategy))}
+            <p class="hint">{move || if two() { tx().strat_two_hint } else { tx().strat_single_hint }}</p>
+            <div class="row">
+                {field("r-days", k!(rotation_days), self.days).number().required().view()}
+                {field("r-length", k!(password_length), self.length).number().required().view()}
+            </div>
+            {check("r-window", k!(rotation_window), self.window, None)}
+            {move || self.window.get().then(|| view! {
+                <div class="row">
+                    {field("r-from", k!(window_from), self.from).number().required().view()}
+                    {field("r-hours", k!(window_hours), self.hours).number().required().view()}
+                </div>
+                <p class="hint">{move || {
+                    let (f, h) = (number(self.from, 0..=23)?, number(self.hours, 1..=24)?);
+                    Some(fill(tx().window_text, &[("from", &format!("{f:02}:00")), ("to", &format!("{:02}:00", (f + h) % 24))]))
+                }}</p>
+            })}
+            {check("r-after", k!(rotation_after), self.after, Some(k!(rotation_after_hint)))}
+            {problem(move || self.config().is_none().then_some(k!(rotation_bad)))}
+        }
+    }
+}
+
 pub fn dialog_for(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl IntoView {
-    let has = m.rotation.is_some();
     let base = StoredValue::new(format!("/secrets/{}", enc(&m.id)));
-    let now = fetch::<Option<RotationConfig>>(move || format!("{}/rotation", base.get_value()));
-    let targets = fetch::<Page<RotationTarget>>(|| "/rotation-targets".into());
+    let now = fetch::<RotationView>(move || format!("{}/rotation", base.get_value()));
+    let services = fetch::<Page<ServiceItem>>(|| "/services".into());
     let run = Job::new();
-    let rotate = move || {
-        run.run(
-            move || async move {
-                api::post::<_, ()>(&format!("{}/rotate", base.get_value()), &()).await
-            },
-            move |()| {
-                app().say(true, k!(rotation_started));
-                updated.run(());
-                close.run(());
-            },
-        );
-    };
+    let done = Callback::new(move |said: crate::i18n::L| {
+        app().say(true, said);
+        updated.run(());
+        close.run(());
+    });
     dialog(
         k!(rotation_plan),
         "",
         close,
         view! {
-            {has.then(|| view! {
-                <div class="run-now">
-                    <p>{t!(rotate_now_text)}</p>
-                    <button type="button" class="btn dark" disabled=move || run.busy.get() on:click=move |_| rotate()>{t!(rotate_now)}</button>
-                </div>
-                {run.error_line()}
-            })}
-            {move || match (now.data.get(), targets.data.get()) {
-                (Load::Ready(c), Load::Ready(p)) if !p.items.is_empty() => form(c, p.items, base, close, updated).into_any(),
-                (Load::Ready(_), Load::Ready(_)) => view! {
-                    <p>{t!(targets_needed)}</p><p><a class="btn" href="#/rotation" on:click=move |_| close.run(())>{t!(targets)}</a></p>
-                }.into_any(),
+            {move || match (now.data.get(), services.data.get()) {
+                (Load::Ready(v), Load::Ready(p)) => body(v, p.items, base, close, done, run).into_any(),
                 (Load::Fail(e), _) | (_, Load::Fail(e)) => view! {
                     {notice("bad", fail_text(e))}
-                    {icon_text("btn", Icon::Rotate, k!(retry), move || { retry(now); retry(targets); })}
+                    {icon_text("btn", Icon::Rotate, k!(retry), move || { now.reload(); services.reload(); })}
                 }.into_any(),
                 _ => skeleton().into_any(),
             }}
@@ -56,113 +137,141 @@ pub fn dialog_for(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> 
     )
 }
 
-fn retry<T: Clone + Send + Sync + 'static>(f: Fetch<T>) {
-    f.reload();
+/// What a save did: false when the service does not accept the stored login.
+async fn save(
+    base: String,
+    attach: bool,
+    config: Arc<RotationConfig>,
+) -> Result<Option<CredentialCheck>, api::Fail> {
+    if attach {
+        let input = AttachService {
+            service_id: Some(config.target_id.clone()),
+            options: Default::default(),
+        };
+        let answer: CredentialCheck = api::post(&format!("{base}/service"), &input).await?;
+        if !answer.valid {
+            return Ok(Some(answer));
+        }
+    }
+    let path = format!("{base}/rotation");
+    api::send::<_, RotationConfig>(Verb::Put, &path, &*config).await?;
+    Ok(None)
 }
 
-fn form(
-    old: Option<RotationConfig>,
-    targets: Vec<RotationTarget>,
+fn body(
+    v: RotationView,
+    services: Vec<ServiceItem>,
     base: StoredValue<String>,
     close: Callback<()>,
-    updated: Callback<()>,
+    done: Callback<crate::i18n::L>,
+    run: Job,
 ) -> impl IntoView {
-    let at = old
+    let bound = v.service.clone();
+    let here = bound
         .as_ref()
-        .and_then(|c| targets.iter().position(|x| x.id == c.target_id))
-        .unwrap_or(0);
-    let target = RwSignal::new(at);
-    let list = StoredValue::new(targets.clone());
-    let strategy = RwSignal::new(
-        old.as_ref()
-            .map_or(RotationStrategy::SingleUser, |c| c.strategy),
-    );
-    let days = RwSignal::new(old.as_ref().map_or(30, |c| c.interval_days).to_string());
-    let length = RwSignal::new(old.as_ref().map_or(32, |c| c.password_length).to_string());
-    let window = RwSignal::new(old.as_ref().is_none_or(|c| c.window.is_some()));
-    let (from, hours) = old.as_ref().and_then(|c| c.window).unwrap_or((2, 3));
-    let (from, hours) = (
-        RwSignal::new(from.to_string()),
-        RwSignal::new(hours.to_string()),
-    );
-    let after = RwSignal::new(old.as_ref().is_some_and(|c| c.after_reveal));
-    let job = Job::new();
-    let within = |s: RwSignal<String>, r: std::ops::RangeInclusive<u16>| {
-        s.with(|t| t.parse::<u16>().is_ok_and(|n| r.contains(&n)))
-    };
-    let ok = move || {
-        within(days, 1..=3650)
-            && within(length, 16..=128)
-            && (!window.get() || (within(from, 0..=23) && within(hours, 1..=24)))
-    };
+        .map(|s| s.service_id.clone())
+        .unwrap_or_default();
+    let usable: Vec<ServiceItem> = services
+        .into_iter()
+        .filter(|s| s.state == ServiceState::Ready || s.id == here)
+        .collect();
+    if bound.is_none() && usable.is_empty() {
+        return view! {
+            {notice("info", t!(rot.no_service))}
+            <p><a class="btn" href="#/rotation/services" on:click=move |_| close.run(())>{t!(rot.to_services)}</a></p>
+        }
+        .into_any();
+    }
+    let only = (usable.len() == 1).then(|| usable[0].id.clone());
+    let first = bound.as_ref().map(|s| s.service_id.clone()).or(only);
+    let plan = Plan::new(v.config.as_ref(), first.unwrap_or_default());
+    let was_on = v.config.is_some();
+    let stale = v.refused.as_deref() == Some("not_checked");
+    let bound_id = StoredValue::new(here);
+    let refused = RwSignal::new(None::<CredentialCheck>);
+    let (job, off) = (Job::new(), Job::new());
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
-        let Some(chosen) = list
-            .with_value(|l| l.get(target.get_untracked()).cloned())
-            .filter(|_| ok())
-        else {
+        refused.set(None);
+        if !plan.on.get_untracked() {
+            if !was_on {
+                close.run(());
+                return;
+            }
+            job.run(
+                move || async move {
+                    api::delete(&format!("{}/rotation", base.get_value())).await?;
+                    Ok(None::<CredentialCheck>)
+                },
+                move |_| done.run(k!(saved)),
+            );
+            return;
+        }
+        let Some(config) = untrack(|| plan.config()).filter(|c| !c.target_id.is_empty()) else {
             return;
         };
-        let num = |s: RwSignal<String>| s.get_untracked().parse::<u16>().unwrap_or(0);
-        let body = std::sync::Arc::new(RotationConfig {
-            driver: chosen.driver,
-            strategy: strategy.get_untracked(),
-            target_id: chosen.id,
-            interval_days: num(days),
-            window: window
-                .get_untracked()
-                .then(|| (num(from) as u8, num(hours) as u8)),
-            password_length: num(length),
-            after_reveal: after.get_untracked(),
-        });
+        let attach = stale || bound_id.with_value(|b| *b != config.target_id);
+        let config = Arc::new(config);
         job.run(
-            move || {
-                let body = body.clone();
-                async move {
-                    api::send::<_, RotationConfig>(
-                        Verb::Put,
-                        &format!("{}/rotation", base.get_value()),
-                        &*body,
-                    )
-                    .await
-                }
-            },
-            move |_| {
-                app().say(true, k!(saved));
-                updated.run(());
-                close.run(());
+            move || save(base.get_value(), attach, config.clone()),
+            move |answer: Option<CredentialCheck>| match answer {
+                Some(a) => refused.set(Some(a)),
+                None => done.run(k!(saved)),
             },
         );
     };
-    let two = Memo::new(move |_| strategy.get() == RotationStrategy::AlternatingUsers);
+    let rotate = move || {
+        run.run(
+            move || async move {
+                api::post::<_, ()>(&format!("{}/rotate", base.get_value()), &()).await
+            },
+            move |()| done.run(k!(rotation_started)),
+        );
+    };
+    let unbind = move || {
+        off.run(
+            move || async move {
+                let input = AttachService {
+                    service_id: None,
+                    options: Default::default(),
+                };
+                api::post::<_, ()>(&format!("{}/service", base.get_value()), &input).await
+            },
+            move |()| done.run(k!(saved)),
+        );
+    };
+    let why = v
+        .refused
+        .filter(|_| bound.is_some())
+        .map(|c| rotation_reason(&c));
+    let usable = StoredValue::new(usable);
     view! {
+        {bound.as_ref().map(|s| view! {
+            <p>{t!(rot.service)}": "<strong>{s.service_name.clone()}</strong>", "{t!(rot.account)}": "<span class="mono">{s.account.clone()}</span></p>
+        })}
+        {why.map(|w| notice("bad", t(w)))}
+        {was_on.then(|| view! {
+            <div class="run-now">
+                <p>{t!(rotate_now_text)}</p>
+                <button type="button" class="btn dark" disabled=move || run.busy.get() on:click=move |_| rotate()>{t!(rotate_now)}</button>
+            </div>
+            {run.error_line()}
+        })}
         <form on:submit=send>
-            <div class="field">
-                <label for="r-target">{t!(target)}</label>
-                <select id="r-target" on:change=move |e| target.set(event_target_value(&e).parse().unwrap_or(0))>
-                    {targets.into_iter().enumerate().map(|(i, x)| view! { <option value=i.to_string() selected=i == at>{x.name}</option> }).collect_view()}
-                </select>
-            </div>
-            {choice("r-strategy", k!(rotation_strategy), strategy, labels::options(labels::strategy))}
-            <p class="hint">{move || if two.get() { tx().strat_two_hint } else { tx().strat_single_hint }}</p>
-            <div class="row">
-                {field("r-days", k!(rotation_days), days).number().required().view()}
-                {field("r-length", k!(password_length), length).number().required().view()}
-            </div>
-            {check("r-window", k!(rotation_window), window, None)}
-            {move || window.get().then(|| view! {
-                <div class="row">
-                    {field("r-from", k!(window_from), from).number().required().view()}
-                    {field("r-hours", k!(window_hours), hours).number().required().view()}
-                </div>
-                <p class="hint">{move || {
-                    let (f, h) = (from.get().parse::<u16>().unwrap_or(0), hours.get().parse::<u16>().unwrap_or(0));
-                    fill(tx().window_text, &[("from", &format!("{:02}:00", f % 24)), ("to", &format!("{:02}:00", (f + h) % 24))])
-                }}</p>
+            {check("r-auto", k!(rot.auto), plan.on, Some(k!(rot.auto_hint)))}
+            {move || plan.on.get().then(|| plan.view(usable.get_value()))}
+            {move || refused.get().map(|a| {
+                let held = a.held_by.clone().map(|name| view! { {t!(rot.held_by)}" "{name} });
+                notice("bad", view! { {t!(rot.sign_in_refused)}" "{held} })
             })}
-            {check("r-after", k!(rotation_after), after, Some(k!(rotation_after_hint)))}
-            {problem(move || (!ok()).then_some(k!(rotation_bad)))}
+            {(bound.is_some() && !was_on).then(|| view! {
+                <div class="more">
+                    <button type="button" class="btn" disabled=move || off.busy.get() on:click=move |_| unbind()>{t!(rot.unbind)}</button>
+                </div>
+                {off.error_line()}
+            })}
             {dialog_end(job, k!(save), close)}
         </form>
     }
+    .into_any()
 }

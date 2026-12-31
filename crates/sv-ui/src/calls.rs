@@ -1,5 +1,5 @@
 //! Every call that the interface makes. Nothing else leaves the page: `api` refuses what is not in this list, and what belongs
-//! to a part that is switched off. tests/calls.rs compares the list with the routes of the server.
+//! to a part that is switched off. tests/rotation.rs compares the list with the routes of the server.
 use crate::api::Verb::{self, Delete, Get, Post, Put};
 use crate::parts::{Part, has};
 
@@ -161,10 +161,18 @@ pub const CALLS: &[Call] = &[
     part(Get, "/secrets/{}/rotation", Part::Rotation),
     part(Put, "/secrets/{}/rotation", Part::Rotation),
     part(Post, "/secrets/{}/rotate", Part::Rotation),
-    part(Get, "/rotation-targets", Part::Rotation),
-    part(Post, "/rotation-targets", Part::Rotation),
-    part(Put, "/rotation-targets/{}", Part::Rotation),
-    part(Delete, "/rotation-targets/{}", Part::Rotation),
+    part(Delete, "/secrets/{}/rotation", Part::Rotation),
+    part(Post, "/secrets/{}/service", Part::Rotation),
+    part(Get, "/services", Part::Rotation),
+    part(Post, "/services", Part::Rotation),
+    part(Get, "/services/{}", Part::Rotation),
+    part(Put, "/services/{}", Part::Rotation),
+    part(Delete, "/services/{}", Part::Rotation),
+    part(Post, "/services/{}/probe", Part::Rotation),
+    part(Post, "/services/{}/trust", Part::Rotation),
+    part(Post, "/services/{}/check", Part::Rotation),
+    part(Post, "/services/{}/trial", Part::Rotation),
+    part(Get, "/services/{}/reports", Part::Rotation),
 ];
 
 /// True when an address, without its query, has the form of an entry.

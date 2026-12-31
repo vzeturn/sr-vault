@@ -1,9 +1,10 @@
 //! One secret: values, facts, versions, rotation.
 use crate::api::{self, Verb};
 use crate::forms::segmented;
-use crate::i18n::{fill, tx};
+use crate::i18n::{fill, t, tx};
 use crate::icons::Icon;
 use crate::labels;
+use crate::logic::rotation_reason;
 use crate::pages::{changes, readers, reveal, rotation_edit, secret_edit, use_in_code};
 use crate::parts::{Part, on};
 use crate::route::Route;
@@ -118,7 +119,7 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
                 {m.tags.iter().map(|(k, v)| view! { <dt>{k.clone()}</dt><dd>{v.clone()}</dd> }).collect_view()}
             </dl>
         </section>
-        {on(Part::Rotation).then(|| rotation(&m, rotating))}
+        {on(Part::Rotation).then(|| rotation(&m, rotating, updated))}
         <section>
             <h3>{t!(versions)}</h3>
             {show(versions, |list| view! {
@@ -151,9 +152,16 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
     }
 }
 
-fn rotation(m: &SecretMeta, open: RwSignal<bool>) -> impl IntoView + use<> {
+fn rotation(m: &SecretMeta, open: RwSignal<bool>, updated: Callback<()>) -> impl IntoView + use<> {
     let rotate = may(m, Capability::Rotate);
     let state = m.rotation.clone();
+    let running = state.as_ref().is_some_and(|r| {
+        matches!(
+            r.state,
+            RotationState::Pending | RotationState::Set | RotationState::Tested
+        )
+    });
+    let path = format!("/secrets/{}/rotation", crate::util::enc(&m.id));
     view! {
         <section>
             <div class="section-head">
@@ -161,18 +169,47 @@ fn rotation(m: &SecretMeta, open: RwSignal<bool>) -> impl IntoView + use<> {
                 {rotate.then(|| icon_text("btn small", Icon::Rotate, k!(rotation_open), move || open.set(true)))}
             </div>
             {match state {
-                None => view! { <p class="quiet">{t!(rotation_none)}</p> }.into_any(),
+                None => view! { <p class="quiet">{t!(rot.is_off)}". "{t!(rotation_none)}</p> }.into_any(),
                 Some(r) => view! {
                     <dl class="facts">
                         <dt>{t!(col_state)}</dt><dd>{tag(labels::rotation_tone(r.state), labels::rotation(r.state))}</dd>
                         <dt>{t!(last_success)}</dt><dd>{ago(r.last_success)}</dd>
                         <dt>{t!(next_run)}</dt><dd>{r.next_run.map(when)}</dd>
                     </dl>
-                    {r.last_error.map(|e| notice("bad", e))}
+                    {r.last_error.map(|e| notice("bad", t(rotation_reason(&e))))}
                 }.into_any(),
             }}
+            {running.then(|| view! {
+                <p role="status">{t!(rot.running)}</p>
+                {icon_text("btn small", Icon::Rotate, k!(rot.refresh), move || updated.run(()))}
+            })}
+            {rotate.then(|| history(path))}
         </section>
     }
+}
+
+/// What the audit log says about the rotation of this secret.
+fn history(path: String) -> impl IntoView {
+    let view = fetch::<RotationView>(move || path.clone());
+    show(view, |v: RotationView| {
+        view! {
+            <h4>{t!(rot.history)}</h4>
+            {v.history.is_empty().then(|| view! { <p class="quiet">{t!(rot.history_none)}</p> })}
+            <ol class="versions">
+                {v.history.into_iter().map(|e| {
+                    let name = crate::actions::words(&e.action);
+                    view! {
+                        <li>
+                            <b>{match name { Some(l) => t(l).into_any(), None => e.action.into_any() }}</b>
+                            <span>{when(e.time)}" "{e.by}</span>
+                            {tag(labels::outcome_tone(e.outcome), labels::outcome(e.outcome))}
+                            {e.problem.map(|p| view! { <p class="row-error">{t(rotation_reason(&p))}</p> })}
+                        </li>
+                    }
+                }).collect_view()}
+            </ol>
+        }
+    })
 }
 
 pub async fn save(

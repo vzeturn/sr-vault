@@ -18,6 +18,8 @@ sv-appliance = { path = "../sv-appliance", default-features = false }
 sv-types = { workspace = true }
 sv-core = { workspace = true }
 sv-auth = { workspace = true }
+sv-rotate = { workspace = true }
+async-trait = "0.1"
 sv-samples = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }

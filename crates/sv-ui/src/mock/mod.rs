@@ -6,6 +6,7 @@ mod data;
 mod extra;
 mod probe;
 mod ready;
+mod rotation;
 mod second;
 mod setup;
 mod uses;

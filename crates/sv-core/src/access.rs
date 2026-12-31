@@ -58,6 +58,13 @@ impl Vault {
         let rights = Rights::new(grants, actor, self.shared.now());
         Ok(rights.roles().into_iter().collect())
     }
+    /// What this actor may do with a secret of this name, by the grants.
+    pub fn capabilities(&self, actor: &Actor, name: &str) -> Result<Vec<Capability>> {
+        let view = self.shared.view()?;
+        let grants = view.grants.values().map(Arc::as_ref);
+        let rights = Rights::new(grants, actor, self.shared.now());
+        Ok(rights.on(name).into_iter().collect())
+    }
     /// The same question as `put_grant` asks: does this actor manage all that a grant with this folder reaches?
     pub fn may_give_on(&self, actor: &Actor, folder: &str) -> Result<bool> {
         let view = self.shared.view()?;

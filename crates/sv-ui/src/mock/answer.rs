@@ -221,27 +221,7 @@ impl Store {
                 self.machines.remove(i);
                 NONE
             }
-            (Get, ["rotation-targets"]) => page(&self.targets),
-            (Post | Put, ["rotation-targets", rest @ ..]) => {
-                let id = rest.first().map_or_else(
-                    || format!("t-{}", self.number() % 100_000),
-                    |i| (*i).to_owned(),
-                );
-                let new: RotationTarget = merge(json, json!({ "id": id }))?;
-                match at(&mut self.targets, &id, |t| &t.id) {
-                    Ok(i) => self.targets[i] = new.clone(),
-                    Err(_) => self.targets.push(new.clone()),
-                }
-                ok(&new)
-            }
-            (Delete, ["rotation-targets", id]) => {
-                if self.rotations.values().any(|r| r.target_id == *id) {
-                    return Err((409, "conflict"));
-                }
-                let i = at(&mut self.targets, id, |t| &t.id)?;
-                self.targets.remove(i);
-                NONE
-            }
+            (_, ["services", rest @ ..]) => self.service_routes(verb, rest, json, now),
             (Get, ["grants"]) => page(&self.grants),
             (Post | Put, ["grants", rest @ ..]) => {
                 let id = rest.first().map_or_else(
@@ -546,24 +526,8 @@ impl Store {
                             .collect();
                         ok(&all)
                     }
-                    (Get, ["rotation"]) => ok(&self.rotations.get(*id)),
-                    (Put, ["rotation"]) => {
-                        let r: RotationConfig = body(json)?;
-                        self.secrets[i].rotation = Some(RotationSummary {
-                            driver: r.driver,
-                            state: RotationState::Idle,
-                            last_success: None,
-                            next_run: Some(now + i64::from(r.interval_days) * DAY),
-                            last_error: None,
-                        });
-                        self.rotations.insert((*id).to_owned(), r.clone());
-                        ok(&r)
-                    }
-                    (Post, ["rotate"]) => {
-                        if let Some(r) = self.secrets[i].rotation.as_mut() {
-                            (r.state, r.last_error) = (RotationState::Pending, None);
-                        }
-                        NONE
+                    (_, [what @ ("rotation" | "rotate" | "service")]) => {
+                        self.rotation_routes(i, verb, what, json, now)
                     }
                     (Post, ["reveal"]) => self.reveal(i, &body(json)?, now),
                     _ => Err(MISSING),

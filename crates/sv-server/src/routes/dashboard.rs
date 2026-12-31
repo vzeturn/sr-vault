@@ -24,14 +24,19 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let ctx = &req.ctx;
     let roles = app.vault.roles(&ctx.actor)?;
     let waiting = app.vault.list_approvals(ctx)?;
+    let (due, failed) = if roles.is_empty() {
+        (None, None)
+    } else {
+        let (due, failed) = crate::services::work::counts(app)?;
+        (Some(due), Some(failed))
+    };
     let mut out = Dashboard {
         secrets: 0,
         machines: None,
         reveals_24h: None,
         denied_24h: None,
-        // The rotation part will count these.
-        rotations_due: None,
-        rotations_failed: None,
+        rotations_due: due,
+        rotations_failed: failed,
         expiring: 0,
         approvals_waiting: waiting
             .iter()

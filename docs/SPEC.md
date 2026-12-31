@@ -22,6 +22,7 @@ On-prem secrets vault, shipped as one ISO, for one VM on a network with no inter
 | sv-core | Crypto envelope, seal/Shamir/TPM trait, redb store, policy engine, audit chain, backup |
 | sv-auth | SAML, LDAP, TOTP, break-glass, sessions, machine identities, SigV4 verification |
 | sv-rotate | Rotation state machine and drivers |
+| sv-guide | Guided setup of a service: steps, prepare, undo and repair scripts. Pure functions, no network |
 | sv-server | `sr-vaultd`: axum HTTP, TLS, limits, AWS endpoint, scheduler, serves the UI |
 | sv-ui | Leptos CSR app |
 | sv-appliance | `sv-installer` (ISO TUI), `sv-console` (tty1 TUI), `sv-sysd` (root helper) |
@@ -79,6 +80,11 @@ States: pending -> set -> tested -> finished, persisted before each step, so a c
 Strategies: single user; two alternating users (no downtime).
 Drivers v1: mssql (ALTER LOGIN, own or admin login; quoting with proven escaping since DDL takes no parameters), postgres, mysql, ad (unicodePwd over LDAPS), linux (SSH, host key pinned), webhook (HTTPS, HMAC signed). Generic trait for more.
 Triggers: interval, window, manual, after reveal (check-in/check-out).
+Several instances: a target may list more servers that hold the same account (replicas of an availability group). All are looked at first; the new value is set and tested on every one before it becomes AWSCURRENT. The state per instance is saved. If one fails, the changed ones are put back; what cannot be put back is a critical alert, and the next run brings all to one new value.
+SQL Server principals: SQL logins and contained database users. sa and other sysadmin logins only with an explicit flag on the target.
+Deny list: account names per installation (default empty) that every driver refuses in set() itself.
+Pre-check before each rotation, read-only: reachable, encrypted, right present, account exists and is enabled, open sessions. Discovery, read-only: list the accounts of an instance to take them under management.
+Trust in targets: own CA or pinned fingerprint (host key for SSH); no setting accepts any certificate. Options, rights and limits: docs/rotation.md.
 
 Services: an administrator registers each system, prepares it with a guided script and passes a check and a trial rotation; only then may rotation be switched on for its credentials, and only for credentials that passed a real sign-in. Details: docs/services.md.
 
