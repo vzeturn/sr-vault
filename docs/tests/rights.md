@@ -57,6 +57,9 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/auth/microsoft/keys/{kid}` | owner, administrator | yes | Accepting asks for an owner, in the route and in the sign-in. Removing only closes. | `an_administrator_does_not_become_an_owner_with_a_key_of_their_own` |
 | `GET /api/v1/tls` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `GET /api/v1/tls/address` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/tls/acme` | owner, administrator, auditor | no | Reads only: no key is in the answer. | `only_an_owner_with_a_fresh_code_changes_acme` |
+| `PUT /api/v1/tls/acme` | owner | yes | Closed: the vault then calls the named server and takes its certificates. | `only_an_owner_with_a_fresh_code_changes_acme` |
+| `DELETE /api/v1/tls/acme` | owner | yes | Stops the renewal; the certificate in use stays. | `only_an_owner_with_a_fresh_code_changes_acme` |
 | `PUT /api/v1/tls/address` | owner | yes | Closed: the answers of an identity provider go to this address. | `an_address_no_browser_opens_changes_nothing` |
 | `GET /api/v1/tls/ca` | every person | no | Reads only: a public certificate. | `a_request_is_answered_and_its_key_never_leaves` |
 | `POST /api/v1/tls/csr` | owner, administrator | yes | The new key stays on the machine. | `a_request_is_answered_and_its_key_never_leaves` |

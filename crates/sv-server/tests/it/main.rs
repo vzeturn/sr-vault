@@ -5,6 +5,9 @@
     clippy::panic,
     clippy::print_stdout
 )]
+mod acme;
+mod acme_ca;
+mod acme_real;
 mod address;
 mod idp;
 mod pages;

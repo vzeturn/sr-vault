@@ -30,6 +30,7 @@ pub mod settings;
 pub mod start;
 pub mod system;
 pub mod tls;
+pub mod tls_acme;
 pub mod use_in_code;
 
 use crate::icons::Icon;

@@ -9,7 +9,7 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use sv_core::AuditEvent;
-use sv_types::{CsrAnswer, CsrRequest, Outcome, SamlSettings, SystemRole};
+use sv_types::{AcmeInput, CsrAnswer, CsrRequest, Outcome, SamlSettings, SystemRole};
 
 const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
 const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
@@ -17,6 +17,7 @@ const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
 const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
 const IMPORT: &str = "tls.import";
 const ADDRESS: &str = "tls.address";
+const ACME: &str = "tls.acme";
 
 pub static ROUTES: &[Route] = &[
     Route::get("/api/v1/tls", READERS, |app, _| ok(&app.tls.info()?)),
@@ -31,6 +32,13 @@ pub static ROUTES: &[Route] = &[
     Route::put("/api/v1/tls/address", OWNER, ADDRESS, address)
         .json(SMALL)
         .step_up(),
+    Route::get("/api/v1/tls/acme", READERS, |app, _| {
+        ok(&crate::acme::state(app))
+    }),
+    Route::put("/api/v1/tls/acme", OWNER, ACME, acme)
+        .json(NORMAL)
+        .step_up(),
+    Route::delete("/api/v1/tls/acme", OWNER, ACME, no_acme).step_up(),
     Route::post("/api/v1/tls/csr", SETTERS, "tls.csr", csr)
         .json(SMALL)
         .step_up(),
@@ -87,24 +95,39 @@ fn address(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if done.is_err() && recorded {
         app.vault.record(&req.ctx, event(Outcome::Failure))?;
     }
-    ok(&done?)
+    let info = done?;
+    // A certificate by ACME for the new names is ordered now.
+    app.acme.wake.notify_one();
+    ok(&info)
+}
+
+fn acme(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let input: AcmeInput = req.json()?;
+    ok(&crate::acme::save(app, &req.ctx, &input)?)
+}
+
+fn no_acme(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    ok(&crate::acme::turn_off(app, &req.ctx)?)
 }
 
 fn import(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let input = Import(req.json()?);
     let event = |outcome| AuditEvent::new(IMPORT, outcome);
-    let mut recorded = false;
-    let done = app.tls.import(&input.0, |info| {
-        let e = event(Outcome::Success)
-            .detail("fingerprint_sha256", info.fingerprint_sha256.as_str())
-            .detail("not_after", info.not_after);
-        app.vault.record(&req.ctx, e)?;
-        recorded = true;
-        Ok(())
+    let done = crate::acme::replaced(app, &req.ctx, || {
+        let mut recorded = false;
+        let done = app.tls.import(&input.0, |info| {
+            let e = event(Outcome::Success)
+                .detail("fingerprint_sha256", info.fingerprint_sha256.as_str())
+                .detail("not_after", info.not_after);
+            app.vault.record(&req.ctx, e)?;
+            recorded = true;
+            Ok(())
+        });
+        if done.is_err() && recorded {
+            // The record says that it was exchanged, and it was not.
+            app.vault.record(&req.ctx, event(Outcome::Failure))?;
+        }
+        done
     });
-    if done.is_err() && recorded {
-        // The record says that it was exchanged, and it was not.
-        app.vault.record(&req.ctx, event(Outcome::Failure))?;
-    }
     ok(&done?)
 }
