@@ -9,7 +9,7 @@ catalogue! {
     off_done: "Đã tắt ACME. Chứng chỉ đang dùng vẫn giữ nguyên." | "ACME is off. The certificate in use stays.";
     directory: "Địa chỉ thư mục ACME (directory)" | "ACME directory address";
     directory_hint: "Bắt đầu bằng https://. Ví dụ: https://ca.example.com/acme/acme/directory" | "Starts with https://. For example: https://ca.example.com/acme/acme/directory";
-    email: "E-mail liên hệ (không bắt buộc)" | "Contact e-mail (optional)";
+    email: "E-mail liên hệ" | "Contact e-mail";
     eab_id: "Mã khóa liên kết (EAB key id, khi máy chủ yêu cầu)" | "External account key id (when the server needs it)";
     eab_key: "Khóa liên kết (EAB HMAC key)" | "External account HMAC key";
     eab_key_kept: "Để trống nếu giữ khóa đã lưu của cùng mã khóa." | "Leave empty to keep the stored key of the same key id.";
