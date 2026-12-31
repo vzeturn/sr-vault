@@ -20,6 +20,8 @@ pub struct Second {
     pub setup: super::setup::Setup,
     /// Questions about a restore that are still answered as by a server that ends: the first says it is done.
     pub away: u8,
+    /// None until asked: then the situation says what it is.
+    pub acme: Option<AcmeState>,
     changes: Vec<ChangeRequest>,
     waiting: BTreeMap<Id, SecretInput>,
     people: Vec<Person>,

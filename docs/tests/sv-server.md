@@ -617,3 +617,34 @@ Attacks:
   services; the test tries the new one; a save moves people only after that test has passed. The certificate holds the host of every
   sign-in address in use (Microsoft, SAML) as long as it is in use.
 - AD5 The address cannot be written: 500, the old one stays, and the audit has a record of the failure.
+
+## ACME (acme/, routes/tls.rs; tests acme.rs)
+An ACME server of the test stands in: it checks the signature of the external account binding, asks the vault on its own port with the
+ALPN "acme-tls/1" and issues from a CA of the test. acme_real.rs does the same against a real ACME server in a container.
+- AC1 The owner saves directory, e-mail and the CA of the ACME server: an account is made, the certificate is ordered and used from the
+  next connection on. It holds the host of the address and the further names, not "localhost" or names of the machine. The key is new.
+- AC2 At two thirds of the life time, and 30 days before the end when it lives 90 days or more, a new certificate comes by itself; a
+  moment before that nothing is ordered. A second look right after an order orders nothing.
+- AC3 The server refuses the order, or cannot validate: the old certificate stays, the audit has the reason without secrets, the next
+  attempt is 1 h later, then 2 h, 4 h, up to 24 h; a success ends the count.
+- AC4 Nobody listens at the directory address, or the connection ends without an answer: the same, reason "unreachable".
+- AC5 The certificate of the ACME server is not from the pasted CA: nothing is sent to it, reason "trust". There is no switch against it.
+- AC6 The answer of the server names another host: it is not contacted. A certificate without all names, for another key or already ended
+  is not used.
+- AC7 The certificate of the challenge is given only for the ALPN "acme-tls/1", the asked name and while the order is open. Every other
+  connection gets the certificate of the vault, also during an order. After the order "acme-tls/1" gets nothing.
+- AC8 External account binding: the right key makes the account, a wrong one is refused with reason "account". A key id without key,
+  a key without id, a key that is not base64: 400. An empty key with the same key id keeps the stored one.
+- AC9 Stopped in the middle of an order and started again: the old certificate is served, no challenge is answered, the next look orders.
+  A state file that is broken counts as nothing known; broken settings order nothing and warn.
+- AC10 Two looks at the same time order once. Settings saved again, ACME turned off or a certificate imported while an order runs: the
+  certificate of that order is not used. An imported certificate turns ACME off.
+- AC11 The address changes: the next look orders for the new names at once, also in the pause after a failure; until then the old
+  certificate stays.
+- AC12 Owner with a fresh code only for PUT and DELETE; owner, admin and auditor read; nothing without the CSRF token. No http, no
+  user in the URL, no CA, no address told: 400 and nothing changes.
+- AC13 No key (account, binding, certificate) in any answer, in the audit or in the files of the database; the files of the keys are
+  private.
+- AC14 Failing for 3 days, or 7 days before the end: a warning on the dashboard and one record "tls.acme.alert". A short-lived
+  certificate that ACME renews in time gives no warning that it ends soon.
+- AC15 The firewall of the appliance lets out to the host and port of the directory, only while ACME is on.
