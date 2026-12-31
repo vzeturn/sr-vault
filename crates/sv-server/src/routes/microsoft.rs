@@ -136,8 +136,11 @@ pub static ROUTES: &[Route] = &[
 // ----- Settings and test
 
 fn status(app: &App, settings: MicrosoftSettings) -> Result<MicrosoftStatus, Fail> {
+    let tried = microsoft::with_address_of_now(app, &settings);
     Ok(MicrosoftStatus {
-        test_valid_until: microsoft::test_valid_until(app, &settings)?,
+        test_valid_until: microsoft::test_valid_until(app, &tried)?,
+        next_redirect_uri: (tried.redirect_uri != settings.redirect_uri)
+            .then_some(tried.redirect_uri),
         way_back: microsoft::way_back(app, &*app.auth()?)?,
         settings,
     })
@@ -157,7 +160,6 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         ));
     }
     microsoft::tidy(&mut new)?;
-    new.redirect_uri = microsoft::redirect_uri(app);
     let _one = app.changes();
     // The account that is the way back must not go in this moment.
     let _accounts = app.accounts();
@@ -166,6 +168,7 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if (&new.tenant_id, &new.client_id) != (&old.tenant_id, &old.client_id) {
         people::owner(app, &req.ctx, CHANGE)?;
     }
+    microsoft::choose_address(app, &old, &mut new)?;
     if new.enabled {
         microsoft::may_be_on(app, &*app.auth()?, &old, &new)?;
     }
@@ -192,7 +195,13 @@ fn browser_of(req: &Req) -> Option<Secret> {
 }
 
 fn test_start(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    let auth = app.auth()?;
+    let mut auth = app.auth()?;
+    if auth.trial.as_ref().is_some_and(|t| !t.is_of_now(app)) {
+        // The address of the vault has changed since. The page shows the new one, so the test has to try it.
+        let _one = app.changes();
+        app.reload_auth()?;
+        auth = app.auth()?;
+    }
     let (session, _) = req.session()?;
     let browser = browser_of(req);
     let browser = browser.as_ref().map(Secret::expose);

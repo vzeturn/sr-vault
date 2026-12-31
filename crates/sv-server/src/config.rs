@@ -174,11 +174,14 @@ impl Config {
         Ok(config)
     }
 
-    /// The names of the machine as they are now. While the file cannot be read: those of the start.
+    /// The names of the machine, and whether its own address belongs to them, as the file says now. While the file is
+    /// missing or cannot be read: as at the start.
     #[must_use]
-    pub fn names_now(&self) -> Vec<String> {
-        let new = self.file.as_deref().and_then(|f| Self::load(f).ok());
-        new.map_or_else(|| self.tls_names.clone(), |c| c.tls_names)
+    pub fn machine_now(&self) -> (Vec<String>, bool) {
+        let file = self.file.as_deref().filter(|f| f.is_file());
+        let new = file.and_then(|f| Self::load(f).ok());
+        let c = new.as_ref().unwrap_or(self);
+        (c.tls_names.clone(), c.tls_own_address)
     }
 
     pub fn check(&self) -> Result<(), ConfigError> {

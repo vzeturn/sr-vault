@@ -595,3 +595,14 @@ Attacks:
 - PA19 Wrong setup codes at POST /init and at the other calls of the setup from one network (IPv6 /64): counted together.
 - PA20 The clock was hours ahead after the finish and a time server puts it right: a session or a token of a program made after that lasts
   as long as it should, no longer; what had ended before does not live again (authstore_tests.rs, secrets.rs, VM group clock).
+
+## Address of the vault (address.rs)
+- AD1 The owner tells an address and further names: the certificate of the vault's own CA holds them at once, the SAML and Microsoft
+  pages show them, and the next daily look writes nothing new.
+- AD2 No https, a path, a user, port 0, a wildcard, half an IP address, more than 20 names, and hosts that a browser writes in another
+  way or refuses ("0x7f.1", "vault.10"): 400, and the certificate stays. Somebody who is not an owner: 403.
+- AD3 The network of the machine changes while the server runs: names and the flag for the own address come from the same look at the
+  file; a broken or missing file leaves those of the start.
+- AD4 Microsoft is on and the address changes: people go on with the tested redirect address, also after another save and after new
+  services; the test tries the new one; a save moves people only after that test has passed.
+- AD5 The address cannot be written: 500, the old one stays, and the audit has a record of the failure.

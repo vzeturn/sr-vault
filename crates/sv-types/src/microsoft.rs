@@ -42,6 +42,10 @@ dto!(
         settings: MicrosoftSettings,
         /// The test sign-in passed for exactly these ids and this address, and counts until then for switching on.
         test_valid_until: Option<TimeMs>,
+        /// Microsoft is on, and the vault has another address since: this one is to be registered and tested. Until then
+        /// people go on with the one in the settings.
+        #[serde(default)]
+        next_redirect_uri: Option<String>,
         /// An emergency account with a second factor has signed in: the way back when Microsoft does not work.
         way_back: bool,
     }

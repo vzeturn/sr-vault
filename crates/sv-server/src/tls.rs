@@ -282,7 +282,16 @@ impl TlsState {
         record()?;
         self.address.set(new).map_err(crate::dispatch::disk)?;
         if self.info()?.self_issued {
-            let (names, _) = self.address.wanted(config);
+            let (mut names, sure) = self.address.wanted(config);
+            if !sure {
+                // The machine does not know its own address in this moment, so nothing is taken out.
+                let have = self.info()?.names;
+                names.extend(
+                    have.into_iter()
+                        .filter(|n| !names.contains(n))
+                        .collect::<Vec<_>>(),
+                );
+            }
             self.issue_and_use(&names, OffsetDateTime::now_utc())?;
         }
         Ok(self.info()?)
