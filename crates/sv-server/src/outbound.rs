@@ -1,4 +1,5 @@
-//! The servers that the vault itself contacts (SPEC, D9): the directory and the log server of the settings.
+//! The servers that the vault itself contacts (SPEC, D9): the directory and the log server of the settings, and the
+//! key addresses of the issuers that machines trust.
 //!
 //! On the appliance the firewall lets nothing out that nobody has named. So the machine is told the addresses of these
 //! servers: after a change, before a test with values that are not saved yet, and every minute, because a name can get
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 use sv_appliance::config::{MAX_SERVERS, Outbound};
 use sv_auth::ldap::host_and_port;
 use sv_types::LdapMode;
+use sv_types::admin::JwtTrust;
 use tokio::task::JoinSet;
 
 /// How long the servers of a test stay reachable: the test ends in this time, and nobody has saved them.
@@ -99,7 +101,23 @@ fn saved(app: &App) -> Option<Vec<Server>> {
         out.push((log.host.trim().to_owned(), log.port));
     }
     out.extend(crate::acme::server(app));
+    // Last: when there are too many, the directory and the log server stay.
+    let machines = app.auth().ok().and_then(|a| a.machines.list().ok());
+    out.extend(
+        machines
+            .into_iter()
+            .flatten()
+            .filter_map(|m| issuer_server(m.jwt.as_ref()?)),
+    );
     Some(out)
+}
+
+fn issuer_server(trust: &JwtTrust) -> Option<Server> {
+    let address = url::Url::parse(&trust.jwks_url).ok()?;
+    Some((
+        address.host_str()?.trim_matches(['[', ']']).to_owned(),
+        address.port_or_known_default()?,
+    ))
 }
 
 /// The names that have an address now.
@@ -153,4 +171,28 @@ fn addresses(
         out.truncate(MAX_SERVERS);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// K5
+    #[test]
+    fn the_server_of_a_key_address_is_named_and_pasted_keys_name_none() {
+        let of = |url: &str| {
+            issuer_server(&JwtTrust {
+                jwks_url: url.to_owned(),
+                ..JwtTrust::default()
+            })
+        };
+        let server = |host: &str, port| Some((host.to_owned(), port));
+        assert_eq!(of("https://keys.example/jwks"), server("keys.example", 443));
+        assert_eq!(
+            of("https://keys.example:8443/k"),
+            server("keys.example", 8443)
+        );
+        assert_eq!(of("https://[fd00::7]:6443/openid"), server("fd00::7", 6443));
+        assert_eq!(of(""), None);
+    }
 }

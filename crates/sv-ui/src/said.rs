@@ -656,6 +656,70 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Tên máy gồm 1 đến 128 chữ cái không dấu, chữ số, dấu cách và ký hiệu.",
     ),
     (
+        "The old secret id still works. Wait for its end, or end every old one now with an overlap of 0.",
+        "Mật mã cũ vẫn còn dùng được. Hãy chờ nó hết hạn, hoặc nhập 0 giờ để ngừng ngay mọi mật mã cũ.",
+    ),
+    (
+        "The secret id of the machine {name} has ended.",
+        "Mật mã của máy {name} đã hết hạn.",
+    ),
+    (
+        "The secret id of the machine {name} ends within a day.",
+        "Mật mã của máy {name} hết hạn trong vòng một ngày.",
+    ),
+    (
+        "The secret id of the machine {name} ends in {days} days.",
+        "Mật mã của máy {name} hết hạn sau {days} ngày.",
+    ),
+    (
+        "overlap: 0 to 24 hours",
+        "Số giờ mật mã cũ còn dùng được phải từ 0 đến 24.",
+    ),
+    (
+        "life of the secret id: 0 (no end) to 3650 days",
+        "Số ngày dùng được của mật mã phải từ 0 (không hết hạn) đến 3650.",
+    ),
+    (
+        "token sign-in: the key list is not a JWKS with a usable key (RSA, P-256, Ed25519)",
+        "Đăng nhập bằng mã đã ký: danh sách khóa không phải JWKS có khóa dùng được (RSA, P-256, Ed25519).",
+    ),
+    (
+        "token sign-in: too many keys",
+        "Đăng nhập bằng mã đã ký: danh sách có quá nhiều khóa.",
+    ),
+    (
+        "token sign-in: two keys have the same id",
+        "Đăng nhập bằng mã đã ký: có hai khóa trùng mã khóa.",
+    ),
+    (
+        "token sign-in: the key list holds a private key; paste public keys only",
+        "Đăng nhập bằng mã đã ký: danh sách có khóa riêng tư. Chỉ dán khóa công khai.",
+    ),
+    (
+        "token sign-in: issuer and audience are needed",
+        "Đăng nhập bằng mã đã ký: cần có nơi cấp mã và đối tượng nhận.",
+    ),
+    (
+        "token sign-in: 1 to 16 claim rules, each with a name and a value",
+        "Đăng nhập bằng mã đã ký: cần 1 đến 16 điều kiện, mỗi điều kiện có tên và giá trị.",
+    ),
+    (
+        "token sign-in: a rule on the subject, repository, project or namespace is needed; a beginning names the owner and ends in / or : before the *",
+        "Đăng nhập bằng mã đã ký: cần một điều kiện về sub, kho mã, dự án hoặc namespace. Phần đầu phải nêu chủ sở hữu và có / hoặc : ngay trước dấu *.",
+    ),
+    (
+        "token sign-in: the address of the keys is an https address",
+        "Đăng nhập bằng mã đã ký: địa chỉ lấy khóa phải là địa chỉ https.",
+    ),
+    (
+        "token sign-in: either pasted keys, or an https address with its CA certificate",
+        "Đăng nhập bằng mã đã ký: chỉ chọn một cách: dán khóa, hoặc điền địa chỉ https cùng chứng thư CA.",
+    ),
+    (
+        "token sign-in: the CA certificate (PEM) of the key address is needed",
+        "Đăng nhập bằng mã đã ký: cần chứng thư CA (PEM) của địa chỉ lấy khóa.",
+    ),
+    (
         "a certificate fingerprint is 64 hex digits (SHA-256)",
         "Dấu vân tay chứng thư gồm 64 chữ số hệ 16 (SHA-256).",
     ),

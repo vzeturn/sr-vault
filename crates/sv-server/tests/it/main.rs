@@ -11,6 +11,7 @@ mod acme_real;
 mod address;
 mod aws;
 mod idp;
+mod machine_identity;
 mod pages;
 mod people;
 mod rights;

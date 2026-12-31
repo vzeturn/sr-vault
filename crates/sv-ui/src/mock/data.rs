@@ -273,7 +273,11 @@ impl Store {
                     .collect()
             },
             rot: Rot::default(),
-            machines: if empty { vec![] } else { machines(now) },
+            machines: if empty {
+                vec![]
+            } else {
+                super::machines::machines(now)
+            },
             approvals: if empty { vec![] } else { approvals(now) },
             grants: if empty { vec![] } else { grants(now) },
             accounts: if empty { vec![] } else { accounts(now) },
@@ -425,77 +429,6 @@ fn secret(i: usize, r: &Row, now: i64) -> SecretMeta {
             vec![List, Reveal, Use, Write, Rotate, Manage]
         },
     }
-}
-
-fn machines(now: i64) -> Vec<Machine> {
-    let one = |id: &str,
-               name: &str,
-               cidrs: &[&str],
-               cert: bool,
-               key: bool,
-               on: bool,
-               used: Option<i64>| Machine {
-        id: id.into(),
-        name: name.into(),
-        allowed_cidrs: list(cidrs),
-        cert_fingerprints: if cert {
-            vec![hash(id.len() as u64)]
-        } else {
-            vec![]
-        },
-        access_key_id: key.then(|| format!("SRV{}", hash(name.len() as u64)[..13].to_uppercase())),
-        token_ttl_secs: 900,
-        enabled: on,
-        last_used: used.map(|m| now - m * MINUTE),
-    };
-    vec![
-        one(
-            "m-1",
-            "erp-web-01",
-            &["10.0.4.11"],
-            false,
-            true,
-            true,
-            Some(2),
-        ),
-        one(
-            "m-2",
-            "erp-web-02",
-            &["10.0.4.12"],
-            false,
-            true,
-            true,
-            Some(3),
-        ),
-        one(
-            "m-3",
-            "erp-worker",
-            &["10.0.4.0/28"],
-            true,
-            false,
-            true,
-            Some(18),
-        ),
-        one(
-            "m-4",
-            "bao-cao-python",
-            &["10.0.7.0/24", "10.0.8.15"],
-            false,
-            true,
-            true,
-            Some(410),
-        ),
-        one("m-5", "ci-runner", &[], false, true, true, Some(1500)),
-        one(
-            "m-6",
-            "cong-thong-tin-cu",
-            &["10.0.9.3"],
-            false,
-            true,
-            false,
-            None,
-        ),
-    ]
 }
 
 fn approvals(now: i64) -> Vec<Approval> {

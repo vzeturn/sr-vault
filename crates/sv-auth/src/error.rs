@@ -35,6 +35,20 @@ refusals! {
     CsrfMismatch => "csrf_mismatch",
     StepUpMismatch => "step_up_mismatch",
     MachineDisabled => "machine_disabled",
+    SecretExpired => "secret_expired",
+    SecretUsedUp => "secret_used_up",
+    TokenMalformed => "token_malformed",
+    TokenAlgorithm => "token_algorithm",
+    TokenUnknownKey => "token_unknown_key",
+    TokenSignature => "token_signature",
+    TokenIssuer => "token_issuer",
+    TokenAudience => "token_audience",
+    TokenClaim => "token_claim",
+    TokenExpired => "token_expired",
+    TokenNotYetValid => "token_not_yet_valid",
+    TokenLifetime => "token_lifetime",
+    TokenNotTrusted => "token_not_trusted",
+    TokenKeysUnavailable => "token_keys_unavailable",
     AddressNotAllowed => "address_not_allowed",
     CertificateUnknown => "certificate_unknown",
     CertificateOutOfDate => "certificate_out_of_date",
@@ -140,6 +154,9 @@ pub enum AuthError {
     Unavailable(&'static str),
     #[error("configuration: {0}")]
     Config(String),
+    /// The change does not fit what is stored now. The text is for an administrator.
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
     #[error("internal error ({0})")]
     Internal(&'static str),
     #[error(transparent)]
@@ -186,6 +203,7 @@ impl AuthError {
             Self::Overloaded => "overloaded",
             Self::Unavailable(_) => "sign_in_unavailable",
             Self::Config(_) => "not_configured",
+            Self::Conflict(_) => "conflict",
             Self::Store(e) if e.is_lost() => "record_damaged",
             Self::Internal(_) | Self::Store(_) => "internal_error",
         }

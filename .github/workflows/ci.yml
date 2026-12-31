@@ -1,9 +1,13 @@
-# The checks of docs/ci.md. release.yml runs the same ones on the commit of a tag.
+# The checks of docs/ci.md. release.yml runs the same ones on the commit of a tag. The job rust looks at the part that the
+# change touches; every night it looks at everything.
 name: ci
 on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 17 * * *"
+  workflow_dispatch:
   workflow_call:
     secrets:
       LEAK_WORDS:
@@ -12,7 +16,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -25,10 +29,16 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      # Never what the event names: the base of a pull request can be changed after the check, and the last push or tag
+      # can have been red. A release is published only after green checks.
+      BASE: ${{ github.event_name == 'pull_request' && 'origin/main' || github.event_name == 'push' && 'release' || 'everything' }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: rustup toolchain install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -36,11 +46,12 @@ jobs:
             ~/.cargo/registry
             target
           key: rust-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
-      - name: UI for the browser
-        run: cargo check -p sv-ui --target wasm32-unknown-unknown --locked
+      - name: Format, clippy, tests, UI for the browser
+        run: |
+          if [ "$BASE" = release ]; then
+            BASE="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" || BASE=everything
+          fi
+          cargo run --locked -q -p sv-ci -- check "$BASE"
 
   # Tests that need a real server in a throw-away container. They are #[ignore]d everywhere else.
   containers:

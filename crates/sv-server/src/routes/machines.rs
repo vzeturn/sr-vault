@@ -9,7 +9,10 @@ use std::sync::Arc;
 use sv_auth::machine;
 use sv_auth::store::Table;
 use sv_core::AuditEvent;
-use sv_types::{Grant, Machine, MachineCreated, MachineInput, Outcome, SubjectKind, SystemRole};
+use sv_types::{
+    Grant, Machine, MachineCreated, MachineInput, MachineSecret, MachineSecretInput, Outcome,
+    SubjectKind, SystemRole,
+};
 
 const MANAGERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
 
@@ -33,6 +36,14 @@ pub static ROUTES: &[Route] = &[
         credentials,
     )
     .step_up(),
+    Route::post(
+        "/api/v1/machines/{id}/secret",
+        MANAGERS,
+        "machine.secret",
+        secret,
+    )
+    .json(SMALL)
+    .step_up(),
 ];
 
 fn list(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
@@ -44,6 +55,32 @@ fn event(action: &str, id: &str, input: &MachineInput) -> AuditEvent {
         .detail("addresses", input.allowed_cidrs.join(","))
         .detail("certificates", input.cert_fingerprints.join(","))
         .detail("enabled", input.enabled);
+    if let Some(days) = input.secret_days {
+        e = e.detail("secret_days", days);
+    }
+    if let Some(max) = input.secret_max_uses {
+        e = e.detail("secret_max_uses", max);
+    }
+    if let Some(t) = &input.jwt {
+        e = e
+            .detail("token_issuer", &t.issuer)
+            .detail("token_audience", &t.audience)
+            .detail("token_key_address", &t.jwks_url);
+        let rules = t.claims.iter().map(|r| format!("{}={}", r.name, r.value));
+        let rules = rules.collect::<Vec<_>>();
+        // A long text is cut in the audit; the hash of all rules is not.
+        e = e.detail("token_claims", rules.join(", "));
+        let rules = rules.join("\n");
+        for (name, text) in [
+            ("token_claims_sha256", &rules),
+            ("token_keys_sha256", &t.jwks),
+            ("token_ca_sha256", &t.ca),
+        ] {
+            if !text.is_empty() {
+                e = e.detail(name, sv_auth::crypto::sha256_hex(text.as_bytes()));
+            }
+        }
+    }
     e.target_id = (!id.is_empty()).then(|| id.to_owned());
     e.target_name = Some(input.name.trim().to_owned());
     e
@@ -55,6 +92,9 @@ fn settings(input: &MachineInput) -> machine::MachineInput {
         allowed_cidrs: input.allowed_cidrs.clone(),
         cert_fingerprints: input.cert_fingerprints.clone(),
         token_ttl_secs: input.token_ttl_secs,
+        secret_days: input.secret_days,
+        secret_max_uses: input.secret_max_uses,
+        jwt: input.jwt.clone(),
     }
 }
 
@@ -86,6 +126,7 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             .update(&machine.id, &settings(&input), false)
             .map_err(admin_fail)?;
     }
+    crate::outbound::refresh(app);
     ok(&MachineCreated {
         machine,
         credentials,
@@ -128,6 +169,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             .update(&machine.id, &settings(&input), input.enabled)
             .map_err(admin_fail)
     })?;
+    crate::outbound::refresh(app);
     ok(&new)
 }
 
@@ -145,6 +187,7 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     })?;
     let id = format!("machine:{}", machine.id);
     auth.sign_in.sessions().close_all(&id)?;
+    crate::outbound::refresh(app);
     done()
 }
 
@@ -163,5 +206,26 @@ fn credentials(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     ok(&MachineCreated {
         machine,
         credentials,
+    })
+}
+
+/// A new secret id beside the old one. The same rights as for new credentials.
+fn secret(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    const ACTION: &str = "machine.secret";
+    let input: MachineSecretInput = req.json()?;
+    let (machine, _) = mine(app, req, ACTION)?;
+    let auth = app.auth()?;
+    let event = AuditEvent::new(ACTION, Outcome::Success)
+        .target(&machine.id, Some(&machine.name))
+        .detail("overlap_hours", input.overlap_hours);
+    let new = audited(app, &req.ctx, Change::Put(Table::Machine), event, || {
+        auth.machines
+            .rotate_secret(&machine.id, input.overlap_hours)
+            .map_err(admin_fail)
+    })?;
+    ok(&MachineSecret {
+        role_id: new.role_id,
+        secret_id: new.secret_id.expose().to_owned(),
+        previous_until: new.previous_until,
     })
 }

@@ -5,6 +5,7 @@ mod auth;
 mod certificate;
 mod data;
 mod extra;
+mod machines;
 mod probe;
 mod ready;
 mod rotation;

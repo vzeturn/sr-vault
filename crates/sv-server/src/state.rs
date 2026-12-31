@@ -257,6 +257,8 @@ pub struct App {
     pub forwarder: crate::syslog::Forwarder,
     /// Which servers the machine lets the vault contact.
     pub ways_out: crate::outbound::Ways,
+    /// Key lists of the issuers of machine tokens.
+    pub(crate) issuer_keys: crate::issuer_keys::IssuerKeys,
     pub appliance: crate::appliance::Watch,
     pub backups: crate::backup::Backups,
     /// The last check of the audit chain found damage.
@@ -333,6 +335,7 @@ impl App {
             changes: Mutex::new(()),
             forwarder: crate::syslog::Forwarder::default(),
             ways_out: crate::outbound::Ways::default(),
+            issuer_keys: crate::issuer_keys::IssuerKeys::default(),
             acme: crate::acme::Acme::default(),
             appliance: Default::default(),
             backups: crate::backup::Backups::default(),

@@ -138,4 +138,4 @@ AWS endpoint: POST / with X-Amz-Target secretsmanager.{GetSecretValue, BatchGetS
 Vietnamese by default, English switch. Light and dark. System font stack or a bundled font (no external request of any kind). WCAG 2.2 AA, keyboard first, Ctrl+K search. Values are masked, shown for 30 s, copied with clipboard clearing after 30 s where the browser allows. Screens: setup, unseal, sign-in, dashboard, secrets (folder tree + list + detail drawer), approvals, machines, services (guided registration, check, trial), "use in code" for every secret in ten languages, rotation, audit (filters, chain status), access, settings, system.
 
 ## 15. Not in v1 (say so to users)
-High availability cluster, Oracle driver, gMSA/Windows service password push, HSM through PKCS#11, passkeys. FIPS mode is a build flag; the product itself holds no certification.
+High availability cluster, Oracle driver, gMSA/Windows service password push, HSM through PKCS#11, passkeys. A build with a FIPS 140-3 validated module: there is none, see [fips.md](fips.md).

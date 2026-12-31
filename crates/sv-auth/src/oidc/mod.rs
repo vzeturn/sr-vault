@@ -35,6 +35,7 @@ pub(crate) use keys::{Reporter, Standing};
 pub use problem::explain;
 pub use requests::{LINK_REQUEST_TTL_MS, LinkRequest};
 pub use token::SKEW_MS;
+pub(crate) use token::{Header, split};
 
 /// Name of the cookie that ties a request to the browser that made it.
 pub const BROWSER_COOKIE: &str = "__Host-sv-oidc";

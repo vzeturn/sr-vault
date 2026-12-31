@@ -114,8 +114,11 @@ const FIRST: u32 = 1;
 /// A version that knows only schema 1 would not ask a policy and would drop it at the next change of the
 /// secret. It refuses a file of this schema.
 pub(crate) const WITH_POLICY: u32 = 2;
+/// Limits of the secret id of a machine, the issuer it trusts, and audit records of a sign-in with a signed token.
+/// An older version would drop limits and trust at the next write, and it cannot read such a record.
+pub(crate) const WITH_IDENTITY: u32 = 3;
 /// The newest schema that this version reads.
-pub(crate) const SCHEMA: u32 = WITH_POLICY;
+pub(crate) const SCHEMA: u32 = WITH_IDENTITY;
 
 pub(crate) fn open_file(path: &Path) -> Result<Database> {
     let new = !path.exists();
@@ -208,6 +211,18 @@ pub(crate) fn fetch(txn: &ReadTransaction, t: T, key: &[u8]) -> Result<Option<Ve
         .get(key)?
         .map(|v| v.value().to_vec()))
 }
+/// Brings the file to schema `n` in this transaction. Never lowers it.
+pub(crate) fn raise(txn: &WriteTransaction, n: u32) -> Result<()> {
+    match raised(read(txn, T::Meta, row::SCHEMA)?, n)? {
+        Some(new) => write(txn, T::Meta, row::SCHEMA, Some(&new)),
+        None => Ok(()),
+    }
+}
+/// The new row, when the file is below schema `n`.
+pub(crate) fn raised(now: Option<Vec<u8>>, n: u32) -> Result<Option<[u8; 4]>> {
+    let now = now.map_or(Ok(FIRST), |v| known(&v))?;
+    Ok((now < n).then(|| n.to_be_bytes()))
+}
 /// Calls `f` for every row in key order.
 pub(crate) fn scan(
     txn: &ReadTransaction,
@@ -242,9 +257,15 @@ mod tests {
         let now = |db: &Database| schema(&begin_read(db).unwrap());
         prepare(&db).unwrap();
         assert_eq!(now(&db).unwrap(), Some(FIRST));
-        set(&db, WITH_POLICY);
-        prepare(&db).unwrap();
-        assert_eq!(now(&db).unwrap(), Some(WITH_POLICY));
+        for n in [WITH_POLICY, WITH_IDENTITY] {
+            set(&db, n);
+            prepare(&db).unwrap();
+            assert_eq!(now(&db).unwrap(), Some(n));
+        }
+        let txn = db.begin_write().unwrap();
+        raise(&txn, WITH_POLICY).unwrap();
+        txn.commit().unwrap();
+        assert_eq!(now(&db).unwrap(), Some(WITH_IDENTITY), "never lowered");
         for (n, wanted) in [(SCHEMA + 1, "newer_schema"), (0, Error::Integrity.code())] {
             set(&db, n);
             assert_eq!(prepare(&db).unwrap_err().code(), wanted);

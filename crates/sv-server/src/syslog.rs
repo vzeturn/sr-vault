@@ -139,7 +139,7 @@ fn roots(pem: &str) -> Option<RootCertStore> {
     (!roots.is_empty()).then_some(roots)
 }
 
-fn tls(pem: &str) -> Option<Arc<ClientConfig>> {
+pub(crate) fn tls(pem: &str) -> Option<Arc<ClientConfig>> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

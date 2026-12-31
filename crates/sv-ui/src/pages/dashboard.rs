@@ -124,6 +124,8 @@ fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
         "syslog_down" => (Some(k!(warn_syslog)), "#/settings/syslog"),
         "clock_drift" => (Some(k!(warn_clock)), "#/settings/ntp"),
         "appliance_events" => (Some(k!(live.warn_console)), "#/audit"),
+        // The text has the name of the machine.
+        "machine_secret_ending" => (None, "#/machines"),
         "chain_broken" => (Some(k!(warn_chain)), "#/audit"),
         _ => (None, "#/audit"),
     };

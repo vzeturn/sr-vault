@@ -20,6 +20,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use std::time::Instant;
+use sv_auth::machine::MachineIdentity;
 use sv_auth::saml::{BROWSER_COOKIE, SamlStart};
 use sv_auth::session::{NewSession, Session, StepUpPurpose as Purpose};
 use sv_auth::signin::{Realm, SamlOutcome};
@@ -28,9 +29,10 @@ use sv_auth::totp::{Codes, ENROL_CODE_TTL_MS};
 use sv_auth::{AuthError, Refusal, Secret};
 use sv_core::{AuditEvent, Context};
 use sv_types::{
-    AuthMethod, EnrolCode, EnrolCodeRequest, MachineSignIn, MachineToken, Me, NextFactor, Outcome,
-    PasswordSignIn, SamlStepUpRequest, SamlStepUpStart, SignedIn, StepUpPurpose, StepUpRequest,
-    SubjectKind, SystemRole, TotpAnswer, TotpEnrolRequest, TotpEnrolment,
+    AuthMethod, EnrolCode, EnrolCodeRequest, MachineJwtSignIn, MachineSignIn, MachineToken, Me,
+    NextFactor, Outcome, PasswordSignIn, SamlStepUpRequest, SamlStepUpStart, SignedIn,
+    StepUpPurpose, StepUpRequest, SubjectKind, SystemRole, TotpAnswer, TotpEnrolRequest,
+    TotpEnrolment,
 };
 use zeroize::Zeroizing;
 
@@ -143,6 +145,14 @@ pub static ROUTES: &[Route] = &[
     )
     .json(SMALL)
     .step_up(),
+    Route::post(
+        "/api/v1/auth/machine/jwt",
+        Access::Open("carries a signed token of a machine"),
+        "auth.machine",
+        machine_token,
+    )
+    .pool(Pool::MachineSignIn)
+    .json(SMALL),
     Route::post(
         "/api/v1/auth/machine",
         Access::Open("carries the credentials of a machine"),
@@ -618,9 +628,29 @@ fn enrol_code(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     })
 }
 
+/// With a signed token of the platform the job runs on, and the name or the role id of the machine.
+fn machine_token(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let auth = app.auth()?;
+    let mut input: MachineJwtSignIn = req.json()?;
+    let name = std::mem::take(&mut input.machine);
+    let role_id = std::mem::take(&mut input.role_id);
+    let token = Secret::new(std::mem::take(&mut input.token));
+    let check = || {
+        app.issuer_keys.sign_in(
+            &auth.machines,
+            app.hooks.clock.as_ref(),
+            (&role_id, &name),
+            token.expose(),
+            req.ip,
+        )
+    };
+    let found = app.machine_tries.run(&app.limiter.known, req.ip, check);
+    let asked = if name.is_empty() { &role_id } else { &name };
+    machine_session(app, req, &auth, Some(asked), found)
+}
+
 /// With role id and secret id, or with an empty body and a client certificate.
 fn machine(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    const ACTION: &str = "auth.machine";
     let auth = app.auth()?;
     let (name, found) = if req.body.is_empty() {
         let leaf = req.certificate.as_ref().ok_or_else(Fail::invalid)?;
@@ -637,7 +667,19 @@ fn machine(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         let found = app.machine_tries.run(&app.limiter.known, req.ip, check);
         (Some(role_id), found)
     };
-    let who = found.map_err(|e| refuse(app, req, ACTION, name.as_deref(), e))?;
+    machine_session(app, req, &auth, name.as_deref(), found)
+}
+
+/// The session of a machine that proved itself, or the one answer for every refusal.
+fn machine_session(
+    app: &App,
+    req: &Req,
+    auth: &Auth,
+    name: Option<&str>,
+    found: Result<MachineIdentity, AuthError>,
+) -> Result<Response, Fail> {
+    const ACTION: &str = "auth.machine";
+    let who = found.map_err(|e| refuse(app, req, ACTION, name, e))?;
     bucket(app, &who.principal, true)?;
     let sessions = auth.sign_in.sessions();
     let new = sessions.open_machine(&who)?;

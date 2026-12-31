@@ -43,14 +43,14 @@ pub mod services;
 mod wipe;
 pub use admin::{
     AppSecret, ApprovalDecision, ApprovalInput, Brand, BrandAsset, BrandColours, BrandFonts,
-    BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest, CsrAnswer,
-    CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder, GrantInput, Identity,
-    InitRequest, InitResult, LinkInput, LinkSource, LocalAccount, LocalAccountInput,
-    MachineCreated, MachineInput, MachineSignIn, MachineToken, NetworkChange, NetworkConfirm,
-    NetworkState, NtpSettings, Person, RekeyRequest, RestoreState, RotationTargetInput,
-    SamlStepUpRequest, SamlStepUpStart, SessionSettings, ShareCheck, SsoSettings, StepUpRequest,
-    TestResult, TlsImport, TotpEnrolRequest, TotpEnrolment, UnlinkInput, UnsealRequest, UpdateInfo,
-    Weakening,
+    BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest, ClaimRule,
+    CsrAnswer, CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder, GrantInput,
+    Identity, InitRequest, InitResult, JwtTrust, LinkInput, LinkSource, LocalAccount,
+    LocalAccountInput, MachineCreated, MachineInput, MachineJwtSignIn, MachineSignIn, MachineToken,
+    NetworkChange, NetworkConfirm, NetworkState, NtpSettings, Person, RekeyRequest, RestoreState,
+    RotationTargetInput, SamlStepUpRequest, SamlStepUpStart, SessionSettings, ShareCheck,
+    SsoSettings, StepUpRequest, TestResult, TlsImport, TotpEnrolRequest, TotpEnrolment,
+    UnlinkInput, UnsealRequest, UpdateInfo, Weakening,
 };
 pub use microsoft::*;
 pub use readiness::*;
@@ -96,6 +96,7 @@ tags!(AuthMethod {
     BreakGlass,
     MachineSecret,
     MachineCert,
+    MachineToken,
     SigV4,
     Console
 });
@@ -432,8 +433,38 @@ dto!(
         token_ttl_secs: u32,
         enabled: bool,
         last_used: Option<TimeMs>,
+        /// Days a secret id lives, 0 for no end.
+        #[serde(default)]
+        secret_days: u32,
+        #[serde(default)]
+        secret_expires_at: Option<TimeMs>,
+        /// Sign-ins one secret id allows, 0 for no limit.
+        #[serde(default)]
+        secret_max_uses: u32,
+        #[serde(default)]
+        secret_uses: u32,
+        /// Until then the secret id before this one works too.
+        #[serde(default)]
+        previous_secret_until: Option<TimeMs>,
+        #[serde(default)]
+        jwt: Option<admin::JwtTrust>,
     }
 );
+dto!(
+    /// POST /machines/{id}/secret
+    pub struct MachineSecretInput {
+        overlap_hours: u32,
+    }
+);
+secret_dto!(
+    /// Answer of POST /machines/{id}/secret. Shown once.
+    pub struct MachineSecret {
+        role_id: String,
+        secret_id: String,
+        previous_until: Option<TimeMs>,
+    }
+);
+shown!(MachineSecret, role_id, previous_until);
 secret_dto!(
     /// Shown exactly once, at creation.
     pub struct MachineCredentials {
