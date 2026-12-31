@@ -80,7 +80,7 @@ fn rows(list: Vec<Machine>, editing: RwSignal<Option<Option<Machine>>>) -> impl 
 
 /// When the secret ends, how much of its number is used, and how long the one before still works.
 fn secret_state(ends: Option<i64>, uses: u32, max: u32, old: Option<i64>) -> impl IntoView {
-    let now = app().now();
+    let now = untrack(|| app().now());
     let end = match ends {
         None => t!(machine.no_end).into_any(),
         Some(at) if at <= now => tag("bad", k!(machine.ended)).into_any(),
