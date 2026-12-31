@@ -240,12 +240,18 @@ async fn new_key(
     Ok((der, key))
 }
 
+/// The key is made here. One that came with the answer would be known to the server, and is never used.
+fn only_certificates(chain: &str) -> bool {
+    let blocks = chain.matches("-----BEGIN ").count();
+    blocks == chain.matches("-----BEGIN CERTIFICATE-----").count()
+}
+
 /// Only a certificate that browsers will take, for this key and all of these names, replaces the one in use.
 fn usable(app: &App, chain: &str, key: &str, names: &[String]) -> Option<Issued> {
     let certs: Vec<CertificateDer<'_>> = CertificateDer::pem_slice_iter(chain.as_bytes())
         .collect::<Result<_, _>>()
         .ok()?;
-    if certs.is_empty() || certs.len() > CHAIN {
+    if certs.is_empty() || certs.len() > CHAIN || !only_certificates(chain) {
         return None;
     }
     let pem = Zeroizing::new(format!("{}\n{key}", chain.trim_end()));
@@ -268,7 +274,18 @@ fn usable(app: &App, chain: &str, key: &str, names: &[String]) -> Option<Issued>
 
 #[cfg(test)]
 mod tests {
-    use super::kind;
+    use super::{kind, only_certificates};
+
+    #[test]
+    fn an_answer_with_another_block_than_certificates_is_refused() {
+        let one = "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n";
+        assert!(only_certificates(&one.repeat(3)));
+        for kind in ["PRIVATE", "EC PRIVATE", "RSA PRIVATE"] {
+            let more = one.replace("CERTIFICATE", &format!("{kind} KEY"));
+            assert!(!only_certificates(&format!("{one}{more}")), "{kind}");
+            assert!(!only_certificates(&format!("{more}{one}")), "{kind}");
+        }
+    }
 
     #[test]
     fn only_the_kind_of_a_problem_is_kept() {

@@ -390,9 +390,12 @@ fn renew_at(not_before: TimeMs, not_after: TimeMs, now: TimeMs) -> TimeMs {
     due.max(now.saturating_add((life / 3).min(HOUR)))
 }
 
-/// 1 h after the first failure, doubling to a day.
-fn pause(failures: u32) -> i64 {
-    (HOUR << failures.saturating_sub(1).min(5)).min(DAY)
+/// 1 h after the first failure, doubling to a day. A certificate that ends soon is tried more often: an eighth of the
+/// time left, and at least every 5 minutes to 1 h.
+fn pause(failures: u32, left: Option<i64>) -> i64 {
+    let usual = (HOUR << failures.saturating_sub(1).min(5)).min(DAY);
+    let soon = left.map_or(DAY, |l| (l / 8).clamp(HOUR / 12, DAY));
+    usual.min(soon)
 }
 
 /// After a failure, for the same names. A wait longer than the longest one means the clock was set back.
@@ -527,7 +530,7 @@ fn failed(app: &App, job: &Job, reason: &Reason) {
     let now = app.now();
     p.failures = p.failures.saturating_add(1);
     p.failing_since.get_or_insert(now);
-    p.next_try = now.saturating_add(pause(p.failures));
+    p.next_try = now.saturating_add(pause(p.failures, left(app)));
     p.tried_names.clone_from(&job.names);
     reason.code.clone_into(&mut p.error);
     p.problem.clone_from(&reason.problem);
@@ -649,9 +652,19 @@ mod tests {
 
     #[test]
     fn the_wait_doubles_to_a_day() {
-        let hours: Vec<i64> = (1..9).map(|n| pause(n) / HOUR).collect();
+        let hours: Vec<i64> = (1..9).map(|n| pause(n, None) / HOUR).collect();
         assert_eq!(hours, [1, 2, 4, 8, 16, 24, 24, 24]);
-        assert_eq!(pause(u32::MAX), DAY);
+        assert_eq!(pause(u32::MAX, None), DAY);
+        assert_eq!(pause(u32::MAX, Some(30 * DAY)), DAY);
+    }
+
+    #[test]
+    fn a_certificate_that_ends_soon_is_tried_more_often() {
+        assert_eq!(pause(4, Some(8 * HOUR)), HOUR);
+        assert_eq!(pause(9, Some(DAY)), 3 * HOUR);
+        assert_eq!(pause(1, Some(8 * DAY)), HOUR);
+        assert_eq!(pause(4, Some(0)), HOUR / 12);
+        assert_eq!(pause(4, Some(-DAY)), HOUR / 12);
     }
 
     #[test]
