@@ -6,12 +6,11 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **Use in code.** Every secret has a tab with ready code in ten languages, with the address of the vault and the name of the secret filled in. Each sample was run against a vault with a real certificate check.
-- **An identity for one application** is made at the secret itself. Its right opens exactly this secret, and nothing below its name.
-- **Test the connection.** The page waits for the first read of the application and names the reason when the vault refused it.
-- **Who read this secret.** The same page lists the last reads and refusals.
-- **Repaired: the way in when the identity provider is down.** The address /signin?manual=1 answered "not found". It opens the sign-in page with all ways again, and links to a page of the vault work.
-- The SAML form fills in the usual name of the groups attribute.
+- **Repaired: the window with the keys of a new application** was built again twice a second. The button that waits for the connection did nothing, and the tick "I have stored these values" went away again.
+- **Repaired: an enrolment code goes to the account that was chosen.** The administrator picks the account from a list. Before, a typed name could mean another account with the same name. The text for a person with a company account names the right way to sign in.
+- The addresses of a new application are marked as needed, as the vault asks for them.
+- **More of the AWS interface.** Tags, version labels, policies of one secret, deletion with a time to restore, filters and batch reads answer to the AWS command line and SDKs. The list of what is met, different and missing is in docs/aws-parity.md.
+- **Way back.** A vault file in which a policy of one secret was stored cannot be opened by a version before this one. Until the first such policy the older version opens it.
 
 ## Files
 | File | Purpose |
