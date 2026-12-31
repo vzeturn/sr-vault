@@ -230,7 +230,7 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Key per secret | done another way | a data key per secret version, wrapped by the key of the vault (docs/SPEC.md); not run as a test of its own |
 | Customer's KMS or HSM | missing | not built; HSM through PKCS#11 is outside the first version |
 | Post-quantum TLS | met | X25519MLKEM768 negotiated (AP4) |
-| FIPS 140-3 | missing | FIPS mode is a build option; the product holds no validation |
+| FIPS 140-3 | missing | no build with a validated module; what is missing: [fips.md](fips.md) |
 | Private network | done another way | the appliance runs inside the own network and needs no internet |
 | IPv6 | done another way | the server listens on IPv6 by default; not run here |
 | High availability | project owner: not needed now | not built |
