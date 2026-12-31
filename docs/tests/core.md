@@ -246,3 +246,11 @@ Known, not repaired, kept here so that nobody takes them for new.
 - A forged row with a very high record number makes the check name a very long missing part. Accepting it is one part; nothing is repaired by hand.
 
 Cannot happen, no test: two processes on one file (redb takes an exclusive lock on the file; tested only as "second open fails" in seal).
+
+## AWS parity (aws.rs, resource_policy.rs, aws_meta.rs)
+- X1 A SecretString comes back byte for byte; a row written without the text still reads; a change of the fields drops it.
+- X2 (A) Policy: explicit Deny wins; unknown element, condition, action, principal or resource is refused at writing; a stored
+  text that cannot be read denies everything; a condition on a source address that is not known denies.
+- X3 (A) BlockPublicPolicy: an Allow for everybody without a restriction of the address is public.
+- X4 Recovery window of 7 to 30 days: restore works inside it only; the secret is removed after it and not one moment before.
+- X5 (A) Removal without recovery needs manage and leaves its own record.

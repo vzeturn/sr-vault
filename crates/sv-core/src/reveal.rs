@@ -74,6 +74,14 @@ impl Tx<'_> {
             self.deny(ctx, &rec, action, "no_such_field");
             return Err(Error::Invalid("field"));
         }
+        let (ip, aws) = (ctx.source_ip.as_deref(), "GetSecretValue");
+        if rec
+            .aws
+            .refuses(&rec, &ctx.actor, ip, aws, &v.stages, self.now)
+        {
+            self.deny(ctx, &rec, "aws.policy", aws);
+            return Err(Error::Denied);
+        }
         let mut values = match self.open_version(&id, v.version) {
             Ok(values) => values,
             Err(e) => {
@@ -89,6 +97,7 @@ impl Tx<'_> {
             false => fields,
         };
         values.keep_only(shown);
+        self.note_access(id, &rec)?;
         let event = AuditEvent::new(action, Outcome::Success)
             .target(&rec.id, Some(&rec.name))
             .reason(reason.as_deref())
