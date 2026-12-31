@@ -20,7 +20,7 @@ Run it before a push: what is public once cannot be taken back. The report names
 - A private word list with the names of people, machines, customers and projects. It must not be in this repository. It is a text file with one word per line: `SV_LEAK_WORDS=/path/to/words cargo run -p sv-ci -- leaks`. The same text can be stored as the repository secret `LEAK_WORDS`; then it is used on main and for releases. Pull requests do not get it, so run it by hand before a pull request is opened.
 
 ## A release (.github/workflows/release.yml)
-A signed tag such as `v0.1.0-rc.1` on a commit of main starts it.
+An annotated tag such as `v0.1.0-rc.1` on a commit of main starts it. The tags are not signed so far; what proves a release are its signed checksums and the attestations.
 1. The tag must be on main, and its X.Y.Z must be the version in Cargo.toml. A suffix such as `-rc.1` makes a pre-release.
 2. All checks run on this commit.
 3. `cargo xtask iso` builds the ISO, the list of parts and the checksums.
@@ -47,8 +47,13 @@ An installed vault accepts only updates signed with the key whose public half is
 The remaining risk: whoever can change main and start a release can use the key, and so can a harmful dependency of the build tool while it signs. An offline signature would remove this; it needs a build tool that builds without the key and signs in a second step.
 
 ## Settings of the repository
-- Ruleset for main: pull request needed, check `all` needed, no force push.
-- Ruleset for tags `v*`: only maintainers may make them; nobody may move or delete them.
-- Settings > General > Releases: immutable releases on.
+On since 1 January 2027:
+- Ruleset `main`: no force push, no deletion, check `all` needed, no exception for anybody. The check needs a pull request to run on, so in practice every change comes through one.
+
+Not on yet, wanted:
+- Ruleset for tags `v*`: only maintainers may make them; nobody may move or delete them. The job `publish` stops when the tag was moved during the run; a tag moved later is not noticed.
+- Settings > General > Releases: immutable releases.
 - Settings > Actions > General: require actions to be pinned to a full-length commit.
+
+In the account, by hand:
 - "Keep my email addresses private" in the account that merges: otherwise each merge commit made on the web page shows its address.
