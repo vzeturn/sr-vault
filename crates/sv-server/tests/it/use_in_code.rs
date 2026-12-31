@@ -99,11 +99,11 @@ async fn app(w: &World, name: &str, from: &str, folder: &str) -> Value {
 async fn who_manages_a_secret_sees_its_applications_and_no_others() {
     let w = World::new().await;
     let id = made(&w, "erp/db").await;
-    made(&w, "erp/db2").await;
+    made(&w, "erp/db-stock").await;
     w.owner.step_up(&w.s).await;
     let good = app(&w, "app-good", "127.0.0.0/8", "erp/db").await;
     let far = app(&w, "app-far", "192.0.2.0/24", "erp/db").await;
-    let other = app(&w, "app-other", "127.0.0.0/8", "erp/db2").await;
+    let other = app(&w, "app-other", "127.0.0.0/8", "erp/db-stock").await;
     let c = w.s.client();
     let signed = c
         .post("/api/v1/auth/machine", &names(&good))
@@ -119,12 +119,12 @@ async fn who_manages_a_secret_sees_its_applications_and_no_others() {
         &format!("Bearer {}", signed["token"].as_str().unwrap()),
     );
     c.get("/api/v1/app/secrets/erp/db").await.is(200);
-    c.get("/api/v1/app/secrets/erp/db2").await;
+    c.get("/api/v1/app/secrets/erp/db-stock").await;
     let path = format!("{ALL}/{id}/uses");
     let r = w.owner.get(&path).await.is(200);
     let text = r.text();
     assert!(
-        !text.contains("app-other") && !text.contains("db2"),
+        !text.contains("app-other") && !text.contains("db-stock"),
         "{text}"
     );
     assert!(!text.contains(good["role_id"].as_str().unwrap()), "{text}");
