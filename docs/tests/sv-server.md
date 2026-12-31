@@ -629,7 +629,7 @@ Attacks:
 
 - MI4 (tests/it/machine_identity.rs): pasted keys; by name and by role id; both or none, a wrong audience, a machine without trust and an unknown machine are all `401 bad_credentials`; the audit has the reason and not the token.
 - MI5: a machine without an end, a limit and a trust, its sign-in and a stranger with a token leave the schema of the file; the first machine with one of them raises it to 3.
-- MI6: the audit has the claim rules as `name=value` and the SHA-256 of the pasted keys and of the CA.
+- MI6: the audit has the claim rules as `name=value`, and the SHA-256 of all rules, of the pasted keys and of the CA. Long rules are cut in the text; the hash still changes with the last one.
 - MI7: a second new secret while the old one works is 409 and changes nothing; with overlap 0 it ends every old one.
 - MI8: the first page names the machines in use whose secret ends within 30 days; not disabled ones, not those without an end, and after the end not those that sign in with tokens.
 - K1 (src/issuer_keys/tests.rs): the list at an address is read over TLS with the pasted CA and kept; no second reading within the hour.

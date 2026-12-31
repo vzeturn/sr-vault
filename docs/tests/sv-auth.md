@@ -244,5 +244,5 @@ The same with a wrong bit in the file of a running server (crates/sv-server/test
 | J9 Trust changed or removed | Tokens given before end; absent in an edit means unchanged |
 | J10 Record from before, without the field | No token sign-in |
 | J11 Address outside the range, or disabled, before anything is read from the issuer | Refused with the trust not given out |
-| J12 A beginning that names no owner or repository (`repository_owner:*`, `environment:*`, `repo:/*`), or a subject that names only a branch or an environment; whole values and `repo:owner/*` | Not saved; saved |
+| J12 A beginning that names no owner or repository (`repository_owner:*`, `environment:*`, `repo:/*`), or a subject that names only a branch, an environment, a run or a commit, also in capitals or after a space; whole values and `repo:owner/*` | Not saved; saved |
 

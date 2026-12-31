@@ -199,6 +199,15 @@ async fn the_audit_says_who_is_trusted() {
     made(&w, "cd", json!({ "jwt": other })).await;
     let audit = serde_json::to_string(&w.s.audit("machine.create")).unwrap();
     assert!(audit.contains(&sv_auth::crypto::sha256_hex(ca.as_bytes())));
+    // Long rules are cut in the audit text. The hash still shows a change of the last one.
+    let long = format!("example/{}", "a".repeat(500));
+    let mut many = trust.clone();
+    many["claims"] = json!([{ "name": "repository", "value": long }, { "name": "workflow", "value": long },
+        { "name": "ref", "value": "refs/heads/main" }]);
+    made(&w, "cl", json!({ "jwt": many })).await;
+    let audit = serde_json::to_string(&w.s.audit("machine.create")).unwrap();
+    let rules = format!("repository={long}\nworkflow={long}\nref=refs/heads/main");
+    assert!(audit.contains(&sv_auth::crypto::sha256_hex(rules.as_bytes())));
 }
 
 /// MI7
