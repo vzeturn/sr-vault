@@ -121,6 +121,7 @@ impl Store {
             time: now + self.second.setup.skew,
             recovery: None,
             setup_open: self.second.setup.open,
+            session: self.me.is_some(),
         }
     }
 
@@ -295,6 +296,22 @@ impl Store {
                 NONE
             }
             (Get, ["tls"]) => ok(&self.tls),
+            (Get, ["tls", "address"]) => ok(&self.address),
+            (Put, ["tls", "address"]) => {
+                self.address = body(json)?;
+                let host = |a: &str| {
+                    let a = a.trim_start_matches("https://");
+                    a.split(['/', ':']).next().unwrap_or(a).to_owned()
+                };
+                if self.tls.self_issued {
+                    let mut names = vec![host(&self.address.url)];
+                    names.extend(self.address.names.clone());
+                    self.tls.subject = format!("CN={}", names[0]);
+                    self.tls.names = names;
+                    self.tls.not_after = now + 397 * DAY;
+                }
+                ok(&self.tls)
+            }
             (Post, ["tls", "csr"]) => {
                 let text = self.made_up(64);
                 ok(&CsrAnswer {

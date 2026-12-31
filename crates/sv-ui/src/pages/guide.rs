@@ -398,7 +398,7 @@ fn finish(guide: Guide) -> impl IntoView {
                 let first = if on(Part::Readiness) {
                     Route::Readiness(true)
                 } else {
-                    Route::Dashboard
+                    Route::Start(crate::pages::start::FIRST.into())
                 };
                 browser::go(&first.href());
                 app().say(true, k!(setup.finished));

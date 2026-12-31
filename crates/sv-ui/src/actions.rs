@@ -134,6 +134,7 @@ pub fn words(action: &str) -> Option<L> {
         "vault.unproven" => k!(live.act_unproven_read),
         "vault.rekey_shares" => k!(live.act_shares_new),
         "tls.csr" => k!(live.act_csr),
+        "tls.address" => k!(live.act_tls_address),
         "tls.import" => k!(live.act_tls),
         "vault.recovery" => k!(live.act_recovery),
         "recovery.confirm" => k!(rec.act_confirm),

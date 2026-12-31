@@ -5,6 +5,7 @@
     clippy::panic,
     clippy::print_stdout
 )]
+mod address;
 mod idp;
 mod people;
 mod rights;

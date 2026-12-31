@@ -1,6 +1,6 @@
 //! Life cycle: health, status, first setup, unseal and seal.
 use super::{Access, Route, SMALL};
-use crate::dispatch::{Req, cookie, ok, set_cookie};
+use crate::dispatch::{self, Req, cookie, ok, set_cookie};
 use crate::error::Fail;
 use crate::limits::Pool;
 use crate::setup;
@@ -89,6 +89,7 @@ pub(crate) fn state_of(app: &App, s: &SealStatus) -> Status {
         time: app.now(),
         recovery: s.recovery.clone(),
         setup_open: app.setup_is_open(),
+        session: false,
     }
 }
 
@@ -130,8 +131,11 @@ pub(super) fn with_set(mut res: Response, set: &Secret) -> Result<Response, Fail
     Ok(res)
 }
 
-fn status(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
-    ok(&state_of(app, &app.vault.status()))
+fn status(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    ok(&Status {
+        session: dispatch::cookie(&req.headers, dispatch::COOKIE).is_some(),
+        ..state_of(app, &app.vault.status())
+    })
 }
 
 /// After a restore this process holds the old vault for its last moments. What is written into it would be lost.

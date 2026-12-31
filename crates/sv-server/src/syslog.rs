@@ -260,12 +260,14 @@ pub async fn test(app: &App, s: &SyslogSettings) -> Result<(), String> {
     let json = r#"{"test":"SR Vault asks whether this message arrives."}"#;
     frame(&mut data, host_name(app), app.now(), 6, "test", 0, json);
     deliver(s, &data).await.map_err(|t| match t {
-        Trouble::Unreachable => format!(
-            "{t} Check that the name {} is right, that the server listens for TLS on port {}, and that a firewall between \
-             the vault and the server lets this TCP port through.",
-            s.host.trim(),
-            s.port
-        ),
+        Trouble::Unreachable => {
+            let (host, port) = (s.host.trim(), s.port);
+            let what = format!(
+                "Check that the name {host} is right, that the server listens for TLS on port {port}, and that a firewall \
+                 between the vault and the server lets this TCP port through."
+            );
+            format!("{t}\n{what}")
+        }
         t => t.to_string(),
     })
 }

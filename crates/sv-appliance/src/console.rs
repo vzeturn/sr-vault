@@ -3,7 +3,7 @@ use crate::client::{Client, ClientError};
 use crate::proto::{DataState, ErrorCode, Request, Response, Status, UpdateSource, UpdateState};
 use crate::secret::SecretText;
 use crate::ui::{Lang, Ui};
-use crate::{https, owner_reset, recover, wizard};
+use crate::{https, owner_reset, recover, refused, wizard};
 use std::io;
 use std::path::Path;
 use sv_types::recovery::{ConsoleAnswer, ConsoleRequest};
@@ -92,7 +92,7 @@ pub fn view(b: &mut dyn Backend, l: Lang) -> Vec<String> {
 fn lines(b: &mut dyn Backend, seen: &Seen, l: Lang) -> Vec<String> {
     let s = match &seen.machine {
         Ok(s) => s,
-        Err(e) => return vec![format!("! {e}")],
+        Err(e) => return vec![format!("! {}", refused::words(l, &e.to_string()))],
     };
     let mut o = vec![format!(
         "SR Vault {}  {}: {}  slot: {}",
@@ -241,9 +241,11 @@ fn lines(b: &mut dyn Backend, seen: &Seen, l: Lang) -> Vec<String> {
                 "not healthy, the old version is back"
             )
         )),
-        UpdateState::Failed { message } => {
-            Some(format!("! {}: {message}", l.t("thất bại", "failed")))
-        }
+        UpdateState::Failed { message } => Some(format!(
+            "! {}: {}",
+            l.t("thất bại", "failed"),
+            refused::words(l, message)
+        )),
     };
     if let Some(u) = update {
         o.push(format!("{}: {u}", l.t("Cập nhật", "Update")));
@@ -371,7 +373,7 @@ fn with_login(
                 code: ErrorCode::LoginNeeded,
                 ..
             }) => {}
-            Err(e) => return Ok(Some(Err(e.to_string()))),
+            Err(e) => return Ok(Some(Err(refused::words(l, &e.to_string())))),
             Ok(x) => return Ok(Some(Ok(x))),
         }
         let Some(p) = ui.input(l.t("Mật khẩu console", "Console password"), &hint, "", true)?
@@ -382,7 +384,7 @@ fn with_login(
         if let Err(e) = b.call(Request::Login {
             password: SecretText::new(p),
         }) {
-            hint.push(format!("! {e}"));
+            hint.push(format!("! {}", refused::words(l, &e.to_string())));
         }
     }
 }
@@ -539,32 +541,54 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
     match with_login(ui, b, l, &request)? {
         None => Ok(()),
         Some(Ok(_)) => {
-            let mut words = vec!["OK".to_owned()];
-            if matches!(a, A::Update | A::Downgrade | A::Previous) {
-                words.extend(ready_words(b, l));
-            }
+            let words = if matches!(a, A::Update | A::Downgrade | A::Previous) {
+                ready_words(status(b).ok().map(|s| s.update).as_ref(), l)
+            } else {
+                vec!["OK".to_owned()]
+            };
             ui.message(&name, &words)
         }
         Some(Err(e)) => ui.message(&name, &[format!("! {e}")]),
     }
 }
 
-/// After an update: which version waits, and what is still to do.
-fn ready_words(b: &mut dyn Backend, l: Lang) -> Vec<String> {
-    let mut o = vec![];
-    if let Ok(Status {
-        update: UpdateState::Ready { version },
-        ..
-    }) = status(b)
-    {
-        o.push(format!(
+/// After an update: the helper answers as soon as it starts to write, so the state says what is true.
+fn ready_words(update: Option<&UpdateState>, l: Lang) -> Vec<String> {
+    let mut o = match update {
+        Some(UpdateState::Writing { version }) => {
+            return vec![
+                format!(
+                    "{} {version}.",
+                    l.t("Đang ghi vào ổ đĩa bản", "Writing to the disk: version")
+                ),
+                l.t(
+                    "Việc này mất vài phút. CHƯA khởi động lại.",
+                    "This takes some minutes. Do NOT restart yet.",
+                )
+                .into(),
+                l.t(
+                    "Đợi dòng \"sẵn sàng, cần khởi động lại\" ở màn hình chính, rồi chọn \"Khởi động lại\".",
+                    "Wait for the line \"ready, restart needed\" on the main screen, then choose \"Restart\".",
+                )
+                .into(),
+            ];
+        }
+        Some(UpdateState::Failed { message }) => {
+            return vec![format!(
+                "! {}: {}",
+                l.t("Không cập nhật được", "The update failed"),
+                refused::words(l, message)
+            )];
+        }
+        Some(UpdateState::Ready { version }) => vec![format!(
             "{} {version}.",
             l.t(
                 "Đã kiểm tra và ghi xong bản",
                 "Checked and written: version"
             )
-        ));
-    }
+        )],
+        _ => vec!["OK".to_owned()],
+    };
     o.push(
         l.t(
             "Chọn \"Khởi động lại\" ở menu để dùng bản này.",
@@ -699,4 +723,23 @@ pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
         return Ok(());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_that_is_still_being_written_never_asks_for_a_restart() {
+        let version = "1.0".to_owned();
+        let now = ready_words(
+            Some(&UpdateState::Writing {
+                version: version.clone(),
+            }),
+            Lang::En,
+        );
+        assert!(now[0].contains("Writing") && now[1].contains("Do NOT restart"));
+        let done = ready_words(Some(&UpdateState::Ready { version }), Lang::En);
+        assert!(done[0].contains("Checked and written") && done[1].contains("Restart"));
+    }
 }

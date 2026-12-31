@@ -12,7 +12,10 @@ use sv_types::{CsrAnswer, CsrRequest, Outcome, SystemRole};
 
 const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
 const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
+/// The address also decides where the answers of an identity provider go.
+const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
 const IMPORT: &str = "tls.import";
+const ADDRESS: &str = "tls.address";
 
 pub static ROUTES: &[Route] = &[
     Route::get("/api/v1/tls", READERS, |app, _| ok(&app.tls.info()?)),
@@ -21,6 +24,12 @@ pub static ROUTES: &[Route] = &[
         Access::Person("everybody installs the certificate of the internal CA; it is public"),
         ca,
     ),
+    Route::get("/api/v1/tls/address", READERS, |app, _| {
+        ok(&app.tls.address.get())
+    }),
+    Route::put("/api/v1/tls/address", OWNER, ADDRESS, address)
+        .json(SMALL)
+        .step_up(),
     Route::post("/api/v1/tls/csr", SETTERS, "tls.csr", csr)
         .json(SMALL)
         .step_up(),
@@ -47,6 +56,17 @@ fn csr(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     app.vault.record(&req.ctx, event)?;
     app.tls.keep_request_key(&key).map_err(disk)?;
     ok(&CsrAnswer { csr_pem })
+}
+
+fn address(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let new = crate::address::check(&req.json()?)?;
+    let event = AuditEvent::new(ADDRESS, Outcome::Success)
+        .detail("address", new.url.as_str())
+        .detail("names", new.names.join(", "));
+    ok(&app.tls.set_address(new, &app.config, || {
+        app.vault.record(&req.ctx, event)?;
+        Ok(())
+    })?)
 }
 
 fn import(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {

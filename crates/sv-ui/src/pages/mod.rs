@@ -26,6 +26,7 @@ pub mod secret_edit;
 pub mod secret_panel;
 pub mod secrets;
 pub mod settings;
+pub mod start;
 pub mod system;
 pub mod tls;
 

@@ -26,9 +26,7 @@ const PERSONAL_ACCOUNTS: Uuid = Uuid::from_u128(0x9188_040d_6c67_4c5b_b112_36a3_
 /// request could send the answers of Microsoft to somebody else.
 #[must_use]
 pub fn redirect_uri(app: &App) -> String {
-    let host = app.config.tls_names.first();
-    let host = host.map_or("localhost", String::as_str);
-    format!("https://{}{CALLBACK_PATH}", host.to_ascii_lowercase())
+    format!("{}{CALLBACK_PATH}", app.tls.address.origin(&app.config))
 }
 
 /// What is stored, or empty settings. The redirect address is always the one of now.

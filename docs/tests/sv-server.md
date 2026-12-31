@@ -385,6 +385,13 @@ and every secret has the full protection. It does not matter what the audit chai
   certificates that do not belong to it are left out.
 - Q6 The daily look and an import at the same moment: the import stays.
 - Q7 Request and import: owner or administrator with a fresh second factor.
+- Q8 The owner tells the address people open (a forwarded port, a name in the DNS): the next connection has a certificate for it, and
+  the addresses given to an identity provider begin with it. It is on record. It holds after a restart with a sealed vault.
+- Q9 Refused, and nothing changes: no https, a path, a name of a person in it, port 0, a star, half an address, too many names; an
+  administrator who is not an owner.
+- Q10 The network of the machine changes while the server runs: the certificate follows within a minute, without a restart.
+- Q11 With DHCP the address in use is in the certificate; while there is none, nothing is taken out.
+- Q12 A certificate from outside stays, whatever the address is.
 
 ## Who reads a secret (consumers.rs)
 - V1 An application with the right to use is listed with the folder of the grant, before and after its first read.

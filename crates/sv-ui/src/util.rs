@@ -186,3 +186,23 @@ pub fn lines(text: &str) -> Vec<String> {
 pub fn split_name(name: &str) -> (&str, &str) {
     name.rfind('/').map_or(("", name), |i| name.split_at(i + 1))
 }
+
+/// "https://[2001:db8::1]:8443" has the host "2001:db8::1".
+pub fn host_of(origin: &str) -> &str {
+    let rest = origin.split_once("://").map_or(origin, |(_, r)| r);
+    match rest.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None => rest.split([':', '/']).next().unwrap_or(rest),
+    }
+}
+
+/// Whether a certificate with these names is good for a host. A star stands for one part of a name.
+pub fn names_cover(names: &[String], host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    names.iter().any(|n| {
+        let n = n.to_ascii_lowercase();
+        n == host
+            || n.strip_prefix("*.")
+                .is_some_and(|rest| host.split_once('.').is_some_and(|(_, after)| after == rest))
+    })
+}
