@@ -112,7 +112,7 @@ pub fn page() -> impl IntoView {
 fn colour(id: &'static str, label: L, hint: L, value: RwSignal<String>) -> impl IntoView {
     view! {
         <div class="colour">
-            <input type="color" aria-label=t(label) prop:value=move || Rgb::parse(value.get().trim()).map(Rgb::hex).unwrap_or_default()
+            <input type="color" aria-label=t(label) prop:value=move || Rgb::parse(value.get().trim()).map_or_else(|| "#000000".into(), Rgb::hex)
                 on:input=move |e| value.set(event_target_value(&e)) />
             {field(id, label, value).mono().hint(hint).required().view()}
         </div>

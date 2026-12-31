@@ -102,6 +102,9 @@ form footer, .dialog footer, .sheet footer { display: flex; flex-wrap: wrap; jus
 .blank > .icon { width: 28px; height: 28px; color: var(--text-3); }
 .blank h2 { font: 600 var(--fs-l)/1.4 var(--font-sub); }
 .blank p { max-width: 52ch; margin-bottom: var(--s2); color: var(--text-2); }
+.crash { min-height: 100vh; align-content: center; }
+.crash h1 { font: 600 var(--fs-xl)/1.3 var(--font-head); }
+.crash-ways { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s3); margin-top: var(--s3); }
 .skeleton { display: grid; gap: var(--s3); padding: var(--s4) 0; }
 .skeleton i { height: 14px; background: var(--raised); animation: breathe 1.4s ease-in-out infinite alternate; }
 .skeleton i:nth-child(odd) { width: 72%; }

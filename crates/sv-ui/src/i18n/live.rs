@@ -7,6 +7,10 @@ catalogue! {
     missing_title: "Không có trang này" | "There is no such page";
     missing_text: "Hãy kiểm tra lại địa chỉ, hoặc chọn một mục trong danh mục." | "Check the address, or choose a page from the menu.";
     missing_home: "Về trang Tổng quan" | "Go to the overview";
+    crash_title: "Trang này gặp lỗi và đã dừng" | "This page failed and has stopped";
+    crash_text: "Dữ liệu trong kho không bị ảnh hưởng. Phần đang nhập dở chưa được lưu. Hãy tải lại trang để làm tiếp." | "The data in the vault is not affected. What you were typing was not saved. Reload the page to go on.";
+    crash_clip: "Nếu bạn vừa chép một giá trị, hãy chép một chữ khác để xóa nó khỏi bộ nhớ tạm." | "If you just copied a value, copy some other text to remove it from the clipboard.";
+    crash_again: "Tải lại trang" | "Reload the page";
     unknown: "Không có số liệu" | "Not available";
     warn_recovery: "Không chứng minh được trạng thái đã lưu. Các bí mật bị đóng cho đến khi chủ sở hữu chấp nhận bằng các mảnh khôi phục." | "The stored state cannot be proven. Secrets stay closed until an owner accepts it with the recovery shares.";
     warn_shares: "Đã tạo mảnh khôi phục mới nhưng chưa ai nhập lại để xác nhận." | "New recovery shares were made and nobody has given them back yet.";

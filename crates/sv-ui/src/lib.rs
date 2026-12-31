@@ -8,6 +8,7 @@ pub mod brand;
 mod brand_page;
 mod browser;
 pub mod calls;
+mod crash;
 pub mod entra;
 mod forms;
 mod gate;
@@ -23,6 +24,7 @@ mod outside;
 mod pages;
 pub mod parts;
 pub mod route;
+pub mod rows;
 pub mod samples;
 mod shares;
 mod shell;
@@ -60,7 +62,7 @@ fn arrive(a: App) {
 }
 
 pub fn start() {
-    console_error_panic_hook::set_once();
+    crash::watch();
     browser::remove_boot_text();
     mount_to_body(|| {
         let a = app();
