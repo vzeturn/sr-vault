@@ -3914,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "sv-samples"
-version = "0.2701.0"
+version = "0.2701.1"
 dependencies = [
  "aws-lc-rs",
  "axum",
