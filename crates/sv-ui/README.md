@@ -25,7 +25,8 @@ The `mock` feature does not compile in a release build.
 
 Parts of the vault that a release does not have yet are listed in `src/parts.rs`. The mock shows all of them;
 `?parts=release` shows the pages as the release has them.
-`src/calls.rs` lists every call of the pages; the page refuses a call that is not in it.
+`src/calls.rs` lists every call of the pages; the page refuses a call that is not in it, and `tests/calls.rs`
+compares the list with the routes of the server.
 
 ## CSP
 
