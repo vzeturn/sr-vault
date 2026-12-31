@@ -3,12 +3,13 @@ use super::{Access, NORMAL, Route, SMALL};
 use crate::certificate::{self, Import};
 use crate::dispatch::{Req, disk, ok};
 use crate::error::Fail;
+use crate::settings;
 use crate::state::App;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use sv_core::AuditEvent;
-use sv_types::{CsrAnswer, CsrRequest, Outcome, SystemRole};
+use sv_types::{CsrAnswer, CsrRequest, Outcome, SamlSettings, SystemRole};
 
 const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
 const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
@@ -58,8 +59,19 @@ fn csr(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     ok(&CsrAnswer { csr_pem })
 }
 
+/// Where people come back to from Microsoft or a SAML provider at this moment.
+fn sign_in_addresses(app: &App) -> Result<Vec<String>, Fail> {
+    let saml: Option<SamlSettings> = settings::readable(&app.vault, settings::SAML)?;
+    let microsoft = crate::microsoft::load(app)?;
+    let saml = saml.filter(|s| s.enabled).map(|s| s.acs_url);
+    let microsoft = microsoft.enabled.then_some(microsoft.redirect_uri);
+    Ok(saml.into_iter().chain(microsoft).collect())
+}
+
 fn address(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new = crate::address::check(&req.json()?)?;
+    let _one = app.changes();
+    let new = crate::address::keeping(new, &sign_in_addresses(app)?, &app.tls.info()?.names)?;
     let (url, names) = (new.url.clone(), new.names.join(", "));
     let event = |outcome| {
         AuditEvent::new(ADDRESS, outcome)

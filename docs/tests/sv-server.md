@@ -604,5 +604,6 @@ Attacks:
 - AD3 The network of the machine changes while the server runs: names and the flag for the own address come from the same look at the
   file; a broken or missing file leaves those of the start.
 - AD4 Microsoft is on and the address changes: people go on with the tested redirect address, also after another save and after new
-  services; the test tries the new one; a save moves people only after that test has passed.
+  services; the test tries the new one; a save moves people only after that test has passed. The certificate holds the host of every
+  sign-in address in use (Microsoft, SAML) as long as it is in use.
 - AD5 The address cannot be written: 500, the old one stays, and the audit has a record of the failure.

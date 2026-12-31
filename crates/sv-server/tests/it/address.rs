@@ -188,6 +188,11 @@ async fn people_go_on_with_the_tested_address_until_the_new_one_has_passed() {
 
     // On: a new address moves nobody, neither the save of another label nor new services.
     w.owner.put(PATH, &to(new)).await.is(200);
+    let both = |s: &Server| {
+        let all = names(s);
+        ["old.example.com", "new.example.com"].map(|n| all.iter().any(|a| a == n))
+    };
+    assert_eq!(both(&w.s), [true, true], "people come back to the old one");
     let r = w.admin.put(MS, &ms(true, "y")).await.is(200).json();
     assert_eq!(r["redirect_uri"], format!("{old}/signin/microsoft"));
     assert_eq!(r["next_redirect_uri"], format!("{new}/signin/microsoft"));
@@ -203,6 +208,16 @@ async fn people_go_on_with_the_tested_address_until_the_new_one_has_passed() {
     let r = w.admin.put(MS, &ms(true, "y")).await.is(200).json();
     assert_eq!(r["next_redirect_uri"], Value::Null);
     assert_eq!(people_send(&w).await, new);
+    w.owner.put(PATH, &to(new)).await.is(200);
+    assert_eq!(both(&w.s), [false, true]);
+
+    // SAML has its own address: it stays in the certificate as long as SAML is on.
+    w.owner.put(MS, &ms(false, "y")).await.is(200);
+    saml["enabled"] = json!(true);
+    saml["acs_url"] = json!(format!("{new}/api/v1/auth/saml/acs"));
+    w.owner.put("/api/v1/settings/saml", &saml).await.is(200);
+    w.owner.put(PATH, &to(old)).await.is(200);
+    assert_eq!(both(&w.s), [true, true]);
 }
 
 /// The audit never says that an address was changed when it was not.

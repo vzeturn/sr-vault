@@ -107,6 +107,23 @@ pub fn check(a: &VaultAddress) -> Result<VaultAddress, Fail> {
     Ok(VaultAddress { url, names })
 }
 
+/// The new address, and among its further names the host of every sign-in address in use that would else fall out of
+/// the certificate `have`: browsers that know the vault give no way past a wrong certificate.
+pub fn keeping(
+    mut new: VaultAddress,
+    in_use: &[String],
+    have: &[String],
+) -> Result<VaultAddress, Fail> {
+    let hosts = in_use.iter().filter_map(|url| {
+        let url = url::Url::parse(url).ok()?;
+        url.host_str().map(tidy)
+    });
+    new.names.extend(hosts.filter(|h| have.contains(h)));
+    let main = parts(&new.url).map(|(host, _)| host);
+    new.names.retain(|n| Some(n) != main.as_ref());
+    check(&new)
+}
+
 impl Address {
     /// A file that cannot be read counts as nothing told: the server has to start.
     pub fn open(dir: &Path) -> Self {
