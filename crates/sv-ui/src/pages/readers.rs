@@ -206,8 +206,11 @@ async fn create(
     left: RwSignal<Option<Machine>>,
 ) -> Result<MachineCreated, api::Fail> {
     if let Some(old) = left.get_untracked() {
-        api::delete(&format!("/machines/{}", enc(&old.id))).await?;
-        left.set(None);
+        match api::delete(&format!("/machines/{}", enc(&old.id))).await {
+            // Somebody else has removed it: what this asks for is done.
+            Err(e) if !e.is("not_found") => return Err(e),
+            _ => left.set(None),
+        }
     }
     let new: MachineCreated = api::post("/machines", body).await?;
     let grant = Grant {
