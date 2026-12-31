@@ -24,8 +24,8 @@ for the next code too.
 The `mock` feature does not compile in a release build.
 
 Parts of the vault that a release does not have yet are listed in `src/parts.rs`. The mock shows all of them;
-`?parts=release` shows the pages as the release has them, and `SV_PARTS=release` does the same for `every_screen_measured`.
-`src/calls.rs` lists every call of the pages, and `tests/calls.rs` compares it with the routes of the server.
+`?parts=release` shows the pages as the release has them.
+`src/calls.rs` lists every call of the pages; the page refuses a call that is not in it.
 
 ## CSP
 
@@ -46,22 +46,12 @@ cargo test -p sv-ui                          # texts, contrast, logic
 cargo test -p sv-ui --features mock          # and the mock API
 ```
 
-The tests in a browser drive a Chromium over a pipe; the only thing from outside is the file `axe.min.js` of axe-core.
-Microsoft is answered by the test itself, nothing goes to the internet.
-
-```
-export SV_BROWSER=/path/to/chrome-headless-shell SV_AXE=/path/to/axe.min.js
-export SV_DIST=$PWD/crates/sv-ui/dist-mock SV_RELEASE=$PWD/crates/sv-ui/dist
-cargo test -p sv-ui --test browser -- --ignored
-```
-
-`flows` are the ways of a person through the pages, `every_screen_measured` is every screen in four widths, light and dark, and
-`release_build` starts the real build under the CSP. `SV_ONLY=reveal` runs the cases with that text in their name, `SV_SHOTS=folder`
-keeps pictures.
+A change of a page is looked at by hand in Chrome and in Firefox, light and dark, in Vietnamese and English, on the mock build
+(`trunk build --features mock`). Which screens: [docs/ci.md](../../docs/ci.md).
 
 ## Look
 
-All colours, sizes and font names are in `styles/tokens.css`; `tests/look.rs` computes the contrast of every pair in use.
+All colours, sizes and font names are in `styles/tokens.css`.
 A brand pack from the server (`GET /api/v1/brand` and files below `/brand/`) replaces the name, three base colours, logos and
 fonts. `src/brand.rs` derives the other tones and moves them until they are readable.
 
