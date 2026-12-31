@@ -35,6 +35,13 @@ pub fn minute(app: &App) {
         app.restart.notify_one();
     }
     app.denials.flush(&app.vault);
+    // Secrets whose recovery window is over are removed.
+    let v = &app.vault;
+    if let Err(e) = v.purge_due()
+        && !matches!(e, sv_core::Error::Sealed | sv_core::Error::NotInitialised)
+    {
+        tracing::error!(error = %e, "deleted secrets cannot be removed");
+    }
     crate::withdrawals::minute(app);
     crate::outbound::refresh(app);
     if let Ok(auth) = app.auth()

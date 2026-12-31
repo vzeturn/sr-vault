@@ -588,3 +588,8 @@ Attacks:
 - PA19 Wrong setup codes at POST /init and at the other calls of the setup from one network (IPv6 /64): counted together.
 - PA20 The clock was hours ahead after the finish and a time server puts it right: a session or a token of a program made after that lasts
   as long as it should, no longer; what had ended before does not live again (authstore_tests.rs, secrets.rs, VM group clock).
+
+## AWS parity (scripts run by hand with the genuine AWS CLI and boto3, see docs/aws-parity.md)
+- AP1 Every operation and parameter: success and the error name; the same call twice gives the same answer or ResourceExistsException.
+- AP2 Version stages: a move without RemoveFromVersionId, a wrong one, AWSCURRENT removed, an unknown version: all refused.
+- AP3 (A) A resource policy with Deny is enforced over the AWS endpoint (also by ARN, partial ARN, batch) and the API for applications.
