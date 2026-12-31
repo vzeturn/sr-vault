@@ -6,11 +6,10 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **First steps.** One page leads through the address of the vault, its certificate, the sign-in of the company (Microsoft, SAML or a directory), backup and log.
-- **The certificate follows the address.** An owner says how people open the vault, and the vault's own CA writes a certificate for it at once. A new address by DHCP is followed without a restart.
-- **A new address does not break the sign-in with Microsoft.** People go on with the tested address until the new one has passed a test.
-- **Reasons in plain words.** Every refusal of the server has a sentence in English and Vietnamese, and the menu shows only pages that a person may open.
-- **The console** shows its address on the first screen, keeps its state current, and says when a restart is still needed.
+- **Use in code.** Every secret has a tab with ready code in ten languages, with the address of the vault and the name of the secret filled in. Each sample was run against a vault with a real certificate check.
+- **An identity for one application** is made at the secret itself. Its right opens exactly this secret, and nothing below its name.
+- **Test the connection.** The page waits for the first read of the application and names the reason when the vault refused it.
+- **Who read this secret.** The same page lists the last reads and refusals.
 
 ## Files
 | File | Purpose |
