@@ -1,5 +1,5 @@
 //! The operations with several secrets or versions, page by page.
-use super::model::{arn, find, input, seconds};
+use super::model::{self, arn, find, input, seconds};
 use super::ops::{Entry, Get, Value, open};
 use super::{AwsFail, Call, Done, ok};
 use crate::state::App;
@@ -28,6 +28,7 @@ fn matches(f: &Filter, s: &SecretMeta) -> bool {
             "description" => s.description.to_lowercase().starts_with(&lower),
             "tag-key" => s.tags.keys().any(|k| k.starts_with(value)),
             "tag-value" => s.tags.values().any(|v| v.starts_with(value)),
+            "primary-region" | "owning-service" => false,
             _ => {
                 let tags = s.tags.iter().flat_map(|(k, v)| [k, v]);
                 let all: Vec<String> = [&s.name, &s.description]
@@ -46,63 +47,105 @@ fn matches(f: &Filter, s: &SecretMeta) -> bool {
 }
 
 fn check(filters: &[Filter]) -> Result<(), AwsFail> {
-    const KEYS: [&str; 5] = ["name", "description", "tag-key", "tag-value", "all"];
+    // No secret here has a primary region or an owning service: these two match nothing.
+    const KEYS: [&str; 7] = [
+        "name",
+        "description",
+        "tag-key",
+        "tag-value",
+        "primary-region",
+        "owning-service",
+        "all",
+    ];
     let good = |f: &Filter| KEYS.contains(&f.key.as_str()) && (1..=10).contains(&f.values.len());
     match filters.len() <= 10 && filters.iter().all(good) {
         true => Ok(()),
         false => Err(AwsFail::parameter(
-            "Filters: name, description, tag-key, tag-value or all, with 1 to 10 values.",
+            "A filter has an unknown key, or not 1 to 10 values.",
         )),
     }
+}
+
+#[derive(Clone, Copy)]
+enum By {
+    Name,
+    Created,
+    Changed,
+    Accessed,
 }
 
 struct Wanted<'a> {
     filters: &'a [Filter],
     deleted: bool,
+    by: By,
     descending: bool,
     max: usize,
-    /// Name of the last secret of the page before.
+    /// Mark of the last secret of the page before: its time and its name.
     after: Option<&'a str>,
 }
 
-/// One page of the secrets that the caller may see, sorted by name, and the mark for the next one.
+/// One page of the secrets that the caller may see, and the mark for the next one.
 fn page(app: &App, call: &Call, w: &Wanted) -> Result<(Vec<SecretMeta>, Option<String>), AwsFail> {
     check(w.filters)?;
-    let mut all: Vec<SecretMeta> = Vec::new();
+    let after = w.after.map(|t| {
+        let (time, name) = t.split_once(':')?;
+        Some((time.parse::<i64>().ok()?, name))
+    });
+    let after = after.map(|a| a.ok_or(model::BAD_TOKEN)).transpose()?;
+    let mut all: Vec<(i64, SecretMeta)> = Vec::new();
     for deleted in [false, true].into_iter().filter(|d| !d || w.deleted) {
         let filter = SecretFilter {
             deleted,
             ..SecretFilter::default()
         };
-        let mut at = w.after.filter(|_| !w.descending).map(str::to_owned);
-        let mut found = 0;
+        let mut at: Option<String> = None;
         loop {
             let p = app
                 .vault
                 .list_secrets(&call.ctx, &filter, at.as_deref(), 1000)?;
-            let hits = p
-                .items
-                .into_iter()
-                .filter(|s| w.filters.iter().all(|f| matches(f, s)));
-            let before = all.len();
-            all.extend(
-                hits.filter(|s| !w.descending || w.after.is_none_or(|a| s.name.as_str() < a)),
-            );
-            found += all.len() - before;
+            for s in p.items {
+                if !w.filters.iter().all(|f| matches(f, &s)) {
+                    continue;
+                }
+                // A secret whose policy keeps the caller from the list is left out, also when a batch looks
+                // for it with filters: the refusal would tell its name.
+                if !app.vault.policy_allows(&call.ctx, &s.id, "ListSecrets")? {
+                    continue;
+                }
+                let time = match w.by {
+                    By::Name => 0,
+                    By::Created => s.created_at,
+                    By::Changed => s.updated_at,
+                    By::Accessed => {
+                        let aws = app.vault.aws_meta(&call.ctx, &s.id)?;
+                        aws.last_accessed.unwrap_or_default()
+                    }
+                };
+                all.push((time, s));
+            }
             at = p.next_cursor;
-            if at.is_none() || (!w.descending && found > w.max) {
+            if at.is_none() {
                 break;
             }
         }
     }
-    all.sort_by(|a, b| a.name.cmp(&b.name));
+    all.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
     if w.descending {
         all.reverse();
     }
+    if let Some(mark) = after {
+        all.retain(|(time, s)| {
+            let at = (*time, s.name.as_str());
+            if w.descending { at < mark } else { at > mark }
+        });
+    }
     let more = all.len() > w.max;
     all.truncate(w.max);
-    let next = all.last().filter(|_| more).map(|s| s.name.clone());
-    Ok((all, next))
+    let next = all
+        .last()
+        .filter(|_| more)
+        .map(|(time, s)| format!("{time}:{}", s.name));
+    Ok((all.into_iter().map(|(_, s)| s).collect(), next))
 }
 
 fn size(asked: Option<u32>, most: u32) -> Result<usize, AwsFail> {
@@ -122,6 +165,7 @@ struct List {
     max_results: Option<u32>,
     next_token: Option<String>,
     sort_order: Option<String>,
+    sort_by: Option<String>,
 }
 
 pub fn list(app: &Arc<App>, call: &Call) -> Done {
@@ -138,7 +182,19 @@ pub fn list(app: &Arc<App>, call: &Call) -> Done {
         Some("desc") => true,
         Some(_) => return Err(AwsFail::parameter("SortOrder must be asc or desc.")),
     };
+    let by = match i.sort_by.as_deref() {
+        None | Some("created-date") => By::Created,
+        Some("last-changed-date") => By::Changed,
+        Some("last-accessed-date") => By::Accessed,
+        Some("name") => By::Name,
+        Some(_) => {
+            return Err(AwsFail::parameter(
+                "SortBy must be name, created-date, last-changed-date or last-accessed-date.",
+            ));
+        }
+    };
     let wanted = Wanted {
+        by,
         filters: &i.filters,
         deleted: i.include_planned_deletion,
         descending,
@@ -191,6 +247,7 @@ pub fn batch_get(app: &Arc<App>, call: &Call) -> Done {
             let wanted = Wanted {
                 filters: &i.filters,
                 deleted: false,
+                by: By::Name,
                 descending: false,
                 max: size(i.max_results, 20)?,
                 after: i.next_token.as_deref(),
@@ -260,12 +317,7 @@ pub fn versions(app: &Arc<App>, call: &Call) -> Done {
     let i: Versions = input(call)?;
     let max = size(i.max_results, 100)?;
     let after = i.next_token.map_or(Ok(0), |t| t.parse::<u32>());
-    let after = after.map_err(|_| {
-        AwsFail::new(
-            "InvalidNextTokenException",
-            "The NextToken value is invalid.",
-        )
-    })?;
+    let after = after.map_err(|_| model::BAD_TOKEN)?;
     let s = find(app, call, &i.secret_id)?.meta;
     let all = app.vault.versions(&call.ctx, &s.id)?;
     let mut all: Vec<_> = all

@@ -9,6 +9,7 @@ mod acme;
 mod acme_ca;
 mod acme_real;
 mod address;
+mod aws;
 mod idp;
 mod pages;
 mod people;

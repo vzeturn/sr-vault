@@ -42,6 +42,9 @@ pub struct Config {
     /// Filter for the log, for example "info" or "sv_server=debug".
     pub log: String,
     pub limits: Limits,
+    /// Lets the AWS endpoint remove a secret at once (ForceDeleteWithoutRecovery). Off: every delete can be taken back
+    /// for 7 to 30 days, also when the key of an application is stolen.
+    pub aws_force_delete: bool,
 }
 
 impl Default for Config {
@@ -64,6 +67,7 @@ impl Default for Config {
             memory_lock: true,
             log: "info".into(),
             limits: Limits::default(),
+            aws_force_delete: false,
         }
     }
 }

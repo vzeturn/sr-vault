@@ -88,12 +88,18 @@ impl SecretValues {
         let size = self
             .iter()
             .map(|(k, v)| k.len() + v.len() + 8)
-            .sum::<usize>();
+            .sum::<usize>()
+            + self.original().map_or(0, |t| t.len() + 4);
         let mut out = Vec::with_capacity(size + 4);
         out.extend((self.iter().count() as u32).to_be_bytes());
         for part in self.iter().flat_map(|(k, v)| [k, v]) {
             out.extend((part.len() as u32).to_be_bytes());
             out.extend(part.as_bytes());
+        }
+        // After the fields: a version of the program that does not know it stops before.
+        if let Some(t) = self.original() {
+            out.extend((t.len() as u32).to_be_bytes());
+            out.extend(t.as_bytes());
         }
         SecretBytes::new(out)
     }
@@ -115,10 +121,15 @@ impl SecretValues {
         for _ in 0..number(&mut b)? {
             out.insert(text(&mut b)?, text(&mut b)?);
         }
-        Ok(Self::new(out))
+        let out = Self::new(out);
+        match b.is_empty() {
+            true => Ok(out),
+            false => Ok(out.with_original(text(&mut b)?)),
+        }
     }
     pub(crate) fn size(&self) -> usize {
-        self.iter().map(|(k, v)| k.len() + v.len()).sum()
+        let fields: usize = self.iter().map(|(k, v)| k.len() + v.len()).sum();
+        fields + self.original().map_or(0, str::len)
     }
     fn check(&self) -> Result<()> {
         let fields = self.fields();
@@ -131,7 +142,9 @@ impl SecretValues {
         {
             return Err(Error::Invalid("field name"));
         }
-        if self.encode().expose().len() > MAX_VALUES {
+        // The sender's text is a second copy of the fields: it has its own bound.
+        let extra = self.original().map_or(0, |t| t.len() + 4);
+        if extra > MAX_VALUES || self.encode().expose().len() - extra > MAX_VALUES {
             return Err(Error::Invalid("values are over 128 KiB"));
         }
         Ok(())
