@@ -5,6 +5,7 @@
     clippy::panic,
     clippy::print_stdout
 )]
+mod aws;
 mod idp;
 mod people;
 mod rights;

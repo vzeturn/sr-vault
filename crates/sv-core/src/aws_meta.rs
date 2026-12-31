@@ -1,6 +1,8 @@
 //! What only the AWS endpoint knows about a secret: the resource policy, the recovery window, the day of
 //! the last read and the rotation rules.
 
+use std::collections::BTreeMap;
+
 use crate::{
     Actor, AuditEvent, Context, Error, Result, Secret, Vault,
     access::parse_id,
@@ -30,6 +32,8 @@ pub struct AwsRotation {
 #[serde(default)]
 pub struct AwsMeta {
     pub policy: Option<String>,
+    /// The machine that each name in the policy meant when it was saved: name to stable id.
+    pub policy_machines: BTreeMap<String, String>,
     /// Set by a delete with a recovery window: no restore after it, then the secret is removed.
     pub recover_until: Option<TimeMs>,
     /// Start of the day (UTC) of the last read of the value.
@@ -59,16 +63,28 @@ impl AwsMeta {
             return false;
         };
         Policy::parse(text).map_or(true, |p| {
-            p.denies(&Ask {
-                action,
-                machine: &actor.display,
-                source_ip,
-                stages,
-                tags: &rec.tags,
-                now,
+            names_of(&self.policy_machines, actor).any(|machine| {
+                p.denies(&Ask {
+                    action,
+                    machine,
+                    source_ip,
+                    stages,
+                    tags: &rec.tags,
+                    now,
+                })
             })
         })
     }
+}
+
+/// The names a policy may mean this machine by: its name now, and each name that was saved with its id.
+/// So a rename does not free a machine, and a new machine under the old name is held too.
+fn names_of<'a>(
+    saved: &'a BTreeMap<String, String>,
+    actor: &'a Actor,
+) -> impl Iterator<Item = &'a str> {
+    let pinned = saved.iter().filter(|(_, id)| **id == actor.id);
+    std::iter::once(actor.display.as_str()).chain(pinned.map(|(name, _)| name.as_str()))
 }
 
 impl Tx<'_> {
@@ -158,20 +174,20 @@ impl Vault {
         Ok(refused.then(|| rec.clone()))
     }
 
-    /// Writes or takes away the resource policy. `manage`. A policy that could keep the writer from
-    /// changing it again is refused.
+    /// Writes or takes away the resource policy. `manage`. `machines` gives the id of each machine that the
+    /// policy names. A policy that could keep the writer from changing it again is refused.
     pub fn set_resource_policy(
         &self,
         ctx: &Context,
         id: &str,
         policy: Option<String>,
+        machines: BTreeMap<String, String>,
     ) -> Result<Secret> {
         if let Some(text) = &policy {
             let parsed = Policy::parse(text).map_err(Error::Invalid)?;
-            let me = &ctx.actor.display;
             let locked = ["PutResourcePolicy", "DeleteResourcePolicy"]
                 .iter()
-                .any(|a| parsed.could_deny(me, a));
+                .any(|a| names_of(&machines, &ctx.actor).any(|me| parsed.could_deny(me, a)));
             if ctx.actor.kind == ActorKind::Machine && locked {
                 return Err(Error::Invalid("the policy would lock out its writer"));
             }
@@ -183,6 +199,7 @@ impl Vault {
         self.manage(ctx, id, Capability::Manage, action, move |rec, _| {
             live(rec)?;
             rec.aws.policy = policy;
+            rec.aws.policy_machines = machines;
             Ok(())
         })
     }

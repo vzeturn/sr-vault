@@ -141,30 +141,111 @@ The page of each parameter is the page of its operation above. A "Met" or "Diffe
 | DisassociateCrossAccountReplica | SecretId | Missing | - |
 | DisassociateCrossAccountReplica | CrossAccountReplicaARN | Missing | - |
 
-## Features beyond the API
+## Features of the service
 
-The user guide (https://docs.aws.amazon.com/secretsmanager/latest/userguide/) was **not read** for this table, and none of these was run unless the line says so. No line is "Met".
+One line per item of the measure. States: `met` (with a test or a run that really ran), `in work`, `missing`, `done another way` (the equivalent is named). "CLI" is the genuine AWS CLI 2.41.2, run by hand against a test server with made-up data; `AP1` to `AP4` are the automated tests of `crates/sv-server/tests/it/aws.rs`. The pages of the user guide were taken from its table of contents (read 2027-01-01) and were not all read in full.
 
-| Item | State | Proof | Equivalent here |
-|---|---|---|---|
-| Caching client libraries | Missing | not run | a library that accepts an endpoint address may work |
-| Secrets Manager Agent | Missing | not run | none |
-| CloudTrail | Different | audit records checked by `cargo test -p sv-core` | audit log of the vault |
-| CloudWatch | Missing | not checked | server log |
-| EventBridge | Missing | not checked | none |
-| Quotas | Different | AWS numbers not compared | limits and rate limits of the vault |
-| Tag based access | Different | `secretsmanager:ResourceTag` not run with the CLI | grants per folder; a policy can deny by tag |
-| Rotation windows | Different | rules stored (`rotate-secret`, `describe-secret`) | execution belongs to the rotation engine |
-| Managed rotation | Missing | not built | rotation engine of the vault |
-| Encryption with own key | Different | `--kms-key-id alias/other` gives `EncryptionFailure` | the key of the vault |
+### A. The 26 API operations
+
+One line per operation is in [Operations](#operations) above. `Different` there is `done another way` here. The five replication operations are missing: project owner: not needed now.
+
+### B. Managing a secret ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/managing-secrets.html))
+
+| Item | State | Proof or equivalent |
+|---|---|---|
+| Create | met | CLI `create-secret`; AP1 |
+| Edit | met | CLI `update-secret`, `put-secret-value`; AP1 |
+| JSON structure | met | the text is kept byte for byte (core test `it::aws`); no schema is checked, as at AWS |
+| Search by name, tag, description | met | CLI `list-secrets` with the filters name, tag-key, tag-value, description |
+| Generate a password | met | CLI `get-random-password`; AP1 |
+| Go back to an old version | met | CLI `update-secret-version-stage`; AP2 |
+| Change the encryption key per secret | done another way | only the key of the vault: `--kms-key-id alias/other` answers `EncryptionFailure` (CLI); every version has its own data key |
+| Delete with waiting time | met | CLI `delete-secret`; AP1 |
+| Restore | met | CLI `restore-secret`; AP1 |
+| Tag | met | CLI `tag-resource`, `untag-resource`; AP1 |
+
+### C. Rotation ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html))
+
+| Item | State | Proof or equivalent |
+|---|---|---|
+| Schedule (rate, cron) and time window | in work | CLI `rotate-secret` stores the rules and `describe-secret` shows them; the engine does not follow them yet |
+| Rotate now | in work | CLI `rotate-secret` stores the request |
+| Cancel | in work | CLI `cancel-rotate-secret` |
+| Single account | in work | rotation engine of the vault; not run here |
+| Two alternating accounts | in work | not run here |
+| Ready for databases | in work | rotation engine of the vault; not run here |
+| Template for other kinds | in work | not run here |
+| Find secrets that are not rotated | missing | not built as a filter |
+| Rotate keys of outside services (28 partners) | missing | not built |
+
+### D. How applications read ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets.html))
+
+| Item | State | Proof or equivalent |
+|---|---|---|
+| SDK for Python | met | boto3 1.44.9, 18 of 18 |
+| SDK for Java, .NET, Go, Rust | missing | not run; an SDK given the address of this endpoint may work |
+| SDK with cache | missing | no cache library was run |
+| JDBC | missing | not run |
+| CLI | met | CLI 2.41.2 |
+| Kubernetes CSI | missing | not built |
+| Local agent | missing | not built; the API for applications answers `If-None-Match` (AP3) |
+| GitHub Actions, GitLab | missing | not built |
+| Terraform or CloudFormation | missing | not built |
+| AI coding agents | missing | not built |
+
+### E. Replicas ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/replicate-secrets.html))
+
+| Item | State | Proof or equivalent |
+|---|---|---|
+| Replicas in regions and accounts | project owner: not needed now | `UnknownOperationException` (AP1); backup and restore of the vault instead |
+| High availability | project owner: not needed now | not built |
+
+### F. Rights ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access.html))
+
+| Item | State | Proof or equivalent |
+|---|---|---|
+| By person or role | done another way | grants per folder and roles (server tests `it::rights`) |
+| By secret | done another way | grants per folder, and a resource policy that only narrows (AP3) |
+| By tag | met | `Deny` with `secretsmanager:ResourceTag` (AP3); machines only |
+| See who has rights on a secret | done another way | the list of grants of the vault; no view per secret was run |
+| Cross-account | missing | one vault has no accounts |
+| Block public access | met | CLI `put-resource-policy --block-public-policy` answers `PublicPolicyException` |
+
+### G. Monitoring ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/monitoring.html))
+
+| Item | State | Proof or equivalent |
+|---|---|---|
+| Log | done another way | audit records of the vault (core and server tests); not CloudTrail |
+| Metrics | missing | not built |
+| Events on a secret change | done another way | audit records can be forwarded by syslog over TLS; not run here |
+| Alert when a secret to be deleted is still used | missing | not built |
+| Compliance check | missing | not built |
+| Anomaly detection | missing | not built |
+| Cost | done another way | no cost per secret or call on an own appliance |
+
+### H. Security ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security.html))
+
+| Item | State | Proof or equivalent |
+|---|---|---|
+| Key per secret | done another way | a data key per secret version, wrapped by the key of the vault (docs/SPEC.md); not run as a test of its own |
+| Customer's KMS or HSM | missing | not built; HSM through PKCS#11 is outside the first version |
+| Post-quantum TLS | met | X25519MLKEM768 negotiated (AP4) |
+| FIPS 140-3 | missing | FIPS mode is a build option; the product holds no validation |
+| Private network | done another way | the appliance runs inside the own network and needs no internet |
+| IPv6 | done another way | the server listens on IPv6 by default; not run here |
+| High availability | project owner: not needed now | not built |
+| Quotas | done another way | limits and rate limits of the vault; AWS numbers not compared |
+| Compliance documents | missing | none |
 
 ## Differences to know before moving an application
 
 - A resource policy only narrows. An `Allow` never gives more than the grants of the vault.
-- A `Deny` names a machine by its name. If an administrator renames the machine, the `Deny` no longer matches it.
+- A `Deny` names a machine by its name. Saving the policy stores the id of the machine beside the name, so the `Deny` still matches after a rename. It also matches any machine that has the written name, so a new machine with an old name is refused too. A policy stored before the id was kept matches by name only: save it again. `GetResourcePolicy` returns the text as written.
+- Reading, writing and deleting a policy needs `manage` on the secret.
+- `ListSecrets` leaves out secrets that the policy keeps the machine from listing.
 - A condition on a tag is only as strong as the right to change tags (write).
-- The policy is enforced for machines only, not for people in the web console.
+- Policies bind machines only, not people in the web console.
 - The same signed request twice is refused with `ThrottlingException`; an SDK signs again and repeats.
-- Seen once: write calls answered `ThrottlingException` for a short time right after a server restart. The cause was not examined.
+- Writes signed in the first 30 seconds after the vault was opened (server start or unseal) are answered `ThrottlingException`; reads are answered. This is intended: used signatures are kept in memory only, and the pause keeps a captured write from being sent again after a restart. An SDK signs again and repeats, but its few retries can end before the 30 seconds are over.
 - An older server version does not know the stored exact text and answers the JSON in its own form.
-- The API for applications applies the same policies; that path has no test and was not run.
+- The API for applications applies the same policies (automated test AP3).

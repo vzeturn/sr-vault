@@ -4,6 +4,7 @@ use super::model::{self, arn, find, input};
 use super::{AwsFail, Call, Done, ok};
 use crate::state::App;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use sv_core::resource_policy::Policy;
 use sv_core::{AuditEvent, Secret};
@@ -34,18 +35,23 @@ fn parse(text: &str) -> Result<Policy, AwsFail> {
     Policy::parse(text).map_err(|why| AwsFail::new(MALFORMED, why))
 }
 
-/// Every name in the policy is a machine: a name with a slip would protect nothing.
-fn known_machines(app: &App, policy: &Policy) -> Result<bool, AwsFail> {
+/// The id of every machine that the policy names, or nothing when a name is not a machine: a name with a slip
+/// would protect nothing.
+fn known_machines(app: &App, policy: &Policy) -> Result<Option<BTreeMap<String, String>>, AwsFail> {
     let mut named = policy.machines().peekable();
     if named.peek().is_none() {
-        return Ok(true);
+        return Ok(Some(BTreeMap::new()));
     }
     let all = app
         .auth()?
         .machines
         .list()
         .map_err(crate::error::Fail::from)?;
-    Ok(named.all(|n| all.iter().any(|m| m.name == n)))
+    let pin = |n: &str| {
+        let machine = all.iter().find(|m| m.name == n)?;
+        Some((n.to_owned(), machine.id.to_string()))
+    };
+    Ok(named.map(pin).collect())
 }
 
 /// The end of the ARN that the resource of a policy is compared with.
@@ -111,11 +117,11 @@ pub fn put(app: &Arc<App>, call: &Call) -> Done {
     if i.block_public_policy == Some(true) && policy.public() {
         return Err(AwsFail::new("PublicPolicyException", PUBLIC));
     }
-    if !known_machines(app, &policy)? {
+    let Some(machines) = known_machines(app, &policy)? else {
         return Err(AwsFail::new(MALFORMED, UNKNOWN_MACHINE));
-    }
+    };
     app.vault
-        .set_resource_policy(&call.ctx, &s.meta.id, Some(i.resource_policy))?;
+        .set_resource_policy(&call.ctx, &s.meta.id, Some(i.resource_policy), machines)?;
     held(call, &s, Some(DEFAULT), None)
 }
 
@@ -149,7 +155,8 @@ pub fn delete(app: &Arc<App>, call: &Call) -> Done {
             "Only the default policy can be deleted.",
         ));
     }
-    app.vault.set_resource_policy(&call.ctx, &s.meta.id, None)?;
+    app.vault
+        .set_resource_policy(&call.ctx, &s.meta.id, None, BTreeMap::new())?;
     held(call, &s, Some(DEFAULT), None)
 }
 
@@ -194,7 +201,7 @@ pub fn validate(app: &Arc<App>, call: &Call) -> Done {
         if !policy.fits(&resource(call, &s)) {
             find_one("Resource", WRONG_RESOURCE);
         }
-        if !known_machines(app, &policy)? {
+        if known_machines(app, &policy)?.is_none() {
             find_one("Principal", UNKNOWN_MACHINE);
         }
     }

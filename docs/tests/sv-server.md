@@ -589,7 +589,8 @@ Attacks:
 - PA20 The clock was hours ahead after the finish and a time server puts it right: a session or a token of a program made after that lasts
   as long as it should, no longer; what had ended before does not live again (authstore_tests.rs, secrets.rs, VM group clock).
 
-## AWS parity (scripts run by hand with the genuine AWS CLI and boto3, see docs/aws-parity.md)
+## AWS parity (tests/it/aws.rs; runs with the genuine AWS CLI and boto3 are in docs/aws-parity.md)
 - AP1 Every operation and parameter: success and the error name; the same call twice gives the same answer or ResourceExistsException.
 - AP2 Version stages: a move without RemoveFromVersionId, a wrong one, AWSCURRENT removed, an unknown version: all refused.
-- AP3 (A) A resource policy with Deny is enforced over the AWS endpoint (also by ARN, partial ARN, batch) and the API for applications.
+- AP3 (A) A resource policy with Deny is enforced over the AWS endpoint (also by ARN, partial ARN, batch) and the API for applications, also its "not modified" answer. The denied machine is refused after a rename, and so is a new machine with the old name. Reading and writing the policy needs `manage`. A `Deny` with a condition on a tag holds once the secret has the tag.
+- AP4 (A) A write signed in the first 30 s after the vault was opened is answered ThrottlingException, a read is answered. The TLS key exchange is X25519MLKEM768.
