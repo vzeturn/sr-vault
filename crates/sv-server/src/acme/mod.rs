@@ -625,6 +625,8 @@ pub async fn run(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
 #[cfg(test)]
 mod tests {
     use super::{DAY, HOUR, Progress, decode_key, pause, paused, renew_at, valid_email};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
     #[test]
     fn renewal_at_two_thirds_and_never_later_than_30_days_before_the_end() {
