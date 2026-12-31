@@ -260,10 +260,12 @@ impl From<sv_core::Error> for AwsFail {
             Conflict("the name is taken") => {
                 Self::new(EXISTS, "A secret with this name exists already.")
             }
-            Conflict("this token was used for other values") => Self::new(
-                EXISTS,
-                "This ClientRequestToken was used for another value.",
-            ),
+            Conflict("this token was used for other values" | "this token was already used") => {
+                Self::new(
+                    EXISTS,
+                    "This ClientRequestToken was used for another value.",
+                )
+            }
             other => Fail::from(other).into(),
         }
     }

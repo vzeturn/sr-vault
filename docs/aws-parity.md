@@ -1,0 +1,170 @@
+# AWS Secrets Manager endpoint: what is the same, what is missing
+
+Run on 2027-01-01 with the genuine AWS CLI 2.41.2 against a private test server with made-up values; a second run with boto3 1.44.9 (18 of 18 checks).
+API pages of AWS read on 2027-01-01. "Met": the cases named were run and answered as the page says. "Different": it works, with the difference named. "Missing": not built.
+
+Operations: 11 met, 10 different, 5 missing (26).
+Parameters: 61 met, 14 different, 20 missing (95).
+
+## Operations
+
+| Operation (page) | State | Run with `aws secretsmanager` | Difference or equivalent |
+|---|---|---|---|
+| [CreateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_CreateSecret.html) | Different | `create-secret`: create, retry with same token (ok), other value (ResourceExistsException), unknown key (EncryptionFailure), prefix aws: (InvalidParameterException) | one vault key only; no replicas, no Type |
+| [GetSecretValue](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html) | Met | `get-secret-value`: exact text back byte for byte; by ARN; AWSPREVIOUS; unknown secret or version (ResourceNotFoundException); version id with other stage (InvalidRequestException) | - |
+| [PutSecretValue](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutSecretValue.html) | Different | `put-secret-value`: new version; retry with same token (ok), other value (ResourceExistsException); unknown secret (ResourceNotFoundException); no write right (AccessDeniedException) | RotationToken is accepted and not checked |
+| [UpdateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UpdateSecret.html) | Different | `update-secret`: description, value, unknown secret, deleted secret (InvalidRequestException), token reuse (ResourceExistsException) | one vault key only; no Type |
+| [DescribeSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DescribeSecret.html) | Different | `describe-secret`: fields, tags, stages, LastAccessedDate, stored rotation rules, DeletedDate; unknown secret | no KmsKeyId, OwningService, PrimaryRegion; RotationEnabled only for a rotation set up in the vault |
+| [ListSecrets](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ListSecrets.html) | Different | `list-secrets`: filters, negation, all SortBy values, SortOrder, two pages, bad NextToken (InvalidNextTokenException), planned deletion | a secret that a policy denies to the caller is not listed; primary-region and owning-service match nothing |
+| [ListSecretVersionIds](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ListSecretVersionIds.html) | Met | `list-secret-version-ids`: with and without deprecated; MaxResults 1; bad NextToken; unknown secret | - |
+| [BatchGetSecretValue](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_BatchGetSecretValue.html) | Met | `batch-get-secret-value`: by ids (one unknown goes to Errors), by filter, MaxResults 1; ids with filters (InvalidParameterException); bad NextToken | - |
+| [GetRandomPassword](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetRandomPassword.html) | Met | `get-random-password`: every parameter; all classes excluded and length 5000 (InvalidParameterException) | - |
+| [DeleteSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DeleteSecret.html) | Different | `delete-secret`: window 30 and 7; window 6, window with force (InvalidParameterException); delete again (InvalidRequestException); force; no manage right (AccessDeniedException) | force delete is off unless the server setting aws_force_delete is on; force on an unknown secret answers ResourceNotFoundException |
+| [RestoreSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RestoreSecret.html) | Met | `restore-secret`: restore; unknown secret; a live secret answers InvalidRequestException (the AWS page does not say what it answers) | - |
+| [RotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RotateSecret.html) | Different | `rotate-secret`: store rate() and cron() rules with RotateImmediately false; both rule kinds, rate(2 hours), Lambda ARN (InvalidParameterException); rotate now with nothing set up (InvalidRequestException) | no Lambda; rotation itself is the engine of the vault; rotate-now with a set-up engine was not run |
+| [CancelRotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_CancelRotateSecret.html) | Different | `cancel-rotate-secret`: forget stored rules; unknown secret | forgets the rules only; a rotation set up in the vault is changed there |
+| [UpdateSecretVersionStage](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UpdateSecretVersionStage.html) | Met | `update-secret-version-stage`: move, add, remove a label; AWSCURRENT without RemoveFromVersionId and removing AWSCURRENT (InvalidParameterException); unknown version or secret | - |
+| [TagResource](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_TagResource.html) | Met | `tag-resource`: add, replace; prefix aws: (InvalidParameterException); unknown secret; use-only caller (AccessDeniedException) | - |
+| [UntagResource](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UntagResource.html) | Met | `untag-resource`: remove, then DescribeSecret shows none; unknown secret | - |
+| [PutResourcePolicy](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutResourcePolicy.html) | Different | `put-resource-policy`: Deny enforced (also aws:SourceIp and VersionStage); Allow does not widen a grant; bad JSON, unknown condition (MalformedPolicyDocumentException); PublicPolicyException; no manage right | a policy can only narrow what the grants of the vault give; principals are machines |
+| [GetResourcePolicy](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetResourcePolicy.html) | Met | `get-resource-policy`: with and without a policy; unknown secret | - |
+| [DeleteResourcePolicy](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DeleteResourcePolicy.html) | Met | `delete-resource-policy`: remove, then the denied caller reads again; unknown secret | - |
+| [ValidateResourcePolicy](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ValidateResourcePolicy.html) | Different | `validate-resource-policy`: good policy; public policy (PolicyValidationPassed false); unknown element (MalformedPolicyDocumentException); unknown secret | own checks, not the AWS policy analysis |
+| [ListResourcePolicies](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ListResourcePolicies.html) | Met | `list-resource-policies`: none and one policy; MaxResults 1; bad NextToken; unknown secret | - |
+| [ReplicateSecretToRegions](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ReplicateSecretToRegions.html) | Missing | `replicate-secret-to-regions`: CLI call answers UnknownOperationException | encrypted backup restored on a second appliance (proposal, not run) |
+| [RemoveRegionsFromReplication](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RemoveRegionsFromReplication.html) | Missing | `remove-regions-from-replication`: CLI call answers UnknownOperationException | encrypted backup restored on a second appliance (proposal, not run) |
+| [StopReplicationToReplica](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_StopReplicationToReplica.html) | Missing | `stop-replication-to-replica`: CLI call answers UnknownOperationException | encrypted backup restored on a second appliance (proposal, not run) |
+| [AssociateCrossAccountReplica](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_AssociateCrossAccountReplica.html) | Missing | `associate-cross-account-replica`: CLI call answers UnknownOperationException | encrypted backup restored on a second appliance (proposal, not run) |
+| [DisassociateCrossAccountReplica](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DisassociateCrossAccountReplica.html) | Missing | `disassociate-cross-account-replica`: CLI call answers UnknownOperationException | encrypted backup restored on a second appliance (proposal, not run) |
+
+Replication and replicas in another account: the server answers `UnknownOperationException`. The project owner does not need replicas now.
+
+## Parameters
+
+The page of each parameter is the page of its operation above. A "Met" or "Different" parameter was sent by the CLI in that run.
+
+| Operation | Parameter | State | Note |
+|---|---|---|---|
+| CreateSecret | Name | Met | - |
+| CreateSecret | ClientRequestToken | Met | - |
+| CreateSecret | Description | Met | - |
+| CreateSecret | SecretString | Met | - |
+| CreateSecret | SecretBinary | Met | - |
+| CreateSecret | Tags | Met | - |
+| CreateSecret | KmsKeyId | Different | only alias/aws/secretsmanager; else EncryptionFailure |
+| CreateSecret | AddReplicaRegions | Missing | refused: InvalidParameterException (run) |
+| CreateSecret | Type | Missing | refused: InvalidParameterException (run) |
+| CreateSecret | ForceOverwriteReplicaSecret | Missing | refused as unknown field (not run) |
+| CreateSecret | CrossAccountPrimaryARN | Missing | refused as unknown field (not run) |
+| GetSecretValue | SecretId | Met | - |
+| GetSecretValue | VersionId | Met | - |
+| GetSecretValue | VersionStage | Met | - |
+| PutSecretValue | SecretId | Met | - |
+| PutSecretValue | SecretString | Met | - |
+| PutSecretValue | SecretBinary | Met | - |
+| PutSecretValue | ClientRequestToken | Met | - |
+| PutSecretValue | VersionStages | Met | - |
+| PutSecretValue | RotationToken | Different | length checked, value ignored |
+| UpdateSecret | SecretId | Met | - |
+| UpdateSecret | Description | Met | - |
+| UpdateSecret | SecretString | Met | - |
+| UpdateSecret | SecretBinary | Met | - |
+| UpdateSecret | ClientRequestToken | Met | - |
+| UpdateSecret | KmsKeyId | Different | only the vault key |
+| UpdateSecret | Type | Missing | refused as unknown field (not run) |
+| DescribeSecret | SecretId | Met | - |
+| ListSecrets | IncludePlannedDeletion | Met | - |
+| ListSecrets | MaxResults | Met | - |
+| ListSecrets | NextToken | Met | - |
+| ListSecrets | SortBy | Met | - |
+| ListSecrets | SortOrder | Met | - |
+| ListSecrets | Filters | Different | name, description, tag-key, tag-value, all and ! run; primary-region, owning-service match nothing |
+| ListSecretVersionIds | SecretId | Met | - |
+| ListSecretVersionIds | IncludeDeprecated | Met | - |
+| ListSecretVersionIds | MaxResults | Met | - |
+| ListSecretVersionIds | NextToken | Met | bad token refused; a second page was not run |
+| BatchGetSecretValue | SecretIdList | Met | - |
+| BatchGetSecretValue | Filters | Met | - |
+| BatchGetSecretValue | MaxResults | Met | - |
+| BatchGetSecretValue | NextToken | Met | bad token refused; a second page was not run |
+| GetRandomPassword | ExcludeCharacters | Met | - |
+| GetRandomPassword | ExcludeLowercase | Met | - |
+| GetRandomPassword | ExcludeNumbers | Met | - |
+| GetRandomPassword | ExcludePunctuation | Met | - |
+| GetRandomPassword | ExcludeUppercase | Met | - |
+| GetRandomPassword | IncludeSpace | Met | - |
+| GetRandomPassword | PasswordLength | Met | - |
+| GetRandomPassword | RequireEachIncludedType | Met | - |
+| DeleteSecret | SecretId | Met | - |
+| DeleteSecret | RecoveryWindowInDays | Met | - |
+| DeleteSecret | ForceDeleteWithoutRecovery | Different | behind a setting, needs manage |
+| RestoreSecret | SecretId | Met | - |
+| RotateSecret | SecretId | Met | - |
+| RotateSecret | ClientRequestToken | Different | accepted with stored rules |
+| RotateSecret | RotationRules | Different | rules are stored; the engine of the vault rotates |
+| RotateSecret | RotateImmediately | Different | rules are stored; the engine of the vault rotates |
+| RotateSecret | RotationLambdaARN | Missing | refused: InvalidParameterException (run) |
+| RotateSecret | ExternalSecretRotationMetadata | Missing | refused as unknown field (not run) |
+| RotateSecret | ExternalSecretRotationRoleArn | Missing | refused as unknown field (not run) |
+| CancelRotateSecret | SecretId | Met | - |
+| UpdateSecretVersionStage | SecretId | Met | - |
+| UpdateSecretVersionStage | VersionStage | Met | - |
+| UpdateSecretVersionStage | MoveToVersionId | Met | - |
+| UpdateSecretVersionStage | RemoveFromVersionId | Met | - |
+| TagResource | SecretId | Met | - |
+| TagResource | Tags | Met | - |
+| UntagResource | SecretId | Met | - |
+| UntagResource | TagKeys | Met | - |
+| PutResourcePolicy | SecretId | Met | - |
+| PutResourcePolicy | BlockPublicPolicy | Met | - |
+| PutResourcePolicy | ResourcePolicy | Different | only Deny changes anything |
+| PutResourcePolicy | PolicyName | Different | only "default"; else InvalidParameterException |
+| GetResourcePolicy | SecretId | Met | - |
+| GetResourcePolicy | PolicyName | Different | only "default"; else ResourceNotFoundException |
+| DeleteResourcePolicy | SecretId | Met | - |
+| DeleteResourcePolicy | PolicyName | Different | only "default"; else InvalidParameterException |
+| ValidateResourcePolicy | SecretId | Met | - |
+| ValidateResourcePolicy | ResourcePolicy | Different | own checks |
+| ListResourcePolicies | SecretId | Met | - |
+| ListResourcePolicies | MaxResults | Met | - |
+| ListResourcePolicies | NextToken | Different | one policy per secret, so every token is refused |
+| ReplicateSecretToRegions | SecretId | Missing | - |
+| ReplicateSecretToRegions | AddReplicaRegions | Missing | - |
+| ReplicateSecretToRegions | ForceOverwriteReplicaSecret | Missing | - |
+| RemoveRegionsFromReplication | SecretId | Missing | - |
+| RemoveRegionsFromReplication | RemoveReplicaRegions | Missing | - |
+| StopReplicationToReplica | SecretId | Missing | - |
+| AssociateCrossAccountReplica | SecretId | Missing | - |
+| AssociateCrossAccountReplica | CrossAccountReplicaARN | Missing | - |
+| AssociateCrossAccountReplica | ReplicaRestriction | Missing | - |
+| AssociateCrossAccountReplica | ReplicationRoleARN | Missing | - |
+| DisassociateCrossAccountReplica | SecretId | Missing | - |
+| DisassociateCrossAccountReplica | CrossAccountReplicaARN | Missing | - |
+
+## Features beyond the API
+
+The user guide (https://docs.aws.amazon.com/secretsmanager/latest/userguide/) was **not read** for this table, and none of these was run unless the line says so. No line is "Met".
+
+| Item | State | Proof | Equivalent here |
+|---|---|---|---|
+| Caching client libraries | Missing | not run | a library that accepts an endpoint address may work |
+| Secrets Manager Agent | Missing | not run | none |
+| CloudTrail | Different | audit records checked by `cargo test -p sv-core` | audit log of the vault |
+| CloudWatch | Missing | not checked | server log |
+| EventBridge | Missing | not checked | none |
+| Quotas | Different | AWS numbers not compared | limits and rate limits of the vault |
+| Tag based access | Different | `secretsmanager:ResourceTag` not run with the CLI | grants per folder; a policy can deny by tag |
+| Rotation windows | Different | rules stored (`rotate-secret`, `describe-secret`) | execution belongs to the rotation engine |
+| Managed rotation | Missing | not built | rotation engine of the vault |
+| Encryption with own key | Different | `--kms-key-id alias/other` gives `EncryptionFailure` | the key of the vault |
+
+## Differences to know before moving an application
+
+- A resource policy only narrows. An `Allow` never gives more than the grants of the vault.
+- A `Deny` names a machine by its name. If an administrator renames the machine, the `Deny` no longer matches it.
+- A condition on a tag is only as strong as the right to change tags (write).
+- The policy is enforced for machines only, not for people in the web console.
+- The same signed request twice is refused with `ThrottlingException`; an SDK signs again and repeats.
+- Seen once: write calls answered `ThrottlingException` for a short time right after a server restart. The cause was not examined.
+- An older server version does not know the stored exact text and answers the JSON in its own form.
+- The API for applications applies the same policies; that path has no test and was not run.
