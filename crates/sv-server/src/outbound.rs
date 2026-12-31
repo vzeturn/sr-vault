@@ -98,6 +98,7 @@ fn saved(app: &App) -> Option<Vec<Server>> {
     if log.enabled {
         out.push((log.host.trim().to_owned(), log.port));
     }
+    out.extend(crate::acme::server(app));
     Some(out)
 }
 

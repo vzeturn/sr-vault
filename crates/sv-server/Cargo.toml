@@ -34,7 +34,7 @@ aws-lc-rs = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 axum = { workspace = true, features = ["json"] }
-hyper = { workspace = true }
+hyper = { workspace = true, features = ["client"] }
 hyper-util = { workspace = true, features = ["server-graceful", "http1", "http2"] }
 http-body-util = { workspace = true }
 bytes = { workspace = true }
@@ -45,6 +45,8 @@ toml = { workspace = true }
 rcgen = { workspace = true, features = ["x509-parser"] }
 x509-parser = { workspace = true }
 base64 = { workspace = true }
+# The ACME protocol (RFC 8555), over our own HTTP and TLS, signed with aws-lc-rs. Apache-2.0.
+instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs"] }
 # Reads PFX files. Written in Rust.
 p12-keystore = "0.4.4"
 quick-xml = { version = "0.43", default-features = false }
@@ -56,8 +58,6 @@ rustix = { version = "1", features = ["fs"] }
 rustix = { version = "1", features = ["mm", "process"] }
 
 [dev-dependencies]
-# Reads the SAML request in the tests.
-hyper = { workspace = true, features = ["client"] }
 redb = { workspace = true }
 
 [lints]

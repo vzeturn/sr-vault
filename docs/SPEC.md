@@ -103,7 +103,7 @@ Limit stated to customers: a flood that fills the VM's network link must be stop
 IPv4 static or DHCP, IPv6 optional, DNS, gateway, VLAN id, NTP, host name. Set in the installer, on the console, or in the UI. A change from the UI is applied with commit-confirm: without confirmation from the new address within 120 s the old settings return. Written as systemd-networkd files by sv-sysd.
 
 ## 11. TLS certificate
-At install: self-signed internal CA + server certificate with the host name and IP. Later: CSR for the company CA (AD CS), or PEM/PFX import. Hot reload. Changing IP or name reissues the internal certificate. Warnings at 60/30/7 days.
+At install: self-signed internal CA + server certificate with the host name and IP. Later: CSR for the company CA (AD CS), or PEM/PFX import. Or ACME (tls-alpn-01 on port 443): the vault orders and renews by itself. Hot reload. Changing IP or name reissues the internal certificate. Warnings at 60/30/7 days.
 
 ## 12. Backup and update
 Backup: consistent snapshot, encrypted (streaming AES-256-GCM) with a key wrapped for the recovery shares; schedule to SMB-free targets: local download, SFTP. Restore on a fresh VM needs the shares that were valid at the time of the backup. A backup, export or verification ends when the vault is sealed, and after one hour. Update: signed bundle (Ed25519) uploaded in the UI, written to the idle slot, boots with automatic return to the old slot if health fails; downgrade refused unless an owner confirms on the console.
@@ -129,7 +129,7 @@ Backup: consistent snapshot, encrypted (streaming AES-256-GCM) with a key wrappe
 | GET /audit; GET /audit/verify; POST /audit/export | Audit |
 | GET /dashboard | Counters and warnings |
 | GET/PUT /settings/{saml,ldap,syslog,session,network,ntp,firewall}; POST /settings/network/confirm; POST /settings/{saml,ldap,syslog}/test | Settings |
-| GET /tls; GET, PUT /tls/address; POST /tls/csr; POST /tls/import | Certificate |
+| GET /tls; GET, PUT /tls/address; GET, PUT, DELETE /tls/acme; POST /tls/csr; POST /tls/import | Certificate |
 | POST /backup; GET /backups; POST /restore; POST /restore/reviewed | Backup |
 | POST /update; GET /update | Update |
 AWS endpoint: POST / with X-Amz-Target secretsmanager.{GetSecretValue, BatchGetSecretValue, DescribeSecret, ListSecrets, CreateSecret, PutSecretValue, UpdateSecret, DeleteSecret, RestoreSecret, RotateSecret, ListSecretVersionIds, GetRandomPassword}.

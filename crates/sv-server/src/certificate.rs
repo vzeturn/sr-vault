@@ -109,7 +109,7 @@ fn parse<'a>(der: &'a CertificateDer<'_>) -> Result<X509Certificate<'a>, Fail> {
 }
 
 /// Would browsers and applications take this one?
-fn check_leaf(cert: &X509Certificate<'_>, now: i64) -> Result<(), Fail> {
+pub(crate) fn check_leaf(cert: &X509Certificate<'_>, now: i64) -> Result<(), Fail> {
     let valid = cert.validity();
     if valid.not_after.timestamp() <= now {
         return Err(no("The certificate has ended."));

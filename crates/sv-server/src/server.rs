@@ -3,13 +3,14 @@ use crate::activity::{Activity, End, Stream, Watched, boxed};
 use crate::dispatch::{self, Peer};
 use crate::limits::{Place, plain};
 use crate::state::{App, Hooks, StartError};
-use crate::{Config, background, console, schedule, syslog};
+use crate::{Config, acme, background, console, schedule, syslog};
 use axum::Router;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulConnection;
+use rustls::server::{Acceptor, ServerConfig};
 use std::convert::Infallible;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -17,11 +18,13 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt as _;
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
-use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
+use tokio_rustls::{LazyConfigAcceptor, TlsAcceptor};
 
 /// Time for running requests when the server stops or a connection gets too old.
 const GOODBYE: Duration = Duration::from_secs(10);
@@ -68,6 +71,7 @@ pub async fn serve(app: Arc<App>) -> Result<Running, StartError> {
             Arc::clone(&app),
             stopped.clone(),
         )),
+        tokio::spawn(acme::run(Arc::clone(&app), stopped.clone())),
         tokio::spawn(accept(Listener::new(&app, first, false)?, stopped.clone())),
     ];
     // On the appliance only: the root helper beside the server.
@@ -123,7 +127,7 @@ struct Listener {
     app: Arc<App>,
     router: Router,
     tcp: TcpListener,
-    tls: TlsAcceptor,
+    tls: Arc<ServerConfig>,
     client_certificates: bool,
 }
 
@@ -137,7 +141,7 @@ impl Listener {
             app: Arc::clone(app),
             router: dispatch::router(app),
             tcp,
-            tls: app.tls.server_config(client_certificates)?.into(),
+            tls: app.tls.server_config(client_certificates)?,
             client_certificates,
         })
     }
@@ -189,6 +193,23 @@ fn refuse(tcp: TcpStream) {
     drop(tcp);
 }
 
+/// While an ACME order is open, the server that checks a challenge is answered here and gets nothing but the handshake.
+async fn handshake(on: &Listener, tcp: TcpStream) -> Option<TlsStream<TcpStream>> {
+    let normal = Arc::clone(&on.tls);
+    if on.client_certificates || !on.app.acme.challenges.any() {
+        return TlsAcceptor::from(normal).accept(tcp).await.ok();
+    }
+    let start = LazyConfigAcceptor::new(Acceptor::default(), tcp)
+        .await
+        .ok()?;
+    let Some(answer) = on.app.acme.challenges.answer(&start.client_hello()) else {
+        return start.into_stream(normal).await.ok();
+    };
+    let mut checked = start.into_stream(answer).await.ok()?;
+    let _ = checked.shutdown().await;
+    None
+}
+
 async fn connection(
     on: Arc<Listener>,
     tcp: TcpStream,
@@ -201,8 +222,8 @@ async fn connection(
         return refuse(tcp);
     };
     let _ = tcp.set_nodelay(true);
-    let shake = on.tls.accept(tcp);
-    let Ok(Ok(tls)) = timeout(Duration::from_millis(limits.handshake_ms), shake).await else {
+    let shake = handshake(&on, tcp);
+    let Ok(Some(tls)) = timeout(Duration::from_millis(limits.handshake_ms), shake).await else {
         return;
     };
     drop(hand);

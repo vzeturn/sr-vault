@@ -102,7 +102,7 @@ pub fn private_dir(path: &Path) -> std::io::Result<()> {
 }
 
 /// For files that must stay secret: refuses one that others can read.
-fn read_private(path: &Path) -> Result<Zeroizing<String>, TlsError> {
+pub(crate) fn read_private(path: &Path) -> Result<Zeroizing<String>, TlsError> {
     use std::io::Read as _;
     use std::os::unix::fs::PermissionsExt as _;
     let mut f = fs::OpenOptions::new()
@@ -216,6 +216,15 @@ impl TlsState {
 
     fn bundle(&self) -> PathBuf {
         self.dir.join("server.pem")
+    }
+
+    /// The folder of the certificate files. Only this user can open it.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(crate) fn provider(&self) -> &Arc<CryptoProvider> {
+        &self.provider
     }
 
     /// Certificate of the internal CA, for the people who install it on their computers.
@@ -398,7 +407,7 @@ impl TlsState {
 }
 
 /// Chain and key in one text. Fails when they do not belong together.
-fn load(provider: &CryptoProvider, pem: &str) -> Result<CertifiedKey, TlsError> {
+pub(crate) fn load(provider: &CryptoProvider, pem: &str) -> Result<CertifiedKey, TlsError> {
     let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(pem.as_bytes())
         .collect::<Result<_, _>>()
         .map_err(|_| TlsError::Wrong("the certificate is not valid PEM"))?;

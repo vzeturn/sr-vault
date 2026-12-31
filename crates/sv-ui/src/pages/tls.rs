@@ -130,6 +130,7 @@ pub fn certificate(now: Fetch<TlsInfo>) -> impl IntoView {
                     <p>{t!(start.cert_file_text)}</p>
                     <div class="card-end">{icon_text("btn", Icon::Plus, k!(tls_import), move || importing.set(true))}</div>
                 </div>
+                {crate::pages::acme::card(now)}
                 <div class=move || if internal() { "card used" } else { "card" }>
                     <h4>{t!(start.cert_own)}" "{move || internal().then(|| tag("good", k!(start.sso_on)))}</h4>
                     <p>{t!(start.cert_own_text)}</p>

@@ -381,6 +381,46 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "This is no certificate of a CA in PEM form.",
         "Đây không phải là chứng thư CA dạng PEM.",
     ),
+    (
+        "Set the address of this server first: the certificate is for it.",
+        "Hãy đặt địa chỉ của máy chủ này trước, vì chứng thư được cấp cho địa chỉ đó.",
+    ),
+    (
+        "The directory address starts with https:// and holds no user name and no #.",
+        "Địa chỉ thư mục ACME bắt đầu bằng https://, không có tên người dùng và không có dấu #.",
+    ),
+    (
+        "That is no e-mail address.",
+        "Đây không phải là địa chỉ e-mail.",
+    ),
+    (
+        "The key id of the external account binding is not valid.",
+        "Mã khóa liên kết tài khoản (EAB) không hợp lệ.",
+    ),
+    (
+        "Paste the certificate of the CA that signed the certificate of the ACME server, as PEM.",
+        "Hãy dán chứng thư của CA đã ký chứng thư của máy chủ ACME, dạng PEM.",
+    ),
+    (
+        "A binding key needs its key id.",
+        "Khóa liên kết cần có mã khóa đi kèm.",
+    ),
+    (
+        "Type the binding key of this key id.",
+        "Hãy nhập khóa liên kết của mã khóa này.",
+    ),
+    (
+        "The binding key is base64 and at least 16 bytes long.",
+        "Khóa liên kết ở dạng base64 và dài ít nhất 16 byte.",
+    ),
+    (
+        "The saved settings of ACME cannot be read, so the certificate is not renewed.",
+        "Không đọc được cài đặt ACME đã lưu, nên chứng thư không được gia hạn.",
+    ),
+    (
+        "The certificate cannot be fetched by ACME. The one in use stays until its end.",
+        "Không lấy được chứng thư qua ACME. Chứng thư đang dùng vẫn giữ đến khi hết hạn.",
+    ),
     ("The certificate has ended.", "Chứng thư đã hết hạn."),
     (
         "The certificate is not valid yet.",
