@@ -225,7 +225,7 @@ async fn create(
         Err(e) => {
             let gone = api::delete(&format!("/machines/{}", enc(&new.machine.id))).await;
             if gone.is_err() {
-                left.set(Some(new.machine));
+                left.set(Some(new.machine.clone()));
             }
             Err(e)
         }

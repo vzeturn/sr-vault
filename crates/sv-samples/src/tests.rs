@@ -108,7 +108,10 @@ fn every_combination_has_code_or_a_reason() {
         ] {
             assert!(!text.contains(off), "{r:?}: {off}");
         }
-        // No sample shows anything, so none shows a value.
+        // No sample shows anything, so none shows a value. In bash the one way to jq without a file on the disk (a
+        // here-string is a file in old versions) and without an argument that others see is a pipe from printf.
+        let quiet = text.replace("printf '%s' \"$values\" | jq", "");
+        assert!(!text.contains("<<<"), "{r:?}: a here-string");
         for out in [
             "console.",
             "system.out",
@@ -122,7 +125,7 @@ fn every_combination_has_code_or_a_reason() {
             "/dev/tty",
             "log.",
         ] {
-            assert!(!text.contains(out), "{r:?}: {out}");
+            assert!(!quiet.contains(out), "{r:?}: {out}");
         }
         let keys = match r.way {
             Way::Rest => Note::MachineKeys,

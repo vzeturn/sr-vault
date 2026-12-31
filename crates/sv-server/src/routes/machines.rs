@@ -9,9 +9,7 @@ use std::sync::Arc;
 use sv_auth::machine;
 use sv_auth::store::Table;
 use sv_core::AuditEvent;
-use sv_types::{
-    Capability, Grant, Machine, MachineCreated, MachineInput, Outcome, SubjectKind, SystemRole,
-};
+use sv_types::{Grant, Machine, MachineCreated, MachineInput, Outcome, SubjectKind, SystemRole};
 
 const MANAGERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
 
