@@ -99,6 +99,27 @@ fn a_base_that_is_not_there_means_everything() {
         let got = part(&crate::root(), base).unwrap();
         assert!(matches!(got, Part::Everything(_)), "{base:?}: {got:?}");
     }
-    // Nothing changed since now; this also reads the real workspace.
-    assert_eq!(part(&crate::root(), "HEAD").unwrap(), crates(&[]));
+    // This also reads the real workspace.
+    let now = part(&crate::root(), "HEAD").unwrap();
+    println!("since HEAD: {now:?}");
+}
+
+#[test]
+fn a_crate_that_searches_the_repository_is_always_in() {
+    // The guard of docs/adr/0002: a line in the image can put a driver into the product.
+    let mut all = members();
+    let member = |needs: &[&str], folder: &str| Member {
+        folder: folder.to_owned(),
+        needs: needs.iter().map(|n| (*n).to_owned()).collect(),
+        sources: String::new(),
+    };
+    all.insert("sv-samples".to_owned(), member(&[], "crates/sv-samples/"));
+    all.insert("xtask".to_owned(), member(&["sv-samples"], "xtask/"));
+    let touched = |file: &str| select(&[file.to_owned()], &all, false);
+    let image = touched("xtask/src/image.rs");
+    assert_eq!(image, crates(&["sv-samples", "xtask"]));
+    let ui = touched("crates/sv-ui/src/ui.rs");
+    assert_eq!(ui, crates(&["sv-samples", "sv-ui"]), "not xtask");
+    assert_eq!(touched("start.sh"), crates(&["sv-samples"]));
+    assert_eq!(touched("docs/manual/other.md"), crates(&[]));
 }

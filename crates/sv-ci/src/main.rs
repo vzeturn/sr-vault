@@ -19,7 +19,7 @@ const HELP: &str = "cargo run -p sv-ci -- <command>
   leaks [repository]        secrets, home paths, mail addresses, tracker codes and other internal names in all commits of HEAD;
                             needs gitleaks. SV_LEAK_WORDS: file outside of git with names to look for, one per line
   check <commit>            format, clippy, tests and the UI for the browser, only for the crates that the change since the
-                            commit touches; release: since the release before; everything: the whole workspace
+                            commit touches; everything instead of a commit: the whole workspace
   tag <tag>                 is this tag a release? Prints version= and prerelease=
   key <file>                puts the signing key from SV_SIGNING_KEY_PEM into the file and prints signed=true, or makes a key
                             for this run only and prints signed=false

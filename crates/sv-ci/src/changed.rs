@@ -13,10 +13,14 @@ const SHARED: &[&str] = &[
     "rust-toolchain.toml",
     ".cargo/",
     "clippy.toml",
+    ".clippy.toml",
     "rustfmt.toml",
+    ".rustfmt.toml",
     ".github/workflows/ci.yml",
     "crates/sv-ci/src/changed.rs",
 ];
+/// Its tests search the whole repository, apart from docs/ and .github/, for the drivers that no product may hold.
+const READS_ALL: &str = "sv-samples";
 const UI: &str = "sv-ui";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -55,9 +59,9 @@ pub fn select(files: &[String], members: &BTreeMap<String, Member>, version_only
         } else if f.starts_with(".github/") {
             hit.insert("sv-ci".to_owned());
         }
-        // The name alone: paths in sources are put together in many ways.
-        let name = f.rsplit('/').next().unwrap_or(f);
-        let readers = members.iter().filter(|(_, m)| m.sources.contains(name));
+        // The name at the end of a string: paths in sources are put together in many ways.
+        let name = format!("{}\"", f.rsplit('/').next().unwrap_or(f));
+        let readers = members.iter().filter(|(_, m)| m.sources.contains(&name));
         if !f.ends_with(".rs") {
             hit.extend(readers.map(|(n, _)| n.clone()));
         }
@@ -74,10 +78,16 @@ pub fn select(files: &[String], members: &BTreeMap<String, Member>, version_only
             .map(|(name, _)| name.clone())
             .collect();
         if more.is_empty() {
-            return Part::Crates(hit);
+            break;
         }
         hit.extend(more);
     }
+    // After the loop: what builds on this crate does not change with the files that its tests search.
+    let searched = |f: &String| !f.starts_with("docs/") && !f.starts_with(".github/");
+    if files.iter().any(searched) && members.contains_key(READS_ALL) {
+        hit.insert(READS_ALL.to_owned());
+    }
+    Part::Crates(hit)
 }
 
 fn sources(folder: &Path, out: &mut String) -> Res<()> {
@@ -136,29 +146,24 @@ pub fn only_version(old: [&str; 2], new: [&str; 2]) -> bool {
         .all(|(o, n)| without(o, a) == without(n, b))
 }
 
-/// The commit to compare with: the given one, or for a tag the release before it.
+/// The commit where the change began: the last one that HEAD shares with the given commit.
 fn base(root: &Path, given: &str) -> Option<String> {
-    let known = |c: &str| {
-        let commit = format!("{c}^{{commit}}");
-        git(
-            root,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                "--end-of-options",
-                &commit,
-            ],
-        )
-    };
-    if given == "release" {
-        let tag = git(
-            root,
-            &["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD^"],
-        );
-        return line(tag.ok()?).ok();
-    }
-    line(known(given).ok()?).ok()
+    let commit = format!("{given}^{{commit}}");
+    let known = [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        &commit,
+    ];
+    let known = line(git(root, &known).ok()?).ok()?;
+    line(git(root, &["merge-base", &known, "HEAD"]).ok()?).ok()
+}
+
+fn names(list: Vec<u8>) -> Res<Vec<String>> {
+    let list = String::from_utf8(list)?;
+    let names = list.split('\0').filter(|f| !f.is_empty());
+    Ok(names.map(str::to_owned).collect())
 }
 
 pub fn part(root: &Path, given: &str) -> Res<Part> {
@@ -168,22 +173,18 @@ pub fn part(root: &Path, given: &str) -> Res<Part> {
     let Some(base) = base(root, given) else {
         return Ok(Part::Everything(format!("{given:?} is no commit here")));
     };
-    let range = format!("{base}...HEAD");
-    let list = git(root, &["diff", "--name-only", "--no-renames", "-z", &range])?;
-    let files: Vec<String> = String::from_utf8(list)?
-        .split('\0')
-        .filter(|f| !f.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let at = |commit: &str, file: &str| -> Res<String> {
-        Ok(String::from_utf8(git(
-            root,
-            &["show", &format!("{commit}:{file}")],
-        )?)?)
+    // The files as they lie here: a change that is not committed yet counts too.
+    let list = git(root, &["diff", "--name-only", "--no-renames", "-z", &base])?;
+    let mut files = names(list)?;
+    let list = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    files.extend(names(list)?);
+    let old = |file: &str| -> Res<String> {
+        let list = git(root, &["show", &format!("{base}:{file}")])?;
+        Ok(String::from_utf8(list)?)
     };
-    let from = line(git(root, &["merge-base", &base, "HEAD"])?)?;
-    let old = [at(&from, "Cargo.toml")?, at(&from, "Cargo.lock")?];
-    let new = [at("HEAD", "Cargo.toml")?, at("HEAD", "Cargo.lock")?];
+    let new = |file: &str| std::fs::read_to_string(root.join(file));
+    let old = [old("Cargo.toml")?, old("Cargo.lock")?];
+    let new = [new("Cargo.toml")?, new("Cargo.lock")?];
     let same = only_version([&old[0], &old[1]], [&new[0], &new[1]]);
     Ok(select(&files, &members(root)?, same))
 }
