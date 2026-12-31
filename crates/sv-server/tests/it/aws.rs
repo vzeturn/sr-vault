@@ -2,7 +2,7 @@
 //! documentation and shares no code with the server.
 use crate::samples::World;
 use crate::signer::{Key, sign};
-use crate::support::Reply;
+use crate::support::{Client, Reply};
 use hyper::Method;
 use serde_json::{Value, json};
 use sv_core::Context;
