@@ -296,11 +296,14 @@ impl Store {
                     Some(s) if s.state != ServiceState::Ready => Some("not_ready".to_owned()),
                     Some(_) => None,
                 };
+                let failed = self.secrets[i].rotation.as_ref();
+                let failed = failed.and_then(|r| r.last_error.clone());
                 ok(&RotationView {
                     service,
                     config: self.rot.configs.get(&id).cloned(),
                     summary: self.secrets[i].rotation.clone(),
                     refused,
+                    waiting: failed.filter(|e| e == "sign_in_limit"),
                     history: self.rot.history.get(&id).cloned().unwrap_or_default(),
                 })
             }

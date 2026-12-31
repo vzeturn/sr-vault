@@ -277,9 +277,21 @@ dto!(
         summary: Option<RotationSummary>,
         /// Why rotation cannot be switched on or does not run: no_service, not_ready, not_checked, denied.
         refused: Option<String>,
+        /// The last run stands still until somebody has repaired its cause and starts it again: why. None: it was
+        /// good, somebody has begun, or the vault goes on alone.
+        #[serde(default)]
+        waiting: Option<String>,
         /// Newest first; empty for a person without the right to rotate.
         #[serde(default)]
         history: Vec<RotationEvent>,
+    }
+);
+dto!(
+    /// POST /secrets/{id}/rotate: rotate now, or go on with a run that stands still.
+    pub struct RotateRequest {
+        /// An administrator has a new password set although the servers refuse the stored one.
+        #[serde(default)]
+        repair: bool,
     }
 );
 dto!(

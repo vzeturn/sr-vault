@@ -204,13 +204,10 @@ pub fn sign_in(
     }
     let _use = app.services.shared(&row.id).ok_or_else(work::busy)?;
     let target = work::target(app, row, options)?;
-    let limit = {
-        let name = sv_rotate::driver::DenyList::fold(&login.username);
-        format!("tried:{}", hash(&[row.id.as_bytes(), name.as_bytes()]))
-    };
+    let limit = tried_key(row, &login.username);
     let now = app.now();
     // Counted before the sign-in: a stop in between, or two at once, do not give more tries.
-    tries(app, &limit, |t| one_more(t, now, &ctx.actor.id))?;
+    take(app, &limit, now, &ctx.actor.id, 1)?;
     let seen =
         Handle::current().block_on(real::check_credential(&app.services.engine, &target, login));
     let valid = seen.valid();
@@ -219,12 +216,7 @@ pub fn sign_in(
         .iter()
         .all(|i| i.sign_in == real::SignIn::NotTried);
     if valid || untried {
-        tries(app, &limit, |t| {
-            if let Some(at) = t.iter().position(|x| x.0 == now && x.1 == ctx.actor.id) {
-                t.remove(at);
-            }
-            Ok(())
-        })?;
+        give_back(app, &limit, now, &ctx.actor.id, (1, 0))?;
     }
     let keys: Vec<String> = target
         .instances
@@ -295,6 +287,35 @@ fn one_more(t: &mut Tries, now: TimeMs, person: &str) -> Result<(), Fail> {
     }
     t.push((now, person.to_owned()));
     Ok(())
+}
+/// Every way to a sign-in with a password that may be wrong counts here: the check and a run that is started again.
+pub(super) fn tried_key(row: &ServiceRow, account: &str) -> String {
+    let name = sv_rotate::driver::DenyList::fold(account);
+    format!("tried:{}", hash(&[row.id.as_bytes(), name.as_bytes()]))
+}
+/// All `n` or none.
+pub(super) fn take(app: &App, key: &str, at: TimeMs, person: &str, n: u32) -> Result<(), Fail> {
+    tries(app, key, |t| {
+        (0..n).try_for_each(|_| one_more(t, at, person))
+    })
+}
+/// Of the `taken` tries only `used` ones stay.
+pub(super) fn give_back(
+    app: &App,
+    key: &str,
+    at: TimeMs,
+    person: &str,
+    (taken, used): (u32, u32),
+) -> Result<(), Fail> {
+    tries(app, key, |t| {
+        for _ in 0..taken {
+            if let Some(i) = t.iter().position(|x| x.0 == at && x.1 == person) {
+                t.remove(i);
+            }
+        }
+        t.extend((0..used).map(|_| (at, person.to_owned())));
+        Ok(())
+    })
 }
 fn tries(app: &App, key: &str, f: impl Fn(&mut Tries) -> Result<(), Fail>) -> Result<(), Fail> {
     for _ in 0..20 {

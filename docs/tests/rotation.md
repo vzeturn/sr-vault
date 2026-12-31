@@ -25,3 +25,10 @@ Cases 1 to 5 are in `crates/sv-server/tests/it/rotation.rs`, cases 6 to 9 in `ro
 | 19 | One person cannot use up the tries of an account | unit test `attack_one_person_uses_up_the_tries_of_an_account` |
 | 20 | A new check of the same account keeps the time of the last reveal; another account starts without one | unit test `a_new_check_does_not_forget_who_saw_the_password` |
 | 21 | Random faults, killed runs and edits by people: the rules of the engine hold, and the timer alone ends every open run | `crates/sv-rotate/tests/invariants.rs` |
+| 22 | A run that waits for a person: the page gets the reason as a code; a run that the vault goes on with alone has none | `rotation_again.rs`: `the_page_is_told_why_it_waits` |
+| 23 | Try again without the right to rotate, set a new password without being an administrator, and a body that is not right: refused, nothing sent | `rotation_again.rs`: `who_may_start_it_again` |
+| 24 | Try again over the limits of a person or an account is refused; tries that were not used are given back | `rotation_again.rs`: `it_keeps_to_the_limits` |
+| 25 | The server refuses until the limit; try again while it still refuses keeps every value; repaired, two at once are one run and end with the right password | `rotation_again.rs`: `again_after_the_limit` (SQL Server) |
+| 26 | The admin login is refused, other secrets stand still; right again, try again ends both | `rotation_again.rs`: `again_after_the_rotation_account` (SQL Server) |
+| 27 | An administrator sets a new password where the stored one is refused | `rotation_again.rs`: `an_administrator_sets_a_new_password` (SQL Server) |
+| 28 | Which buttons the page shows after a failed run | unit test `a_run_that_stands_still_can_be_started_again` in `sv-ui` |

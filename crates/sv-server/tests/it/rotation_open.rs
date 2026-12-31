@@ -8,18 +8,18 @@ use sv_core::{Context, NewVersion, SecretValues};
 use sv_rotate::store::{RotationStore, StageChange, StoredRotation};
 use sv_server::services::accounts::RunRow;
 use sv_server::services::link::Link;
-use sv_server::services::{LINK, RUN, put, work};
-use sv_types::{Capability, RotationState};
+use sv_server::services::{LINK, RUN, Trusted, change, put, work};
+use sv_types::{Capability, RotationState, ServiceState};
 
 const HOUR: i64 = 3_600_000;
 
-struct Bench {
-    s: Server,
-    owner: Person,
-    service: String,
+pub struct Bench {
+    pub s: Server,
+    pub owner: Person,
+    pub service: String,
 }
 impl Bench {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let s = Server::with_directory().await;
         let owner = s.owner().await;
         let all = [
@@ -44,7 +44,7 @@ impl Bench {
         Self { s, owner, service }
     }
     /// A login with rotation on, bound as if it had been proven.
-    fn bound(&self, name: &str, days: u32) -> String {
+    pub fn bound(&self, name: &str, days: u32) -> String {
         let id = login(&self.s, &format!("sql/{name}"), name);
         let link = Link {
             service: self.service.clone(),
@@ -67,6 +67,24 @@ impl Bench {
         self.write(LINK, &id, &link);
         id
     }
+    /// The service as after a good check and a good trial.
+    pub fn ready(&self) {
+        let trust = json!({"instance": "db.example.test:1433", "kind": "certificate",
+            "fingerprint": "0".repeat(64), "ca_subject": null, "not_after": null,
+            "confirmed_by": "test", "confirmed_at": 0});
+        let shown: sv_types::ServiceTrust = serde_json::from_value(trust).unwrap();
+        let ctx = Context::system("test");
+        change(self.s.app(), &ctx, &self.service, None, |row| {
+            row.trust = vec![Trusted {
+                shown: shown.clone(),
+                ca_pem: None,
+            }];
+            (row.epoch, row.state) = (0, ServiceState::Ready);
+            row.ready_for = Some(row.settings());
+            Ok(())
+        })
+        .unwrap_or_else(|_| panic!("the service is not ready"));
+    }
     fn write<T: serde::Serialize>(&self, collection: &str, id: &str, row: &T) {
         let op = put(collection, id, row, None).unwrap();
         let vault = &self.s.app().vault;
@@ -74,11 +92,11 @@ impl Bench {
             .kv_write(&Context::system("test"), vec![op], Vec::new())
             .unwrap();
     }
-    async fn load(&self, id: &str) -> StoredRotation {
+    pub async fn load(&self, id: &str) -> StoredRotation {
         self.s.app().services.store.load(id).await.unwrap()
     }
     /// As the engine does it: the record knows the revision that its own commit makes.
-    async fn commit(&self, id: &str, stored: &mut StoredRotation, change: StageChange) {
+    pub async fn commit(&self, id: &str, stored: &mut StoredRotation, change: StageChange) {
         stored.run.revision = stored.revision + 1;
         let store = &self.s.app().services.store;
         stored.revision = store
@@ -87,7 +105,7 @@ impl Bench {
             .unwrap();
     }
     /// The change was sent, no answer came, and the proof failed too: the new value may be in force.
-    async fn unanswered(&self, id: &str) -> StoredRotation {
+    pub async fn unanswered(&self, id: &str) -> StoredRotation {
         let mut stored = self.load(id).await;
         stored.run.state = RotationState::Set;
         stored.run.run_id = "run-1".into();

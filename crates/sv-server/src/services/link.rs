@@ -2,8 +2,8 @@
 //! with the right switches it on, and is only done while everything that was proven is still the same.
 use super::accounts::RunRow;
 use super::{
-    CLAIM, LINK, RUN, ServiceRow, accounts, all, check, delete, deny, put, read, refuse, service,
-    work,
+    CLAIM, LINK, RUN, ServiceRow, accounts, again, all, check, delete, deny, put, read, refuse,
+    service, work,
 };
 use crate::error::Fail;
 use crate::state::App;
@@ -143,12 +143,15 @@ pub fn view(app: &App, meta: &SecretMeta) -> Result<RotationView, Fail> {
             config: None,
             summary: None,
             refused: Some("no_service".into()),
+            waiting: None,
             history: history(app, meta)?,
         });
     };
     let (row, _) = service(app, &link.service)?;
     link.denied = link.denied || denied(app, &link.account)?;
-    let why = refusal(&link, &row, meta, &run_of(app, &meta.id)?);
+    let run = run_of(app, &meta.id)?;
+    let why = refusal(&link, &row, meta, &run);
+    let begun = app.services.at_work(&format!("secret:{}", meta.id));
     Ok(RotationView {
         service: Some(SecretServiceInfo {
             service_id: row.id.clone(),
@@ -160,6 +163,7 @@ pub fn view(app: &App, meta: &SecretMeta) -> Result<RotationView, Fail> {
         config: link.config.clone(),
         summary: meta.rotation.clone(),
         refused: why.map(Into::into),
+        waiting: again::waiting(&run).filter(|_| !begun).map(Into::into),
         history: history(app, meta)?,
     })
 }

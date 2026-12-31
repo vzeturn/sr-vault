@@ -207,5 +207,5 @@ machine itself, which no role of the vault gives. The test above checks only tha
 | `GET /api/v1/secrets/{id}/rotation` | every person | no | The core asks the grants of the person for the folder. | none yet |
 | `PUT /api/v1/secrets/{id}/rotation` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |
 | `DELETE /api/v1/secrets/{id}/rotation` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |
-| `POST /api/v1/secrets/{id}/rotate` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |
+| `POST /api/v1/secrets/{id}/rotate` | every person | no | Needs `rotate` on the secret; `repair` needs an administrator too. | `rights_and_refusals`, `who_may_start_it_again` |
 | `GET /api/v1/secrets/{id}/consumers` | every person | no | Needs `rotate` on the secret. | `rights_and_refusals` |

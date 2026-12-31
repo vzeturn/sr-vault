@@ -121,6 +121,10 @@ impl VaultStore {
         Ok(done.map_err(store_error)?.first().copied().unwrap_or(0))
     }
 
+    pub(super) fn sign_ins_now(&self, account: &str) -> Result<SignIns, StoreError> {
+        let found = self.row(COUNT, &count_key(account))?;
+        Ok(found.map(|r| r.0).unwrap_or_default())
+    }
     pub(super) fn load_secret(&self, id: &str) -> Result<StoredRotation, StoreError> {
         for _ in 0..TRIES {
             let before: Option<(RunRow, u64)> = self.row(RUN, id)?;
@@ -306,8 +310,7 @@ impl RotationStore for VaultStore {
         Err(StoreError::Conflict)
     }
     async fn sign_ins(&self, account: &str) -> Result<SignIns, StoreError> {
-        let found = self.row(COUNT, &count_key(account))?;
-        Ok(found.map(|r| r.0).unwrap_or_default())
+        self.sign_ins_now(account)
     }
 }
 

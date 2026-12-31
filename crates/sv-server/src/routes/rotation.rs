@@ -8,7 +8,7 @@ use crate::services::{link, work};
 use crate::state::App;
 use axum::response::Response;
 use std::sync::Arc;
-use sv_core::{AuditFilter, Context};
+use sv_core::{AuditEvent, AuditFilter, Context};
 use sv_types::*;
 
 const CHECKED: Access = Access::Person("sv-core checks the grants of the person");
@@ -35,7 +35,8 @@ pub static ROUTES: &[Route] = &[
         CHECKED,
         "rotation.request",
         now,
-    ),
+    )
+    .json(SMALL),
     Route::get("/api/v1/secrets/{id}/consumers", CHECKED, consumers),
 ];
 
@@ -66,10 +67,24 @@ fn off(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     done()
 }
 fn now(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let input: Option<RotateRequest> = req.json()?;
     let on = meta(app, req)?;
     demand(app, req, &on, Capability::Rotate, "rotation.request")?;
-    work::start(app, &req.ctx, &on.id)?;
+    let repair = input.is_some_and(|i| i.repair);
+    // It cuts off everybody who still signs in with a password that the vault does not know.
+    if repair && !manages(app, req)? {
+        let event = AuditEvent::new("rotation.request", Outcome::Denied);
+        let event = event.target(&on.id, Some(&on.name)).detail("way", "repair");
+        app.refused(&req.ctx, event);
+        return Err(Fail::forbidden());
+    }
+    work::start_as(app, &req.ctx, &on.id, repair)?;
     done()
+}
+
+fn manages(app: &App, req: &Req) -> Result<bool, Fail> {
+    let roles = app.vault.roles(&req.ctx.actor)?;
+    Ok(roles.contains(&SystemRole::Owner) || roles.contains(&SystemRole::Admin))
 }
 
 /// Machines that a grant lets use this secret, and when each read it last.

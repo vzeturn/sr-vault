@@ -1,5 +1,6 @@
 //! Runs trials and rotations beside the requests, and looks every minute for what is due.
 use super::accounts::VaultStore;
+use super::again::Again;
 use super::check::{ReportRow, Tickets, report_key};
 use super::link::{self, Link};
 use super::{LINK, REPORT, SERVICE, ServiceRow, all, change, instance_name};
@@ -92,6 +93,11 @@ impl Runner {
     pub fn alone(&self, key: &str) -> Option<Hold> {
         self.enter(key.to_owned(), true)
     }
+    /// Somebody works with this name now.
+    pub fn at_work(&self, key: &str) -> bool {
+        let all = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+        all.contains_key(key)
+    }
     /// Many may use a service at once, but not while its settings or its rotation account change.
     pub fn shared(&self, service: &str) -> Option<Hold> {
         self.enter(format!("service:{service}"), false)
@@ -140,18 +146,30 @@ fn code_of(e: &RotateError) -> String {
 
 /// Starts a rotation and does not wait for its end. Every way to a rotation comes through here.
 pub fn start(app: &Arc<App>, ctx: &Context, secret: &str) -> Result<(), Fail> {
-    // Who asked; the run records its own end.
-    let event = AuditEvent::new("rotation.request", Outcome::Success).target(secret, None);
-    begin(app, secret, || {
-        app.vault.record(ctx, event)?;
-        Ok(())
+    start_as(app, ctx, secret, false)
+}
+/// The same for a run that stands still: the person says that the servers are right again. `repair`: an
+/// administrator has a new password set although the servers refuse the stored one.
+pub fn start_as(app: &Arc<App>, ctx: &Context, secret: &str, repair: bool) -> Result<(), Fail> {
+    begin(app, secret, |on| {
+        let again = Again::new(app, ctx, secret, on, repair)?;
+        // Who asked; the run records its own end.
+        let mut event = AuditEvent::new("rotation.request", Outcome::Success).target(secret, None);
+        if let Some(again) = &again {
+            event = event.detail("way", if again.repair { "repair" } else { "again" });
+        }
+        if let Err(e) = app.vault.record(ctx, event) {
+            again.iter().for_each(|a| a.undo(app));
+            return Err(e.into());
+        }
+        Ok(again)
     })
 }
 /// `asked` notes who wants it before anything starts: when that fails, nothing runs.
 fn begin(
     app: &Arc<App>,
     secret: &str,
-    asked: impl FnOnce() -> Result<(), Fail>,
+    asked: impl FnOnce((&Link, &ServiceRow)) -> Result<Option<Again>, Fail>,
 ) -> Result<(), Fail> {
     let hold = app
         .services
@@ -164,11 +182,11 @@ fn begin(
     let shared = app.services.shared(&row.id).ok_or_else(busy)?;
     // Before this run writes over it.
     say_cut(app, secret)?;
-    asked()?;
+    let again = asked((&link, &row))?;
     let app = Arc::clone(app);
     Handle::current().spawn_blocking(move || {
         let (_hold, _shared) = (hold, shared);
-        let result = rotate(&app, &meta.id, &link, &row);
+        let result = rotate(&app, &meta.id, &link, &row, again.as_ref());
         let event = match &result {
             Ok(()) => AuditEvent::new("rotation.run", Outcome::Success),
             Err(code) => AuditEvent::new("rotation.run", Outcome::Failure).detail("problem", code),
@@ -182,16 +200,31 @@ fn begin(
     });
     Ok(())
 }
-fn rotate(app: &App, secret: &str, link: &Link, row: &ServiceRow) -> Result<(), String> {
+fn rotate(
+    app: &App,
+    secret: &str,
+    link: &Link,
+    row: &ServiceRow,
+    again: Option<&Again>,
+) -> Result<(), String> {
     let text = |f: Fail| f.code.to_string();
     let config = link.config.as_ref().ok_or("rotation_off")?;
     let t = target(app, row, &link.options()).map_err(text)?;
-    let mut job = Job::new(secret, t.driver, t.instances);
+    let mut job = Job::new(secret, Arc::clone(&t.driver), t.instances.clone());
     job.strategy = config.strategy;
     job.password_length = config.password_length;
-    job.admin = t.admin;
-    job.admin_version = t.admin_version;
+    job.admin = t.admin.clone();
+    job.admin_version = t.admin_version.clone();
+    if let Some(again) = again {
+        // Two accounts in turn: not `force`, which would also change an account that is still in use.
+        job.force = job.strategy == RotationStrategy::SingleUser;
+        job.repair = again.repair;
+        Handle::current().block_on(again.clear(app, &t))?;
+    }
     let run = Handle::current().block_on(app.services.engine.run(&job));
+    if let Some(again) = again {
+        again.settle(app, &t);
+    }
     run.map_err(|e| code_of(&e))?;
     link::proven(app, secret).map_err(text)
 }
@@ -567,7 +600,7 @@ pub fn look(app: &Arc<App>) -> Result<(), Fail> {
     }
     for (id, due) in due(app)? {
         if due && app.services.runs() < MOST_AT_ONCE {
-            match begin(app, &id, || Ok(())) {
+            match begin(app, &id, |_| Ok(None)) {
                 Ok(()) => {}
                 Err(f) => tracing::info!(code = f.code, "a due rotation waits"),
             }

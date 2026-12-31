@@ -131,6 +131,12 @@ impl SignInCount {
 }
 
 impl SignIns {
+    /// Sign-ins for which a password was sent and not accepted. What the target may have forgotten counts too.
+    pub fn unaccepted(&self) -> u32 {
+        let sent = self.tries.iter().filter(|t| t.state != TryState::Held);
+        u32::try_from(sent.count()).unwrap_or(u32::MAX)
+    }
+
     /// Applies one step. The store does this and saves the record in one transaction, also when
     /// the answer is not `Go`.
     pub fn apply(&mut self, step: &SignInStep, now: TimeMs) -> Answer {

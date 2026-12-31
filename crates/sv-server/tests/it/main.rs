@@ -15,6 +15,7 @@ mod pages;
 mod people;
 mod rights;
 mod rotation;
+mod rotation_again;
 mod rotation_open;
 mod rotation_sql;
 mod samples;
