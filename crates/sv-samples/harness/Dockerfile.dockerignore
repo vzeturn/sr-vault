@@ -1,0 +1,5 @@
+.git
+**/target
+dist
+build
+!crates/sv-samples/harness/*/build

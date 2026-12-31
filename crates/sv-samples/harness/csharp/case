@@ -1,0 +1,2 @@
+#!/bin/sh
+exec dotnet "/app/bin/net8.0/$CASE.dll"

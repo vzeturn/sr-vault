@@ -1,0 +1,4 @@
+#!/bin/sh
+# For the system that takes the API key: requests trusts only the public CAs.
+[ -z "$API_URL" ] || export REQUESTS_CA_BUNDLE=/work/pki/ca.pem
+exec python -W error::SyntaxWarning main.py

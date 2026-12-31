@@ -1,0 +1,9 @@
+#!/bin/sh
+# Formatted, without a finding of clippy, and built.
+set -e
+rm -rf /app/src && mkdir -p /app/src/bin && cp -r . /app/src/bin/
+cd /app
+# Not the hostile names: they make a line so long that rustfmt breaks it elsewhere.
+rustfmt --check --edition 2024 --config skip_children=true $(find src/bin -name '*.rs' ! -name main.rs ! -path '*hostile-names*')
+cargo clippy --quiet --jobs 4 -- -D warnings
+cargo build --quiet --jobs 4

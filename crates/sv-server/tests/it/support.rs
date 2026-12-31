@@ -185,6 +185,9 @@ impl Server {
             None,
         )
     }
+    pub fn applications(&self) -> SocketAddr {
+        self.running.address_client_cert.unwrap()
+    }
     pub fn setup_code(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("data/setup-code")).unwrap()
     }

@@ -9,6 +9,8 @@ use crate::error::Fail;
 use crate::state::{App, Auth};
 use axum::http::header;
 use sv_auth::sigv4::{ActionClass, AwsRequest, SigV4Error, SigV4Refusal};
+use sv_core::AuditEvent;
+use sv_types::Outcome;
 use time::{Date, Month, PrimitiveDateTime, Time};
 
 /// As in `SigV4Config`: how far the clock of a client may be away.
@@ -21,6 +23,9 @@ pub const WRITE_AHEAD_MS: i64 = 30_000;
 
 /// A body that nobody has: `authenticate` then goes through every check of the form and stops at the signature.
 const NO_BODY: &[u8] = b"sr-vault: the head only";
+
+/// The action of a refused signature in the audit chain.
+pub const REFUSED: &str = "aws.refused";
 
 /// The head as the check of the signature wants it.
 pub(super) fn headers(req: &Req) -> Vec<(&str, &[u8])> {
@@ -38,10 +43,26 @@ pub(super) fn headers(req: &Req) -> Vec<(&str, &[u8])> {
     all
 }
 
-/// Counts the refusal in the audit chain and says it in the words of AWS.
+/// Counts the refusal in the audit chain and says it in the words of AWS. With the key of a machine it is a record of
+/// its own that holds the fingerprint of the key id: who set up the application looks for it.
 pub(super) fn refused(app: &App, req: &Req, e: SigV4Error) -> AwsFail {
-    app.denials
-        .add(app.limiter.caller(req.ip), "aws.refused", e.audit_reason());
+    let key = key_id(req.header("authorization").unwrap_or_default());
+    let known = !key.is_empty()
+        && app
+            .auth()
+            .is_ok_and(|a| a.machines.has_key(key).unwrap_or(false));
+    let print = known.then(|| app.vault.fingerprint(&key.to_lowercase()));
+    match print {
+        Some(Ok(print)) => {
+            let event = AuditEvent::new(REFUSED, Outcome::Denied)
+                .detail("why", e.audit_reason())
+                .detail("name_fingerprint", print);
+            app.refused(&req.ctx, event);
+        }
+        _ => app
+            .denials
+            .add(app.limiter.caller(req.ip), REFUSED, e.audit_reason()),
+    }
     wrong_signature(e)
 }
 

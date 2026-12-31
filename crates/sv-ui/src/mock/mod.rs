@@ -8,6 +8,7 @@ mod probe;
 mod ready;
 mod second;
 mod setup;
+mod uses;
 
 use crate::api::{Answer, Fail, Verb};
 use data::Store;

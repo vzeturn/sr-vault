@@ -1,0 +1,8 @@
+#!/bin/sh
+# The CA goes into a truststore, as the note of the samples says. Then every case is compiled, without a warning.
+set -e
+cp "$JAVA_HOME/lib/security/cacerts" /app/trust
+keytool -importcert -noprompt -alias made-up -file /work/pki/ca.pem -keystore /app/trust -storepass changeit
+for id in $(ls); do
+  javac -Xlint:all,-classfile,-path -Werror -proc:none -encoding UTF-8 -classpath '/app/lib/*' -d "/out/$id" "$id"/*.java
+done

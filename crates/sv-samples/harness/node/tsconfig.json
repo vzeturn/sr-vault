@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "module": "nodenext", "target": "es2024", "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true, "noUnusedLocals": true, "skipLibCheck": true, "types": ["node"]
+  },
+  "include": ["cases/**/*.ts"]
+}

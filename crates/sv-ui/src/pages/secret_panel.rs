@@ -1,9 +1,10 @@
 //! One secret: values, facts, versions, rotation.
 use crate::api::{self, Verb};
+use crate::forms::segmented;
 use crate::i18n::{fill, tx};
 use crate::icons::Icon;
 use crate::labels;
-use crate::pages::{changes, reveal, rotation_edit, secret_edit};
+use crate::pages::{changes, readers, reveal, rotation_edit, secret_edit, use_in_code};
 use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::state::{app, may};
@@ -57,6 +58,15 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
     let meta = StoredValue::new(m.clone());
     let path = StoredValue::new(format!("/secrets/{}", crate::util::enc(&m.id)));
     let write = may(&m, Capability::Write);
+    let in_code = RwSignal::new(false);
+    let has_code = on(Part::Samples) && m.deleted_at.is_none();
+    let pick = has_code.then(|| {
+        segmented(
+            k!(code.tab_what),
+            in_code,
+            vec![(false, k!(code.tab_details)), (true, k!(code.title))],
+        )
+    });
     let versions = fetch::<Vec<VersionInfo>>(move || format!("{}/versions", path.get_value()));
     let restore = move || {
         job.run(
@@ -95,6 +105,9 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
             {notice("warn", t!(secret_is_removed))}
             {icon_text("btn", Icon::Rotate, k!(restore), restore)}
         })}
+        {pick}
+        {move || in_code.get().then(|| meta.with_value(|m| view! { {use_in_code::section(m)} {readers::section(m)} }))}
+        <div class="panel-part" hidden=move || in_code.get()>
         {m.deleted_at.is_none().then(|| view! { <section><h3>{t!(values)}</h3>{reveal::fields(&m)}</section> })}
         <section>
             <h3>{t!(facts)}</h3>
@@ -127,6 +140,7 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
                 {icon_text("btn quiet-danger", Icon::Trash, k!(remove), move || removing.set(true))}
             </footer>
         })}
+        </div>
         {move || editing.get().then(|| secret_edit::editor(Some(meta.get_value()), String::new(),
             Callback::new(move |()| editing.set(false)),
             Callback::new(move |_| { editing.set(false); updated.run(()); })))}

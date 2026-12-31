@@ -26,6 +26,8 @@ pub mod settings;
 pub mod setup;
 pub mod system;
 pub mod tls;
+pub mod use_in_code;
+pub mod uses;
 
 pub(crate) use accounts::remove_without_rights as remove_account;
 
@@ -210,13 +212,15 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 19] {
+fn tables() -> [&'static [Route]; 21] {
     [
         system::ROUTES,
         setup::ROUTES,
         recovery::ROUTES,
         auth::ROUTES,
         secrets::ROUTES,
+        use_in_code::ROUTES,
+        uses::ROUTES,
         app::ROUTES,
         approvals::ROUTES,
         grants::ROUTES,

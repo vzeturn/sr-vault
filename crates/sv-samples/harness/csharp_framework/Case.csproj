@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- One project for all cases: CaseId names the folder with the sample and the driver. -->
+  <Import Project="packages.props" />
+  <PropertyGroup>
+    <TargetFrameworks>net48;net8.0</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <!-- A package that AWSSDK.Core needs names only newer versions of .NET; it runs. -->
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
+    <LangVersion>7.3</LangVersion>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>$(CaseId)</AssemblyName>
+    <AssemblyName Condition="'$(CaseId)' == ''">none</AssemblyName>
+    <IntermediateOutputPath>obj/$(AssemblyName)/$(TargetFramework)/</IntermediateOutputPath>
+    <AppendTargetFrameworkToIntermediateOutputPath>false</AppendTargetFrameworkToIntermediateOutputPath>
+    <OutputPath>bin/$(TargetFramework)/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <SkipCopyUnchangedFiles>true</SkipCopyUnchangedFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Cases)/$(CaseId)/*.cs" />
+    <Reference Include="System.Net.Http" Condition="'$(TargetFramework)' == 'net48'" />
+  </ItemGroup>
+</Project>

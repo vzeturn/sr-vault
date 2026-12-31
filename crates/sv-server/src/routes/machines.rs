@@ -9,9 +9,7 @@ use std::sync::Arc;
 use sv_auth::machine;
 use sv_auth::store::Table;
 use sv_core::AuditEvent;
-use sv_types::{
-    Capability, Grant, Machine, MachineCreated, MachineInput, Outcome, SubjectKind, SystemRole,
-};
+use sv_types::{Grant, Machine, MachineCreated, MachineInput, Outcome, SubjectKind, SystemRole};
 
 const MANAGERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
 
@@ -106,17 +104,7 @@ fn mine(app: &App, req: &Req, action: &str) -> Result<(Machine, Vec<Grant>), Fai
         return Ok((machine, grants));
     }
     for g in &grants {
-        // The same question as `sv-core` asks when somebody gives a grant. A name that nobody has used can be reached
-        // only through "/".
-        let inside = match g.folder.as_str() {
-            "/" => uuid::Uuid::new_v4().to_string(),
-            f => f.to_owned(),
-        };
-        if !app
-            .vault
-            .capabilities(me, &inside)?
-            .contains(&Capability::Manage)
-        {
+        if !app.vault.may_give_on(me, &g.folder)? {
             let event = AuditEvent::new(action, Outcome::Denied)
                 .target(&machine.id, Some(&machine.name))
                 .detail("why", "no_capability")

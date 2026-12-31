@@ -525,6 +525,8 @@ impl Store {
                         self.secrets[i].deleted_at = None;
                         ok(&self.secrets[i])
                     }
+                    (Get, ["sample"]) => self.sample(i, q),
+                    (Get, ["uses"]) => self.uses(i),
                     (Get, ["versions"]) => {
                         let top = self.secrets[i].current_version;
                         let who = ["SR Vault", "Trần Quốc Bảo", "Nguyễn Minh Anh"];

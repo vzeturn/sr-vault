@@ -186,6 +186,10 @@ Browser
 - MS35 login.microsoftonline.com is allowed on /signin/microsoft, for connections only, and on no other answer: every other page, the
   API, files, refusals and addresses that only look alike.
 - MS36 /signin/microsoft is the page of the vault, also while the vault is sealed, and never for the listener of applications.
+- MS37 /signin, /signin?manual=1 and an address like /secrets/s-1 are the page of the vault with the usual rule for connections, also while
+  the vault is sealed. This is the way in with a password when the identity provider is down.
+- MS38 Nothing under /api, no name with a dot, no address with an escape or an empty part, no other method, and nothing on the listener of
+  applications answers with the page.
 
 Alerts
 - MS37 Every alert of the sign-in part leaves a record with who, what and by whom, and a line in the system log without names.

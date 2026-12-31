@@ -253,6 +253,52 @@ secret_dto!(
 );
 shown!(Revealed, version);
 dto!(
+    /// The code of "Use in code" for one secret. It holds names and the address of the vault, never a value.
+    pub struct SecretSample {
+        /// File name for the download.
+        file: String,
+        code: String,
+        /// What installs the packages. Empty: nothing to install.
+        install: String,
+        /// Keys of the sentences beside the code.
+        notes: Vec<String>,
+    }
+);
+dto!(
+    /// Who reads a secret, for who manages it.
+    pub struct SecretUses {
+        readers: Vec<SecretReader>,
+        /// The newest first.
+        events: Vec<SecretUse>,
+        /// There are older records that were not looked at.
+        more: bool,
+    }
+);
+dto!(
+    /// An application with the right to read the secret.
+    pub struct SecretReader {
+        id: Id,
+        name: String,
+        enabled: bool,
+        allowed_cidrs: Vec<String>,
+        last_used: Option<TimeMs>,
+    }
+);
+dto!(
+    /// One read, one sign-in of an application, or a refusal.
+    pub struct SecretUse {
+        time: TimeMs,
+        /// The application or the person. A refused sign-in has the application whose name was sent.
+        who_id: Id,
+        who: String,
+        kind: ActorKind,
+        source_ip: Option<String>,
+        action: String,
+        outcome: Outcome,
+        why: Option<String>,
+    }
+);
+dto!(
     pub struct VersionInfo {
         version: u32,
         created_at: TimeMs,
@@ -363,6 +409,7 @@ dto!(
         subject_kind: SubjectKind,
         subject: String,
         subject_display: String,
+        /// A folder, "/" for everything, or "#" and the name of a secret for this one secret.
         folder: String,
         capabilities: Vec<Capability>,
         system_role: Option<SystemRole>,
