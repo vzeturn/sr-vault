@@ -30,6 +30,7 @@ pub fn machines(now: i64) -> Vec<Machine> {
         secret_max_uses: 0,
         secret_uses: 0,
         previous_secret_until: None,
+        jwt: None,
     };
     vec![
         one(

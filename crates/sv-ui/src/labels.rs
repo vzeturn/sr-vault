@@ -25,7 +25,7 @@ labels! {
         LeavesProtectedFolder => weak_folder }
     role(SystemRole) { Owner => role_owner, Admin => role_admin, Operator => role_operator, Auditor => role_auditor }
     method(AuthMethod) { Saml => auth_saml, Ldap => auth_ldap, BreakGlass => auth_break_glass, MachineSecret => auth_machine_secret,
-        MachineCert => auth_machine_cert, SigV4 => auth_sigv4, Console => auth_console }
+        MachineCert => auth_machine_cert, MachineToken => auth_machine_token, SigV4 => auth_sigv4, Console => auth_console }
     subject(SubjectKind) { SamlGroup => sub_saml, LdapGroup => sub_ldap, User => sub_user, Machine => sub_machine }
     outcome(Outcome) { Success => out_success, Denied => out_denied, Failure => out_failure }
     driver(RotationDriver) { Mssql => drv_mssql, Postgres => drv_postgres, Mysql => drv_mysql, ActiveDirectory => drv_ad,

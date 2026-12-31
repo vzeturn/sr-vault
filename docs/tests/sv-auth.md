@@ -225,3 +225,18 @@ The same with a wrong bit in the file of a running server (crates/sv-server/test
 | M8 | Overlap longer than the life of the old secret; old secret already used up | ends with its own end date; stays used up |
 | M9 | New secret while the machine is unknown; full new credentials or switching off during an overlap | refused; the old secret is dead |
 | M10 | Days changed; other settings saved without days | end counted from the day the secret was made; unchanged |
+
+## Token sign-in of a machine (src/machine/jwt_tests.rs)
+| Case | Expected |
+|---|---|
+| J1 RS256, ES256 and EdDSA keys; machine given by id or name | Signs in like with a secret; no use of the secret is counted |
+| J2 Other issuer, audience not exact, claim missing, of another kind or other value, look-alike beginning | Refused |
+| J3 alg none or HMAC, alg not that of the key, "crit", unknown key id, other key, changed claims, key in the header | Refused |
+| J4 exp, nbf, iat at 60 s of difference; life over 24 h; missing exp or iat | Accepted only inside the limits |
+| J5 No token, too long, a claim twice, no key id | Refused |
+| J6 Address outside the range, disabled, unknown machine | Refused |
+| J7 Trust changed between the reading of the keys and the sign-in | Refused |
+| J8 No claim rule on who runs, a beginning everybody has, no or two key sources, private or HMAC key, address not https, no usable CA | Not saved |
+| J9 Trust changed or removed | Tokens given before end; absent in an edit means unchanged |
+| J10 Record from before, without the field | No token sign-in |
+

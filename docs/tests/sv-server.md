@@ -618,3 +618,14 @@ Attacks:
 | MI1 | `POST /machines/{id}/secret` as auditor, without CSRF token, without step-up | refused, the secret stays |
 | MI2 | Right call with overlap; the list of machines | old and new secret sign in; the list says when it ends and how many sign-ins were used |
 | MI3 | Secret past its limit at the sign-in route | the same 401 `bad_credentials`; the audit has the reason |
+
+## Token sign-in of a machine
+
+- MI4 (tests/it/machine_identity.rs): pasted keys; by name and by role id; both or none, a wrong audience, a machine without trust and an unknown machine are all `401 bad_credentials`; the audit has the reason and not the token.
+- K1 (src/issuer_keys/tests.rs): the list at an address is read over TLS with the pasted CA and kept; no second reading within the hour.
+- K2: an unknown key id reads again, at most once a minute.
+- K3: another CA, plain HTTP, a redirect, more than 256 KiB and a body that is no key list are refused.
+- K4: a list older than an hour is not used when the address fails (fail closed); another address or CA forgets the list.
+- K5 (src/outbound.rs): the server of a key address is one of the servers the firewall lets the vault reach; pasted keys add none.
+- U1 (crates/sv-ui/tests/claim_rules.rs): the claim rules of the form are one per line, `name = value`; reading what the form shows gives the same rules.
+- U2: a line that is no rule stops the form.

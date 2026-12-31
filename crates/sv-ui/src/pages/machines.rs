@@ -3,7 +3,7 @@ use crate::api::{self, Verb};
 use crate::forms::{check, dialog_end, field, problem};
 use crate::i18n::t;
 use crate::icons::Icon;
-use crate::logic::subnet_ok;
+use crate::logic::{claim_rules, claim_text, subnet_ok};
 use crate::state::app;
 use crate::ui::{
     Job, ago, blank, button, code_block, confirm, dialog, fetch, icon_text, notice, page_head,
@@ -93,6 +93,61 @@ fn secret_state(ends: Option<i64>, uses: u32, max: u32, old: Option<i64>) -> imp
     }
 }
 
+/// The signed tokens that sign the machine in. All empty: none.
+#[derive(Clone, Copy)]
+struct TokenFields {
+    issuer: RwSignal<String>,
+    audience: RwSignal<String>,
+    claims: RwSignal<String>,
+    jwks: RwSignal<String>,
+    url: RwSignal<String>,
+    ca: RwSignal<String>,
+}
+
+impl TokenFields {
+    fn of(t: JwtTrust) -> Self {
+        Self {
+            issuer: RwSignal::new(t.issuer),
+            audience: RwSignal::new(t.audience),
+            claims: RwSignal::new(claim_text(&t.claims)),
+            jwks: RwSignal::new(t.jwks),
+            url: RwSignal::new(t.jwks_url),
+            ca: RwSignal::new(t.ca),
+        }
+    }
+
+    fn ok(self) -> bool {
+        self.claims.with(|c| claim_rules(c).is_some())
+    }
+
+    fn trust(self) -> JwtTrust {
+        let text = |s: RwSignal<String>| s.get_untracked().trim().to_owned();
+        JwtTrust {
+            issuer: text(self.issuer),
+            audience: text(self.audience),
+            claims: claim_rules(&self.claims.get_untracked()).unwrap_or_default(),
+            jwks: text(self.jwks),
+            jwks_url: text(self.url),
+            ca: text(self.ca),
+        }
+    }
+
+    fn view(self) -> impl IntoView {
+        view! {
+            <div class="more">
+                <p class="hint">{t!(machine.token_lead)}</p>
+                {field("m-issuer", k!(machine.issuer), self.issuer).mono().view()}
+                {field("m-aud", k!(machine.audience), self.audience).mono().view()}
+                {field("m-claims", k!(machine.claims), self.claims).area(3).mono().hint(k!(machine.claims_hint)).view()}
+                {problem(move || (!self.ok()).then_some(k!(machine.claims_bad)))}
+                {field("m-jwks", k!(machine.jwks), self.jwks).area(3).mono().hint(k!(machine.jwks_hint)).view()}
+                {field("m-jwks-url", k!(machine.jwks_url), self.url).mono().view()}
+                {field("m-jwks-ca", k!(machine.jwks_ca), self.ca).area(3).mono().view()}
+            </div>
+        }
+    }
+}
+
 fn editor(
     old: Option<Machine>,
     close: Callback<()>,
@@ -116,6 +171,7 @@ fn editor(
     let days = RwSignal::new(old.as_ref().map_or(90, |m| m.secret_days).to_string());
     let uses = RwSignal::new(old.as_ref().map_or(0, |m| m.secret_max_uses).to_string());
     let overlap = RwSignal::new("1".to_owned());
+    let token = TokenFields::of(old.as_ref().and_then(|m| m.jwt.clone()).unwrap_or_default());
     let job = Job::new();
     let renew = Job::new();
     let removing = RwSignal::new(false);
@@ -131,7 +187,7 @@ fn editor(
     };
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
-        if !(cidrs_ok() && ttl_ok() && days_ok() && uses_ok()) {
+        if !(cidrs_ok() && ttl_ok() && days_ok() && uses_ok() && token.ok()) {
             return;
         }
         let body = Arc::new(MachineInput {
@@ -142,6 +198,7 @@ fn editor(
             enabled: on.get_untracked(),
             secret_days: days.get_untracked().parse().ok(),
             secret_max_uses: uses.get_untracked().parse().ok(),
+            jwt: Some(token.trust()),
         });
         job.run(
             move || {
@@ -208,6 +265,7 @@ fn editor(
                 {problem(move || (!days_ok()).then_some(k!(machine.days_bad)))}
                 {field("m-uses", k!(machine.uses), uses).number().hint(k!(machine.uses_hint)).required().view()}
                 {problem(move || (!uses_ok()).then_some(k!(machine.uses_bad)))}
+                {token.view()}
                 {check("m-on", k!(enabled), on, Some(k!(machine_on_hint)))}
                 {(!is_new).then(|| view! {
                     <div class="more">

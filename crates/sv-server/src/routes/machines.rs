@@ -61,6 +61,12 @@ fn event(action: &str, id: &str, input: &MachineInput) -> AuditEvent {
     if let Some(max) = input.secret_max_uses {
         e = e.detail("secret_max_uses", max);
     }
+    if let Some(t) = &input.jwt {
+        e = e
+            .detail("token_issuer", &t.issuer)
+            .detail("token_audience", &t.audience)
+            .detail("token_key_address", &t.jwks_url);
+    }
     e.target_id = (!id.is_empty()).then(|| id.to_owned());
     e.target_name = Some(input.name.trim().to_owned());
     e
@@ -74,6 +80,7 @@ fn settings(input: &MachineInput) -> machine::MachineInput {
         token_ttl_secs: input.token_ttl_secs,
         secret_days: input.secret_days,
         secret_max_uses: input.secret_max_uses,
+        jwt: input.jwt.clone(),
     }
 }
 
@@ -105,6 +112,7 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             .update(&machine.id, &settings(&input), false)
             .map_err(admin_fail)?;
     }
+    crate::outbound::refresh(app);
     ok(&MachineCreated {
         machine,
         credentials,
@@ -147,6 +155,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             .update(&machine.id, &settings(&input), input.enabled)
             .map_err(admin_fail)
     })?;
+    crate::outbound::refresh(app);
     ok(&new)
 }
 
@@ -164,6 +173,7 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     })?;
     let id = format!("machine:{}", machine.id);
     auth.sign_in.sessions().close_all(&id)?;
+    crate::outbound::refresh(app);
     done()
 }
 

@@ -101,6 +101,29 @@ pub fn subnet_ok(text: &str) -> bool {
     }
 }
 
+/// The claim rules of a signed token, one per line as `name = value`. None when a line is not of that form.
+pub fn claim_rules(text: &str) -> Option<Vec<ClaimRule>> {
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines
+        .map(|line| {
+            let (name, value) = line.split_once('=')?;
+            let (name, value) = (name.trim(), value.trim());
+            (!name.is_empty() && !value.is_empty()).then(|| ClaimRule {
+                name: name.to_owned(),
+                value: value.to_owned(),
+            })
+        })
+        .collect()
+}
+
+pub fn claim_text(rules: &[ClaimRule]) -> String {
+    let lines: Vec<_> = rules
+        .iter()
+        .map(|r| format!("{} = {}", r.name, r.value))
+        .collect();
+    lines.join("\n")
+}
+
 pub fn check_network(n: &NetworkSettings) -> Result<(), NetError> {
     if !host_ok(&n.hostname) {
         return Err(NetError::Host);

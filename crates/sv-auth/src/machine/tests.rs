@@ -37,6 +37,7 @@ pub(super) fn input(name: &str) -> MachineInput {
         token_ttl_secs: 900,
         secret_days: None,
         secret_max_uses: None,
+        jwt: None,
     }
 }
 
@@ -44,6 +45,7 @@ fn limited(days: Option<u32>, max: Option<u32>) -> MachineInput {
     MachineInput {
         secret_days: days,
         secret_max_uses: max,
+        jwt: None,
         ..input("app")
     }
 }

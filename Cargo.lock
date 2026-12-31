@@ -3859,6 +3859,7 @@ dependencies = [
  "base64 0.23.1",
  "ldap3",
  "quick-xml",
+ "rcgen",
  "rustls",
  "samael",
  "serde",

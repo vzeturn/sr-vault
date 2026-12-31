@@ -39,6 +39,8 @@ secret_dto! {
     SamlStepUpStart { url: String }
     /// POST /auth/machine
     MachineSignIn { role_id: String, secret_id: String }
+    /// POST /auth/machine/jwt. Exactly one of `machine` (the name) and `role_id`.
+    MachineJwtSignIn { #[serde(default)] machine: String, #[serde(default)] role_id: String, token: String }
     /// Answer of POST /auth/machine
     MachineToken { token: String, expires_in: u32 }
     /// GET /app/secrets/{name}
@@ -188,6 +190,37 @@ dto!(
     }
 );
 dto!(
+    /// The claim `name` must be `value`. A value that ends in `*` is a beginning.
+    #[derive(Default)]
+    pub struct ClaimRule {
+        name: String,
+        value: String,
+    }
+);
+dto!(
+    /// Which signed tokens sign a machine in (ADR 0008). Nothing in here is secret.
+    #[derive(Default)]
+    pub struct JwtTrust {
+        issuer: String,
+        audience: String,
+        claims: Vec<ClaimRule>,
+        /// The key list of the issuer, pasted. Empty when `jwks_url` is set.
+        #[serde(default)]
+        jwks: String,
+        #[serde(default)]
+        jwks_url: String,
+        /// CA certificate (PEM) of the server of `jwks_url`.
+        #[serde(default)]
+        ca: String,
+    }
+);
+impl JwtTrust {
+    /// All fields empty: the machine signs in with no token.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+dto!(
     /// POST and PUT /machines
     pub struct MachineInput {
         name: String,
@@ -201,6 +234,9 @@ dto!(
         /// Absent: no limit for a new machine, else unchanged. 0: no limit.
         #[serde(default)]
         secret_max_uses: Option<u32>,
+        /// Absent: unchanged. All fields empty: no sign-in with a token.
+        #[serde(default)]
+        jwt: Option<JwtTrust>,
     }
 );
 dto!(

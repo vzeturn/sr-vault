@@ -121,6 +121,7 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/auth/totp` | everybody | no | Needs the ticket of a password and a code of the same person. | `a_code_of_another_person_does_not_help` |
 | `POST /api/v1/auth/totp/enrol` | everybody | no | Needs the ticket and a code of enrolment, see `enrol-codes`. | `an_administrator_lets_a_person_enrol` |
 | `POST /api/v1/auth/machine` | everybody | no | Needs the secret or the certificate of the machine. A machine never has a role. | `machines_sign_in_with_a_secret` |
+| `POST /api/v1/auth/machine/jwt` | everybody | no | Needs a signed token of an issuer that this machine trusts, with its audience and claims. A machine never has a role. | `a_machine_signs_in_with_a_signed_token` |
 | `POST /api/v1/auth/step-up` | every person | no | For the own session only. | `a_step_up_lasts_for_its_time` |
 | `POST /api/v1/auth/logout` | every person | no | For the own session only. | `a_session_ends_with_its_reason` |
 | `GET /api/v1/auth/me` | every person | no | Reads the own session only. | `no_route_opens_without_the_right_session` |

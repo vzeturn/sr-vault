@@ -27,5 +27,9 @@ base64 = "0.23"
 url = "2.5"
 x509-parser = "0.18"
 
+[dev-dependencies]
+# Makes a certificate for the tests.
+rcgen = { workspace = true }
+
 [lints]
 workspace = true

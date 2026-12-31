@@ -15,11 +15,37 @@ const MAX_TOKEN_BYTES: usize = 32 * 1024;
 const MAX_ROLES: usize = 200;
 
 #[derive(Deserialize)]
-struct Header {
-    alg: String,
-    kid: Option<String>,
+pub(crate) struct Header {
+    pub(crate) alg: String,
+    pub(crate) kid: Option<String>,
     /// Says that something must be understood before the token may be used.
-    crit: Option<IgnoredAny>,
+    pub(crate) crit: Option<IgnoredAny>,
+}
+
+/// A compact JWS in its parts, decoded. Nothing is checked.
+pub(crate) struct Parts<'a> {
+    pub(crate) header: Vec<u8>,
+    /// What was signed: the first two parts as they came.
+    pub(crate) signed: &'a str,
+    pub(crate) signature: Vec<u8>,
+    pub(crate) claims: Vec<u8>,
+}
+
+/// None: longer than `max`, or not three parts of base64url.
+pub(crate) fn split(token: &str, max: usize) -> Option<Parts<'_>> {
+    let part = |text: &str| URL_SAFE_NO_PAD.decode(text).ok();
+    if token.len() > max {
+        return None;
+    }
+    let (signed, signature) = token.rsplit_once('.')?;
+    // A dot more is no base64 and ends here.
+    let (header, claims) = signed.split_once('.')?;
+    Some(Parts {
+        header: part(header)?,
+        signed,
+        signature: part(signature)?,
+        claims: part(claims)?,
+    })
 }
 
 /// A token in its parts. Not checked yet.
@@ -31,30 +57,19 @@ pub(super) struct Token<'a> {
     claims: Vec<u8>,
 }
 
-fn part(text: &str) -> Result<Vec<u8>, Refusal> {
-    URL_SAFE_NO_PAD
-        .decode(text)
-        .map_err(|_| Refusal::OidcMalformed)
-}
-
 impl<'a> Token<'a> {
     pub(super) fn read(token: &'a str) -> Result<Self, Refusal> {
         let bad = Refusal::OidcMalformed;
-        if token.len() > MAX_TOKEN_BYTES {
-            return Err(bad);
-        }
-        let (signed, signature) = token.rsplit_once('.').ok_or(bad)?;
-        // A dot more is no base64 and ends here.
-        let (header, claims) = signed.split_once('.').ok_or(bad)?;
-        let header: Header = serde_json::from_slice(&part(header)?).map_err(|_| bad)?;
+        let parts = split(token, MAX_TOKEN_BYTES).ok_or(bad)?;
+        let header: Header = serde_json::from_slice(&parts.header).map_err(|_| bad)?;
         if header.alg != "RS256" || header.crit.is_some() {
             return Err(Refusal::OidcAlgorithm);
         }
         Ok(Self {
             kid: header.kid.filter(|k| is_key_id(k)).ok_or(bad)?,
-            signed,
-            signature: part(signature)?,
-            claims: part(claims)?,
+            signed: parts.signed,
+            signature: parts.signature,
+            claims: parts.claims,
         })
     }
 

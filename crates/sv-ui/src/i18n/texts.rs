@@ -453,6 +453,7 @@ catalogue! {
     auth_break_glass: "Tài khoản nội bộ" | "Local account";
     auth_machine_secret: "Mật mã của máy" | "Machine secret";
     auth_machine_cert: "Chứng chỉ của máy" | "Machine certificate";
+    auth_machine_token: "Mã ký của máy" | "Machine signed token";
     auth_sigv4: "Chữ ký AWS" | "AWS signature";
     auth_console: "Màn hình máy chủ" | "Server console";
 

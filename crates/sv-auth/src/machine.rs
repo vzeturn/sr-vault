@@ -9,12 +9,17 @@ use crate::store::{Store, Table, decode, load, save_new, update};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::sync::Arc;
+use sv_types::admin::JwtTrust;
 use sv_types::{AuthMethod, Machine, MachineCredentials};
 
+mod jwt;
+#[cfg(test)]
+mod jwt_tests;
 mod limits;
 #[cfg(test)]
 mod tests;
 
+pub use jwt::{Keys, MAX_JWKS_BYTES, key_id as token_key_id};
 pub use limits::{DEFAULT_SECRET_DAYS, MAX_OVERLAP_HOURS, MAX_SECRET_DAYS};
 use limits::{SecretLimits, check_days};
 
@@ -40,6 +45,8 @@ struct Record {
     generation: u64,
     #[serde(default)]
     secret: SecretLimits,
+    #[serde(default)]
+    jwt: Option<JwtTrust>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,6 +76,8 @@ pub struct MachineInput {
     pub secret_days: Option<u32>,
     /// Sign-ins that one secret id allows, 0 for no limit. None: as it was.
     pub secret_max_uses: Option<u32>,
+    /// None: unchanged. All fields empty: no sign-in with a token.
+    pub jwt: Option<JwtTrust>,
 }
 
 /// A second secret id for the change from one to the other. Shown once.
@@ -158,6 +167,9 @@ fn check_input(input: &MachineInput) -> Result<MachineInput, AuthError> {
         ));
     }
     check_days(input.secret_days)?;
+    if let Some(trust) = input.jwt.as_ref().filter(|t| !t.is_empty()) {
+        jwt::check_trust(trust)?;
+    }
     let mut fps = input
         .cert_fingerprints
         .iter()
@@ -188,6 +200,7 @@ impl Record {
             secret_max_uses: self.secret.max_uses,
             secret_uses: self.secret.uses,
             previous_secret_until: self.secret.previous_until(),
+            jwt: self.jwt.clone(),
         }
     }
 
@@ -245,6 +258,7 @@ impl Machines {
                 input.secret_max_uses.unwrap_or(0),
                 now,
             ),
+            jwt: input.jwt.filter(|t| !t.is_empty()),
         };
         // A crash between these writes leaves index entries that lead to no machine: nobody gets in.
         self.claim(&record.index_keys(), &record.id, now)?;
@@ -373,6 +387,16 @@ impl Machines {
             r.allowed_cidrs.clone_from(&input.allowed_cidrs);
             r.token_ttl_secs = input.token_ttl_secs;
             r.enabled = enabled;
+            if let Some(trust) = &input.jwt {
+                let trust = Some(trust.clone()).filter(|t| !t.is_empty());
+                if r.jwt != trust {
+                    // Tokens made while something else was trusted end.
+                    if r.jwt.is_some() {
+                        r.generation = r.generation.wrapping_add(1);
+                    }
+                    r.jwt = trust;
+                }
+            }
             if let Some(days) = input.secret_days {
                 r.secret.set_days(days, now);
             }

@@ -43,14 +43,14 @@ pub mod services;
 mod wipe;
 pub use admin::{
     AppSecret, ApprovalDecision, ApprovalInput, Brand, BrandAsset, BrandColours, BrandFonts,
-    BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest, CsrAnswer,
-    CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder, GrantInput, Identity,
-    InitRequest, InitResult, LinkInput, LinkSource, LocalAccount, LocalAccountInput,
-    MachineCreated, MachineInput, MachineSignIn, MachineToken, NetworkChange, NetworkConfirm,
-    NetworkState, NtpSettings, Person, RekeyRequest, RestoreState, RotationTargetInput,
-    SamlStepUpRequest, SamlStepUpStart, SessionSettings, ShareCheck, SsoSettings, StepUpRequest,
-    TestResult, TlsImport, TotpEnrolRequest, TotpEnrolment, UnlinkInput, UnsealRequest, UpdateInfo,
-    Weakening,
+    BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest, ClaimRule,
+    CsrAnswer, CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder, GrantInput,
+    Identity, InitRequest, InitResult, JwtTrust, LinkInput, LinkSource, LocalAccount,
+    LocalAccountInput, MachineCreated, MachineInput, MachineJwtSignIn, MachineSignIn, MachineToken,
+    NetworkChange, NetworkConfirm, NetworkState, NtpSettings, Person, RekeyRequest, RestoreState,
+    RotationTargetInput, SamlStepUpRequest, SamlStepUpStart, SessionSettings, ShareCheck,
+    SsoSettings, StepUpRequest, TestResult, TlsImport, TotpEnrolRequest, TotpEnrolment,
+    UnlinkInput, UnsealRequest, UpdateInfo, Weakening,
 };
 pub use microsoft::*;
 pub use readiness::*;
@@ -96,6 +96,7 @@ tags!(AuthMethod {
     BreakGlass,
     MachineSecret,
     MachineCert,
+    MachineToken,
     SigV4,
     Console
 });
@@ -439,6 +440,8 @@ dto!(
         /// Until then the secret id before this one works too.
         #[serde(default)]
         previous_secret_until: Option<TimeMs>,
+        #[serde(default)]
+        jwt: Option<admin::JwtTrust>,
     }
 );
 dto!(

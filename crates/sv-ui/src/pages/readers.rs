@@ -167,6 +167,7 @@ fn editor(
             enabled: true,
             secret_days: None,
             secret_max_uses: None,
+            jwt: None,
         });
         job.run(
             move || {

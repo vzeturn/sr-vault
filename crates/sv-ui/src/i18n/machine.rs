@@ -17,4 +17,14 @@ catalogue! {
     overlap: "Số giờ mật mã cũ còn dùng được" | "Hours the old secret still works";
     overlap_hint: "Từ 0 đến 24. 0 là ngừng ngay, kể cả các thẻ đang dùng." | "0 to 24. 0 stops it at once, with the tokens in use.";
     overlap_bad: "Nhập từ 0 đến 24 giờ." | "Enter 0 to 24 hours.";
+    token_lead: "Đăng nhập bằng mã đã ký của Kubernetes, GitHub Actions hoặc GitLab. Để trống tất cả nếu không dùng." | "Sign-in with a signed token of Kubernetes, GitHub Actions or GitLab. Leave all empty if not used.";
+    issuer: "Nơi cấp mã (issuer)" | "Issuer";
+    audience: "Đối tượng nhận (audience)" | "Audience";
+    claims: "Điều kiện trên mã" | "Claim rules";
+    claims_hint: "Mỗi dòng: tên = giá trị. Dấu * ở cuối là so phần đầu. Cần ít nhất một điều kiện về sub, kho mã hoặc namespace." | "One per line: name = value. A * at the end compares the start. At least one rule on the subject, repository or namespace.";
+    claims_bad: "Mỗi dòng phải có dạng tên = giá trị." | "Every line must be name = value.";
+    jwks: "Khóa của nơi cấp mã (JWKS)" | "Keys of the issuer (JWKS)";
+    jwks_hint: "Dán vào đây, hoặc điền địa chỉ và CA ở dưới." | "Paste them here, or give the address and the CA below.";
+    jwks_url: "Địa chỉ lấy khóa (https)" | "Address of the keys (https)";
+    jwks_ca: "CA của máy chủ đó (PEM)" | "CA of that server (PEM)";
 }

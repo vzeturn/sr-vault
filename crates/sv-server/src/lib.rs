@@ -26,6 +26,7 @@ pub mod dispatch;
 pub mod error;
 pub mod first_owner;
 pub mod identity;
+mod issuer_keys;
 pub mod limits;
 pub mod logging;
 pub mod machine;
