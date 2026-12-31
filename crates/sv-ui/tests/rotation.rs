@@ -2,8 +2,9 @@
 #![allow(clippy::unwrap_used)]
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use sv_types::RotationState;
 use sv_ui::i18n::{EN, VI};
-use sv_ui::logic::{hour_offset, rotation_reason, shift_hour};
+use sv_ui::logic::{hour_offset, rotation_again, rotation_reason, shift_hour};
 use sv_ui::parts::{Part, released};
 
 #[test]
@@ -69,6 +70,29 @@ fn every_rotation_call_has_a_route() {
     for path in ["/secrets/{}/rotate", "/services/{}/trial"] {
         let here = sv_ui::calls::CALLS.iter().any(|c| c.path == path);
         assert!(here && routes.contains(&format!("POST {path}")), "{path}");
+    }
+}
+
+#[test]
+fn a_run_that_stands_still_can_be_started_again() {
+    use RotationState::{Failed, Idle, Pending, Set, Tested};
+    let refused = ["password_rejected", "no_working_password", "sign_in_limit"];
+    let others = "account_blocked rotation_account_refused rotation_account_stopped";
+    for code in refused {
+        assert_eq!(rotation_again(Failed, Some(code), true), (true, true));
+        assert_eq!(rotation_again(Failed, Some(code), false), (true, false));
+    }
+    // A new password does not help here, and nobody is offered one for a code that is not known.
+    for code in others.split(' ').chain(["", "?"]) {
+        assert_eq!(rotation_again(Failed, Some(code), true), (true, false));
+    }
+    // The vault goes on alone, but a person need not wait for it. After a good run nothing is offered.
+    assert_eq!(rotation_again(Failed, None, true), (true, false));
+    assert_eq!(rotation_again(Idle, None, true), (false, false));
+    // Never while it runs: a second click would only be refused.
+    for state in [Pending, Set, Tested] {
+        let shown = rotation_again(state, Some("sign_in_limit"), true);
+        assert_eq!(shown, (false, false));
     }
 }
 

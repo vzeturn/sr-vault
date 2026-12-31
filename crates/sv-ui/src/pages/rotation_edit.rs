@@ -4,9 +4,9 @@ use crate::forms::{check, choice, dialog_end, field, problem};
 use crate::i18n::{fill, t, tx};
 use crate::icons::Icon;
 use crate::labels;
-use crate::logic::{hour_offset, rotation_reason, shift_hour};
+use crate::logic::{hour_offset, rotation_again, rotation_reason, shift_hour};
 use crate::state::app;
-use crate::ui::{Job, Load, dialog, fail_text, fetch, icon_text, notice, skeleton};
+use crate::ui::{Job, Load, confirm, dialog, fail_text, fetch, icon_text, notice, skeleton};
 use crate::util::{enc, local_parts, utc_parts};
 use crate::{k, t};
 use leptos::prelude::*;
@@ -186,6 +186,12 @@ fn body(
     let first = bound.as_ref().map(|s| s.service_id.clone()).or(only);
     let plan = Plan::new(v.config.as_ref(), first.unwrap_or_default());
     let was_on = v.config.is_some();
+    let (again, _) = again(&v);
+    let (now, now_text) = if again {
+        (k!(retry), k!(rot.again_text))
+    } else {
+        (k!(rotate_now), k!(rotate_now_text))
+    };
     let stale = v.refused.as_deref() == Some("not_checked");
     let bound_id = StoredValue::new(here);
     let refused = RwSignal::new(None::<CredentialCheck>);
@@ -252,8 +258,8 @@ fn body(
         {why.map(|w| notice("bad", t(w)))}
         {was_on.then(|| view! {
             <div class="run-now">
-                <p>{t!(rotate_now_text)}</p>
-                <button type="button" class="btn dark" disabled=move || run.busy.get() on:click=move |_| rotate()>{t!(rotate_now)}</button>
+                <p>{t(now_text)}</p>
+                <button type="button" class="btn dark" disabled=move || run.busy.get() on:click=move |_| rotate()>{t(now)}</button>
             </div>
             {run.error_line()}
         })}
@@ -274,4 +280,44 @@ fn body(
         </form>
     }
     .into_any()
+}
+
+/// What a person may do about the last run: (try again, set a new password).
+fn again(v: &RotationView) -> (bool, bool) {
+    let state = v.summary.as_ref().map(|s| s.state);
+    state.map_or((false, false), |s| {
+        // Untracked: the form must not be built again when the page learns who is here once more.
+        rotation_again(s, v.waiting.as_deref(), untrack(|| app().is_admin()))
+    })
+}
+
+/// The last run failed: go on with it from the panel of the secret. `base` is the address of the secret.
+pub fn failed(base: String, v: &RotationView, updated: Callback<()>) -> impl IntoView + use<> {
+    let (again, repair) = again(v);
+    let waits = v.waiting.is_some();
+    let base = StoredValue::new(base);
+    let (job, asking) = (Job::new(), RwSignal::new(false));
+    let start = move |repair: bool| {
+        job.run(
+            move || async move {
+                let path = format!("{}/rotate", base.get_value());
+                api::post::<_, ()>(&path, &RotateRequest { repair }).await
+            },
+            move |()| {
+                asking.set(false);
+                app().say(true, k!(rotation_started));
+                updated.run(());
+            },
+        );
+    };
+    again.then(|| view! {
+        <div class="run-now">
+            <p>{if waits { t!(rot.waits).into_any() } else { t!(rot.again_text).into_any() }}</p>
+            <button type="button" class="btn dark" disabled=move || job.busy.get() on:click=move |_| start(false)>{t!(retry)}</button>
+        </div>
+        {repair.then(|| view! { <div class="more">{icon_text("btn small", Icon::Key, k!(rot.repair), move || asking.set(true))}</div> })}
+        {move || (!asking.get()).then(|| job.error_line())}
+        {move || asking.get().then(|| confirm(k!(rot.repair_title), k!(rot.repair_text), k!(rot.repair), job,
+            Callback::new(move |()| asking.set(false)), Callback::new(move |()| start(true))))}
+    })
 }

@@ -222,6 +222,18 @@ pub fn weakened(old: &SecretMeta, new: &SecretInput) -> Vec<Weakening> {
     .collect()
 }
 
+/// The buttons of a secret whose last rotation failed: (try again, set a new password). A new password helps only when
+/// the server refuses the stored one, and only an administrator may ask for it.
+pub fn rotation_again(state: RotationState, waiting: Option<&str>, admin: bool) -> (bool, bool) {
+    use RotationState::{Pending, Set, Tested};
+    if matches!(state, Pending | Set | Tested) {
+        return (false, false);
+    }
+    let refused = ["password_rejected", "no_working_password", "sign_in_limit"];
+    let repair = admin && waiting.is_some_and(|w| refused.contains(&w));
+    (state == RotationState::Failed || waiting.is_some(), repair)
+}
+
 /// The sentence for a reason code of the server. Anything else, also text an older version kept, gets one general
 /// sentence: the page never shows what came from the other side.
 pub fn rotation_reason(code: &str) -> crate::i18n::L {

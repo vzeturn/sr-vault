@@ -161,7 +161,7 @@ fn rotation(m: &SecretMeta, open: RwSignal<bool>, updated: Callback<()>) -> impl
             RotationState::Pending | RotationState::Set | RotationState::Tested
         )
     });
-    let path = format!("/secrets/{}/rotation", crate::util::enc(&m.id));
+    let path = format!("/secrets/{}", crate::util::enc(&m.id));
     view! {
         <section>
             <div class="section-head">
@@ -183,16 +183,18 @@ fn rotation(m: &SecretMeta, open: RwSignal<bool>, updated: Callback<()>) -> impl
                 <p role="status">{t!(rot.running)}</p>
                 {icon_text("btn small", Icon::Rotate, k!(rot.refresh), move || updated.run(()))}
             })}
-            {rotate.then(|| history(path))}
+            {rotate.then(|| history(path, updated))}
         </section>
     }
 }
 
-/// What the audit log says about the rotation of this secret.
-fn history(path: String) -> impl IntoView {
+/// The last run if it failed, and what the audit log says about the rotation of this secret.
+fn history(base: String, updated: Callback<()>) -> impl IntoView {
+    let path = format!("{base}/rotation");
     let view = fetch::<RotationView>(move || path.clone());
-    show(view, |v: RotationView| {
+    show(view, move |v: RotationView| {
         view! {
+            {rotation_edit::failed(base.clone(), &v, updated)}
             <h4>{t!(rot.history)}</h4>
             {v.history.is_empty().then(|| view! { <p class="quiet">{t!(rot.history_none)}</p> })}
             <ol class="versions">

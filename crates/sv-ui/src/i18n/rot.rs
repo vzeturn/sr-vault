@@ -85,6 +85,12 @@ catalogue! {
     not_tested: "Chưa thử" | "Not tested";
     not_needed: "Không cần" | "Not needed";
 
+    waits: "Kho đang chờ: sửa nguyên nhân rồi bấm Thử lại. Mật khẩu mới chưa dùng vẫn được giữ." | "The vault waits: repair the cause, then press Try again. A new password that is not in use yet is kept.";
+    again_text: "Chạy tiếp lần đổi bị lỗi, không đợi lịch." | "Go on with the failed change now, without waiting for the plan.";
+    repair: "Đặt mật khẩu mới" | "Set a new password";
+    repair_title: "Đặt mật khẩu mới trên máy chủ?" | "Set a new password on the server?";
+    repair_text: "Kho dùng tài khoản quản trị của dịch vụ để đặt mật khẩu mới, bạn không phải nhập gì. Ứng dụng đang dùng mật khẩu khác với kho sẽ mất kết nối." | "The vault sets a new password with the administrator account of the service; you type nothing. Applications that use another password than the vault lose their connection.";
+
     why_other: "Không thực hiện được. Xem nhật ký hoặc báo quản trị viên." | "It did not work. See the audit log or tell an administrator.";
     why_account_blocked: "Máy chủ đang chặn tài khoản này." | "The server blocks this account.";
     why_account_disabled: "Tài khoản đã bị tắt trên máy chủ." | "The account is disabled on the server.";
