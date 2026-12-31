@@ -453,7 +453,7 @@ async fn ap1_every_operation_and_parameter_answers_and_names_its_errors() {
         &ops.key,
         "DeleteSecret",
         &force,
-        "InvalidParameterException",
+        "InvalidRequestException",
     )
     .await;
     for op in [
