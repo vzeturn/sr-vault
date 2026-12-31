@@ -152,13 +152,20 @@ async fn gets_nothing(w: &World, app: &App, arn: &str) {
             fails(w, &app.key, op, &body, "AccessDeniedException").await;
         }
     }
-    for body in [
-        json!({ "SecretIdList": ["erp/db", arn] }),
-        json!({ "Filters": [{ "Key": "name", "Values": ["erp/"] }] }),
+    let ids = json!({ "SecretIdList": ["erp/db", arn] });
+    let by = |key: &str, value: &str| json!({ "Filters": [{ "Key": key, "Values": [value] }] });
+    for (body, names_it) in [
+        (ids, true),
+        (by("name", "erp/"), false),
+        (by("name", "!zzz"), false),
+        (by("tag-key", "env"), false),
+        (by("tag-value", "prod"), false),
     ] {
         let r = done(w, &app.key, "BatchGetSecretValue", &body).await;
         assert!(!r.to_string().contains(SECRET), "{r}");
         assert_eq!(r["SecretValues"], json!([]), "{r}");
+        // Found by a filter, its name would be news to the machine.
+        assert_eq!(r.to_string().contains("erp/db"), names_it, "{body}: {r}");
     }
     let listed = done(w, &app.key, "ListSecrets", &json!({})).await;
     assert!(!listed.to_string().contains("erp/db"), "{listed}");

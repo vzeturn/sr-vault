@@ -365,7 +365,16 @@ fn net(text: &str) -> Option<(IpAddr, u32)> {
     let address: IpAddr = address.parse().ok()?;
     let all = if address.is_ipv4() { 32 } else { 128 };
     let bits = bits.unwrap_or(all);
-    (bits <= all).then_some((address, bits))
+    // The address of a client is compared as IPv4 when it is one, so the range has to be IPv4 too.
+    match address {
+        IpAddr::V6(a) if a.to_ipv4_mapped().is_some() => {
+            let v4 = a.to_ipv4_mapped()?;
+            (96..=all)
+                .contains(&bits)
+                .then(|| (IpAddr::V4(v4), bits - 96))
+        }
+        _ => (bits <= all).then_some((address, bits)),
+    }
 }
 
 fn within(ip: IpAddr, (net, bits): (IpAddr, u32)) -> bool {

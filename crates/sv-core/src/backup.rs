@@ -189,7 +189,7 @@ impl Vault {
         let mut header = Header {
             id: id.clone(),
             created_at: self.shared.now(),
-            schema: store::SCHEMA,
+            schema: store::schema(&txn)?.ok_or(Error::Integrity)?,
             seal,
             epoch: keys.epoch,
             key: String::new(),
@@ -376,6 +376,7 @@ fn fill(path: &Path, r: &mut Reader<'_>, header: &Header, roots: Vec<(u32, Key)>
     let now = (options.clock)();
     let txn = db.begin_write()?;
     state.put(&txn, T::Meta, row::SEAL, Some(&seal))?;
+    store::write(&txn, T::Meta, row::RESTORED, Some(&[1]))?;
     let record = vec![chain.append(&Context::system("restore"), &event, now)?];
     chain.finish(&txn, &ring, &mut state, record, now, true)?;
     txn.commit()?;

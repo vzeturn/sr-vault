@@ -247,5 +247,8 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 - Policies bind machines only, not people in the web console.
 - The same signed request twice is refused with `ThrottlingException`; an SDK signs again and repeats.
 - Writes signed in the first 30 seconds after the vault was opened (server start or unseal) are answered `ThrottlingException`; reads are answered. This is intended: used signatures are kept in memory only, and the pause keeps a captured write from being sent again after a restart. An SDK signs again and repeats, but its few retries can end before the 30 seconds are over.
-- An older server version does not know the stored exact text and answers the JSON in its own form.
+- An older server version does not know the stored exact text and answers the JSON in its own form. After going back and forward again, look at the recovery windows and rotation rules: an older version drops them when it changes the secret.
+- After the first resource policy an older server version refuses the vault file (ADR 0007). Before going back to such a version, restore a backup that was made before the first policy.
+- `StringNotEquals` on `secretsmanager:VersionStage` refuses a version that has the named label and another one. This is stricter than AWS.
+- The console does not show resource policies yet. They are read and changed through the endpoint.
 - The API for applications applies the same policies (automated test AP3).

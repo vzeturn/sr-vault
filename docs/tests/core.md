@@ -254,3 +254,6 @@ Cannot happen, no test: two processes on one file (redb takes an exclusive lock 
 - X3 (A) BlockPublicPolicy: an Allow for everybody without a restriction of the address is public.
 - X4 Recovery window of 7 to 30 days: restore works inside it only; the secret is removed after it and not one moment before.
 - X5 (A) Removal without recovery needs manage and leaves its own record.
+- X6 (A) A backup made inside a recovery window and restored after its end: the window starts again once with its whole length, the secret can be restored, and is removed at the new end.
+- X7 (A) The first policy raises the schema of the file and of its backups to 2 and it stays there; a file or backup of a newer schema is refused, also when a table is missing (`store.rs`).
+- X8 (A) A range of addresses written as IPv4 in IPv6 is compared as IPv4; one that is wider than IPv4 is refused.

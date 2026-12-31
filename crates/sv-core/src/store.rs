@@ -97,20 +97,25 @@ impl T {
     }
 }
 
-/// Rows of the meta table. The first three are plain, the others are encrypted.
+/// Rows of the meta table. The first four are plain, the others are encrypted.
 pub(crate) mod row {
     pub const SCHEMA: &[u8] = b"schema";
     pub const SEAL: &[u8] = b"seal";
     pub const SPOOL_DROPPED: &[u8] = b"spool_dropped";
+    /// Written by a restore, until the recovery windows have started again.
+    pub const RESTORED: &[u8] = b"restored";
     pub const HEAD: &[u8] = b"audit_head";
     pub const EPOCHS: &[u8] = b"audit_epochs";
     pub const ENCRYPTED: [&[u8]; 2] = [HEAD, EPOCHS];
 }
 
-pub(crate) const SCHEMA: u32 = 1;
-type Step = fn(&WriteTransaction) -> Result<()>;
-/// Step n brings schema n+1 to n+2. Schema 1 is the first, so there is none yet.
-const MIGRATIONS: &[Step] = &[];
+/// Schema of a new file. The first policy brings the file to `WITH_POLICY`.
+const FIRST: u32 = 1;
+/// A version that knows only schema 1 would not ask a policy and would drop it at the next change of the
+/// secret. It refuses a file of this schema.
+pub(crate) const WITH_POLICY: u32 = 2;
+/// The newest schema that this version reads.
+pub(crate) const SCHEMA: u32 = WITH_POLICY;
 
 pub(crate) fn open_file(path: &Path) -> Result<Database> {
     let new = !path.exists();
@@ -140,44 +145,40 @@ pub(crate) fn sync_dir(path: &Path) -> Result<()> {
     Ok(fs::File::open(dir)?.sync_all()?)
 }
 
+/// Creates the tables of an empty file. Refuses a file of a newer version.
 pub(crate) fn prepare(db: &Database) -> Result<()> {
-    prepare_with(db, SCHEMA, MIGRATIONS)
-}
-
-/// Creates the tables of an empty file, or migrates an older one, in one transaction.
-fn prepare_with(db: &Database, target: u32, steps: &[Step]) -> Result<()> {
-    // An up to date file is only read: opening must work on a full disk.
-    if up_to_date(db, target)? {
+    // A complete file is only read: opening must work on a full disk.
+    if complete(db)? {
         return Ok(());
     }
     let txn = db.begin_write()?;
     for t in T::ALL {
         txn.open_table(t.def())?;
     }
-    let found = match read(&txn, T::Meta, row::SCHEMA)? {
-        None => target,
-        Some(v) => u32::from_be_bytes(v.as_slice().try_into().map_err(|_| Error::Integrity)?),
-    };
-    if found > target {
-        return Err(Error::NewerSchema);
+    match read(&txn, T::Meta, row::SCHEMA)? {
+        Some(v) => drop(known(&v)?),
+        None => write(&txn, T::Meta, row::SCHEMA, Some(&FIRST.to_be_bytes()))?,
     }
-    if found == 0 {
-        return Err(Error::Integrity);
-    }
-    for step in steps
-        .iter()
-        .take(target as usize - 1)
-        .skip(found as usize - 1)
-    {
-        step(&txn)?;
-    }
-    txn.open_table(T::Meta.def())?
-        .insert(row::SCHEMA, target.to_be_bytes().as_slice())?;
     txn.commit()?;
     Ok(())
 }
 
-fn up_to_date(db: &Database, target: u32) -> Result<bool> {
+/// The number of a schema that this version reads.
+fn known(row: &[u8]) -> Result<u32> {
+    match u32::from_be_bytes(row.try_into().map_err(|_| Error::Integrity)?) {
+        0 => Err(Error::Integrity),
+        n if n > SCHEMA => Err(Error::NewerSchema),
+        n => Ok(n),
+    }
+}
+
+/// The schema of the file. None: a new file.
+pub(crate) fn schema(txn: &ReadTransaction) -> Result<Option<u32>> {
+    let row = fetch(txn, T::Meta, row::SCHEMA)?;
+    row.map(|v| known(&v)).transpose()
+}
+
+fn complete(db: &Database) -> Result<bool> {
     let txn = db.begin_read()?;
     for t in T::ALL {
         match txn.open_table(t.def()) {
@@ -185,7 +186,7 @@ fn up_to_date(db: &Database, target: u32) -> Result<bool> {
             other => drop(other?),
         }
     }
-    Ok(fetch(&txn, T::Meta, row::SCHEMA)?.is_some_and(|v| v == target.to_be_bytes()))
+    Ok(schema(&txn)?.is_some())
 }
 
 pub(crate) fn read(txn: &WriteTransaction, t: T, key: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -221,4 +222,37 @@ pub(crate) fn scan(
 }
 pub(crate) fn begin_read(db: &Database) -> Result<ReadTransaction> {
     Ok(db.begin_read()?)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn set(db: &Database, n: u32) {
+        let txn = db.begin_write().unwrap();
+        write(&txn, T::Meta, row::SCHEMA, Some(&n.to_be_bytes())).unwrap();
+        txn.commit().unwrap();
+    }
+
+    #[test]
+    fn a_file_keeps_its_schema_and_a_newer_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open_file(&dir.path().join("vault.db")).unwrap();
+        let now = |db: &Database| schema(&begin_read(db).unwrap());
+        prepare(&db).unwrap();
+        assert_eq!(now(&db).unwrap(), Some(FIRST));
+        set(&db, WITH_POLICY);
+        prepare(&db).unwrap();
+        assert_eq!(now(&db).unwrap(), Some(WITH_POLICY));
+        for (n, wanted) in [(SCHEMA + 1, "newer_schema"), (0, Error::Integrity.code())] {
+            set(&db, n);
+            assert_eq!(prepare(&db).unwrap_err().code(), wanted);
+            // Also when a table is missing.
+            let txn = db.begin_write().unwrap();
+            txn.delete_table(T::Kv.def()).unwrap();
+            txn.commit().unwrap();
+            assert_eq!(prepare(&db).unwrap_err().code(), wanted);
+        }
+    }
 }

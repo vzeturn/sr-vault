@@ -107,10 +107,9 @@ fn page(app: &App, call: &Call, w: &Wanted) -> Result<(Vec<SecretMeta>, Option<S
                 if !w.filters.iter().all(|f| matches(f, &s)) {
                     continue;
                 }
-                // A secret whose policy keeps the caller from the list is left out of it.
-                if call.action == "ListSecrets"
-                    && !app.vault.policy_allows(&call.ctx, &s.id, call.action)?
-                {
+                // A secret whose policy keeps the caller from the list is left out, also when a batch looks
+                // for it with filters: the refusal would tell its name.
+                if !app.vault.policy_allows(&call.ctx, &s.id, "ListSecrets")? {
                     continue;
                 }
                 let time = match w.by {

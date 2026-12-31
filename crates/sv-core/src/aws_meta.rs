@@ -8,8 +8,8 @@ use crate::{
     access::parse_id,
     engine::Tx,
     resource_policy::{Ask, Policy},
-    secrets::SecretRec,
-    store::T,
+    secrets::{SecretRec, by_id, done},
+    store::{self, T, row},
     versions::version_key,
 };
 use serde::{Deserialize, Serialize};
@@ -175,7 +175,8 @@ impl Vault {
     }
 
     /// Writes or takes away the resource policy. `manage`. `machines` gives the id of each machine that the
-    /// policy names. A policy that could keep the writer from changing it again is refused.
+    /// policy names. A policy that could keep the writer from changing it again is refused. From the first
+    /// policy on, a version that does not know policies refuses the file.
     pub fn set_resource_policy(
         &self,
         ctx: &Context,
@@ -196,11 +197,21 @@ impl Vault {
             Some(_) => "secret.policy",
             None => "secret.policy_delete",
         };
-        self.manage(ctx, id, Capability::Manage, action, move |rec, _| {
-            live(rec)?;
+        let (ctx, target) = (ctx.clone(), by_id(id));
+        self.writer.submit(move |tx| {
+            let (id, old) = tx.secret_for(&ctx, &target, &[Capability::Manage], action)?;
+            tx.writable()?;
+            live(&old)?;
+            if policy.is_some() {
+                let schema = store::WITH_POLICY.to_be_bytes();
+                tx.put(T::Meta, row::SCHEMA, schema.to_vec());
+            }
+            let mut rec = old.as_ref().clone();
             rec.aws.policy = policy;
             rec.aws.policy_machines = machines;
-            Ok(())
+            let rec = tx.save(id, rec)?;
+            tx.log(&ctx, done(action, &rec));
+            Ok(tx.view_of(&ctx, &rec))
         })
     }
 
@@ -233,6 +244,29 @@ impl Vault {
         })
     }
 
+    fn restart_windows(&self) -> Result<()> {
+        self.writer.submit_urgent(move |tx| {
+            tx.writable()?;
+            let mut count = 0;
+            for (id, old) in tx.cache.secrets.clone().iter() {
+                let (Some(from), Some(end)) = (old.deleted_at, old.aws.recover_until) else {
+                    continue;
+                };
+                let mut rec = old.as_ref().clone();
+                rec.aws.recover_until = Some(tx.now + (end - from).clamp(0, 30 * DAY_MS));
+                tx.save(*id, rec)?;
+                count += 1;
+            }
+            tx.remove(T::Meta, row::RESTORED);
+            let event = AuditEvent::new("secret.windows_restarted", Outcome::Success);
+            tx.log(
+                &Context::system("recovery_window"),
+                event.detail("count", count),
+            );
+            Ok(())
+        })
+    }
+
     /// Removes a secret at once, deleted or not. Nothing brings it back. `manage`, a record of its own.
     pub fn force_delete(&self, ctx: &Context, id: &str) -> Result<Secret> {
         let (ctx, target) = (ctx.clone(), crate::SecretRef::Id(id.to_owned()));
@@ -248,9 +282,17 @@ impl Vault {
         })
     }
 
-    /// Removes what was deleted with a recovery window that is over. For the minute task.
+    /// Removes what was deleted with a recovery window that is over. For the minute task. In a vault that
+    /// comes from a backup the windows start again first: the backup may have been restored for such a secret.
     pub fn purge_due(&self) -> Result<u64> {
         let now = self.shared.now();
+        self.shared.view()?;
+        let restored = store::border(|| {
+            store::fetch(&store::begin_read(&self.shared.db)?, T::Meta, row::RESTORED)
+        })?;
+        if restored.is_some() {
+            self.restart_windows()?;
+        }
         let due = move |r: &SecretRec| {
             r.deleted_at.is_some() && r.aws.recover_until.is_some_and(|end| now >= end)
         };

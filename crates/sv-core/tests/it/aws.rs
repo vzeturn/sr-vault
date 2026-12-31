@@ -87,3 +87,97 @@ fn x4_x5_recovery_window_and_removal() {
     assert_eq!(rig.log("secret.force_delete").len(), 2);
     assert!(rig.v().get_secret(&ann, &SecretRef::Id(b.meta.id)).is_err());
 }
+
+#[test]
+fn x6_a_restored_backup_gives_the_whole_window_again() {
+    let (clock, time) = clock();
+    let rig = Rig::with(|o| o.clock = clock);
+    let ann = user("ann");
+    let day = 86_400_000;
+    let a = rig.secret("w/a", &random());
+    let b = rig.secret("w/b", &random());
+    for s in [&a, &b] {
+        rig.v().delete_secret_within(&ann, &s.meta.id, 7).unwrap();
+    }
+    let mut data = Vec::new();
+    rig.v().backup(&user("owner"), &mut data).unwrap();
+    time.fetch_add(10 * day, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(rig.v().purge_due().unwrap(), 2);
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vault.db");
+    let s = texts(&rig.shares);
+    restore_backup(&mut data.as_slice(), &s[2..], &file).unwrap();
+    let v = Vault::open(&file, rig.options.clone()).unwrap();
+    assert!(v.purge_due().is_err(), "sealed");
+    unseal(&v, &rig.shares);
+    assert_eq!(v.purge_due().unwrap(), 0);
+    v.restore_secret(&ann, &a.meta.id).unwrap();
+    // Only once: the new window ends as any other.
+    time.fetch_add(7 * day - 1, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(v.purge_due().unwrap(), 0);
+    time.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(v.purge_due().unwrap(), 1);
+    assert!(v.get_secret(&ann, &SecretRef::Id(a.meta.id)).is_ok());
+    assert!(v.get_secret(&ann, &SecretRef::Id(b.meta.id)).is_err());
+}
+
+#[test]
+fn x7_from_the_first_policy_on_an_older_version_refuses_the_file_and_its_backups() {
+    let rig = Rig::new();
+    let ann = user("ann");
+    let a = rig.secret("w/a", &random());
+    let backup = || {
+        let mut data = Vec::new();
+        rig.v().backup(&user("owner"), &mut data).unwrap();
+        data
+    };
+    let says = |data: &[u8], n: u32| {
+        let text = String::from_utf8_lossy(&data[..data.len().min(4096)]).into_owned();
+        text.contains(&format!("\"schema\":{n},"))
+    };
+    assert!(says(&backup(), 1));
+    let deny = r#"{"Version":"2012-10-17","Statement":{"Effect":"Deny","Principal":"*","Action":"*","Resource":"*"}}"#;
+    let none = BTreeMap::new;
+    rig.v()
+        .set_resource_policy(&ann, &a.meta.id, Some(deny.into()), none())
+        .unwrap();
+    assert!(says(&backup(), 2));
+    rig.v()
+        .set_resource_policy(&ann, &a.meta.id, None, none())
+        .unwrap();
+    let data = backup();
+    assert!(says(&data, 2), "never back by itself");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vault.db");
+    restore_backup(&mut data.as_slice(), &texts(&rig.shares)[2..], &file).unwrap();
+    let v = Vault::open(&file, rig.options.clone()).unwrap();
+    unseal(&v, &rig.shares);
+    assert!(v.get_secret(&ann, &SecretRef::Id(a.meta.id)).is_ok());
+}
+
+#[test]
+fn x8_an_ipv4_range_written_as_ipv6_counts_as_ipv4() {
+    let with = |range: &str| {
+        Policy::parse(&format!(
+            r#"{{"Version":"2012-10-17","Statement":{{"Effect":"Deny","Principal":"*","Action":"*","Resource":"*",
+            "Condition":{{"IpAddress":{{"aws:SourceIp":"{range}"}}}}}}}}"#
+        ))
+    };
+    let tags = BTreeMap::new();
+    let denies = |range: &str, ip: &str| {
+        with(range).unwrap().denies(&Ask {
+            action: "GetSecretValue",
+            machine: "app",
+            source_ip: Some(ip),
+            stages: &[],
+            tags: &tags,
+            now: 0,
+        })
+    };
+    assert!(denies("::ffff:192.0.2.0/120", "192.0.2.9"));
+    assert!(denies("::ffff:192.0.2.9", "192.0.2.9"));
+    assert!(!denies("::ffff:192.0.2.0/120", "198.51.100.9"));
+    // Half of it would be IPv4 and half not.
+    assert!(with("::ffff:192.0.2.0/80").is_err());
+}
