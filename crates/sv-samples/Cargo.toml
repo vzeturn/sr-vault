@@ -1,0 +1,32 @@
+[package]
+name = "sv-samples"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+# Test drivers in other languages: docs/adr/0002
+exclude = ["harness"]
+description = "Code for \"Use in code\": how an application reads a secret, in ten languages"
+
+[dependencies]
+sv-types.workspace = true
+
+# Only the harness (examples/harness) needs these. It runs every sample for real.
+[dev-dependencies]
+aws-lc-rs.workspace = true
+axum = { workspace = true, default-features = false, features = ["http1", "json", "tokio"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "service"] }
+rcgen.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["process"] }
+tokio-rustls.workspace = true
+
+[[example]]
+name = "harness"
+path = "examples/harness/main.rs"
+test = true
+
+[lints]
+workspace = true

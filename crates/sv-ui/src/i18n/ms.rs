@@ -167,7 +167,7 @@ catalogue! {
     k_done: "Đã cập nhật khóa." | "The keys were updated.";
 
     saml_lead: "Cách khác nếu công ty muốn dùng ứng dụng doanh nghiệp (enterprise application) riêng. Không cần secret nào." | "Another way, if the company prefers an enterprise application of its own. No secret is needed.";
-    saml_copy: "Hai giá trị cần chép vào Entra" | "Two values to copy into Entra";
+    saml_copy: "Hai giá trị cần chép sang nhà cung cấp đăng nhập" | "Two values to copy into the identity provider";
     saml_file: "Chọn tệp Federation Metadata XML" | "Choose the file Federation Metadata XML";
     saml_file_bad: "Tệp này không phải metadata của nhà cung cấp đăng nhập." | "This file is not the metadata of an identity provider.";
     saml_file_ok: "Đã đọc tệp. Hãy lưu để dùng." | "The file was read. Save to use it.";

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec java -Dstdout.encoding=UTF-8 -Djavax.net.ssl.trustStore=/app/trust -classpath "/out/$CASE:/app/lib/*" Main

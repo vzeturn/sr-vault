@@ -1,18 +1,16 @@
 //! Machine identities, and ready code to read a secret.
 use crate::api::{self, Verb};
-use crate::forms::{check, dialog_end, field, problem, segmented};
+use crate::forms::{check, dialog_end, field, problem};
 use crate::i18n::t;
 use crate::icons::Icon;
 use crate::logic::subnet_ok;
-use crate::parts::{Part, on};
-use crate::samples::{Lang, Way, note, sample};
 use crate::state::app;
 use crate::ui::{
     Job, ago, blank, button, code_block, confirm, dialog, fetch, icon_text, notice, page_head,
     show, table, tag,
 };
 use crate::util::{enc, lines};
-use crate::{browser, k, t};
+use crate::{k, t};
 use leptos::prelude::*;
 use std::sync::Arc;
 use sv_types::*;
@@ -30,7 +28,6 @@ pub fn page() -> impl IntoView {
         } else {
             rows(p.items, editing).into_any()
         })}
-        {on(Part::Samples).then(samples)}
         {move || editing.get().map(|m| editor(m, Callback::new(move |()| editing.set(None)),
             Callback::new(move |new: Option<MachineCreated>| {
                 editing.set(None);
@@ -209,30 +206,4 @@ fn once(m: MachineCreated, close: Callback<()>) -> impl IntoView {
             </footer>
         },
     )
-}
-
-fn samples() -> impl IntoView {
-    let way = RwSignal::new(Way::Rest);
-    let lang = RwSignal::new(Lang::DotNet);
-    let name = RwSignal::new("erp/prod/sql-app".to_owned());
-    let text = Signal::derive(move || {
-        sample(lang.get(), way.get(), &browser::origin(), name.get().trim())
-    });
-    view! {
-        <section class="samples">
-            <h2>{t!(samples_title)}</h2>
-            <p class="hint">{t!(samples_text)}</p>
-            <div class="samples-bar">
-                {segmented(k!(samples_way), way, vec![(Way::Rest, k!(way_rest)), (Way::Aws, k!(way_aws))])}
-                {segmented(k!(samples_lang), lang, vec![
-                    (Lang::DotNet, |_| ".NET"), (Lang::Java, |_| "Java"), (Lang::Python, |_| "Python"),
-                    (Lang::Node, |_| "Node"), (Lang::PowerShell, |_| "PowerShell"), (Lang::Curl, |_| "curl"),
-                ])}
-                {field("sample-name", k!(sample_secret), name).mono().required().view()}
-            </div>
-            <p>{move || t(if way.get() == Way::Aws { k!(way_aws_text) } else { k!(way_rest_text) })()}</p>
-            {code_block(text, false)}
-            <p class="hint">{move || t(note(lang.get()))()}</p>
-        </section>
-    }
 }

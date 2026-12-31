@@ -251,6 +251,8 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "itoa",
  "matchit",
  "memchr",
@@ -261,6 +263,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sync_wrapper",
+ "tokio",
  "tower",
  "tower-layer",
  "tower-service",
@@ -1557,6 +1560,7 @@ dependencies = [
  "hyper",
  "pin-project-lite",
  "tokio",
+ "tower-service",
 ]
 
 [[package]]
@@ -3829,7 +3833,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sv-appliance"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -3848,7 +3852,7 @@ dependencies = [
 
 [[package]]
 name = "sv-auth"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -3872,7 +3876,7 @@ dependencies = [
 
 [[package]]
 name = "sv-ci"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -3883,7 +3887,7 @@ dependencies = [
 
 [[package]]
 name = "sv-core"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "aws-lc-rs",
  "blahaj",
@@ -3904,14 +3908,30 @@ dependencies = [
 
 [[package]]
 name = "sv-rotate"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "sv-types",
 ]
 
 [[package]]
+name = "sv-samples"
+version = "0.2701.2"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "sv-types",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "sv-server"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3933,6 +3953,7 @@ dependencies = [
  "sv-appliance",
  "sv-auth",
  "sv-core",
+ "sv-samples",
  "sv-types",
  "tempfile",
  "thiserror 2.0.24",
@@ -3951,7 +3972,7 @@ dependencies = [
 
 [[package]]
 name = "sv-types"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3960,7 +3981,7 @@ dependencies = [
 
 [[package]]
 name = "sv-ui"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -3969,6 +3990,7 @@ dependencies = [
  "send_wrapper",
  "serde",
  "serde_json",
+ "sv-samples",
  "sv-types",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -4432,6 +4454,7 @@ dependencies = [
  "futures-util",
  "pin-project-lite",
  "sync_wrapper",
+ "tokio",
  "tower-layer",
  "tower-service",
 ]
@@ -5046,7 +5069,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.2701.1"
+version = "0.2701.2"
 dependencies = [
  "aws-lc-rs",
  "semver",

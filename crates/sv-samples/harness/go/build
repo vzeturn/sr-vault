@@ -1,0 +1,10 @@
+#!/bin/sh
+# Formatted, without a finding of go vet, and built.
+set -e
+mkdir -p /app/cases /out
+cp -r . /app/cases/
+cd /app
+samples=$(find cases -name '*.go' ! -name main.go)
+[ -z "$(gofmt -l $samples)" ] || { gofmt -d $samples; exit 1; }
+go vet ./cases/...
+go build -o /out/ ./cases/...

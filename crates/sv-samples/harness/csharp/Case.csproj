@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- One project for all cases: CaseId names the folder with the sample and the driver. -->
+  <Import Project="packages.props" />
+  <PropertyGroup>
+    <TargetFrameworks>net8.0</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <!-- A package that AWSSDK.Core needs names only newer versions of .NET; it runs. -->
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <WarningsAsErrors>nullable</WarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>$(CaseId)</AssemblyName>
+    <AssemblyName Condition="'$(CaseId)' == ''">none</AssemblyName>
+    <IntermediateOutputPath>obj/$(AssemblyName)/$(TargetFramework)/</IntermediateOutputPath>
+    <AppendTargetFrameworkToIntermediateOutputPath>false</AppendTargetFrameworkToIntermediateOutputPath>
+    <OutputPath>bin/$(TargetFramework)/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <SkipCopyUnchangedFiles>true</SkipCopyUnchangedFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Cases)/$(CaseId)/*.cs" />
+  </ItemGroup>
+</Project>

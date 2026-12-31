@@ -15,6 +15,7 @@ pub mod machines;
 pub mod microsoft;
 pub mod network;
 pub mod people;
+pub mod readers;
 pub mod readiness;
 pub mod recovery;
 pub mod restore;
@@ -29,6 +30,7 @@ pub mod settings;
 pub mod start;
 pub mod system;
 pub mod tls;
+pub mod use_in_code;
 
 use crate::icons::Icon;
 use crate::ui::{blank, page_head};

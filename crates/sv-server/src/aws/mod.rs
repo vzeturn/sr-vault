@@ -26,7 +26,7 @@ mod ops;
 mod password;
 mod policies;
 
-pub use early::WRITE_AHEAD_MS;
+pub use early::{REFUSED, WRITE_AHEAD_MS};
 
 const JSON: &str = "application/x-amz-json-1.1";
 /// A value has at most 64 KiB; the rest is for its encoding and the names around it.
@@ -323,8 +323,7 @@ fn signed(app: &Arc<App>, req: &Req) -> Done {
     };
     let name = target.strip_prefix("secretsmanager.").unwrap_or_default();
     let Some(op) = OPERATIONS.iter().find(|o| o.name == name) else {
-        let event =
-            AuditEvent::new("aws.refused", Outcome::Denied).detail("why", "unknown_operation");
+        let event = AuditEvent::new(REFUSED, Outcome::Denied).detail("why", "unknown_operation");
         app.refused(&ctx, event);
         return Err(AwsFail::new(
             "UnknownOperationException",

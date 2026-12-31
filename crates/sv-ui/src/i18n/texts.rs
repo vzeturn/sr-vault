@@ -1,7 +1,7 @@
 //! All texts. One line per key: Vietnamese | English. "{name}" marks are filled in by `fill`.
 
 catalogue! {
-    [bak help live ms place ready rec setup start]
+    [bak code help live ms place ready rec setup start]
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";
@@ -352,20 +352,6 @@ catalogue! {
     once_title: "Khóa của máy này" | "Credentials of this machine";
     once_text: "Các giá trị này chỉ hiện một lần. Hãy đưa vào cấu hình của ứng dụng ngay bây giờ." | "These values are shown once. Put them into the configuration of the application now.";
     once_kept: "Tôi đã cất các giá trị này" | "I have stored these values";
-    samples_title: "Mã mẫu" | "Code samples";
-    samples_text: "Mã đã có sẵn địa chỉ của máy chủ này. Khóa luôn được đọc từ biến môi trường, không ghi trong mã." | "The address of this server is filled in. Credentials are always read from environment variables, never written in the code.";
-    samples_way: "Cách gọi" | "Way";
-    samples_lang: "Ngôn ngữ lập trình" | "Programming language";
-    sample_secret: "Tên bí mật" | "Name of the secret";
-    way_rest: "REST" | "REST";
-    way_aws: "AWS SDK" | "AWS SDK";
-    way_rest_text: "Đăng nhập lấy thẻ ngắn hạn, rồi đọc giá trị hiện tại." | "Sign in for a short token, then read the current value.";
-    way_aws_text: "Mã đang dùng AWS Secrets Manager chỉ cần đổi địa chỉ máy chủ. Vùng (region) dùng để ký và không đổi kết quả." | "Code that uses AWS Secrets Manager only needs another endpoint address. The region is used for signing and does not change the result.";
-    trust_windows: "Nhập chứng chỉ CA của kho vào mục Trusted Root của Windows, hoặc kho chứng chỉ của Linux." | "Import the CA certificate of the vault into the Trusted Root store of Windows, or the certificate store of Linux.";
-    trust_java: "Nhập chứng chỉ CA của kho vào truststore của Java bằng keytool." | "Import the CA certificate of the vault into the Java truststore with keytool.";
-    trust_python: "Đặt biến SRV_CA_FILE là đường dẫn đến tệp chứng chỉ CA của kho." | "Set SRV_CA_FILE to the path of the CA certificate of the vault.";
-    trust_node: "Đặt biến NODE_EXTRA_CA_CERTS là đường dẫn đến tệp chứng chỉ CA của kho." | "Set NODE_EXTRA_CA_CERTS to the path of the CA certificate of the vault.";
-    trust_curl: "Đặt biến SRV_CA_FILE là đường dẫn đến chứng chỉ CA của kho. Cần curl 8.3 trở lên và jq." | "Set SRV_CA_FILE to the path of the CA certificate of the vault. Needs curl 8.3 or newer, and jq.";
 
     // Rotation
     rotation_lead: "Kho tự đổi mật khẩu trên hệ thống đích và thử lại trước khi dùng." | "The vault changes passwords on the target system and tests them before use.";
@@ -482,6 +468,9 @@ catalogue! {
     grant_subject_hint: "Người dùng: tên đăng nhập. Máy: tên máy. Nhóm SAML: mã nhóm hoặc vai trò. Nhóm LDAP: DN đầy đủ." | "User: the sign-in name. Machine: its name. SAML group: its id or role. LDAP group: the full DN.";
     grant_shown: "Tên dễ đọc" | "Readable name";
     grant_scope: "Phạm vi" | "Scope";
+    grant_one: "Chỉ một bí mật có đúng tên này, không gồm bí mật nằm dưới" | "Only the one secret with this name, none below it";
+    grant_one_bad: "Hãy nhập tên đầy đủ của bí mật." | "Enter the full name of the secret.";
+    grant_one_tag: "chỉ một bí mật" | "one secret";
     grant_folder_hint: "Ví dụ: erp/prod. Để trống nghĩa là tất cả thư mục." | "For example erp/prod. Empty means all folders.";
     grant_caps_bad: "Chọn ít nhất một quyền." | "Choose at least one right.";
     grant_remove_title: "Thu hồi quyền này?" | "Take this access away?";

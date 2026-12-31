@@ -24,15 +24,32 @@ pub fn valid_name(name: &str) -> bool {
     name.len() <= 512 && name.split('/').all(segment)
 }
 
-/// A folder of a grant or filter: "/" for everything, or a valid name.
+/// Before a name in the folder of a grant: this one secret, and nothing below its name. No name can hold the mark, so
+/// a version that does not know it finds a malformed folder and gives nothing.
+const ONE: char = '#';
+
+/// The folder of a grant that means one secret.
+pub fn one_secret(name: &str) -> String {
+    format!("{ONE}{name}")
+}
+
+/// The name in the folder of such a grant.
+pub fn is_one_secret(folder: &str) -> Option<&str> {
+    folder.strip_prefix(ONE)
+}
+
+/// A folder of a grant or filter: "/" for everything, a valid name, or a marked name for one secret.
 pub fn valid_folder(folder: &str) -> bool {
-    folder == "/" || valid_name(folder)
+    folder == "/" || valid_name(is_one_secret(folder).unwrap_or(folder))
 }
 
 /// True when `folder` is `name` itself or a parent of it, on whole segments. A malformed folder covers nothing.
 pub fn covers(folder: &str, name: &str) -> bool {
     if !valid_folder(folder) || !valid_name(name) {
         return false;
+    }
+    if let Some(one) = is_one_secret(folder) {
+        return one == name;
     }
     folder == "/"
         || name
@@ -94,19 +111,77 @@ impl<'a> Rights<'a> {
             .flat_map(|g| g.capabilities.iter().copied())
             .collect()
     }
-    /// Capabilities that reach a whole folder, for giving grants on it.
+    /// Capabilities that reach all that a grant with this folder reaches, for giving such a grant. A right on one
+    /// secret does not reach what is below its name.
     pub fn on_folder(&self, folder: &str) -> BTreeSet<Capability> {
-        if folder != "/" {
+        if let Some(one) = is_one_secret(folder) {
+            return self.on(one);
+        }
+        if self.system && folder != "/" {
             return self.on(folder);
         }
         self.grants
             .iter()
-            .filter(|g| g.folder == "/")
+            .filter(|g| is_one_secret(&g.folder).is_none())
+            .filter(|g| (g.folder == "/" && folder == "/") || covers(&g.folder, folder))
             .flat_map(|g| g.capabilities.iter().copied())
             .collect()
     }
     /// System roles give no capability on secrets by themselves.
     pub fn roles(&self) -> BTreeSet<SystemRole> {
         self.grants.iter().filter_map(|g| g.system_role).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn on(folder: &str) -> Grant {
+        Grant {
+            id: String::new(),
+            subject_kind: SubjectKind::User,
+            subject: "u1".into(),
+            subject_display: String::new(),
+            folder: folder.into(),
+            capabilities: vec![Capability::Manage],
+            system_role: None,
+            expires_at: None,
+        }
+    }
+
+    /// May somebody with a right on `have` give one on `asked`?
+    fn gives(have: &str, asked: &str) -> bool {
+        let grant = on(have);
+        let actor = Actor::user("u1", "", AuthMethod::Saml);
+        let rights = Rights::new([&grant], &actor, 0);
+        rights.on_folder(asked).contains(&Capability::Manage)
+    }
+
+    #[test]
+    fn a_marked_name_is_one_secret() {
+        let one = one_secret("erp/db");
+        assert!(valid_folder(&one));
+        assert!(covers(&one, "erp/db"));
+        for other in ["erp/db/before", "erp/db2", "erp", "#erp/db", "", "/"] {
+            assert!(!covers(&one, other), "{other}");
+        }
+        for broken in [
+            "#", "#/", "##erp/db", "#erp/", "#erp//db", "#../db", "erp/#db",
+        ] {
+            assert!(!valid_folder(broken), "{broken}");
+            assert!(!covers(broken, "erp/db"), "{broken}");
+        }
+    }
+
+    #[test]
+    fn nobody_gives_more_than_they_reach() {
+        assert!(gives("/", "/") && gives("/", "erp") && gives("/", "#erp/db"));
+        assert!(gives("erp", "erp/db") && gives("erp", "#erp/db"));
+        assert!(gives("#erp/db", "#erp/db"));
+        // The folder with the name of the secret is wider than the secret.
+        assert!(!gives("#erp/db", "erp/db") && !gives("#erp/db", "erp/db/x"));
+        assert!(!gives("#erp/db", "#erp/db/x") && !gives("#erp/db", "/"));
+        assert!(!gives("erp", "/") && !gives("erp", "#crm"));
     }
 }

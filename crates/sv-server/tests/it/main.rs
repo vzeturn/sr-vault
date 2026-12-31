@@ -8,9 +8,12 @@
 mod address;
 mod aws;
 mod idp;
+mod pages;
 mod people;
 mod rights;
 mod samples;
 mod setting_up;
+mod signer;
 mod support;
 mod table;
+mod use_in_code;

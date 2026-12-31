@@ -242,10 +242,28 @@ fn answer(fail: &Fail, req: &Request) -> Response {
     fail.answer(&id.unwrap_or_default())
 }
 
+/// The interface reads such an address itself: "/signin?manual=1" is the way in when the identity provider is down, and
+/// "/secrets/s-1" comes from a link. A name with a dot is a file, and "/api" never answers with a page.
+fn is_page(path: &str) -> bool {
+    let mut parts = path
+        .trim_start_matches('/')
+        .trim_end_matches('/')
+        .split('/');
+    let word = |p: &str| {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+        !p.is_empty() && p.bytes().all(plain)
+    };
+    path.len() <= 512
+        && !path.starts_with("//")
+        && !path.to_ascii_lowercase().starts_with("/api")
+        && parts.all(word)
+}
+
 /// The page to which Microsoft sends the browser is the interface itself, with an own rule for its connections.
 fn page_of(path: &str, headers: &HeaderMap) -> Option<Response> {
     if path != sv_auth::oidc::CALLBACK_PATH {
-        return assets::serve(path, headers);
+        let own = || is_page(path).then(|| assets::serve("/", headers));
+        return assets::serve(path, headers).or_else(|| own().flatten());
     }
     let mut res = assets::serve("/", headers)?;
     res.headers_mut().insert(

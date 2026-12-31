@@ -292,6 +292,16 @@ impl Machines {
         Ok(self.by_id(id)?.map(|r| r.view()))
     }
 
+    /// The name with which the machine signs in. It is not secret, but the page of the machine does not show it.
+    pub fn role_id(&self, id: &str) -> Result<Option<String>, AuthError> {
+        Ok(self.by_id(id)?.map(|r| r.role_id))
+    }
+
+    /// Does a machine have this AWS key now?
+    pub fn has_key(&self, access_key_id: &str) -> Result<bool, AuthError> {
+        Ok(self.signing_key(access_key_id)?.is_some())
+    }
+
     pub fn list(&self) -> Result<Vec<Machine>, AuthError> {
         self.store
             .list(Table::Machine, self.clock.now_ms())?

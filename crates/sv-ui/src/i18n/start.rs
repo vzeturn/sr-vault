@@ -48,10 +48,10 @@ catalogue! {
     saml_1: "Ở nhà cung cấp danh tính, tạo một ứng dụng SAML cho kho." | "At the identity provider, make a SAML application for the vault.";
     saml_2: "Chép hai giá trị bên dưới sang đó: Entity ID và địa chỉ nhận trả lời (ACS). Chọn Name ID kiểu persistent, ký assertion và gửi kèm nhóm của người dùng." | "Copy the two values below into it: entity ID and reply address (ACS). Choose the persistent name ID, sign the assertion and send the groups of the person.";
     saml_3: "Tải tệp metadata XML của nhà cung cấp về, rồi chọn tệp đó bên dưới." | "Download the metadata XML of the provider and choose the file below.";
-    saml_4: "Bấm Thử. Khi kết quả đạt, đánh dấu bật rồi bấm Lưu." | "Press Test. When it passes, tick the switch and press Save.";
+    saml_4: "Bấm Thử kết nối. Khi kết quả đạt, đánh dấu bật rồi bấm Lưu." | "Press Test. When it passes, tick the switch and press Save.";
     ldap_1: "Tạo một tài khoản chỉ đọc trong Active Directory cho kho." | "Make a read-only account for the vault in Active Directory.";
     ldap_2: "Điền địa chỉ ldaps:// của máy chủ miền và dán chứng chỉ CA của miền." | "Enter the ldaps:// address of the domain controllers and paste the CA certificate of the domain.";
-    ldap_3: "Bấm Thử. Mỗi máy chủ miền phải trả lời \"dùng được\"." | "Press Test. Every domain controller has to answer that it works.";
+    ldap_3: "Bấm Thử kết nối. Mỗi máy chủ miền phải trả lời \"dùng được\"." | "Press Test. Every domain controller has to answer that it works.";
     ldap_4: "Chọn khi nào dùng cách này rồi bấm Lưu." | "Choose when it is used and press Save.";
     last_try: "Mở một cửa sổ ẩn danh và đăng nhập thử bằng một tài khoản công ty." | "Open a private window and try to sign in with a company account.";
     last_grant: "Cấp quyền cho nhóm ở trang Quyền truy cập." | "Give the groups their rights on the page Access.";
