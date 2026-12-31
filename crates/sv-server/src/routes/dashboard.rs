@@ -144,13 +144,17 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
         Ok(cert) => {
             // The internal CA renews its certificate 30 days before the end, so then something is wrong with it.
             let limit = if cert.self_issued { 21 } else { 30 };
-            ending(
-                &mut out,
-                "tls_expiring",
-                "The certificate of this server",
-                cert.not_after - app.now(),
-                limit,
-            );
+            let left = cert.not_after - app.now();
+            // One by ACME that is renewed in time may live for days only.
+            if crate::acme::short_notice(app).is_none_or(|notice| left <= notice) {
+                ending(
+                    &mut out,
+                    "tls_expiring",
+                    "The certificate of this server",
+                    left,
+                    limit,
+                );
+            }
         }
         Err(e) => {
             tracing::error!(error = %e, "the server certificate cannot be read");
@@ -174,6 +178,7 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
         }
     }
     syslog::warnings(app, &mut out)?;
+    crate::acme::warnings(app, &mut out);
     crate::backup::warnings(app, &mut out)?;
     crate::appliance::warnings(app, &mut out);
     // Until an owner confirms, however long that takes: what is back again works from the first moment on.

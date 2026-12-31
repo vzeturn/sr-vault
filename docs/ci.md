@@ -13,7 +13,7 @@ They run for every pull request, for main, again on the commit of a release tag,
 | all | green when all others are; the one check to demand for main | |
 
 ### The part that a change touches
-`sv-ci check <commit>` compares with the commit: the base of a pull request, the last state of main, the release before for a tag. It takes the crates with a changed file, the crates that build on them, and the crates whose sources read a changed file or folder. A shared file (libraries, toolchain, this workflow, the selection itself), an unknown file or an unknown commit means the whole workspace. A new version number alone does not. The night run always takes everything and holds up no merge and no release.
+`sv-ci check <commit>` compares with the commit: main for a pull request, the last published release for main and for a tag, because that one had green checks. Files that are not committed yet count too. It takes the crates with a changed file, the crates that build on them, the crates whose sources read a changed file or folder, and `sv-samples`, whose tests search the whole repository for drivers. A shared file (libraries, toolchain, this workflow, the selection itself), an unknown file or an unknown commit means the whole workspace. A new version number alone does not. The night run always takes everything and holds up no merge and no release.
 
 Pictures are taken by hand. A change of a shared part of the interface (frame, tokens, layout) needs these eight screens: sign-in, dashboard, secrets, one secret, machines, audit, settings, first setup. Any other change needs only its own screens.
 

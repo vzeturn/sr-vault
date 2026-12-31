@@ -10,6 +10,7 @@ macro_rules! catalogue { ([$($m:ident)*] $($k:ident: $vi:literal | $en:literal;)
     pub const ALL: &[(&str, &str, &str)] = &[$((stringify!($k), $vi, $en)),*];
 }; }
 
+mod acme;
 mod bak;
 mod code;
 mod help;
@@ -29,6 +30,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
     ALL.get_or_init(|| {
         [
             texts::ALL,
+            acme::ALL,
             bak::ALL,
             code::ALL,
             help::ALL,

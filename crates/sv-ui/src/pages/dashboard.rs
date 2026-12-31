@@ -113,6 +113,7 @@ fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
         "syslog_off" => (Some(k!(live.warn_syslog_off)), "#/settings/syslog"),
         "sign_in_alert" => (Some(k!(live.warn_sign_in)), "#/audit"),
         "tls_expiring" => (Some(k!(warn_tls)), "#/settings/tls"),
+        "acme_failing" => (Some(k!(live.warn_acme)), "#/settings/tls"),
         "saml_cert_expiring" => (Some(k!(warn_saml)), "#/settings/saml"),
         "disk_80" => (Some(k!(warn_disk)), "#/system"),
         "backup_old" => (Some(k!(warn_backup)), "#/system"),

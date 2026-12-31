@@ -17,7 +17,7 @@ On its first run trunk downloads the matching `wasm-bindgen` and `wasm-opt`; wit
 After the build, `sv-ui-dist` moves the start script out of `index.html` and stops the build if a file breaks the CSP.
 
 The mock takes its situation from the address: `?mock=setup`, `sealed`, `signin`, `empty`, `error`, `noperm`, `offline`,
-`confirm`, `damaged`, `compared`; for the sign-in `auto` (Microsoft at once), `autosaml`, `onlysso`, `mslink` (first sign-in,
+`confirm`, `damaged`, `compared`; for the certificate `acmeon` and `acmefail`; for the sign-in `auto` (Microsoft at once), `autosaml`, `onlysso`, `mslink` (first sign-in,
 asks for the directory password), `mskey` (the vault does not know the key yet); for the settings page of Microsoft `msoff` (not switched on), `mstested` (the test has
 passed), `msfail` (the test fails), `msnoway` (no emergency account works). Code `000000` is wrong; `111111` makes it ask
 for the next code too.

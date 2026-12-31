@@ -178,6 +178,10 @@ impl Server {
     pub fn now(&self) -> i64 {
         self.clock.now_ms()
     }
+    /// Where the certificate and its keys are.
+    pub fn tls_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("data/tls")
+    }
     pub fn client(&self) -> Client {
         Client::new(
             self.running.address,
