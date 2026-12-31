@@ -123,7 +123,7 @@ pub fn target(
     let admin = link::stored(app, &row.admin_secret)?;
     Ok(real::Service {
         driver: row.driver(app)?,
-        instances: row.targets(true, options)?,
+        instances: row.targets(app, true, options)?,
         admin_version: admin.version.to_string(),
         admin: Some(admin.login),
         allow_privileged: row.flag("privileged_accounts"),
@@ -140,13 +140,19 @@ fn code_of(e: &RotateError) -> String {
 
 /// Starts a rotation and does not wait for its end. Every way to a rotation comes through here.
 pub fn start(app: &Arc<App>, ctx: &Context, secret: &str) -> Result<(), Fail> {
-    begin(app, secret)?;
     // Who asked; the run records its own end.
     let event = AuditEvent::new("rotation.request", Outcome::Success).target(secret, None);
-    app.vault.record(ctx, event)?;
-    Ok(())
+    begin(app, secret, || {
+        app.vault.record(ctx, event)?;
+        Ok(())
+    })
 }
-fn begin(app: &Arc<App>, secret: &str) -> Result<(), Fail> {
+/// `asked` notes who wants it before anything starts: when that fails, nothing runs.
+fn begin(
+    app: &Arc<App>,
+    secret: &str,
+    asked: impl FnOnce() -> Result<(), Fail>,
+) -> Result<(), Fail> {
     let hold = app
         .services
         .alone(&format!("secret:{secret}"))
@@ -158,6 +164,7 @@ fn begin(app: &Arc<App>, secret: &str) -> Result<(), Fail> {
     let shared = app.services.shared(&row.id).ok_or_else(busy)?;
     // Before this run writes over it.
     say_cut(app, secret)?;
+    asked()?;
     let app = Arc::clone(app);
     Handle::current().spawn_blocking(move || {
         let (_hold, _shared) = (hold, shared);
@@ -560,7 +567,7 @@ pub fn look(app: &Arc<App>) -> Result<(), Fail> {
     }
     for (id, due) in due(app)? {
         if due && app.services.runs() < MOST_AT_ONCE {
-            match begin(app, &id) {
+            match begin(app, &id, || Ok(())) {
                 Ok(()) => {}
                 Err(f) => tracing::info!(code = f.code, "a due rotation waits"),
             }

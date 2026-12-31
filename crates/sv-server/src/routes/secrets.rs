@@ -206,13 +206,16 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     guard(app, req, &old, Capability::Manage, "secret.delete")?;
     app.vault
         .delete_secret(&req.ctx, &old.id, req.expected()?)?;
-    link::deleted(app, &old.id)?;
+    link::deleted(app, &old.id);
     done()
 }
 
 fn restore(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let old = meta(app, req)?;
     guard(app, req, &old, Capability::Manage, "secret.restore")?;
+    if old.deleted_at.is_some() {
+        link::coming_back(app, &old.id)?;
+    }
     answer(&app.vault.restore_secret(&req.ctx, &old.id)?)
 }
 

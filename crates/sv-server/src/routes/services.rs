@@ -299,7 +299,7 @@ fn trust(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         (None, Some(pem)) => {
             let mut bare = row.clone();
             bare.trust.clear();
-            let targets = bare.targets(false, &BTreeMap::new())?;
+            let targets = bare.targets(app, false, &BTreeMap::new())?;
             let mut t = targets.into_iter().next().ok_or_else(Fail::invalid)?;
             t.options.insert(OPT_CA.to_owned(), pem.clone());
             if TlsTrust::new(&t, VERSIONS).is_err() {

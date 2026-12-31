@@ -239,7 +239,7 @@ pub fn attach(
         return Ok(answer);
     }
     let database = input.options.get("database").cloned();
-    let targets = row.targets(true, &input.options)?;
+    let targets = row.targets(app, true, &input.options)?;
     let driver = row.driver(app)?;
     let names = [Some(value.login.username.clone()), value.alternate];
     let mut keys = Vec::new();
@@ -263,7 +263,7 @@ pub fn attach(
         held,
         config: same.and_then(|(l, _)| l.config.clone()),
         managed_since: same.map_or(app.now(), |(l, _)| l.managed_since),
-        last_reveal: None,
+        last_reveal: same.and_then(|(l, _)| reveal_of(l, &value.login.username)),
     };
     let mut ops = vec![put(
         LINK,
@@ -283,6 +283,11 @@ pub fn attach(
             .set_rotation(&Context::system("rotation"), &meta.id, None)?;
     }
     Ok(answer)
+}
+/// A new check is no change of the password: who saw it still knows it.
+fn reveal_of(link: &Link, account: &str) -> Option<TimeMs> {
+    link.last_reveal
+        .filter(|_| same_account(&link.account, account))
 }
 /// Signs in with one value after the other until every instance has taken one of them.
 fn first_good(
@@ -521,8 +526,15 @@ fn change(app: &App, secret: &str, f: impl Fn(&mut Link)) -> Result<(), Fail> {
     }
     Err(Fail::internal())
 }
-/// A deleted secret can come back, so its link stays but its rotation is off.
-pub fn deleted(app: &App, secret: &str) -> Result<(), Fail> {
+/// A deleted secret can come back, so its link stays but its rotation is off. The secret is gone already: a fault
+/// here is no fault of the deletion, and `coming_back` does the same again.
+pub fn deleted(app: &App, secret: &str) {
+    if let Err(f) = coming_back(app, secret) {
+        tracing::error!(code = f.code, "a deleted secret still has its rotation");
+    }
+}
+/// Before a deleted secret is restored.
+pub fn coming_back(app: &App, secret: &str) -> Result<(), Fail> {
     change(app, secret, |l| l.config = None)
 }
 pub fn denied(app: &App, account: &str) -> Result<bool, Fail> {
@@ -580,7 +592,7 @@ pub fn for_trial(app: &App, row: &ServiceRow) -> Result<String, Fail> {
         }
     }
     let driver = row.driver(app)?;
-    let targets = row.targets(true, &BTreeMap::new())?;
+    let targets = row.targets(app, true, &BTreeMap::new())?;
     let keys: Vec<String> = targets
         .iter()
         .map(|t| driver.account_key(t, &name))
@@ -661,6 +673,16 @@ mod tests {
         (answer, n)
     }
 
+    #[test]
+    fn a_new_check_does_not_forget_who_saw_the_password() {
+        let link: Link = serde_json::from_value(serde_json::json!({"service": "s", "account": "App_One",
+            "database": null, "checked_at": 1, "checked_version": 1, "epoch": 0, "denied": false, "held": false,
+            "config": null, "managed_since": 1, "last_reveal": 7}))
+        .unwrap();
+        assert_eq!(reveal_of(&link, "app_one"), Some(7));
+        // Nobody saw the password of the other account.
+        assert_eq!(reveal_of(&link, "app_two"), None);
+    }
     #[test]
     fn an_open_run_is_proven_by_any_of_its_values() {
         let valid = |names: &[&str], live| {

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use sv_core::{Context, KvOp, SecretBytes};
 use sv_rotate::driver::{Driver, Target};
 use sv_rotate::drivers::mssql;
-use sv_rotate::tls::{OPT_CA, OPT_FINGERPRINT};
+use sv_rotate::tls::{OPT_CA, OPT_FINGERPRINT, leads_back};
 use sv_types::*;
 
 pub mod accounts;
@@ -200,21 +200,7 @@ fn bad_address(host: &str) -> bool {
         return true;
     }
     match bare.parse::<IpAddr>() {
-        Ok(IpAddr::V4(a)) => {
-            a.is_loopback()
-                || a.is_unspecified()
-                || a.is_link_local()
-                || a.is_multicast()
-                || a.is_broadcast()
-        }
-        Ok(IpAddr::V6(a)) => {
-            let v4 = a.to_ipv4_mapped().map(|m| bad_address(&m.to_string()));
-            a.is_loopback()
-                || a.is_unspecified()
-                || a.is_multicast()
-                || (a.segments()[0] & 0xffc0) == 0xfe80
-                || v4 == Some(true)
-        }
+        Ok(ip) => leads_back(ip),
         // 127.1 or 2130706433: some resolvers read these as addresses.
         Err(_) => bare.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
     }
@@ -314,6 +300,7 @@ impl ServiceRow {
     /// With trusted false the target is good for nothing but a look at what the host presents.
     pub fn targets(
         &self,
+        app: &App,
         trusted: bool,
         extra: &BTreeMap<String, String>,
     ) -> Result<Vec<Target>, Fail> {
@@ -351,6 +338,7 @@ impl ServiceRow {
                 host: i.host.clone(),
                 port: i.port.ok_or_else(Fail::invalid)?,
                 options,
+                local: app.hooks.local_services,
             });
         }
         Ok(out)

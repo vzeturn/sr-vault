@@ -12,11 +12,11 @@ use rustls::{
     RootCertStore, SignatureScheme, SupportedProtocolVersion,
 };
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, lookup_host};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use x509_parser::extensions::GeneralName;
@@ -134,13 +134,46 @@ pub fn session_text<S>(stream: &TlsStream<S>) -> String {
     }
 }
 
+/// Addresses that lead back to the vault or to nobody.
+pub fn leads_back(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(a) => {
+            a.is_loopback()
+                || a.is_unspecified()
+                || a.is_link_local()
+                || a.is_multicast()
+                || a.is_broadcast()
+        }
+        IpAddr::V6(a) => {
+            a.is_loopback()
+                || a.is_unspecified()
+                || a.is_multicast()
+                || (a.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// The name is asked once and the connection goes to an address that was looked at: the next answer for the same
+/// name may lead elsewhere.
 pub async fn dial(target: &Target, limit: Duration) -> Result<TcpStream, DriverError> {
-    let connect = TcpStream::connect((target.host.as_str(), target.port));
+    let connect = async {
+        let host = (target.host.as_str(), target.port);
+        let (bad, good): (Vec<SocketAddr>, Vec<SocketAddr>) = lookup_host(host)
+            .await?
+            .partition(|a| !target.local && leads_back(a.ip()));
+        if good.is_empty() && !bad.is_empty() {
+            return Ok(None);
+        }
+        TcpStream::connect(good.as_slice()).await.map(Some)
+    };
     match tokio::time::timeout(limit, connect).await {
-        Ok(Ok(stream)) => {
+        Ok(Ok(Some(stream))) => {
             stream.set_nodelay(true).ok();
             Ok(stream)
         }
+        Ok(Ok(None)) => Err(DriverError::config(
+            "the host name leads back to the vault or to no server",
+        )),
         Ok(Err(e)) => Err(DriverError::unreachable(format!("no connection: {e}"))),
         Err(_) => Err(DriverError::unreachable("no connection: time-out")),
     }
@@ -457,5 +490,27 @@ mod tests {
         assert_eq!(seen.valid_until - seen.valid_from, 86_400_000);
         assert!(seen.self_signed);
         assert!(certificate_info(b"no certificate").is_none());
+    }
+
+    /// A name says nothing about where it leads: the address counts, and only a test may connect to itself.
+    #[tokio::test]
+    async fn attack_a_name_that_leads_back_to_the_vault() {
+        let open = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = open.local_addr().unwrap().port();
+        let limit = Duration::from_secs(5);
+        for host in ["localhost", "127.0.0.1", "::ffff:127.0.0.1"] {
+            let mut target = Target::one(host, port, &std::collections::BTreeMap::new()).unwrap();
+            let refused = dial(&target, limit).await.unwrap_err();
+            assert_eq!(refused.code, "config", "{host}: {refused:?}");
+            target.local = true;
+            dial(&target, limit).await.unwrap();
+        }
+        for host in ["169.254.169.254", "0.0.0.0", "::1", "fe80::1", "224.0.0.1"] {
+            let target = Target::one(host, port, &std::collections::BTreeMap::new()).unwrap();
+            let refused = dial(&target, Duration::from_millis(300)).await.unwrap_err();
+            assert_eq!(refused.code, "config", "{host}: {refused:?}");
+        }
     }
 }

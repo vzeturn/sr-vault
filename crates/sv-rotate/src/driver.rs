@@ -21,6 +21,8 @@ pub struct Target {
     pub host: String,
     pub port: u16,
     pub options: BTreeMap<String, String>,
+    /// The server may be on this machine: only tests set it. See `tls::leads_back`.
+    pub local: bool,
 }
 
 impl Target {
@@ -71,6 +73,7 @@ impl Target {
             host,
             port,
             options: options.clone(),
+            local: false,
         })
     }
 

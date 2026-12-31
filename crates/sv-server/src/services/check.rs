@@ -16,6 +16,8 @@ use tokio::runtime::Handle;
 
 pub(super) const WAIT: TimeMs = 15 * 60_000;
 const MOST_FAILED: usize = 3;
+/// Of these one person may use so many, so that nobody shuts out the others or locks the account alone.
+const MOST_BY_ONE: usize = 2;
 const TICKET_LIFE: TimeMs = 10 * 60_000;
 const MOST_TICKETS: usize = 1000;
 
@@ -35,7 +37,7 @@ pub fn probe(app: &App, row: &ServiceRow) -> Result<Vec<ServiceProbe>, Fail> {
     let mut out = Vec::new();
     let mut bare = row.clone();
     bare.trust.clear();
-    for t in bare.targets(false, &BTreeMap::new())? {
+    for t in bare.targets(app, false, &BTreeMap::new())? {
         let old = row
             .trust
             .iter()
@@ -204,18 +206,11 @@ pub fn sign_in(
     let target = work::target(app, row, options)?;
     let limit = {
         let name = sv_rotate::driver::DenyList::fold(&login.username);
-        format!("check:{}", hash(&[row.id.as_bytes(), name.as_bytes()]))
+        format!("tried:{}", hash(&[row.id.as_bytes(), name.as_bytes()]))
     };
     let now = app.now();
     // Counted before the sign-in: a stop in between, or two at once, do not give more tries.
-    tries(app, &limit, |t| {
-        t.retain(|at| now - at < WAIT);
-        if t.len() >= MOST_FAILED {
-            return Err(limited());
-        }
-        t.push(now);
-        Ok(())
-    })?;
+    tries(app, &limit, |t| one_more(t, now, &ctx.actor.id))?;
     let seen =
         Handle::current().block_on(real::check_credential(&app.services.engine, &target, login));
     let valid = seen.valid();
@@ -225,7 +220,7 @@ pub fn sign_in(
         .all(|i| i.sign_in == real::SignIn::NotTried);
     if valid || untried {
         tries(app, &limit, |t| {
-            if let Some(at) = t.iter().position(|x| *x == now) {
+            if let Some(at) = t.iter().position(|x| x.0 == now && x.1 == ctx.actor.id) {
                 t.remove(at);
             }
             Ok(())
@@ -289,13 +284,21 @@ pub(super) fn limited() -> Fail {
         "Too many wrong passwords for this account. Try again later.",
     )
 }
-fn tries(
-    app: &App,
-    key: &str,
-    f: impl Fn(&mut Vec<TimeMs>) -> Result<(), Fail>,
-) -> Result<(), Fail> {
+/// When somebody tried, and who.
+type Tries = Vec<(TimeMs, String)>;
+
+fn one_more(t: &mut Tries, now: TimeMs, person: &str) -> Result<(), Fail> {
+    t.retain(|(at, _)| now - at < WAIT);
+    let own = t.iter().filter(|(_, by)| by == person).count();
+    if t.len() >= MOST_FAILED || own >= MOST_BY_ONE {
+        return Err(limited());
+    }
+    t.push((now, person.to_owned()));
+    Ok(())
+}
+fn tries(app: &App, key: &str, f: impl Fn(&mut Tries) -> Result<(), Fail>) -> Result<(), Fail> {
     for _ in 0..20 {
-        let (mut all, revision): (Vec<TimeMs>, u64) = read(app, COUNT, key)?.unwrap_or_default();
+        let (mut all, revision): (Tries, u64) = read(app, COUNT, key)?.unwrap_or_default();
         f(&mut all)?;
         let op = put(COUNT, key, &all, Some(revision))?;
         match app
@@ -436,4 +439,25 @@ pub fn typed(
 
 pub fn way_has_account(row: &ServiceRow) -> bool {
     row.way == PasswordWay::RotationAccount
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attack_one_person_uses_up_the_tries_of_an_account() {
+        let mut t = Tries::new();
+        one_more(&mut t, 1, "eve").unwrap();
+        one_more(&mut t, 2, "eve").unwrap();
+        assert_eq!(one_more(&mut t, 3, "eve").unwrap_err().code, LIMITED);
+        // The other one still has a try, but the account has a limit too.
+        one_more(&mut t, 4, "bob").unwrap();
+        for who in ["bob", "eve", "zoe"] {
+            assert_eq!(one_more(&mut t, 5, who).unwrap_err().code, LIMITED);
+        }
+        assert_eq!(t.len(), 3);
+        one_more(&mut t, 1 + WAIT, "eve").unwrap();
+    }
 }
