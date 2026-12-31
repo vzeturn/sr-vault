@@ -13,8 +13,7 @@ on:
   pull_request:
     paths: *paths
   workflow_dispatch:
-permissions:
-  contents: read
+permissions: {}
 concurrency:
   group: samples-${{ github.ref }}
   cancel-in-progress: true
@@ -22,6 +21,8 @@ jobs:
   crate:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,6 +38,8 @@ jobs:
     needs: crate
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +51,8 @@ jobs:
       - run: docker build --file crates/sv-samples/harness/Dockerfile --tag sv-samples-harness .
       - name: Run
         shell: bash
+        env:
+          SAMPLE: ${{ matrix.lang }}
         run: |
           docker run --rm --name sv-samples-harness --volume /var/run/docker.sock:/var/run/docker.sock \
-            --volume sv-samples-work:/work sv-samples-harness --lang ${{ matrix.lang }} | tee -a "$GITHUB_STEP_SUMMARY"
+            --volume sv-samples-work:/work sv-samples-harness --lang "$SAMPLE" | tee -a "$GITHUB_STEP_SUMMARY"
