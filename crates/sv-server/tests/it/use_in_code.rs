@@ -100,7 +100,7 @@ async fn who_manages_a_secret_sees_its_applications_and_no_others() {
     let signed = c.post("/api/v1/auth/machine", &good).await.is(200).json();
     c.post("/api/v1/auth/machine", &far)
         .await
-        .fails(401, "unauthenticated");
+        .fails(401, "bad_credentials");
     c.post("/api/v1/auth/machine", &other).await.is(200);
     let c = c.with(
         "authorization",
