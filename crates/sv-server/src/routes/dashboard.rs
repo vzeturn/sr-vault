@@ -8,7 +8,7 @@ use axum::response::Response;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use sv_core::{AuditCounts, AuditFilter, Context, OutsideCopy, SecretFilter, Space};
-use sv_types::{ApprovalState, Dashboard, Outcome, Severity, SystemRole, Warning};
+use sv_types::{ApprovalState, Dashboard, Machine, Outcome, Severity, SystemRole, Warning};
 
 pub static ROUTES: &[Route] = &[Route::get(
     "/api/v1/dashboard",
@@ -47,10 +47,11 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let stats = app.vault.stats()?;
     (out.secrets, out.expiring) = (stats.secrets, stats.expiring_30d);
     // One damaged record must not take the whole page away. Without the list there is no number.
-    out.machines = match app.auth()?.machines.list().map_err(Fail::from) {
+    let machines = match app.auth()?.machines.list().map_err(Fail::from) {
         Err(f) if f.damaged() => None,
-        other => Some(other?.len() as u64),
+        other => Some(other?),
     };
+    out.machines = machines.as_ref().map(|all| all.len() as u64);
     let counts = app.vault.audit_counts(ctx, app.now() - DAY)?;
     if counts.complete {
         out.reveals_24h = Some(count(&counts, |a, o| {
@@ -66,6 +67,11 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         out.recent = app.vault.audit_query(ctx, &all, None, 10)?.items;
     }
     out.warnings = warnings(app, &counts)?;
+    // The names of machines are for those who may list them.
+    if roles.iter().any(|r| *r != SystemRole::Operator) {
+        let machines = machines.unwrap_or_default();
+        out.warnings.extend(secret_ends(&machines, app.now()));
+    }
     ok(&out)
 }
 
@@ -224,6 +230,24 @@ fn ending(out: &mut Vec<Warning>, code: &str, what: &str, left: i64, limit: i64)
         d => format!("ends in {d} days."),
     };
     out.push(warn(severity, code, format!("{what} {when}")));
+}
+
+/// Machines in use whose secret id ends within 30 days or has ended, the first end first. One that signs in with
+/// signed tokens goes on without its secret, so its end is no trouble once it is over.
+pub fn secret_ends(machines: &[Machine], now: i64) -> Vec<Warning> {
+    let mut ends: Vec<_> = machines
+        .iter()
+        .filter(|m| m.enabled)
+        .filter_map(|m| m.secret_expires_at.map(|end| (end, m)))
+        .filter(|(end, m)| *end > now || m.jwt.is_none())
+        .collect();
+    ends.sort_by_key(|(end, _)| *end);
+    let mut out = Vec::new();
+    for (end, m) in ends {
+        let what = format!("The secret id of the machine {}", m.name);
+        ending(&mut out, "machine_secret_ending", &what, end - now, 30);
+    }
+    out
 }
 
 /// Records that are damaged or gone. What they said does not count until somebody looked at it.

@@ -3,4 +3,5 @@
 mod aws;
 mod backup;
 mod common;
+mod schema;
 mod tamper;

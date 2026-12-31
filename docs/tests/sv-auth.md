@@ -211,3 +211,38 @@ The same with a wrong bit in the file of a running server (crates/sv-server/test
 | S1 | Second factor of a person lost: right password, wrong password, code of an administrator; then removed by an owner | damaged; refused as always; no code; then a new enrolment with a code | lost_auth.rs |
 | S2 | A local account, a machine and a link lost: their pages, the first page; then removed by an owner | damaged, never the rest of the list; opens without the number and says why; as before | lost_auth.rs |
 | S3 | Note about the last sign-in of a break-glass account lost | the core leaves a damaged row with an end out, so this is a first sign-in; if it ever gives the error, the sign-in goes on and nothing is written in its place | not reachable |
+
+## Limits on the secret id of a machine (src/machine/tests.rs)
+| No. | Case | Expected |
+|---|---|---|
+| M1 | New machine, no days given; days 0 written out; days above 3650 | ends after 90 days; no end; config error |
+| M2 | Sign-in one millisecond before the end and at the end | in; refused `secret_expired` |
+| M3 | Limit of 2: three sign-ins; 16 at once against a limit of 3 | third refused `secret_used_up`; exactly 3 get in |
+| M4 | Wrong secret, wrong address, switched off, with a limit | refused, no use is counted |
+| M5 | Stored record without the new fields (old data) | signs in as before, no end, no limit |
+| M6 | New secret with an overlap of 1 hour | new and old get in until the hour ends, then only the new one; tokens go on |
+| M7 | Overlap 0; overlap 25 h; a second new secret while the old one still works | old one and tokens end at once; config error; conflict and nothing changes, unless overlap 0 is asked, which ends every old one |
+| M8 | Overlap longer than the life of the old secret; old secret already used up | ends with its own end date; stays used up |
+| M9 | New secret while the machine is unknown; full new credentials or switching off during an overlap | refused; the old secret is dead |
+| M10 | Days changed; other settings saved without days | end counted from the day the secret was made; unchanged |
+| M11 | The access key after the end of the secret, after a new secret with overlap 0, after a new secret made in time | refused `secret_expired`; refused at once and until full new credentials; goes on until the end of the new secret |
+| M12 | New secret asked by eight at once with an overlap | one is made, the others get a conflict; the first and the new one work |
+| M13 | New secret with an overlap for a disabled machine | the old one and the access key end at once |
+| M14 | Which stored records an older version must not open: end, limit, trust, overlap, ended access key, unreadable; none of them | yes; no |
+
+## Token sign-in of a machine (src/machine/jwt_tests.rs)
+| Case | Expected |
+|---|---|
+| J1 RS256, ES256 and EdDSA keys; machine given by id or name | Signs in like with a secret; no use of the secret is counted |
+| J2 Other issuer, audience not exact, claim missing, of another kind or other value, look-alike beginning | Refused |
+| J3 alg none or HMAC, alg not that of the key, "crit", unknown key id, other key, changed claims, key in the header | Refused |
+| J4 exp, nbf, iat at 60 s of difference; life over 24 h; missing exp or iat | Accepted only inside the limits |
+| J5 No token, too long, a claim twice, no key id | Refused |
+| J6 Address outside the range, disabled, unknown machine | Refused |
+| J7 Trust changed between the reading of the keys and the sign-in | Refused |
+| J8 No claim rule on who runs, a beginning everybody has, no or two key sources, private or HMAC key, address not https, no usable CA | Not saved |
+| J9 Trust changed or removed | Tokens given before end; absent in an edit means unchanged |
+| J10 Record from before, without the field | No token sign-in |
+| J11 Address outside the range, or disabled, before anything is read from the issuer | Refused with the trust not given out |
+| J12 A beginning that names no owner or repository (`repository_owner:*`, `environment:*`, `repo:/*`), or a subject that names only a branch or an environment; whole values and `repo:owner/*` | Not saved; saved |
+

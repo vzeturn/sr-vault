@@ -93,6 +93,7 @@ fn why(code: &str) -> L {
     match code {
         "address_not_allowed" => k!(code.why_address),
         "bad_credentials" | "unknown_account" | "credentials_replaced" => k!(code.why_credentials),
+        "secret_expired" | "secret_used_up" => k!(machine.why_ended),
         "machine_disabled" => k!(code.why_disabled),
         "sigv4_wrong" => k!(code.why_signature),
         "sigv4_skew" => k!(code.why_clock),
@@ -166,6 +167,9 @@ fn editor(
             cert_fingerprints: Vec::new(),
             token_ttl_secs: 900,
             enabled: true,
+            secret_days: None,
+            secret_max_uses: None,
+            jwt: None,
         });
         job.run(
             move || {
@@ -191,6 +195,7 @@ fn editor(
                 } else {
                     (tried.get() && !given()).then_some(k!(code.reader_cidr_need))
                 })}
+                <p class="hint">{t!(machine.reader_days)}</p>
                 {move || job.error_line()}
                 {move || left.get().map(|m| notice("warn", view! { <b>{m.name}</b>" "{t!(code.reader_left)} }))}
                 {dialog_end(job, k!(code.reader_make), close)}
@@ -261,6 +266,7 @@ fn once(new: MachineCreated, asks: String, close: Callback<()>) -> impl IntoView
             {code_block(Signal::derive(move || rest.clone()), true)}
             <h3>{t!(code.once_aws)}</h3>
             {code_block(Signal::derive(move || aws.clone()), true)}
+            {crate::pages::machines::ends_line(new.machine.secret_expires_at)}
             <p class="hint">{t!(code.once_where)}</p>
             {connection(new.machine.id.clone(), asks)}
             {check("kept", k!(once_kept), kept, None)}

@@ -203,8 +203,7 @@ impl Vault {
             tx.writable()?;
             live(&old)?;
             if policy.is_some() {
-                let schema = store::WITH_POLICY.to_be_bytes();
-                tx.put(T::Meta, row::SCHEMA, schema.to_vec());
+                tx.raise(store::WITH_POLICY)?;
             }
             let mut rec = old.as_ref().clone();
             rec.aws.policy = policy;

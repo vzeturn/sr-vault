@@ -9,7 +9,19 @@ use crate::store::{Store, Table, decode, load, save_new, update};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::sync::Arc;
+use sv_types::admin::JwtTrust;
 use sv_types::{AuthMethod, Machine, MachineCredentials};
+
+mod jwt;
+#[cfg(test)]
+mod jwt_tests;
+mod limits;
+#[cfg(test)]
+mod tests;
+
+pub use jwt::{Keys, MAX_JWKS_BYTES, key_id as token_key_id};
+pub use limits::{DEFAULT_SECRET_DAYS, MAX_OVERLAP_HOURS, MAX_SECRET_DAYS};
+use limits::{SecretLimits, check_days};
 
 /// Longest life of a machine token and of temporary keys.
 const MAX_TTL_SECS: u32 = 12 * 3600;
@@ -31,6 +43,10 @@ struct Record {
     /// stop working with it.
     #[serde(default)]
     generation: u64,
+    #[serde(default)]
+    secret: SecretLimits,
+    #[serde(default)]
+    jwt: Option<JwtTrust>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -56,6 +72,20 @@ pub struct MachineInput {
     /// SHA-256 of the client certificates in hex, colons allowed.
     pub cert_fingerprints: Vec<String>,
     pub token_ttl_secs: u32,
+    /// Life of the secret id in days, 0 for no end. None: 90 days for a new machine, else as it was.
+    pub secret_days: Option<u32>,
+    /// Sign-ins that one secret id allows, 0 for no limit. None: as it was.
+    pub secret_max_uses: Option<u32>,
+    /// None: unchanged. All fields empty: no sign-in with a token.
+    pub jwt: Option<JwtTrust>,
+}
+
+/// A second secret id for the change from one to the other. Shown once.
+pub struct RotatedSecret {
+    pub role_id: String,
+    pub secret_id: Secret,
+    /// Until then the old one works too.
+    pub previous_until: Option<i64>,
 }
 
 /// A machine that proved who it is.
@@ -136,6 +166,10 @@ fn check_input(input: &MachineInput) -> Result<MachineInput, AuthError> {
             "token life: 60 seconds to 12 hours".into(),
         ));
     }
+    check_days(input.secret_days)?;
+    if let Some(trust) = input.jwt.as_ref().filter(|t| !t.is_empty()) {
+        jwt::check_trust(trust)?;
+    }
     let mut fps = input
         .cert_fingerprints
         .iter()
@@ -161,6 +195,12 @@ impl Record {
             token_ttl_secs: self.token_ttl_secs,
             enabled: self.enabled,
             last_used: self.last_used,
+            secret_days: self.secret.days,
+            secret_expires_at: self.secret.expires_at,
+            secret_max_uses: self.secret.max_uses,
+            secret_uses: self.secret.uses,
+            previous_secret_until: self.secret.previous_until(),
+            jwt: self.jwt.clone(),
         }
     }
 
@@ -213,6 +253,12 @@ impl Machines {
             enabled: true,
             last_used: None,
             generation: 0,
+            secret: SecretLimits::new(
+                input.secret_days.unwrap_or(DEFAULT_SECRET_DAYS),
+                input.secret_max_uses.unwrap_or(0),
+                now,
+            ),
+            jwt: input.jwt.filter(|t| !t.is_empty()),
         };
         // A crash between these writes leaves index entries that lead to no machine: nobody gets in.
         self.claim(&record.index_keys(), &record.id, now)?;
@@ -341,6 +387,25 @@ impl Machines {
             r.allowed_cidrs.clone_from(&input.allowed_cidrs);
             r.token_ttl_secs = input.token_ttl_secs;
             r.enabled = enabled;
+            if let Some(trust) = &input.jwt {
+                let trust = Some(trust.clone()).filter(|t| !t.is_empty());
+                if r.jwt != trust {
+                    // Tokens made while something else was trusted end.
+                    if r.jwt.is_some() {
+                        r.generation = r.generation.wrapping_add(1);
+                    }
+                    r.jwt = trust;
+                }
+            }
+            if let Some(days) = input.secret_days {
+                r.secret.set_days(days, now);
+            }
+            if let Some(max) = input.secret_max_uses {
+                r.secret.max_uses = max;
+            }
+            if !enabled {
+                r.secret.drop_previous();
+            }
             Ok::<_, AuthError>(r.view())
         })?
         .ok_or(Refusal::UnknownAccount)?;
@@ -359,6 +424,7 @@ impl Machines {
         self.save_key(&c.shown, id, now)?;
         let replaced = update(&*self.store, Table::Machine, id, now, |r: &mut Record| {
             r.secret_hash.clone_from(&c.secret_hash);
+            r.secret.renew(now);
             r.generation = r.generation.wrapping_add(1);
             let before = std::mem::replace(&mut r.access_key_id, c.shown.access_key_id.clone());
             Ok::<_, AuthError>(before)
@@ -366,6 +432,33 @@ impl Machines {
         .ok_or(Refusal::UnknownAccount)?;
         self.drop_row(Table::AwsKey, &replaced, now)?;
         Ok(c.shown)
+    }
+
+    /// A new secret id only. With an overlap the old one and the tokens go on; with 0 the old one and
+    /// every token, temporary key and the access key end at once. A disabled machine has no overlap.
+    pub fn rotate_secret(&self, id: &str, overlap_hours: u32) -> Result<RotatedSecret, AuthError> {
+        if overlap_hours > MAX_OVERLAP_HOURS {
+            return Err(AuthError::Config("overlap: 0 to 24 hours".into()));
+        }
+        let now = self.clock.now_ms();
+        let secret_id = random_token()?;
+        let hash = sha256_hex(secret_id.expose().as_bytes());
+        let (role_id, previous_until) =
+            update(&*self.store, Table::Machine, id, now, |r: &mut Record| {
+                let overlap = if r.enabled { overlap_hours } else { 0 };
+                r.secret.rotate(&r.secret_hash, overlap, now)?;
+                if overlap == 0 {
+                    r.generation = r.generation.wrapping_add(1);
+                }
+                r.secret_hash.clone_from(&hash);
+                Ok::<_, AuthError>((r.role_id.clone(), r.secret.previous_until()))
+            })?
+            .ok_or(Refusal::UnknownAccount)?;
+        Ok(RotatedSecret {
+            role_id,
+            secret_id,
+            previous_until,
+        })
     }
 
     /// Takes an index or a key away whose machine does not name it any more. One that is damaged opens
@@ -404,15 +497,32 @@ impl Machines {
         secret_id: &Secret,
         ip: IpAddr,
     ) -> Result<MachineIdentity, AuthError> {
-        let found = self.lookup(&format!("role:{role_id}"), self.clock.now_ms())?;
+        let now = self.clock.now_ms();
+        let found = self.lookup(&format!("role:{role_id}"), now)?;
         let given = sha256_hex(secret_id.expose().as_bytes());
-        let stored = found.as_ref().map_or("", |r| r.secret_hash.as_str());
-        let right = same(given.as_bytes(), stored.as_bytes());
-        match found {
-            Some(r) if right => self.admit(&r, ip, AuthMethod::MachineSecret, None, false),
-            Some(_) => Err(Refusal::BadCredentials.into()),
-            None => Err(Refusal::UnknownAccount.into()),
-        }
+        let Some(found) = found else {
+            // The same work as for a known name.
+            let _ = same(given.as_bytes(), b"");
+            return Err(Refusal::UnknownAccount.into());
+        };
+        // Checked and counted in one write: of two sign-ins only one gets the last use.
+        let r = update(
+            &*self.store,
+            Table::Machine,
+            &found.id,
+            now,
+            |r: &mut Record| {
+                let shown = r
+                    .secret
+                    .shown(&given, &r.secret_hash, now)
+                    .ok_or(Refusal::BadCredentials)?;
+                check_place(r, ip)?;
+                r.secret.consume(shown, now)?;
+                Ok::<_, AuthError>(r.clone())
+            },
+        )?
+        .ok_or(Refusal::UnknownAccount)?;
+        self.admit(&r, ip, AuthMethod::MachineSecret, None, false)
     }
 
     /// Sign-in with a client certificate. `leaf_der` must come from a finished TLS handshake: only the
@@ -582,13 +692,24 @@ impl Machines {
         let current = if temporary {
             r.generation == key.generation
         } else {
-            r.access_key_id == key.access_key_id
+            r.access_key_id == key.access_key_id && !r.secret.key_ended
         };
         if !current {
             return Err(Refusal::CredentialsReplaced.into());
         }
+        // The key came with the secret id and lives as long. A temporary one has an end of its own.
+        if !temporary && r.secret.ended(self.clock.now_ms()) {
+            return Err(Refusal::SecretExpired.into());
+        }
         self.admit(&r, ip, AuthMethod::SigV4, key.expires_at, temporary)
     }
+}
+
+/// Does this stored machine hold limits or a trusted issuer? A version before them would drop them at its next
+/// write, so the file must refuse it. What cannot be read counts as yes.
+#[must_use]
+pub fn needs_new_version(stored: &[u8]) -> bool {
+    decode::<Record>(stored).map_or(true, |r| r.jwt.is_some() || r.secret.in_use())
 }
 
 fn machine_id(identity: &str) -> &str {

@@ -1,7 +1,7 @@
 //! All texts. One line per key: Vietnamese | English. "{name}" marks are filled in by `fill`.
 
 catalogue! {
-    [acme bak code help live ms place ready rec setup start]
+    [acme bak code help live machine ms place ready rec setup start]
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";
@@ -453,6 +453,7 @@ catalogue! {
     auth_break_glass: "Tài khoản nội bộ" | "Local account";
     auth_machine_secret: "Mật mã của máy" | "Machine secret";
     auth_machine_cert: "Chứng chỉ của máy" | "Machine certificate";
+    auth_machine_token: "Mã ký của máy" | "Machine signed token";
     auth_sigv4: "Chữ ký AWS" | "AWS signature";
     auth_console: "Màn hình máy chủ" | "Server console";
 

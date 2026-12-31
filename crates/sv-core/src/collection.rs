@@ -14,7 +14,7 @@ use crate::{
     engine::{KvIndex, KvMap, Tx, place, rd},
     error::{Error, Result},
     model::*,
-    store::{self, T},
+    store::{self, T, row},
     vault::Vault,
 };
 use std::{collections::BTreeSet, ops::Bound, sync::Arc};
@@ -120,6 +120,16 @@ fn check_names(collection: &str, key: &str) -> Result<()> {
     Ok(())
 }
 
+impl Tx<'_> {
+    /// The schema of the file goes up together with the data that needs it, and never down.
+    pub(crate) fn raise(&mut self, n: u32) -> Result<()> {
+        if let Some(new) = store::raised(self.get(T::Meta, row::SCHEMA)?, n)? {
+            self.put(T::Meta, row::SCHEMA, new.to_vec());
+        }
+        Ok(())
+    }
+}
+
 impl Vault {
     /// None: there is no such row, and that is proven. `Integrity`: the row is damaged or gone in the file, so
     /// nobody can say what it held. The owner finds it in `unproven_collection`.
@@ -201,6 +211,27 @@ impl Vault {
         ops: Vec<KvOp>,
         events: Vec<AuditEvent>,
     ) -> Result<Vec<u64>> {
+        self.kv_write_at(ctx, ops, events, None)
+    }
+
+    /// As [`Vault::kv_write`], for a machine with limits or a trusted issuer. An older version would drop them, so
+    /// from this write on it refuses the file and its backups (ADR 0008).
+    pub fn kv_write_identity(
+        &self,
+        ctx: &Context,
+        ops: Vec<KvOp>,
+        events: Vec<AuditEvent>,
+    ) -> Result<Vec<u64>> {
+        self.kv_write_at(ctx, ops, events, Some(store::WITH_IDENTITY))
+    }
+
+    fn kv_write_at(
+        &self,
+        ctx: &Context,
+        ops: Vec<KvOp>,
+        events: Vec<AuditEvent>,
+        schema: Option<u32>,
+    ) -> Result<Vec<u64>> {
         for op in &ops {
             match op {
                 KvOp::Put {
@@ -236,6 +267,9 @@ impl Vault {
         }
         self.writer.submit_sized(&self.shared, size, move |tx| {
             tx.trusted()?;
+            if let Some(n) = schema {
+                tx.raise(n)?;
+            }
             let mut out = Vec::with_capacity(ops.len());
             let mut lasting = BTreeSet::new();
             for op in ops {

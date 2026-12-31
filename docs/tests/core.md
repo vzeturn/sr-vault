@@ -257,3 +257,11 @@ Cannot happen, no test: two processes on one file (redb takes an exclusive lock 
 - X6 (A) A backup made inside a recovery window and restored after its end: the window starts again once with its whole length, the secret can be restored, and is removed at the new end.
 - X7 (A) The first policy raises the schema of the file and of its backups to 2 and it stays there; a file or backup of a newer schema is refused, also when a table is missing (`store.rs`).
 - X8 (A) A range of addresses written as IPv4 in IPv6 is compared as IPv4; one that is wider than IPv4 is refused.
+
+## Limits and trusted issuers of machines (schema.rs, ADR 0008)
+- S1 (A) The first record with limits or a trusted issuer raises the schema to 3 in its transaction, also when it is written twice; it stays after a restart. A record without them raises nothing.
+- S2 (A) Such a write that is refused (wrong revision) raises nothing.
+- S3 (A) An audit record of a sign-in with a signed token raises the schema to 3; one with a secret id does not.
+- S4 (A) The same for a record that is made while the vault is sealed, and after the unseal.
+- S5 (A) A policy that is written after it does not lower the schema to 2.
+- S6 An old backup that is restored keeps its schema; a new one carries 3.

@@ -290,6 +290,7 @@ impl From<AuthError> for Fail {
             AuthError::Overloaded => Self::overloaded(),
             AuthError::Unavailable(_) => Self::sign_in_unavailable(),
             AuthError::Config(_) => Self::not_configured(),
+            AuthError::Conflict(text) => Self::conflict_because(text),
             AuthError::Store(s) => from_store(s.0),
             other => {
                 tracing::error!(reason = other.audit_reason(), "the sign-in part failed");
