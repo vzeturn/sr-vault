@@ -132,6 +132,9 @@ pub const CALLS: &[Call] = &[
     part(Get, "/tls", Part::Certificate),
     part(Post, "/tls/csr", Part::Certificate),
     part(Post, "/tls/import", Part::Certificate),
+    part(Get, "/tls/acme", Part::Certificate),
+    part(Put, "/tls/acme", Part::Certificate),
+    part(Delete, "/tls/acme", Part::Certificate),
     call(Get, "/recovery/unproven"),
     call(Post, "/recovery/confirm"),
     call(Post, "/recovery/remove"),
@@ -186,4 +189,18 @@ pub fn allowed(verb: Verb, path: &str) -> bool {
     CALLS
         .iter()
         .any(|c| c.verb == verb && fits(c.path, path) && has(c.part))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed;
+    use crate::api::Verb;
+
+    #[test]
+    fn the_certificate_page_may_call_acme() {
+        for verb in [Verb::Get, Verb::Put, Verb::Delete] {
+            assert!(allowed(verb, "/tls/acme"));
+        }
+        assert!(!allowed(Verb::Post, "/tls/acme"));
+    }
 }

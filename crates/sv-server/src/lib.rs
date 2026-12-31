@@ -8,6 +8,7 @@
 //! sample call per route in `tests/it/samples.rs`. The tests walk through the whole table.
 #![forbid(unsafe_code)]
 
+pub mod acme;
 pub mod activity;
 pub mod address;
 pub mod appliance;

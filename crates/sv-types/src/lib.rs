@@ -614,6 +614,41 @@ dto!(
         names: Vec<String>,
     }
 );
+secret_dto!(
+    /// PUT /tls/acme. The binding key goes in and never comes out.
+    pub struct AcmeInput {
+        directory_url: String,
+        email: String,
+        /// External account binding, when the server asks for it. Both empty otherwise.
+        eab_key_id: String,
+        /// Base64url as the ACME server gives it. Empty keeps the stored one of the same key id.
+        eab_hmac_key: String,
+        /// The CA certificates (PEM) that the ACME server is trusted by.
+        ca_pem: String,
+    }
+);
+shown!(AcmeInput, directory_url, eab_key_id);
+dto!(
+    /// GET /tls/acme and the answer of PUT and DELETE.
+    #[derive(Default)]
+    pub struct AcmeState {
+        on: bool,
+        directory_url: String,
+        email: String,
+        eab_key_id: String,
+        has_eab_key: bool,
+        ca_pem: String,
+        /// The certificate in use came from this server.
+        in_use: bool,
+        /// When the next order is due.
+        next_order: Option<TimeMs>,
+        failing_since: Option<TimeMs>,
+        /// Code of the last failure, empty after a success.
+        error: String,
+        /// The kind of problem that the ACME server told, if it told one.
+        problem: String,
+    }
+);
 dto!(
     pub struct TlsInfo {
         subject: String,

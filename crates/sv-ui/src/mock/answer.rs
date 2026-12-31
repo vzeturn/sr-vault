@@ -296,11 +296,8 @@ impl Store {
                     ),
                 })
             }
-            (Post, ["tls", "import"]) => {
-                (self.tls.self_issued, self.tls.not_after) = (false, now + 365 * DAY);
-                self.tls.issuer = "CN=Corp Issuing CA".into();
-                ok(&self.tls)
-            }
+            (Post, ["tls", "import"]) => self.imported(now),
+            (_, ["tls", "acme"]) => self.acme(verb, json, now),
             (Get, ["backups"]) => ok(&self.backups),
             (Post, ["backup"]) => {
                 let id = format!("b-{}", self.number() % 100_000);

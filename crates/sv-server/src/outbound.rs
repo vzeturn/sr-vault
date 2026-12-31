@@ -100,6 +100,7 @@ fn saved(app: &App) -> Option<Vec<Server>> {
     if log.enabled {
         out.push((log.host.trim().to_owned(), log.port));
     }
+    out.extend(crate::acme::server(app));
     // Last: when there are too many, the directory and the log server stay.
     let machines = app.auth().ok().and_then(|a| a.machines.list().ok());
     out.extend(
