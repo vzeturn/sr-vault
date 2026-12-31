@@ -4,6 +4,8 @@ A CI job or a pod gets a short signed token from its own platform and changes it
 
 **What was run:** none of the three examples below was run against a real Kubernetes, GitHub or GitLab. The check of the tokens is tested with keys and tokens made by the tests. Try each with one machine that may read a test secret only.
 
+**No way back to the previous version.** The first new machine (its secret id has an end after 90 days), the first signed token that a machine trusts, or the first sign-in with one changes the vault file to schema 3. From then on the previous version of the vault refuses this file and its backups. Make a backup before the update if you may want to go back, and create no machine until you are sure. What was written after that backup is not in it.
+
 ## In the vault
 Open Machines, make or edit a machine, and fill in "Sign-in with a signed token":
 
@@ -11,9 +13,11 @@ Open Machines, make or edit a machine, and fill in "Sign-in with a signed token"
 |---|---|
 | Issuer | exactly the `iss` of the tokens |
 | Audience | a word of your choice for this vault, for example its address; the job asks for it |
-| Claim rules | one per line, `name = value`; a value may end in `*`. One must name the subject, repository, project or namespace |
+| Claim rules | one per line, `name = value`; a value may end in `*`. One must name the subject, repository, project or namespace. Before the `*` stands the owner, and `/` or `:` last: `repo:my-org/*` |
 | Keys (JWKS) | the key list of the issuer, pasted |
 | or: key address and CA | an `https://` address of the key list and the CA certificate that signed its server certificate |
+
+A new text in the keys, the address, the CA or the rules ends the sessions and temporary AWS keys of this machine; the jobs sign in again.
 
 Fill in the keys or the address, not both. The vault reads the address itself, without a password, so it works only where the list is open to read.
 
@@ -30,7 +34,17 @@ and gets `{"token": "...", "expires_in": ...}`, the same as with a role id and a
 The runner must reach the vault, so it is usually a runner of your own. For github.com the vault cannot read the keys: copy the content of `https://token.actions.githubusercontent.com/.well-known/jwks` on a computer with internet and paste it. GitHub changes these keys from time to time; then paste them again.
 
 - Issuer: `https://token.actions.githubusercontent.com`
-- Claim rules: `repository = my-org/my-repo` and, for one branch, `ref = refs/heads/main`
+- Claim rules, all three lines:
+
+```
+repository = my-org/my-repo
+ref = refs/heads/main
+event_name = push
+```
+
+`repository` alone admits every branch and every job of the repository: whoever may push any branch reads the secret. Add `ref`, or `environment = production` for a job with `environment: production`, and protect that environment in GitHub with reviewers and allowed branches.
+
+**Warning, `pull_request_target`.** A workflow with this event runs with the `ref` of the base branch, so `ref = refs/heads/main` admits it, also for a pull request from a fork. If it checks out the code of the pull request, a stranger's code gets the secret. Keep the rule on `event_name`, and have no `pull_request_target` workflow with `id-token: write`.
 
 ```yaml
 permissions:
@@ -116,3 +130,13 @@ spec:
 ```
 
 The application reads `/var/run/srvault/token` each time it signs in (Kubernetes replaces the file before it ends) and sends it as above.
+
+## The secret id and the AWS access key
+A machine that still uses them:
+
+- Both end on the same day, 90 days after they were made if you write nothing else. The day is shown with the new credentials and in the form of the machine, and the first page warns 30 days before.
+- "New secret" keeps the access key. With 0 hours, for a machine that is switched off, or when the secret has already ended, the access key ends as well; then choose new credentials.
+- While an old secret still works, another new one is refused unless you ask for 0 hours.
+- The largest number of sign-ins does not count requests with the access key.
+- Sessions and temporary AWS keys made before the end work until their own end, 12 hours at most.
+- A restored backup brings back the count of sign-ins from the day of the backup. After a restore make a new secret where the number matters.
