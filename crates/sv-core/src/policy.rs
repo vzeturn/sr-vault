@@ -153,7 +153,7 @@ mod tests {
     /// May somebody with a right on `have` give one on `asked`?
     fn gives(have: &str, asked: &str) -> bool {
         let grant = on(have);
-        let actor = Actor::user("u1", "", AuthMethod::Local);
+        let actor = Actor::user("u1", "", AuthMethod::Saml);
         let rights = Rights::new([&grant], &actor, 0);
         rights.on_folder(asked).contains(&Capability::Manage)
     }
