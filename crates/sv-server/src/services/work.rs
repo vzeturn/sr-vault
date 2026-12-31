@@ -434,7 +434,10 @@ fn interrupted(app: &App) -> Result<(), Fail> {
         let Some(_hold) = app.services.alone(&format!("secret:{id}")) else {
             continue;
         };
-        say_cut(app, &id)?;
+        // One that cannot be read does not keep the timer from the others.
+        if let Err(f) = say_cut(app, &id) {
+            tracing::error!(secret = %id, code = f.code, "a stopped rotation is not said");
+        }
     }
     let services: Vec<(String, ServiceRow, u64)> = all(app, SERVICE)?;
     for (id, row, _) in services {
@@ -451,23 +454,48 @@ fn interrupted(app: &App) -> Result<(), Fail> {
 
 fn cut(app: &App, secret: &str) -> Result<bool, Fail> {
     let run = link::run_of(app, secret)?;
-    Ok(run.open() && run.record.last_error.is_none())
+    // The end of a failed run is known, also when it is still open.
+    Ok(run.open() && run.record.state != RotationState::Failed && run.record.last_error.is_none())
 }
 
+fn deleted(app: &App, id: &str) -> Result<bool, Fail> {
+    match app.vault.get_secret(&system(), &SecretRef::Id(id.into())) {
+        Ok(s) => Ok(s.meta.deleted_at.is_some()),
+        Err(sv_core::Error::NotFound) => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
 /// The caller holds the secret, so no run of it is at work.
 pub(super) fn say_cut(app: &App, id: &str) -> Result<(), Fail> {
     if !cut(app, id)? {
         return Ok(());
     }
-    // A deleted secret is left as it is.
-    let Ok(mut stored) = app.services.store.load_secret(id) else {
-        return Ok(());
+    let mut stored = match app.services.store.load_secret(id) {
+        Ok(stored) => stored,
+        // A deleted secret is left as it is.
+        Err(_) if deleted(app, id)? => return Ok(()),
+        Err(e) => {
+            tracing::error!(secret = %id, error = %e, "a stopped rotation cannot be read");
+            return Err(Fail::internal());
+        }
     };
     stored.run.last_error = Some(INTERRUPTED.into());
+    // As the engine does it: this commit is no edit by a person. One that was made since stays to be seen, else
+    // the next run would not start its count of wrong passwords anew.
+    if stored.run.revision == stored.revision {
+        stored.run.revision += 1;
+    }
     let (at, run, keep) = (stored.revision, &stored.run, StageChange::Keep);
-    if let Err(e) = app.services.store.commit_secret(id, at, run, keep) {
-        tracing::warn!(error = %e, "a stopped rotation is not marked");
-        return Ok(());
+    match app.services.store.commit_secret(id, at, run, keep) {
+        Ok(_) => {}
+        Err(StoreError::Conflict) => {
+            tracing::warn!("a stopped rotation is marked at the next look");
+            return Ok(());
+        }
+        Err(e) => {
+            tracing::error!(secret = %id, error = %e, "a stopped rotation is not marked");
+            return Err(Fail::internal());
+        }
     }
     let secret = app.vault.get_secret(&system(), &SecretRef::Id(id.into()));
     let name = secret.as_ref().ok().map(|s| s.meta.name.as_str());

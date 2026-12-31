@@ -18,6 +18,8 @@ use sv_types::*;
 use tokio::runtime::Handle;
 
 const DAY: TimeMs = 86_400_000;
+/// The only answer that says that a value is not the one in force.
+const REFUSED: &str = "password_rejected";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Link {
@@ -225,10 +227,13 @@ pub fn attach(
             return Err(refused("denied"));
         }
     }
+    let same = before.as_ref().filter(|(l, _)| l.service == row.id);
     let answer = match must_be {
         // The same values were proven a moment ago, see the ticket.
         Some(good) => good.answer.clone(),
-        None => check::sign_in(app, ctx, &row, &value.login, &input.options, Some(&meta.id))?,
+        None => first_good(&proofs(app, &meta.id, &value.login, same)?, |login| {
+            check::sign_in(app, ctx, &row, login, &input.options, Some(&meta.id))
+        })?,
     };
     if !answer.valid {
         return Ok(answer);
@@ -247,7 +252,6 @@ pub fn attach(
         Err(StoreError::Taken) => true,
         Err(_) => return Err(Fail::internal()),
     };
-    let same = before.as_ref().filter(|(l, _)| l.service == row.id);
     let link = Link {
         service: row.id.clone(),
         account: value.login.username.clone(),
@@ -279,6 +283,80 @@ pub fn attach(
             .set_rotation(&Context::system("rotation"), &meta.id, None)?;
     }
     Ok(answer)
+}
+/// Signs in with one value after the other until every instance has taken one of them.
+fn first_good(
+    logins: &[Login],
+    mut sign_in: impl FnMut(&Login) -> Result<CredentialCheck, Fail>,
+) -> Result<CredentialCheck, Fail> {
+    let mut proven: Option<CredentialCheck> = None;
+    for login in logins {
+        let mut answer = match (sign_in(login), &proven) {
+            // What was seen until here counts. Later there are tries again.
+            (Err(f), Some(_)) if f.code == check::LIMITED => break,
+            (answer, _) => answer?,
+        };
+        if let Some(earlier) = &mut proven {
+            answer.denied |= earlier.denied;
+            // A run that was stopped half way: another instance may have taken another value.
+            for (now, then) in answer.instances.iter_mut().zip(&mut earlier.instances) {
+                if then.signed_in && now.instance == then.instance {
+                    std::mem::swap(now, then);
+                }
+            }
+        }
+        let refused = |i: &CredentialInstance| i.problem.as_deref() == Some(REFUSED);
+        answer.valid = !answer.instances.is_empty() && answer.instances.iter().all(|i| i.signed_in);
+        let more = answer.instances.iter().all(|i| i.signed_in || refused(i));
+        let done = answer.valid || !more;
+        proven = Some(answer);
+        if done {
+            break;
+        }
+    }
+    proven.ok_or_else(Fail::internal)
+}
+/// The values that may be in force at the service: the present one, and while a run of this service is open also
+/// the one that waits and those that were kept. A person who saves another value, or an administrator who changes
+/// the address, would otherwise shut out the run that has to end it.
+fn proofs(
+    app: &App,
+    secret: &str,
+    current: &Login,
+    link: Option<&(Link, u64)>,
+) -> Result<Vec<Login>, Fail> {
+    let mut out = vec![current.clone()];
+    if link.is_none() || !run_of(app, secret)?.open() {
+        return Ok(out);
+    }
+    let run = app.services.store.load_secret(secret).map_err(|e| {
+        tracing::error!(secret = %secret, error = %e, "an open rotation cannot be read");
+        Fail::internal()
+    })?;
+    let kept = run.retained.iter().rev().map(|r| &r.fields);
+    let mut others: Vec<Login> = Vec::new();
+    for login in run
+        .pending
+        .iter()
+        .chain(kept)
+        .filter_map(|f| f.login().ok())
+    {
+        let new = login.password != current.password
+            && !others.iter().any(|o| o.password == login.password);
+        // The other account of a pair proves nothing about this one.
+        if new && same_account(&login.username, &current.username) {
+            others.push(login);
+        }
+    }
+    // Only two or three wrong passwords are allowed in a while. Each time another one is first, so that none is
+    // left out for ever.
+    if !others.is_empty() {
+        let turn = usize::try_from(app.now() / check::WAIT).unwrap_or_default();
+        let first = turn % others.len();
+        others.rotate_left(first);
+    }
+    out.append(&mut others);
+    Ok(out)
 }
 pub fn running() -> Fail {
     refuse(
@@ -531,4 +609,78 @@ pub fn holder(
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// What each of two servers accepts; None: it does not answer.
+    fn tried(names: &[&str], live: [Option<&str>; 2]) -> (Result<CredentialCheck, Fail>, usize) {
+        let logins: Vec<Login> = names
+            .iter()
+            .map(|n| Login::new("app_one", Secret::new(*n)))
+            .collect();
+        let mut n = 0;
+        let answer = first_good(&logins, |login| {
+            n += 1;
+            if n > 3 {
+                return Err(check::limited());
+            }
+            let one = |(i, live): (usize, Option<&str>)| {
+                let signed_in = live == Some(login.password.expose());
+                let why = if live.is_some() {
+                    REFUSED
+                } else {
+                    "unreachable"
+                };
+                CredentialInstance {
+                    instance: format!("db{i}"),
+                    signed_in,
+                    exists: None,
+                    enabled: None,
+                    locked: None,
+                    privileged: None,
+                    open_sessions: None,
+                    hosts: Vec::new(),
+                    problem: (!signed_in).then(|| why.to_owned()),
+                }
+            };
+            let instances: Vec<_> = live.into_iter().enumerate().map(one).collect();
+            Ok(CredentialCheck {
+                valid: instances.iter().all(|i| i.signed_in),
+                ticket: None,
+                ticket_expires_at: None,
+                checked_at: 1,
+                instances,
+                held_by: None,
+                denied: false,
+            })
+        });
+        (answer, n)
+    }
+
+    #[test]
+    fn an_open_run_is_proven_by_any_of_its_values() {
+        let valid = |names: &[&str], live| {
+            let (answer, n) = tried(names, live);
+            (answer.unwrap().valid, n)
+        };
+        let all = ["saved", "pending", "kept"];
+        assert_eq!(valid(&all, [Some("saved"); 2]), (true, 1));
+        assert_eq!(valid(&all, [Some("pending"); 2]), (true, 2));
+        assert_eq!(valid(&all, [Some("kept"); 2]), (true, 3));
+        // A run that was stopped between two servers.
+        assert_eq!(valid(&all, [Some("saved"), Some("pending")]), (true, 2));
+        assert_eq!(valid(&all, [Some("other"); 2]), (false, 3));
+        // Another value proves nothing where no answer came, and is not sent.
+        assert_eq!(valid(&all, [None, Some("pending")]), (false, 1));
+        assert_eq!(valid(&["saved"], [Some("other"); 2]), (false, 1));
+        // Stopped by the limit of wrong passwords: the last answer counts, not the limit.
+        let (answer, n) = tried(&["a", "b", "c", "d"], [Some("d"); 2]);
+        assert!(!answer.unwrap().valid);
+        assert_eq!(n, 4);
+        assert!(tried(&[], [None; 2]).0.is_err());
+    }
 }

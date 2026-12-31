@@ -14,7 +14,7 @@ use sv_rotate::trial::TrialReport;
 use sv_types::*;
 use tokio::runtime::Handle;
 
-const WAIT: TimeMs = 15 * 60_000;
+pub(super) const WAIT: TimeMs = 15 * 60_000;
 const MOST_FAILED: usize = 3;
 const TICKET_LIFE: TimeMs = 10 * 60_000;
 const MOST_TICKETS: usize = 1000;
@@ -211,11 +211,7 @@ pub fn sign_in(
     tries(app, &limit, |t| {
         t.retain(|at| now - at < WAIT);
         if t.len() >= MOST_FAILED {
-            return Err(Fail::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "check_limited",
-                "Too many wrong passwords for this account. Try again later.",
-            ));
+            return Err(limited());
         }
         t.push(now);
         Ok(())
@@ -284,6 +280,14 @@ pub fn sign_in(
         held_by: link::holder(app, ctx, &keys, secret)?,
         denied,
     })
+}
+pub(super) const LIMITED: &str = "check_limited";
+pub(super) fn limited() -> Fail {
+    Fail::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        LIMITED,
+        "Too many wrong passwords for this account. Try again later.",
+    )
 }
 fn tries(
     app: &App,

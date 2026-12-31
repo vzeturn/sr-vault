@@ -8,7 +8,7 @@ use sv_server::services::link::Link;
 use sv_server::services::{LINK, REPORT, change, put, work};
 use sv_types::{Capability, RotationState, SecretInput};
 
-fn login(s: &Server, name: &str, username: &str) -> String {
+pub fn login(s: &Server, name: &str, username: &str) -> String {
     let input: SecretInput = serde_json::from_value(json!({
         "name": name, "kind": "login", "sensitivity": "normal", "description": "",
         "tags": {}, "expires_at": null, "require_reason": false, "require_approval": false,

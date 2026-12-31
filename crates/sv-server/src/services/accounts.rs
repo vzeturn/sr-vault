@@ -12,7 +12,7 @@ use sv_core::{
 use sv_rotate::secret::{Secret, SecretFields};
 use sv_rotate::signin::{Answer, SignInStep, SignIns};
 use sv_rotate::store::{
-    Retained, RotationStore, RunRecord, StageChange, StoreError, StoredRotation,
+    Held, Retained, RotationStore, RunRecord, StageChange, StoreError, StoredRotation,
 };
 use sv_types::*;
 
@@ -27,16 +27,30 @@ pub struct RunRow {
     pub retained: Vec<(String, u32)>,
     /// The version that the last good run made current.
     pub made: Option<u32>,
+    /// The run failed and its value still waits: no server refused it for good, so one may have it.
+    /// None: written by a version that did not say it.
+    #[serde(default)]
+    pub live: Option<bool>,
 }
 impl RunRow {
-    /// Values are under way: a target may have another password than AWSCURRENT.
+    /// Values are under way: a target may have another password than AWSCURRENT. The timer goes on with it, and
+    /// until its end nothing is switched off or unbound.
     pub fn open(&self) -> bool {
         !self.retained.is_empty()
-            || matches!(
-                self.record.state,
-                RotationState::Pending | RotationState::Set | RotationState::Tested
-            )
+            || match self.record.state {
+                RotationState::Pending | RotationState::Set | RotationState::Tested => true,
+                RotationState::Failed => self.live.unwrap_or_else(|| may_be_live(&self.record)),
+                _ => false,
+            }
     }
+}
+/// What was last seen at the servers does not rule out that one has a value which is not current.
+fn may_be_live(run: &RunRecord) -> bool {
+    run.memos.iter().any(|m| {
+        matches!(m.held, Held::New(_) | Held::Unknown)
+            || !m.doubt.is_empty()
+            || m.sent.as_ref().is_some_and(|s| !s.answered && !s.settled)
+    })
 }
 
 fn system() -> Context {
@@ -164,6 +178,8 @@ impl VaultStore {
         run.record = record.clone();
         let mut kept = None;
         let mut promoted = false;
+        let waits = matches!(change, StageChange::Keep);
+        let put = matches!(change, StageChange::PutPending(_));
         let step = match change {
             StageChange::Keep => RotationStep::Keep,
             StageChange::PutPending(v) => RotationStep::PutPending(values_in(&v)),
@@ -190,6 +206,9 @@ impl VaultStore {
                 if promoted {
                     run.made = pending;
                 }
+                // `pending` is the value that waited before this step.
+                let failed = run.record.state == RotationState::Failed;
+                run.live = Some(failed && (put || (waits && pending.is_some())));
                 json(&run).map_err(|_| Error::Integrity)
             }),
         };
