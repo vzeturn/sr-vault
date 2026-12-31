@@ -237,6 +237,7 @@ impl Auth {
 
 pub struct App {
     pub config: Config,
+    pub acme: crate::acme::Acme,
     pub proxies: Vec<Cidr>,
     pub vault: Arc<Vault>,
     pub limiter: Limiter,
@@ -321,6 +322,7 @@ impl App {
             changes: Mutex::new(()),
             forwarder: crate::syslog::Forwarder::default(),
             ways_out: crate::outbound::Ways::default(),
+            acme: crate::acme::Acme::default(),
             appliance: Default::default(),
             backups: crate::backup::Backups::default(),
             chain_damaged: AtomicBool::new(false),

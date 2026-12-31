@@ -116,4 +116,8 @@ catalogue! {
     act_csr: "Tạo yêu cầu chứng chỉ" | "Made a certificate request";
     act_tls_address: "Đổi địa chỉ mở kho" | "Changed the address of the vault";
     act_tls: "Thay chứng chỉ của máy chủ" | "Changed the certificate of the server";
+    act_acme: "Đổi thiết lập chứng chỉ ACME" | "Changed the ACME certificate settings";
+    act_acme_order: "Xin chứng chỉ qua ACME" | "Ordered a certificate by ACME";
+    act_acme_alert: "Cảnh báo chứng chỉ ACME không gia hạn được" | "Alert: the ACME certificate cannot be renewed";
+    warn_acme: "Không gia hạn được chứng chỉ qua ACME. Xem tab chứng chỉ." | "The ACME certificate cannot be renewed. Look at the certificate tab.";
 }

@@ -42,6 +42,26 @@ jobs:
       - name: UI for the browser
         run: cargo check -p sv-ui --target wasm32-unknown-unknown --locked
 
+  # Tests that need a real server in a throw-away container. They are #[ignore]d everywhere else.
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: containers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      - name: ACME against Pebble
+        run: cargo test -p sv-server --test it acme_real --locked -- --ignored
+
   dependencies:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -125,7 +145,7 @@ jobs:
   # The one check that a rule for main has to ask for.
   all:
     if: always()
-    needs: [rust, dependencies, leaks, workflows]
+    needs: [rust, containers, dependencies, leaks, workflows]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

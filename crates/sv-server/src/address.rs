@@ -173,6 +173,22 @@ impl Address {
         told
     }
 
+    /// The host of the address and the further names: what people told, and so what a certificate from outside can
+    /// hold. Empty as long as no address was told.
+    pub fn told_names(&self) -> Vec<String> {
+        let told = self.get();
+        let Some((host, _)) = parts(&told.url) else {
+            return Vec::new();
+        };
+        let mut out = vec![host];
+        for name in told.names {
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
+    }
+
     /// What the certificate of the internal CA has to hold. The first is its common name. The second value is false while the
     /// machine does not know its own address: then nothing may be taken out.
     #[must_use]
