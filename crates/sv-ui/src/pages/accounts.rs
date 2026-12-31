@@ -56,7 +56,7 @@ pub fn list() -> impl IntoView {
             table(k!(local_accounts), heads, rows).into_any()
         })}
         {move || editing.get().map(|a| editor(a, Callback::new(move |()| editing.set(None)), done, handing))}
-        {move || handing.get().map(|m| handover(m, k!(help.made_title), Callback::new(move |()| handing.set(None))))}
+        {move || handing.get().map(|m| handover(m, None, true, k!(help.made_title), Callback::new(move |()| handing.set(None))))}
         {move || enrolling.get().then(|| enrol_code(Callback::new(move |()| enrolling.set(false))))}
     }
 }
