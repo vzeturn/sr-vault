@@ -2,6 +2,9 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 mod boot;
+mod changed;
+#[cfg(test)]
+mod changed_tests;
 mod leaks;
 mod release;
 mod run;
@@ -15,6 +18,8 @@ const HELP: &str = "cargo run -p sv-ci -- <command>
 
   leaks [repository]        secrets, home paths, mail addresses, tracker codes and other internal names in all commits of HEAD;
                             needs gitleaks. SV_LEAK_WORDS: file outside of git with names to look for, one per line
+  check <commit>            format, clippy, tests and the UI for the browser, only for the crates that the change since the
+                            commit touches; release: since the release before; everything: the whole workspace
   tag <tag>                 is this tag a release? Prints version= and prerelease=
   key <file>                puts the signing key from SV_SIGNING_KEY_PEM into the file and prints signed=true, or makes a key
                             for this run only and prints signed=false
@@ -45,6 +50,7 @@ fn run() -> Res<()> {
     match args[..] {
         ["leaks"] => leaks::check(&root()),
         ["leaks", repository] => leaks::check(Path::new(repository)),
+        ["check", base] => changed::check(base),
         ["tag", tag] => release::tag(&root(), tag),
         ["key", file] => release::key(&root(), Path::new(file)),
         ["collect", dist, to, version, signed] => release::collect(

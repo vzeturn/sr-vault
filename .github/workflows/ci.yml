@@ -1,9 +1,13 @@
-# The checks of docs/ci.md. release.yml runs the same ones on the commit of a tag.
+# The checks of docs/ci.md. release.yml runs the same ones on the commit of a tag. The job rust looks at the part that the
+# change touches; every night it looks at everything.
 name: ci
 on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 17 * * *"
+  workflow_dispatch:
   workflow_call:
     secrets:
       LEAK_WORDS:
@@ -25,10 +29,17 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      BASE: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha
+        || github.ref_type == 'tag' && 'release'
+        || github.event_name == 'push' && github.event.before
+        || 'everything' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: rustup toolchain install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -36,11 +47,8 @@ jobs:
             ~/.cargo/registry
             target
           key: rust-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
-      - name: UI for the browser
-        run: cargo check -p sv-ui --target wasm32-unknown-unknown --locked
+      - name: Format, clippy, tests, UI for the browser
+        run: cargo run --locked -q -p sv-ci -- check "$BASE"
 
   dependencies:
     runs-on: ubuntu-24.04

@@ -1,16 +1,21 @@
 # Checks and releases
 
 ## Checks (.github/workflows/ci.yml)
-They run for every pull request, for main and again on the commit of a release tag. No job gets more than read access to the code, and no pull request gets a secret.
+They run for every pull request, for main, again on the commit of a release tag, and every night at 17:00 UTC. No job gets more than read access to the code, and no pull request gets a secret.
 
 | Job | What it does | By hand |
 |---|---|---|
-| rust | format, clippy, tests, UI for the browser | see AGENTS.md |
+| rust | format, clippy, tests, UI for the browser, for the part that the change touches | `cargo run -p sv-ci -- check origin/main` |
 | dependencies | licences, advisories, banned crates (deny.toml) | `cargo deny check` |
 | leaks | secrets and internal names in all commits, messages and authors | `cargo run -p sv-ci -- leaks` (needs gitleaks) |
 | workflows | actionlint | `actionlint` |
 | containers | tests marked `#[ignore = "needs Docker"]` | the commands stand in the workflow |
 | all | green when all others are; the one check to demand for main | |
+
+### The part that a change touches
+`sv-ci check <commit>` compares with the commit: the base of a pull request, the last state of main, the release before for a tag. It takes the crates with a changed file, the crates that build on them, and the crates whose sources read a changed file or folder. A shared file (libraries, toolchain, this workflow, the selection itself), an unknown file or an unknown commit means the whole workspace. A new version number alone does not. The night run always takes everything and holds up no merge and no release.
+
+Pictures are taken by hand. A change of a shared part of the interface (frame, tokens, layout) needs these eight screens: sign-in, dashboard, secrets, one secret, machines, audit, settings, first setup. Any other change needs only its own screens.
 
 A new container test needs a line in the job `containers`; `cargo test -p sv-ci` fails until it is there.
 
