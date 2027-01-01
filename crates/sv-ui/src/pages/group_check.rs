@@ -48,7 +48,7 @@ fn view(x: GroupStatus, reload: Callback<()>) -> impl IntoView {
         view! {
             <p class="hint">
                 {t!(out.last)}" "{when(at)}". "
-                {good.then(|| move || {
+                {good.then_some(move || {
                     let [asked, gone, changed] = &counts;
                     fill(tx().out.result, &[("asked", asked), ("gone", gone), ("changed", changed)])
                 })}
