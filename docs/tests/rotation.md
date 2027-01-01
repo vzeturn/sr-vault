@@ -36,6 +36,8 @@ Cases 1 to 5 are in `crates/sv-server/tests/it/rotation.rs`, cases 6 to 9 in `ro
 | 30 | One change in each window, tries again inside it, no making up for the past, a damaged expression never starts | unit tests in `crates/sv-rotate/src/schedule.rs` |
 | 31 | Rules of each kind by an AWS client reach the engine and the page; a rule that is none, no right and nothing set up are refused or only stored | `rotation_rules.rs`: `an_aws_client_sets_when_the_rotation_runs` |
 | 32 | Cancel pauses, also twice and when long overdue; `rotate-secret` or saving the page starts it again | `rotation_rules.rs`: `an_aws_client_switches_the_rotation_off_and_on`, unit test `paused_finishes_only_what_was_started` |
+| 33 | A `cron` whose hours come closer than 4 hours over midnight (`0/23`, `0/7`): refused as too often | unit tests in `crates/sv-types/src/expression_tests.rs` |
+| 34 | A pause that meets a newer stored link is refused, and the list of secrets still says that the rotation is on | `rotation_rules.rs`: `a_pause_on_a_stale_link_leaves_the_list_as_it_is` |
 
 ## PostgreSQL
 

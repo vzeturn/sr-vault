@@ -69,7 +69,7 @@ fn write(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let on = if input.enabled { "on" } else { "off" };
     let event = AuditEvent::new("metrics.settings", Outcome::Success)
         .detail("enabled", on)
-        .detail("networks", &input.networks.len().to_string());
+        .detail("networks", input.networks.len().to_string());
     let record = || {
         app.vault.record(&req.ctx, event)?;
         Ok(())

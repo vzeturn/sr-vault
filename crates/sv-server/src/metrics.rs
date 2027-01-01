@@ -21,6 +21,18 @@ const TOKEN_BYTES: usize = 32;
 const KINDS: [&str; 4] = ["api", "aws", "app", "web"];
 const RESULTS: [&str; 4] = ["ok", "refused", "client_error", "server_error"];
 
+/// The routes that sign somebody in. What else is refused under /auth/, like a page without a session, is no try
+/// to sign in.
+const SIGN_IN: [&str; 7] = [
+    "/api/v1/auth/saml/acs",
+    "/api/v1/auth/ldap",
+    "/api/v1/auth/local",
+    "/api/v1/auth/totp",
+    "/api/v1/auth/totp/enrol",
+    "/api/v1/auth/machine",
+    "/api/v1/auth/machine/jwt",
+];
+
 /// What is counted in memory since the start.
 #[derive(Default)]
 pub struct Counters {
@@ -47,7 +59,7 @@ impl Counters {
             _ => 0,
         };
         self.requests[kind][result].fetch_add(1, Relaxed);
-        if result == 1 && path.starts_with("/api/v1/auth/") {
+        if result == 1 && SIGN_IN.contains(&path) {
             self.sign_ins_refused.fetch_add(1, Relaxed);
         }
     }
@@ -313,5 +325,25 @@ fn open(app: &App, text: &mut Text) {
     if let Ok(s) = rustix::fs::statvfs(&app.config.data_dir) {
         let free = s.f_bavail.saturating_mul(s.f_frsize);
         text.gauge("sv_disk_free_bytes", "Free space where the data is.", free);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// docs/tests/watch.md, ME11.
+    #[test]
+    fn only_sign_in_routes_count_as_refused_sign_ins() {
+        let counted = Counters::default();
+        for path in ["me", "step-up", "logout", "methods", "saml/start"] {
+            counted.answered(&format!("/api/v1/auth/{path}"), false, 401);
+        }
+        assert_eq!(counted.sign_ins_refused.load(Relaxed), 0);
+        for path in SIGN_IN {
+            counted.answered(path, false, 401);
+            counted.answered(path, false, 204);
+        }
+        assert_eq!(counted.sign_ins_refused.load(Relaxed), 7);
     }
 }

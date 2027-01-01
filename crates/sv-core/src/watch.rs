@@ -1,13 +1,13 @@
 //! What is watched while secrets are read: a deleted secret that is still asked for, and unusual reading
 //! (docs/tests/watch.md, DR and UR). Nothing here refuses or delays a read. The memory is bounded; a read changes
 //! it only in memory, and [`Vault::watch_save`] writes what changed.
-use crate::engine::{Tx, lock};
+use crate::engine::{Engine, Need, Tx, lock};
 use crate::secrets::SecretRec;
-use crate::{AuditEvent, Context, Error, KvOp, Result, SecretBytes, TimeMs, Vault};
+use crate::{AuditEvent, Context, Error, KvOp, Result, SecretBytes, Vault};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use sv_types::watch::{Notice, NoticeKind};
-use sv_types::{ActorKind, Outcome};
+use sv_types::{ActorKind, Outcome, TimeMs};
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
@@ -26,12 +26,25 @@ const NOTICES: usize = 500;
 const PAIRS: usize = 10_000;
 
 const ROWS: &str = "watch";
+/// Each kind of notice has a row of its own: this, a colon and the kind.
 const NOTICE_ROW: &str = "notices";
 const PAIR_ROW: &str = "pairs";
 const PERSON: &str = "i:";
 /// A row that nothing changed for so long goes by itself. The rows have an end, so that a write of every minute
 /// makes no record of its own in the audit chain.
 const ROW_LIFE: i64 = 400 * DAY;
+
+/// The row of one kind of notice.
+fn notice_row(kind: NoticeKind) -> String {
+    format!("{NOTICE_ROW}:{kind:?}")
+}
+
+/// The id of a notice stands in the address of a page, and the id of a person may hold any sign.
+fn notice_id(parts: [&str; 3]) -> String {
+    let text = parts.join("\n");
+    let sum = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, text.as_bytes());
+    crate::crypto::hex(&sum.as_ref()[..16])
+}
 
 /// A short key of a secret: the random end of its id.
 fn short(id: &str) -> u64 {
@@ -160,17 +173,15 @@ impl Watch {
                 self.changed.insert(PAIR_ROW.into());
             }
         }
-        let key = format!("deleted:{id}");
+        let key = notice_id(["deleted", id, &who.key()]);
         if !self.notices.contains_key(&key) {
-            self.room_for_a_notice();
+            self.room_for_a_notice(NoticeKind::DeletedRead);
         }
         let new = who.notice(key.clone(), NoticeKind::DeletedRead, now);
         let notice = self.notices.entry(key).or_insert(new);
         notice.count = notice.count.saturating_add(1);
         notice.last_at = now;
-        notice.who_id = who.id.to_owned();
         notice.who = who.name.to_owned();
-        notice.who_kind = who.kind;
         notice.address = who.address.map(str::to_owned);
         notice.secret_id = Some(id.to_owned());
         notice.secret_name = Some(name.to_owned());
@@ -178,7 +189,7 @@ impl Watch {
             // Somebody who marked it as seen looks again.
             (notice.seen_by, notice.seen_at, notice.note) = (None, None, None);
         }
-        self.changed.insert(NOTICE_ROW.into());
+        self.changed.insert(notice_row(NoticeKind::DeletedRead));
         record
     }
 
@@ -240,22 +251,24 @@ impl Watch {
         let day = me.day;
         self.changed.insert(key);
         for (kind, count) in &found {
-            let id = format!("{kind:?}:{}:{day}", who.key());
-            self.room_for_a_notice();
+            let id = notice_id([&format!("{kind:?}"), &who.key(), &day.to_string()]);
+            self.room_for_a_notice(*kind);
             let mut notice = who.notice(id.clone(), *kind, now);
             notice.count = *count as u64;
             self.notices.insert(id, notice);
-            self.changed.insert(NOTICE_ROW.into());
+            self.changed.insert(notice_row(*kind));
         }
         found.into_iter().map(|(kind, _)| kind).collect()
     }
 
-    /// The oldest goes, one that somebody saw before one that nobody saw.
-    fn room_for_a_notice(&mut self) {
-        while self.notices.len() >= NOTICES {
+    /// Each kind has its own places, so that many of one kind push out no other. The oldest goes, one that
+    /// somebody saw before one that nobody saw.
+    fn room_for_a_notice(&mut self, kind: NoticeKind) {
+        while self.notices.values().filter(|n| n.kind == kind).count() >= NOTICES {
             let oldest = self
                 .notices
                 .values()
+                .filter(|n| n.kind == kind)
                 .min_by_key(|n| (n.seen_at.is_none(), n.last_at));
             let Some(gone) = oldest.map(|n| n.id.clone()) else {
                 return;
@@ -268,10 +281,12 @@ impl Watch {
     fn load(&mut self, rows: impl IntoIterator<Item = (String, SecretBytes)>) {
         for (key, value) in rows {
             let read = match key.as_str() {
-                NOTICE_ROW => serde_json::from_slice::<Vec<Notice>>(value.expose()).map(|all| {
-                    let all = all.into_iter().take(NOTICES);
-                    self.notices = all.map(|n| (n.id.clone(), n)).collect();
-                }),
+                _ if key.starts_with(NOTICE_ROW) => {
+                    serde_json::from_slice::<Vec<Notice>>(value.expose()).map(|all| {
+                        let all = all.into_iter().take(NOTICES);
+                        self.notices.extend(all.map(|n| (n.id.clone(), n)));
+                    })
+                }
                 PAIR_ROW => serde_json::from_slice(value.expose()).map(|p| self.pairs = p),
                 _ if key.starts_with(PERSON) => serde_json::from_slice(value.expose()).map(|i| {
                     if self.identities.len() < IDENTITIES {
@@ -292,7 +307,10 @@ impl Watch {
         let changed = std::mem::take(&mut self.changed);
         let rows = changed.into_iter().filter_map(|key| {
             let value = match key.as_str() {
-                NOTICE_ROW => serde_json::to_vec(&self.notices.values().collect::<Vec<_>>()).ok(),
+                _ if key.starts_with(NOTICE_ROW) => {
+                    let of_kind = self.notices.values().filter(|n| notice_row(n.kind) == key);
+                    serde_json::to_vec(&of_kind.collect::<Vec<_>>()).ok()
+                }
                 PAIR_ROW => serde_json::to_vec(&self.pairs).ok(),
                 _ => match self.identities.get(&key) {
                     Some(i) => serde_json::to_vec(i).ok(),
@@ -339,43 +357,9 @@ impl Tx<'_> {
     }
 }
 
-impl Vault {
-    /// Reads the stored state once. Does nothing while the vault cannot be read.
-    pub fn watch_load(&self) {
-        if lock(&self.shared.watch).loaded {
-            return;
-        }
-        let mut rows = Vec::new();
-        let mut after: Option<String> = None;
-        loop {
-            match self.kv_list(ROWS, after.as_deref(), 500) {
-                Ok(page) => {
-                    let Some(last) = page.last() else { break };
-                    after = Some(last.key.clone());
-                    rows.extend(page.into_iter().map(|r| (r.key, r.value)));
-                }
-                Err(Error::Sealed | Error::NotInitialised) => return,
-                Err(e) => {
-                    tracing::warn!(code = e.code(), "the watch cannot be read; it starts anew");
-                    break;
-                }
-            }
-        }
-        let mut watch = lock(&self.shared.watch);
-        if !watch.loaded {
-            watch.load(rows);
-        }
-    }
-
-    /// Writes what changed since the last call. What cannot be written stays for the next one.
-    pub fn watch_save(&self) -> Result<()> {
-        self.watch_load();
-        let rows = lock(&self.shared.watch).take_changed();
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let ends = Some(self.shared.now() + ROW_LIFE);
-        let keys: Vec<String> = rows.iter().map(|(k, _)| k.clone()).collect();
+impl Watch {
+    /// The changed rows as writes of the store.
+    fn writes(rows: Vec<(String, Option<Vec<u8>>)>, ends: TimeMs) -> Vec<KvOp> {
         let ops = rows.into_iter().map(|(key, value)| {
             let collection = ROWS.to_owned();
             match value {
@@ -383,7 +367,7 @@ impl Vault {
                     collection,
                     key,
                     value: SecretBytes::new(value),
-                    expires_at: ends,
+                    expires_at: Some(ends),
                     expected: None,
                 },
                 None => KvOp::Delete {
@@ -393,8 +377,100 @@ impl Vault {
                 },
             }
         });
+        ops.collect()
+    }
+
+    /// Empties the memory. The count of the reads since the start stays.
+    fn forget(&mut self) {
+        *self = Self {
+            reads: self.reads,
+            ..Self::default()
+        };
+    }
+}
+
+/// One row of the store: its key and value.
+type Row = (String, SecretBytes);
+
+/// All stored rows. None when one page cannot be read: a memory that looks read but is empty would be written over
+/// what is stored.
+fn stored(mut page: impl FnMut(Option<&str>) -> Result<Vec<Row>>) -> Option<Vec<Row>> {
+    let mut rows: Vec<Row> = Vec::new();
+    loop {
+        match page(rows.last().map(|r| r.0.as_str())) {
+            Ok(next) if next.is_empty() => return Some(rows),
+            Ok(next) => rows.extend(next),
+            Err(Error::Sealed | Error::NotInitialised) => return None,
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code(),
+                    "the watch cannot be read; it is tried again"
+                );
+                return None;
+            }
+        }
+    }
+}
+
+impl Engine {
+    /// What changed since the last save, written before the keys go; then the memory is empty. What cannot be
+    /// written is lost.
+    pub(crate) fn watch_last(&mut self) {
+        let rows = {
+            let mut watch = lock(&self.shared.watch);
+            let rows = watch.loaded.then(|| watch.take_changed());
+            watch.forget();
+            rows.unwrap_or_default()
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let ops = Watch::writes(rows, self.shared.now() + ROW_LIFE);
+        let written = self.run_with(Need::Later, |tx| {
+            tx.trusted()?;
+            tx.kv_apply(ops).map(drop)
+        });
+        if let Err(e) = written {
+            tracing::warn!(code = e.code(), "the watch was not saved at sealing");
+        }
+    }
+}
+
+impl Vault {
+    /// Reads the stored state once. Does nothing while the vault cannot be read.
+    pub fn watch_load(&self) {
+        if lock(&self.shared.watch).loaded {
+            return;
+        }
+        let page = |after: Option<&str>| {
+            let page = self.kv_list(ROWS, after, 500)?;
+            Ok(page.into_iter().map(|r| (r.key, r.value)).collect())
+        };
+        let Some(rows) = stored(page) else { return };
+        let mut watch = lock(&self.shared.watch);
+        if !watch.loaded {
+            watch.load(rows);
+        }
+    }
+
+    /// Writes what changed since the last call. What cannot be written stays for the next one.
+    pub fn watch_save(&self) -> Result<()> {
+        self.watch_load();
+        let rows = {
+            let mut watch = lock(&self.shared.watch);
+            // Before the stored state was read, a write would put less in its place.
+            if !watch.loaded {
+                return Ok(());
+            }
+            watch.take_changed()
+        };
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let keys: Vec<String> = rows.iter().map(|(k, _)| k.clone()).collect();
+        let ops = Watch::writes(rows, self.shared.now() + ROW_LIFE);
         let system = Context::system("watch");
-        if let Err(e) = self.kv_write(&system, ops.collect(), Vec::new()) {
+        if let Err(e) = self.kv_write(&system, ops, Vec::new()) {
             lock(&self.shared.watch).changed.extend(keys);
             return Err(e);
         }
@@ -418,7 +494,8 @@ impl Vault {
             notice.seen_by = Some(by);
             notice.seen_at = Some(now);
             notice.note = Some(note.clone());
-            watch.changed.insert(NOTICE_ROW.into());
+            let row = notice_row(notice.kind);
+            watch.changed.insert(row);
         }
         let event = AuditEvent::new("notice.seen", Outcome::Success)
             .target(&target, None)

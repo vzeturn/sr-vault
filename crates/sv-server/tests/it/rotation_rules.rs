@@ -6,6 +6,8 @@ use crate::rotation_open::Bench;
 use crate::signer::{Key, sign};
 use crate::support::{OWNER, PASSWORD};
 use serde_json::{Value, json};
+use sv_core::Context;
+use sv_server::services::link;
 use sv_types::{Capability, SubjectKind};
 
 const MINUTE: i64 = 60_000;
@@ -181,4 +183,30 @@ async fn an_aws_client_switches_the_rotation_off_and_on() {
     );
     body["schedule"]["expression"] = json!("cron(0 8 L * L *)");
     owner.put(&path, &body).await.is(400);
+}
+
+/// docs/tests/rotation.md, 34.
+#[tokio::test]
+async fn a_pause_on_a_stale_link_leaves_the_list_as_it_is() {
+    let b = Bench::new().await;
+    b.ready();
+    let id = b.bound("app_one", 30);
+    let path = format!("/api/v1/secrets/{id}/rotation");
+    b.owner.put(&path, &plan(&b)).await.is(200);
+    let app = b.s.app();
+    let ctx = Context::system("test");
+    let list = || {
+        let all = app.vault.list_secrets(&ctx, &Default::default(), None, 100);
+        all.unwrap().items.into_iter().find(|s| s.id == id)
+    };
+    let meta = list().unwrap();
+    let (read, revision) = link::of(&app, &id).ok().flatten().unwrap();
+
+    // Somebody else wrote the link after it was read.
+    assert!(link::pause_read(&app, &ctx, &meta, (read.clone(), revision + 1)).is_err());
+    assert!(!list().unwrap().rotation.unwrap().paused);
+    assert!(b.s.audit("rotation.pause").is_empty());
+
+    assert!(link::pause_read(&app, &ctx, &meta, (read, revision)).is_ok());
+    assert!(list().unwrap().rotation.unwrap().paused);
 }

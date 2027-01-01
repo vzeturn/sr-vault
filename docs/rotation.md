@@ -27,7 +27,7 @@ The certificate of the server is always checked, against the trusted fingerprint
 
 ## When a password changes
 
-There are two ways to say it, at the secret or by `rotate-secret` of an AWS client. Both set the same thing: the later one counts.
+There are two ways to say it, at the secret or by `rotate-secret` of an AWS client. Both set the same thing: the later one counts. The AWS protocol knows no allowed hours: `rotate-secret` with a number of days alone drops the hours that a person set, so they have to be set at the secret again.
 
 - **Every N days** (1 to 1000) with allowed hours.
 - **An expression** as AWS writes it: `rate(4 hours)`, `rate(30 days)` or `cron(0 2 ? * SUN#1 *)` in UTC, with a window of 1 to 24 hours. The page shows the next three times before it is saved. Rules that AWS refuses are refused here too: less than 4 hours apart, minutes other than 0, a day of the month together with a day of the week.

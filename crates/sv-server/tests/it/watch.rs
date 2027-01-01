@@ -101,12 +101,18 @@ async fn notices_are_for_those_who_may_see_them() {
     assert_eq!(w.s.audit("secret.deleted_read").len(), 2);
 
     let seen = w.owner.get("/api/v1/notices").await.is(200).json();
-    assert_eq!(seen.as_array().map(Vec::len), Some(1), "{seen}");
-    assert_eq!(seen[0]["kind"], "deleted_read", "{seen}");
-    assert_eq!(seen[0]["secret_name"], "erp/db", "{seen}");
-    assert_eq!(seen[0]["count"], 4, "{seen}");
+    // One notice per caller: the application three times, the person once.
+    let list = seen.as_array().unwrap();
+    assert_eq!(list.len(), 2, "{seen}");
+    for n in list {
+        assert_eq!(n["kind"], "deleted_read", "{seen}");
+        assert_eq!(n["secret_name"], "erp/db", "{seen}");
+    }
+    let mut counts: Vec<_> = list.iter().filter_map(|n| n["count"].as_u64()).collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [1, 3], "{seen}");
     let by_admin = w.admin.get("/api/v1/notices").await.is(200).json();
-    assert_eq!(by_admin.as_array().map(Vec::len), Some(1), "{by_admin}");
+    assert_eq!(by_admin.as_array().map(Vec::len), Some(2), "{by_admin}");
     // Bob may read in erp but administers nothing there.
     let by_bob = w.bob.get("/api/v1/notices").await.is(200);
     assert_eq!(by_bob.json(), json!([]));
@@ -230,8 +236,7 @@ async fn the_numbers_are_off_until_an_owner_lets_them_out() {
     let query = format!("{METRICS}?token={token}");
     anyone.get(&query).await.is(401);
     with(&token).get(&query).await.is(401);
-    let reply = with(&token).get(METRICS).await;
-    reply.is(200);
+    let reply = with(&token).get(METRICS).await.is(200);
     let kind = reply.headers["content-type"].to_str().unwrap();
     assert!(kind.starts_with("text/plain; version=0.0.4"), "{kind}");
     let text = String::from_utf8(reply.body.to_vec()).unwrap();
@@ -256,8 +261,7 @@ async fn the_numbers_are_off_until_an_owner_lets_them_out() {
     w.owner.put(METRICS_SETTINGS, &on).await.is(200);
 
     w.owner.post("/api/v1/seal", &json!({})).await.is(200);
-    let reply = with(&token).get(METRICS).await;
-    reply.is(200);
+    let reply = with(&token).get(METRICS).await.is(200);
     let text = String::from_utf8(reply.body.to_vec()).unwrap();
     let values: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
     assert_eq!(values.len(), 2, "{text}");

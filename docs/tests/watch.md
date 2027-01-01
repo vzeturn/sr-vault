@@ -25,6 +25,8 @@ for, numbers for a monitoring system and unusual reading. Nothing here blocks a 
 | DR5 | Attack: a person without rights asks for notices | nothing about the secret |
 | DR6 | The secret is restored or removed | its notice is no longer shown |
 | DR7 | Restart | notices and the hour of each caller are still known |
+| DR8 | Two callers of one deleted secret | one notice for each caller and secret, each with its own name and count |
+| DR9 | A person whose id holds `/`, `?` or `#` | the id of the notice can stand in the address of a page; it can be marked as seen |
 
 ## Numbers (sv-server: metrics.rs, tests/it/watch.rs)
 | # | Case | Expected |
@@ -39,6 +41,7 @@ for, numbers for a monitoring system and unusual reading. Nothing here blocks a 
 | ME8 | Nine networks, a wrong network, on without a network | 400 |
 | ME9 | Settings and token by an auditor, without step-up | refused |
 | ME10 | Settings file damaged or unreadable | off |
+| ME11 | A refused request under `/api/v1/auth/` | counted as a failed sign-in only on a route that signs somebody in |
 
 ## Unusual reading (sv-core: watch.rs, tests/it/watch.rs)
 | # | Case | Expected |
@@ -52,3 +55,6 @@ for, numbers for a monitoring system and unusual reading. Nothing here blocks a 
 | UR7 | Restart | the baseline is kept; nothing is written by a read itself |
 | UR8 | Owner, admin or auditor marks as seen with a note; an operator or a person without role | done and recorded; refused |
 | UR9 | Damaged stored state | the server starts; learning starts again; logged |
+| UR10 | Attack: more notices of one kind than the limit | the notices of another kind stay; each kind has its own limit and its own stored row |
+| UR11 | The storage fails at the first read of the stored state | the memory does not count as read, nothing is written over the stored rows, tried again |
+| UR12 | Sealed | what changed is saved first, then the memory is empty |

@@ -32,11 +32,13 @@ fn a_deleted_secret_gets_one_record_per_caller_and_hour() {
     assert!(!w.deleted_read(&who, &secret(1), "erp/a", T0 + HOUR - 1));
     assert!(w.deleted_read(&who, &secret(1), "erp/a", T0 + HOUR));
     assert!(w.deleted_read(&reader("other", None), &secret(1), "erp/a", T0 + HOUR));
-    let all: Vec<_> = w.notices.values().collect();
-    assert_eq!(
-        (all.len(), all[0].count, all[0].who.as_str()),
-        (1, 4, "other")
-    );
+    let mut all: Vec<_> = w
+        .notices
+        .values()
+        .map(|n| (n.who.as_str(), n.count))
+        .collect();
+    all.sort_unstable();
+    assert_eq!(all, [("app", 3), ("other", 1)]);
 }
 
 #[test]
@@ -167,4 +169,57 @@ fn what_is_stored_is_read_again_and_damage_starts_anew() {
     let mut damaged = Watch::default();
     damaged.load([("i:m:app".to_owned(), SecretBytes::new(b"{".to_vec()))]);
     assert!(damaged.loaded && damaged.read(&new, &secret(0), now).is_empty());
+}
+
+/// DR9: "saml:ISSUER|ID" is the id of a person, and the issuer is an address.
+#[test]
+fn the_id_of_a_notice_can_stand_in_an_address() {
+    let mut w = Watch::default();
+    let who = reader("saml:https://idp.example.test/a?b#c|1", None);
+    w.deleted_read(&who, &secret(1), "erp/a", T0);
+    let id = w.notices.keys().next().unwrap();
+    assert!(id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()));
+}
+
+#[test]
+fn notices_of_one_kind_push_out_no_other() {
+    let (mut w, now) = learnt();
+    let new = reader("app", Some("192.0.2.2"));
+    assert_eq!(w.read(&new, &secret(0), now), [NoticeKind::NewAddress]);
+    for n in 0..NOTICES + 10 {
+        let id = format!("c{n}");
+        w.deleted_read(&reader(&id, None), &secret(n), "x", now + 1);
+    }
+    let of = |kind| w.notices.values().filter(|n| n.kind == kind).count();
+    assert_eq!(of(NoticeKind::NewAddress), 1);
+    assert_eq!(of(NoticeKind::DeletedRead), NOTICES);
+
+    // A row for each kind, and both come back.
+    let stored = w.take_changed();
+    let stored = stored
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, SecretBytes::new(v?))));
+    let mut again = Watch::default();
+    again.load(stored);
+    assert_eq!(again.notices.len(), NOTICES + 1);
+}
+
+#[test]
+fn a_page_that_cannot_be_read_is_no_empty_memory() {
+    let row = |key: &str| (key.to_owned(), SecretBytes::new(Vec::new()));
+    let all = stored(|after| {
+        Ok(match after {
+            None => vec![row("a")],
+            Some("a") => vec![row("b")],
+            _ => Vec::new(),
+        })
+    });
+    assert_eq!(all.map(|r| r.len()), Some(2));
+    assert!(stored(|_| Err(Error::Storage)).is_none());
+    assert!(stored(|_| Err(Error::Sealed)).is_none());
+    let broken_later = stored(|after| match after {
+        None => Ok(vec![row("a")]),
+        Some(_) => Err(Error::Storage),
+    });
+    assert!(broken_later.is_none());
 }

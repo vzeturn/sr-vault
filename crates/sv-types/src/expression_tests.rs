@@ -188,6 +188,8 @@ fn attack_what_the_manual_does_not_name_is_refused() {
         ("cron(0 * 1 * ? *)", Value),
         ("cron(0 1,5 1 * ? *)", Value),
         ("cron(0 0/3 1 * ? *)", TooOften),
+        ("cron(0 0/23 * * ? *)", TooOften),
+        ("cron(0 0/7 * * ? *)", TooOften),
         ("cron(0 0/0 1 * ? *)", Value),
         ("cron(0 0 0 * ? *)", Value),
         ("cron(0 0 32 * ? *)", Value),

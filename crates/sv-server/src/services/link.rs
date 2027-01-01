@@ -495,24 +495,34 @@ pub fn switch_on(
 /// No more changes by the timer. Everything else stays as it is, a change that runs too: it ends by itself, so this
 /// does not wait for it. `false`: there is nothing to switch off.
 pub fn pause(app: &App, ctx: &Context, meta: &SecretMeta) -> Result<bool, Fail> {
-    let Some((mut link, revision)) = of(app, &meta.id)? else {
-        return Ok(false);
-    };
+    match of(app, &meta.id)? {
+        Some(read) => pause_read(app, ctx, meta, read),
+        None => Ok(false),
+    }
+}
+/// As [`pause`], with the link as it was read. The link is written first: when somebody else wrote it meanwhile,
+/// nothing changes, and the list of secrets never says "off" while the timer runs.
+pub fn pause_read(
+    app: &App,
+    ctx: &Context,
+    meta: &SecretMeta,
+    (mut link, revision): (Link, u64),
+) -> Result<bool, Fail> {
     let Some(config) = &mut link.config else {
         return Ok(false);
     };
     config.paused = true;
     let run = run_of(app, &meta.id)?;
+    let event =
+        AuditEvent::new("rotation.pause", Outcome::Success).target(&meta.id, Some(&meta.name));
+    let op = put(LINK, &meta.id, &link, Some(revision))?;
+    app.vault.kv_write(ctx, vec![op], vec![event])?;
     if !run.open()
         && let Some(mut shown) = meta.rotation.clone()
     {
         (shown.paused, shown.next_run) = (true, None);
         app.vault.set_rotation(ctx, &meta.id, Some(shown))?;
     }
-    let event =
-        AuditEvent::new("rotation.pause", Outcome::Success).target(&meta.id, Some(&meta.name));
-    let op = put(LINK, &meta.id, &link, Some(revision))?;
-    app.vault.kv_write(ctx, vec![op], vec![event])?;
     Ok(true)
 }
 pub fn switch_off(app: &App, ctx: &Context, meta: &SecretMeta) -> Result<(), Fail> {

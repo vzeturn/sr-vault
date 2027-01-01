@@ -79,6 +79,14 @@ fn has(mask: u32, bit: i64) -> bool {
     u32::try_from(bit).is_ok_and(|b| mask.checked_shr(b).unwrap_or(0) & 1 == 1)
 }
 
+/// Hours between two starts of the set that are closest, from the last one of a day to the first of the next too.
+fn smallest_gap(hours: u32) -> i64 {
+    let set: Vec<i64> = (0..24).filter(|h| has(hours, *h)).collect();
+    let next = set.iter().skip(1).copied();
+    let next = next.chain(set.first().map(|h| h + 24));
+    set.iter().zip(next).map(|(a, b)| b - a).min().unwrap_or(24)
+}
+
 /// Digits only: no sign, no blank, no endless number.
 fn number(text: &str) -> Result<i64, RuleError> {
     if text.is_empty() || text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
@@ -235,6 +243,10 @@ impl Rule {
             Some(_) => HOURS.mask(hours)?,
             None => 1 << HOURS.value(hours)?,
         };
+        // A step that does not end at midnight brings two starts close together there.
+        if smallest_gap(hours) < SHORTEST_HOURS {
+            return Err(RuleError::TooOften);
+        }
         let (day, months) = (day(date, weekday)?, MONTH.mask(month)?);
         // A fifth one in February comes every 28 years.
         if matches!(day, Day::Nth(_, 5)) && months == 1 << 2 {
@@ -272,20 +284,10 @@ impl Rule {
             When::Hours(n) => *n,
             When::Days(_) => 24,
             When::Cron { hours, .. } => {
-                let set: Vec<i64> = (0..24).filter(|h| has(*hours, *h)).collect();
-                match set[..] {
-                    [only] => 24 - only,
-                    _ => set
-                        .iter()
-                        .zip(
-                            set.iter()
-                                .skip(1)
-                                .copied()
-                                .chain(set.first().map(|h| h + 24)),
-                        )
-                        .map(|(a, b)| b - a)
-                        .min()
-                        .unwrap_or(1),
+                // With one hour a day: the rest of that day.
+                match (hours.count_ones(), i64::from(hours.trailing_zeros())) {
+                    (1, only) => 24 - only,
+                    _ => smallest_gap(*hours),
                 }
             }
         };

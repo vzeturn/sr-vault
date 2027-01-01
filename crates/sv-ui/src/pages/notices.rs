@@ -1,9 +1,9 @@
 //! What somebody should look at: a deleted secret that is still asked for, and unusual reading.
 use crate::api;
 use crate::i18n::t;
+use crate::k;
 use crate::state::app;
 use crate::ui::{Fetch, Job, button, fetch, show, table, tag, when};
-use crate::{k, t};
 use leptos::prelude::*;
 use sv_types::watch::{Notice, NoticeKind, NoticeSeen};
 use sv_types::*;

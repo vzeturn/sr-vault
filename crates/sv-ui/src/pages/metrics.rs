@@ -55,7 +55,7 @@ fn token() -> impl IntoView {
                 let path = "/settings/metrics/token";
                 api::post::<_, MetricsToken>(path, &serde_json::json!({})).await
             },
-            move |r: MetricsToken| shown.set(Some(r.token)),
+            move |mut r: MetricsToken| shown.set(Some(std::mem::take(&mut r.token))),
         );
     };
     view! {

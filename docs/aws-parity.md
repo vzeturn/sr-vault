@@ -218,9 +218,9 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Item | State | Proof or equivalent |
 |---|---|---|
 | Log | done another way | audit records of the vault (core and server tests); not CloudTrail |
-| Metrics | done another way | `GET /api/v1/metrics` in the text form of Prometheus: off until an owner names who may read, with a token; no name of a secret, folder, person or machine (automated test `it::watch`). No run with a real Prometheus; not CloudWatch |
+| Metrics | done another way | `GET /api/v1/metrics` in the text form of Prometheus: off until an owner names who may read, with a token; no name of a secret, folder, person or machine (automated test `it::watch`). The token cannot be removed, only replaced, or the numbers switched off as a whole; behind a reverse proxy the address rule sees only the proxy. No run with a real Prometheus; not CloudWatch |
 | Events on a secret change | done another way | audit records can be forwarded by syslog over TLS; not run here |
-| Alert when a secret to be deleted is still used | done another way | a read of a deleted secret stays refused, with the same answer, and makes the audit record `secret.deleted_read` and a notice on the dashboard (automated tests `it::watch`); no mail and no CloudWatch alarm |
+| Alert when a secret to be deleted is still used | done another way | a read of a deleted secret stays refused, and makes the audit record `secret.deleted_read` and a notice on the dashboard (automated tests `it::watch`); no mail and no CloudWatch alarm |
 | Compliance check | missing | not built |
 | Anomaly detection | done another way | a read from an address not seen for 30 days, or unusually many different secrets in one hour, makes the audit record `secret.unusual_read` and a notice; two fixed rules after 7 days of learning, nothing is blocked (automated tests in `sv-core` and `it::watch`). Not Amazon GuardDuty |
 | Cost | done another way | no cost per secret or call on an own appliance |

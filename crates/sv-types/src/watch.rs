@@ -12,7 +12,7 @@ dto!(
     pub struct Notice {
         id: String,
         kind: NoticeKind,
-        /// The person or machine that read, or tried to; the last one for a deleted secret.
+        /// The person or machine that read, or tried to; one notice per caller and secret for a deleted one.
         who_id: String,
         who: String,
         who_kind: ActorKind,
