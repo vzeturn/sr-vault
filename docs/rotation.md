@@ -1,6 +1,6 @@
 # Automatic rotation of passwords
 
-State of this document: the server side is in place and has run against a real SQL Server 2022 and against PostgreSQL 14, 17 and 18, each in a throw-away container (results below). No other version or edition was run. The screens are part of the release: the page of automatic rotation with its services, and the panel of a secret.
+State of this document: the server side is in place and has run against a real SQL Server 2022 against PostgreSQL 14, 17 and 18 and against a Samba AD domain controller 4.22, each in a throw-away container (results below). No other version or edition was run, and no Windows Server domain controller. The screens are part of the release: the page of automatic rotation with its services, and the panel of a secret.
 
 ## Kinds of service
 
@@ -10,7 +10,9 @@ State of this document: the server side is in place and has run against a real S
 | SQL Server, account changes its own password | no | no |
 | PostgreSQL, changed by a separate rotation role | yes: PostgreSQL 17 (all cases), 14 and 18 (check, trial, rotate now), containers | yes |
 | PostgreSQL, account changes its own password | no | no |
-| MySQL, directory, Linux account, webhook | no | no |
+| Active Directory, changed by a separate rotation account | yes: **Samba AD DC 4.22.11**, container. **Windows Server was not run** | yes |
+| Active Directory, account changes its own password | no | no |
+| MySQL, Linux account, webhook | no | no |
 
 ## How it is set up
 
@@ -135,4 +137,92 @@ for v in 14 18; do
     rotation_pg::check_trial_and_rotate -- --ignored
 done
 docker rm -f -v sv-rot-pg-1 sv-rot-pg-2 sv-rot-pg-14 sv-rot-pg-18
+```
+
+## Active Directory
+
+What ran is a **Samba AD DC 4.22.11** (Debian 13 packages) in a throw-away container with a made-up domain at functional level 4 (2008 R2). **Windows Server was not run**, and no other version of Samba. The commands of the guide on the service form (`New-ADUser`, `dsacls`) were not run either. On Windows Server, the trial of the service is the first proof.
+
+- **LDAPS only, checked.** TLS from the first byte, the certificate held against the trusted fingerprint or CA before anything is sent. No StartTLS, no unencrypted LDAP, no referral is followed. The port is free to choose (636 by default).
+- **The change** is one modify: replace of `unicodePwd`, by a separate rotation account that needs only the right "Reset password" on the users it changes. The account is found by `sAMAccountName` or `userPrincipalName` under `defaultNamingContext`; exactly one entry must match. One account has one name: a domain before a backslash, and a `userPrincipalName` whose first part is not the account name, are refused.
+- **The right cannot be read beforehand.** The check says so (`right_by_trial`, the checklist shows the right as not visible); the trial proves it for the place of the trial account, the first rotation for each account.
+- **Never changed:** `krbtgt`, Administrator and Guest (RID 500, 501, 502), computer, trust and managed service accounts, accounts with `adminCount`, members (also through other groups) of Domain, Enterprise and Schema Admins, Administrators, Account, Backup, Server and Print Operators and Domain Controllers (by SID), the names of the deny list, and the rotation account. The vault cannot rotate its own rotation account here: change that password by hand. An account whose groups or attributes cannot be read is refused.
+- **The previous password keeps working for a while.** A domain controller may accept it after a change (`OldPasswordAllowedPeriod`, 60 minutes by default, for network sign-in), and other domain controllers get the new one by replication. So a passed change does not mean that the old value is dead. The trial notes this (`old_password_lingers`). In the real run the password just replaced was still accepted, and the one from two changes back was not.
+- A connection lost after the modify was sent leaves the outcome unknown: both values may be live, and a domain controller cannot be told to give the change up.
+- A hardened domain may limit who reads `tokenGroups`; the rotation account then gets `missing_right`. Membership of "Windows Authorization Access Group" is the usual repair; it was not tried.
+
+### Proof against a real domain controller
+
+Lines of `crates/sv-rotate/examples/real_ad.rs`, which drives the driver, the checklist, the trial and the rotation engine with a store in memory. Made-up accounts.
+
+| Case | What happened |
+|------|---------------|
+| Check | TLS 1.3, sign-in, version and level, account, policy and clock green; right "not visible" |
+| Trial | all six steps; the old password still accepted (noted) |
+| Rotate now | the new password signs in, the old one **still accepted** |
+| Two accounts in turn | `app-b`, then `app-a`; both sign in |
+| Wrong certificate (another TLS server at that port) | check, change and sign-in refused (`tls_not_trusted` or unreachable); 0 bytes inside TLS, so no bind |
+| No connection | not applied (`unreachable`) |
+| Rotation account without the right | `missing_right` (code 50), the password stays |
+| Administrator, `krbtgt`, a computer, a member of a group inside Domain Admins, the rotation account | refused, their sign-ins unchanged |
+| `*`, `app*`, `app)(objectClass=*`, a backslash, NUL, a foreign `userPrincipalName`, an unknown name | nothing changed |
+| A name with spaces, brackets and letters beyond ASCII; the `userPrincipalName` of an account | changed, signs in |
+| Connection cut after the modify (TCP proxy) | outcome unknown; the server had made the change |
+| Output of the program and log of the server | none of the passwords of the run in them |
+
+Not run against the domain controller: the vault server and its pages in front of it, a CA certificate instead of the fingerprint, disabled, locked, expired and smart card accounts and fine-grained password policies (unit tests only), a second domain controller and replication, a run by schedule, two requests at once, a killed vault process and a client that reads during a rotation (that part of the vault is the same for every kind and ran against SQL Server).
+
+### Running the Active Directory cases
+
+A container with made-up passwords, made fresh for each run; the program changes passwords, so never point it at anything else.
+
+```sh
+dir=$(mktemp -d)
+for n in Administrator svc-rotate svc-norights app app-a app-b app-nested "app (kế toán)" jsmith; do
+  printf '%s=Aa1!%s\n' "$n" "$(openssl rand -hex 16)"
+done > "$dir/logins.txt"
+cat > "$dir/setup.sh" <<'SETUP'
+set -eu
+pass() { sed -n "s/^$1=//p" /setup/logins.txt; }
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq >/dev/null
+apt-get install -y -qq samba samba-ad-dc winbind ldb-tools >/dev/null
+rm -f /etc/samba/smb.conf
+samba-tool domain provision --realm=EXAMPLE.TEST --domain=EXAMPLE --server-role=dc \
+  --dns-backend=SAMBA_INTERNAL --host-name=dc1 --adminpass="$(pass Administrator)" \
+  --option="vfs objects = dfs_samba4 acl_xattr" \
+  --option="acl_xattr:security_acl_name = user.NTACL" >/dev/null 2>&1
+base="DC=example,DC=test"
+samba-tool ou add "OU=Apps,$base"
+for name in svc-rotate svc-norights app app-a app-b app-nested "app (kế toán)" jsmith; do
+  samba-tool user create "$name" "$(pass "$name")" --userou=OU=Apps
+done
+printf 'dn: CN=jsmith,OU=Apps,%s\nchangetype: modify\nreplace: userPrincipalName\nuserPrincipalName: john.smith@example.test\n' \
+  "$base" > /tmp/upn.ldif
+ldbmodify -H /var/lib/samba/private/sam.ldb /tmp/upn.ldif
+samba-tool group add ops-team
+samba-tool group addmembers ops-team app-nested
+samba-tool group addmembers "Domain Admins" ops-team
+samba-tool computer create pc1 --computerou=OU=Apps
+# "Reset password" on the users of one organizational unit, and nothing else.
+sid=$(ldbsearch -H /var/lib/samba/private/sam.ldb "(sAMAccountName=svc-rotate)" objectSid \
+  | sed -n 's/^objectSid: //p')
+samba-tool dsacl set --objectdn="OU=Apps,$base" --action=allow \
+  --sddl="(OA;CIIO;CR;00299570-246d-11d0-a768-00aa006e0529;bf967aba-0de6-11d0-a285-00aa003049e2;$sid)"
+samba --version
+echo "SETUP DONE"
+exec samba --foreground --no-process-group --debug-stdout --option="log level = 1 auth_audit:3"
+SETUP
+docker create --name sv-rot-ad-1 --hostname dc1.example.test -p 127.0.0.1::636 debian:13-slim bash /setup/setup.sh
+docker cp "$dir/." sv-rot-ad-1:/setup
+docker start sv-rot-ad-1
+until docker logs sv-rot-ad-1 2>&1 | grep -q "SETUP DONE"; do sleep 5; done
+export SV_AD_ADDR="$(docker port sv-rot-ad-1 636/tcp)"
+until openssl s_client -connect "$SV_AD_ADDR" </dev/null >/dev/null 2>&1; do sleep 1; done
+export SV_AD_FINGERPRINT="$(openssl s_client -connect "$SV_AD_ADDR" </dev/null 2>/dev/null \
+  | openssl x509 -fingerprint -sha256 -noout | cut -d= -f2)"
+export SV_AD_LOGINS="$dir/logins.txt" SV_AD_CONTAINER=sv-rot-ad-1
+cargo run -p sv-rotate --example real_ad --locked
+docker rm -f -v sv-rot-ad-1
+rm -rf "$dir"
 ```
