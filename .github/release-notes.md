@@ -6,11 +6,10 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **Repaired: the window with the keys of a new application** was built again twice a second. The button that waits for the connection did nothing, and the tick "I have stored these values" went away again.
-- **Repaired: an enrolment code goes to the account that was chosen.** The administrator picks the account from a list. Before, a typed name could mean another account with the same name. The text for a person with a company account names the right way to sign in.
-- The addresses of a new application are marked as needed, as the vault asks for them.
-- **More of the AWS interface.** Tags, version labels, policies of one secret, deletion with a time to restore, filters and batch reads answer to the AWS command line and SDKs. The list of what is met, different and missing is in docs/aws-parity.md.
-- **Way back.** A vault file in which a policy of one secret was stored cannot be opened by a version before this one. Until the first such policy the older version opens it.
+- **Machines without a stored password.** An application can sign in with a signed token of its platform. GitHub Actions and Kubernetes were tried with real tokens. GitLab was tried with made-up tokens only, and no key address of a real issuer was tried. See docs/manual/machines-without-a-password.md.
+- **A machine secret has an end.** The secret id of a new machine ends after 90 days, and its number of uses can be limited.
+- **Certificates by ACME.** The vault can order its certificate from an ACME server that it reaches, and renews it by itself.
+- **Way back.** The first new machine, the first signed token that a machine trusts, or the first sign-in with one changes the vault file, and a version before this one refuses to open it. Make a backup before the update: to go back after that, install the older version and restore the backup.
 
 ## Files
 | File | Purpose |

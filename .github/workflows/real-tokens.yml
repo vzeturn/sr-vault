@@ -1,0 +1,107 @@
+# Case MI9 of docs/tests/sv-server.md: the sign-in without a password with tokens of the real GitHub and of a real
+# Kubernetes in this runner. Started by hand, before a release that touches this sign-in.
+name: real tokens
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  TOKEN_AUDIENCE: https://vault.example
+
+jobs:
+  github:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: containers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      # Before the token, which lives for a few minutes only.
+      - run: cargo test -p sv-server --test it --locked --no-run
+      - name: Sign in with a token of GitHub
+        env:
+          TOKEN_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          umask 077
+          export TOKEN_FILE="$RUNNER_TEMP/token" TOKEN_JWKS="$RUNNER_TEMP/jwks"
+          TOKEN_RULES="$(printf '%s\n' "repository=$GITHUB_REPOSITORY" "ref=$GITHUB_REF" "event_name=$GITHUB_EVENT_NAME")"
+          export TOKEN_RULES
+          curl -sSf "$TOKEN_ISSUER/.well-known/jwks" -o "$TOKEN_JWKS"
+          # curl reads the password of the job from its environment; it stands in no argument and no output.
+          curl -sSf --variable %ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            --expand-header 'Authorization: bearer {{ACTIONS_ID_TOKEN_REQUEST_TOKEN}}' \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$TOKEN_AUDIENCE" | jq -er .value > "$TOKEN_FILE"
+          cargo test -p sv-server --test it token_real --locked -- --ignored
+          rm -f "$TOKEN_FILE"
+
+  kubernetes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: containers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      # Before the token, which lives for a few minutes only.
+      - run: cargo test -p sv-server --test it --locked --no-run
+      - name: Sign in with the token of a pod
+        run: |
+          set -euo pipefail
+          umask 077
+          kind create cluster --wait 120s
+          kubectl version
+          kubectl create namespace my-namespace
+          kubectl -n my-namespace create serviceaccount my-account
+          kubectl -n my-namespace apply -f - <<'POD'
+          apiVersion: v1
+          kind: Pod
+          metadata: { name: app }
+          spec:
+            serviceAccountName: my-account
+            containers:
+              - name: app
+                image: registry.k8s.io/e2e-test-images/busybox:1.29-4
+                command: [sleep, "3600"]
+                volumeMounts:
+                  - { name: vault-token, mountPath: /var/run/srvault, readOnly: true }
+            volumes:
+              - name: vault-token
+                projected:
+                  sources:
+                    - serviceAccountToken:
+                        path: token
+                        audience: https://vault.example
+                        expirationSeconds: 3600
+          POD
+          kubectl -n my-namespace wait --for=condition=Ready pod/app --timeout=180s
+          export TOKEN_FILE="$RUNNER_TEMP/token" TOKEN_JWKS="$RUNNER_TEMP/jwks"
+          TOKEN_ISSUER="$(kubectl get --raw /.well-known/openid-configuration | jq -er .issuer)"
+          export TOKEN_ISSUER TOKEN_RULES="sub=system:serviceaccount:my-namespace:my-account"
+          kubectl get --raw /openid/v1/jwks > "$TOKEN_JWKS"
+          kubectl -n my-namespace exec app -- cat /var/run/srvault/token > "$TOKEN_FILE"
+          cargo test -p sv-server --test it token_real --locked -- --ignored
+          rm -f "$TOKEN_FILE"
+      - if: always()
+        run: kind delete cluster

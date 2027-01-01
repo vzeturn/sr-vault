@@ -632,6 +632,7 @@ Attacks:
 - MI6: the audit has the claim rules as `name=value`, and the SHA-256 of all rules, of the pasted keys and of the CA. Long rules are cut in the text; the hash still changes with the last one.
 - MI7: a second new secret while the old one works is 409 and changes nothing; with overlap 0 it ends every old one.
 - MI8: the first page names the machines in use whose secret ends within 30 days; not disabled ones, not those without an end, and after the end not those that sign in with tokens.
+- MI9 (tests/it/token_real.rs, `.github/workflows/real-tokens.yml`, started by hand): a token that the real GitHub gave to a job, and one that a real Kubernetes gave to a pod: `200` with the right rules; `401 bad_credentials` with another issuer or audience, one wrong rule of several, a changed signature, a day later; the audit does not hold the token.
 - K1 (src/issuer_keys/tests.rs): the list at an address is read over TLS with the pasted CA and kept; no second reading within the hour.
 - K2: an unknown key id reads again, at most once a minute.
 - K3: another CA, plain HTTP, a redirect, more than 256 KiB and a body that is no key list are refused.
