@@ -248,6 +248,8 @@ fn summary(
         last_success: last,
         next_run: next_run(id, link, run, keeps || run.open(), now),
         last_error: run.record.last_error.clone(),
+        rules: Some(config.rules()),
+        paused: config.paused,
     })
 }
 

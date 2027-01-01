@@ -32,6 +32,10 @@ Cases 1 to 5 are in `crates/sv-server/tests/it/rotation.rs`, cases 6 to 9 in `ro
 | 26 | The admin login is refused, other secrets stand still; right again, two presses at once are one run and both secrets end well | `rotation_again.rs`: `again_after_the_rotation_account` (SQL Server) |
 | 27 | An administrator sets a new password where the stored one is refused | `rotation_again.rs`: `an_administrator_sets_a_new_password` (SQL Server) |
 | 28 | Which buttons the page shows after a failed run | unit test `a_run_that_stands_still_can_be_started_again` in `sv-ui` |
+| 29 | Expressions: the examples of AWS, ends of months, leap years, L, W and #; what the manual does not name is refused, also 10,000 signs | unit tests in `crates/sv-types/src/expression_tests.rs` |
+| 30 | One change in each window, tries again inside it, no making up for the past, a damaged expression never starts | unit tests in `crates/sv-rotate/src/schedule.rs` |
+| 31 | Rules of each kind by an AWS client reach the engine and the page; a rule that is none, no right and nothing set up are refused or only stored | `rotation_rules.rs`: `an_aws_client_sets_when_the_rotation_runs` |
+| 32 | Cancel pauses, also twice and when long overdue; `rotate-secret` or saving the page starts it again | `rotation_rules.rs`: `an_aws_client_switches_the_rotation_off_and_on`, unit test `paused_finishes_only_what_was_started` |
 
 ## PostgreSQL
 

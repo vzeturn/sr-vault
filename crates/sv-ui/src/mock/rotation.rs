@@ -3,6 +3,7 @@ use super::answer::{NONE, Out, at, body, ok, page};
 use super::data::{DAY, HOUR, MINUTE, Store};
 use crate::api::Verb;
 use std::collections::BTreeMap;
+use sv_types::expression::Rule;
 use sv_types::*;
 
 #[derive(Default)]
@@ -37,6 +38,8 @@ fn config(service: &str) -> RotationConfig {
         window: Some((19, 2)),
         password_length: 32,
         after_reveal: true,
+        schedule: None,
+        paused: false,
     }
 }
 
@@ -82,6 +85,8 @@ impl Rot {
                     last_success: Some(now - 31 * DAY),
                     next_run: Some(now + 40 * MINUTE),
                     last_error: Some("unreachable".into()),
+                    rules: Some(config("sv-1").rules()),
+                    paused: false,
                 });
                 r.history.insert(
                     m.id.clone(),
@@ -326,15 +331,24 @@ impl Store {
             }
             (Put, "rotation") => {
                 let r: RotationConfig = body(json)?;
-                if !self.rot.bound.contains_key(&id) || !(1..=730).contains(&r.interval_days) {
+                if !self.rot.bound.contains_key(&id) || !(1..=1000).contains(&r.interval_days) {
                     return Err((400, "invalid"));
                 }
+                let next = match &r.schedule {
+                    Some(s) => match Rule::with_window(s) {
+                        Ok((rule, _)) => rule.preview(now, 1).first().copied(),
+                        Err(_) => return Err((400, "invalid")),
+                    },
+                    None => Some(now + i64::from(r.interval_days) * DAY),
+                };
                 self.secrets[i].rotation = Some(RotationSummary {
                     driver: r.driver,
                     state: RotationState::Idle,
                     last_success: None,
-                    next_run: Some(now + i64::from(r.interval_days) * DAY),
+                    next_run: next,
                     last_error: None,
+                    rules: Some(r.rules()),
+                    paused: false,
                 });
                 self.rot.configs.insert(id.clone(), r.clone());
                 let events = self.rot.history.entry(id).or_default();

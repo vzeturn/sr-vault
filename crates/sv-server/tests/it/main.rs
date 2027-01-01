@@ -22,6 +22,7 @@ mod rotation;
 mod rotation_again;
 mod rotation_open;
 mod rotation_pg;
+mod rotation_rules;
 mod rotation_sql;
 mod rotation_ways;
 mod samples;

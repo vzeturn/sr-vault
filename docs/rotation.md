@@ -25,6 +25,19 @@ State of this document: the server side is in place and has run against a real S
 
 The certificate of the server is always checked, against the trusted fingerprint or CA. There is no switch that turns the check off. Allowed hours are stored and applied in UTC.
 
+## When a password changes
+
+There are two ways to say it, at the secret or by `rotate-secret` of an AWS client. Both set the same thing: the later one counts.
+
+- **Every N days** (1 to 1000) with allowed hours.
+- **An expression** as AWS writes it: `rate(4 hours)`, `rate(30 days)` or `cron(0 2 ? * SUN#1 *)` in UTC, with a window of 1 to 24 hours. The page shows the next three times before it is saved. Rules that AWS refuses are refused here too: less than 4 hours apart, minutes other than 0, a day of the month together with a day of the week.
+
+In one window there is one change. A window that was missed (vault sealed, machine off) is not made up for one by one: the next window runs once. A failed change is tried again inside its window, then in the next one. A change that already began is finished at any time, because a server may have its new value.
+
+`cancel-rotate-secret` pauses the timer. The service and the schedule stay at the secret, "rotate now" stays possible, and a change that runs is ended. Saving the schedule at the secret or `rotate-secret` starts the timer again.
+
+**An older version** (0.2701.9 and before) does not know expressions and pauses. It goes by the number of days that is stored beside the expression, the one nearest to it, without the window; and it goes on with a paused secret. When it stores the settings of such a secret, expression and pause are lost. So after going back to such a version, switch rotation off at the secrets that must not change.
+
 ## Accounts that are never rotated
 
 `sa` and every name that starts with `smile` are fixed; nobody can remove them. Administrators can add names (`GET/PUT /api/v1/rotation/denied`). Names are compared without regard to case, spaces, brackets, quotes or a domain. The list is checked when a service or a secret is attached, when rotation is switched on and before every change. The admin login of a service is not held against the list: its password is used to sign in and is never changed.

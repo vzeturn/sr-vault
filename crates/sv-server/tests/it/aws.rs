@@ -231,6 +231,8 @@ async fn ap1_every_operation_and_parameter_answers_and_names_its_errors() {
         last_success: None,
         next_run: None,
         last_error: None,
+        rules: None,
+        paused: false,
     };
     let ctx = Context::system("test");
     let found = done(

@@ -1,6 +1,6 @@
 //! The schedule expressions of AWS Secrets Manager: `rate(10 days)`, `cron(0 8 1 * ? *)`. Always in UTC.
 //! Read here for the server, which follows them, and for the page, which shows the next times before they are saved.
-use crate::TimeMs;
+use crate::{RotationSchedule, TimeMs};
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
@@ -333,6 +333,22 @@ impl Rule {
             after = start;
         }
         starts
+    }
+
+    /// Reads the expression and the length of its window together.
+    pub fn with_window(schedule: &RotationSchedule) -> Result<(Self, u8), RuleError> {
+        let rule = Self::parse(&schedule.expression)?;
+        let hours = rule.window_hours(schedule.hours)?;
+        Ok((rule, hours))
+    }
+
+    /// The distance of the next two starts in days, rounded up.
+    pub fn days_between(&self, now: TimeMs) -> u16 {
+        let [first, second] = self.preview(now, 2)[..] else {
+            return 1;
+        };
+        let days = (second - first).saturating_add(24 * HOUR - 1) / (24 * HOUR);
+        u16::try_from(days.clamp(1, LONGEST_DAYS)).unwrap_or(1)
     }
 
     /// The first start after `after`. A rate counts from `last`.
