@@ -65,7 +65,7 @@ fn view(x: GroupStatus, reload: Callback<()>) -> impl IntoView {
             ok,
             read,
             view! {
-                {field("group-hours", k!(out.hours), hours).number().view()}
+                {field("group-hours", k!(out.hours), hours).number().required().view()}
                 {problem(move || (!ok()).then_some(k!(out.hours_bad)))}
             },
             reload,

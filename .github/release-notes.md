@@ -58,7 +58,10 @@ These parts are in work and switched off. The interface does not show them, and 
 - Updates and network settings in the browser: both are done at the console of the machine
 
 ## Known limits
-- Passwords are rotated on SQL Server, PostgreSQL and Active Directory. The list of accounts that are never rotated has no page yet, only the API.
+- Passwords are rotated on SQL Server, PostgreSQL, MySQL, MariaDB, Active Directory and Linux. The list of accounts that are never rotated has no page yet, only the API.
+- Who approves a change of a service needs the right to reveal its secret.
+- The signed audit file that is sent every month has no command of its own to check it; the manual says what is in it.
+- docs/results.md says what was tried for this version, with numbers, and what was not.
 - One signed export of the audit log holds at most 256 MiB. Forward the log to another machine if you expect more.
 - When an owner links a Microsoft account whose name differs, another owner with a directory account has to confirm it.
 

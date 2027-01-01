@@ -119,7 +119,7 @@ fn settings(x: &OutsideView, saved: Callback<()>) -> impl IntoView + use<> {
                 {check("outside-enabled", k!(out.enabled), enabled, None)}
                 <p class="hint">{t!(out.readable)}</p>
                 {field("outside-host", k!(out.host), host).mono().view()}
-                {field("outside-port", k!(out.port), port).number().view()}
+                {field("outside-port", k!(out.port), port).number().required().view()}
                 {problem(move || (!port_ok()).then_some(k!(out.port_bad)))}
                 {field("outside-user", k!(out.user), user).mono().view()}
                 {field("outside-directory", k!(out.directory), directory).mono().hint(k!(out.directory_hint)).view()}

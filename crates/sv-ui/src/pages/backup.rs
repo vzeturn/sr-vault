@@ -76,10 +76,10 @@ pub fn page() -> impl IntoView {
                 read,
                 view! {
                     {check("backup-daily", k!(bak.daily), daily, None)}
-                    {field("backup-time", k!(bak.time), time).mono().view()}
+                    {field("backup-time", k!(bak.time), time).mono().required().view()}
                     <p class="hint">{in_local}</p>
                     {problem(move || (!time_ok()).then_some(k!(bak.time_bad)))}
-                    {field("backup-keep", k!(bak.keep), keep).hint(k!(bak.keep_hint)).view()}
+                    {field("backup-keep", k!(bak.keep), keep).required().hint(k!(bak.keep_hint)).view()}
                     {problem(move || (!keep_ok()).then_some(k!(bak.keep_bad)))}
                 },
             )}
