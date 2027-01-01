@@ -15,6 +15,7 @@ mod bak;
 mod chg;
 mod code;
 mod ctl;
+mod dev;
 mod help;
 mod live;
 mod machine;
@@ -41,6 +42,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             acme::ALL,
             bak::ALL,
             code::ALL,
+            dev::ALL,
             ctl::ALL,
             help::ALL,
             live::ALL,

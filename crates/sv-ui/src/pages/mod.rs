@@ -10,6 +10,7 @@ pub mod changes;
 pub mod config_changes;
 pub mod controls;
 pub mod dashboard;
+pub mod developers;
 pub mod evidence;
 pub mod guide;
 pub mod guide_sign_in;

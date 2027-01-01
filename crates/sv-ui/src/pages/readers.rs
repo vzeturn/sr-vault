@@ -118,7 +118,7 @@ fn events(list: Vec<SecretUse>, more: bool) -> impl IntoView {
     }
 }
 
-fn event(e: SecretUse) -> impl IntoView {
+pub(crate) fn event(e: SecretUse) -> impl IntoView {
     let good = e.outcome == Outcome::Success;
     let label = what(&e);
     let reason = (!good).then(|| why(e.why.as_deref().unwrap_or_default()));

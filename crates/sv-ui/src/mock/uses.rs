@@ -68,7 +68,7 @@ impl Store {
             },
             why: why.map(Into::into),
         };
-        let events = if readers.is_empty() {
+        let mut events = if readers.is_empty() {
             Vec::new()
         } else {
             vec![
@@ -77,6 +77,14 @@ impl Store {
                 event(9, false, "auth.machine", Some("address_not_allowed")),
             ]
         };
+        if let Some(me) = &self.me {
+            events.push(SecretUse {
+                who_id: me.id.clone(),
+                who: me.display.clone(),
+                kind: ActorKind::User,
+                ..event(30, true, "secret.reveal", None)
+            });
+        }
         ok(&SecretUses {
             readers,
             events,

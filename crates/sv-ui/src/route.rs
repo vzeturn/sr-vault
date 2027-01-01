@@ -12,6 +12,8 @@ pub enum Route {
         id: Option<String>,
     },
     Approvals,
+    /// How an application reads a secret safely.
+    Developers,
     Machines,
     Rotation,
     Audit,
@@ -79,6 +81,7 @@ impl Route {
     pub fn part(&self) -> Option<Part> {
         match self {
             Route::Rotation => Some(Part::Rotation),
+            Route::Developers => Some(Part::Samples),
             Route::Readiness(_) => Some(Part::Readiness),
             Route::NetworkConfirm(_) => Some(Part::Network),
             Route::Restore => Some(Part::Restore),
@@ -104,6 +107,7 @@ impl Route {
                 id: (!rest.is_empty()).then_some(rest),
             },
             "approvals" => Route::Approvals,
+            "developers" => Route::Developers,
             "machines" => Route::Machines,
             "rotation" => Route::Rotation,
             "audit" => Route::Audit,
@@ -131,6 +135,7 @@ impl Route {
                 format!("#/secrets{id}{}", query(&[("folder", folder)]))
             }
             Route::Approvals => "#/approvals".into(),
+            Route::Developers => "#/developers".into(),
             Route::Machines => "#/machines".into(),
             Route::Rotation => "#/rotation".into(),
             Route::Audit => "#/audit".into(),
@@ -159,6 +164,7 @@ impl Route {
             Route::Dashboard | Route::SignInFailed => "dashboard",
             Route::Secrets { .. } => "secrets",
             Route::Approvals => "approvals",
+            Route::Developers => "developers",
             Route::Machines => "machines",
             Route::Rotation => "rotation",
             Route::Audit => "audit",
