@@ -37,6 +37,7 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,
 pub mod admin;
 pub mod control;
 pub mod microsoft;
+pub mod password;
 pub mod readiness;
 pub mod recovery;
 pub mod review;

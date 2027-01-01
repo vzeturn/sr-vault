@@ -658,6 +658,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "Mật khẩu cần ít nhất 14 ký tự và không được chứa tên đăng nhập.",
     ),
     (
+        "The password is easy to guess: common words, rows of keys and repeated parts do not count.",
+        "Mật khẩu dễ đoán: từ thông dụng, dãy phím liền nhau và phần lặp lại không được tính.",
+    ),
+    (
         "give at least one address range",
         "Hãy nhập ít nhất một dải địa chỉ được phép kết nối.",
     ),

@@ -5,6 +5,7 @@ use crate::support::{OPEN_LONG_ENOUGH_MS, OWNER, PASSWORD, Server, clock, config
 use redb::backends::InMemoryBackend;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use sv_auth::clock::ManualClock;
 use sv_core::{AuditEvent, Context, Options, Vault};
 use sv_server::config::Config;
 use sv_server::state::App;
@@ -32,9 +33,18 @@ pub fn ldap() -> Value {
         "user_filter": "(sAMAccountName={user})", "group_base_dn": "" })
 }
 
-async fn start(change: impl FnOnce(&mut Config), set: impl FnOnce(&mut Hooks)) -> Server {
+/// The server of these tests with other settings and another time.
+pub async fn start_as(change: impl FnOnce(&mut Config), clock: Arc<ManualClock>) -> Server {
+    start(change, |_| {}, clock).await
+}
+
+async fn start(
+    change: impl FnOnce(&mut Config),
+    set: impl FnOnce(&mut Hooks),
+    clock: Arc<ManualClock>,
+) -> Server {
     let dir = tempfile::tempdir().unwrap();
-    let (mut config, clock) = (config(&dir), clock());
+    let mut config = config(&dir);
     change(&mut config);
     let mut hooks = hooks(&clock);
     hooks.directory = Some(Arc::new(Directory));
@@ -66,10 +76,10 @@ impl World {
         Self::with(|_| {}).await
     }
     pub async fn with(change: impl FnOnce(&mut Config)) -> Self {
-        Self::on(start(change, |_| {}).await).await
+        Self::on(start_as(change, clock()).await).await
     }
     pub async fn hooked(set: impl FnOnce(&mut Hooks)) -> Self {
-        Self::on(start(|_| {}, set).await).await
+        Self::on(start(|_| {}, set, clock()).await).await
     }
     /// Fills a new server. It needs the directory of these tests.
     pub async fn on(s: Server) -> Self {
