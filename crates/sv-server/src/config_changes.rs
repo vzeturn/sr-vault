@@ -550,9 +550,14 @@ mod tests {
     /// CC9
     #[test]
     fn every_setting_with_a_put_is_in_the_list() {
+        // The documents name what one person may do alone; a file of the brand has a record of its own.
+        const APART: [&str; 2] = [
+            "/api/v1/settings/auto-unseal",
+            "/api/v1/settings/brand/assets/{slot}",
+        ];
         for route in crate::routes::all() {
             let setting = route.path.starts_with("/api/v1/settings/");
-            if setting && route.method == Method::PUT && !route.path.ends_with("/assets/{slot}") {
+            if setting && route.method == Method::PUT && !APART.contains(&route.path) {
                 let known = KINDS.iter().any(|(_, path)| *path == route.path);
                 assert!(known, "{}", route.path);
             }
