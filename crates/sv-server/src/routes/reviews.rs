@@ -70,7 +70,7 @@ fn load(app: &App, id: &str) -> Result<Review, Fail> {
 }
 
 /// The newest first.
-fn all(app: &App) -> Result<Vec<Review>, Fail> {
+pub(crate) fn all(app: &App) -> Result<Vec<Review>, Fail> {
     let rows = app.vault.kv_list(COLLECTION, None, KEPT)?;
     let mut out = rows
         .iter()
@@ -405,7 +405,7 @@ fn put_settings(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 /// One field of the table for a spreadsheet: quoted, and never read as a formula, also by one that splits at ";".
-pub(super) fn cell(text: &str) -> String {
+pub(crate) fn cell(text: &str) -> String {
     let mut out = String::from("\"");
     let mut first = true;
     for c in text.chars() {

@@ -139,6 +139,7 @@ impl Store {
             waiting: self.restore.is_some(),
             given: self.restore.unwrap_or(0),
             done: self.second.away > 0,
+            drill: false,
         }
     }
 
@@ -365,6 +366,7 @@ impl Store {
                 ]
             },
             recent: self.audit.iter().take(8).cloned().collect(),
+            chain_check: (!empty).then(|| self.chain_check()),
         }
     }
 

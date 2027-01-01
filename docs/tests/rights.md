@@ -101,6 +101,9 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/restore/new` | everybody | no | Before the setup only, with the code of the setup. | `no_route_opens_without_the_right_session` |
 | `POST /api/v1/restore/shares` | everybody | no | Takes the shares. An administrator has none of them by their role. | `a_backup_with_other_shares_is_not_taken_over_a_vault_in_use` |
 | `GET /api/v1/recovery/unproven` | owner | no | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/drills` | owner, auditor | no | Reads only: numbers of the drills, never a value. | `only_an_owner_with_a_second_factor_starts_a_drill` |
+| `POST /api/v1/drills` | owner | yes | Closed. The drill takes the shares, which an administrator has not by their role. | `only_an_owner_with_a_second_factor_starts_a_drill` |
+| `PUT /api/v1/settings/drill` | owner | yes | Closed. | `a_drill_is_asked_for_by_the_schedule` |
 | `POST /api/v1/recovery/confirm` | owner | yes | Closed: it makes old rights valid again. | `the_owner_confirms_or_removes_what_the_list_shows` |
 | `POST /api/v1/recovery/remove` | owner | yes | Closed. | `the_owner_confirms_or_removes_what_the_list_shows` |
 | `POST /api/v1/unseal` | everybody | no | Takes the shares. An administrator has none of them by their role. | `after_a_restart_the_shares_open_the_vault` |
@@ -174,6 +177,8 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /` | AWS key | no | The signature, then the grants of the machine. | `every_operation_is_checked_and_recorded` |
 | `GET /api/v1/audit` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
 | `GET /api/v1/audit/verify` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/audit/check` | owner, auditor | no | Reads only: the last check by the vault. | `the_chain_is_checked_once_a_day_and_an_old_check_is_a_warning` |
+| `GET /api/v1/separation` | owner, auditor | no | Reads only: who holds what. Nothing is changed. | `rights_that_should_not_be_in_one_hand_are_listed` |
 | `POST /api/v1/audit/export` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
 
 ## The console of the machine and what happens by itself

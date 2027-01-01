@@ -263,6 +263,7 @@ pub struct App {
     pub backups: crate::backup::Backups,
     /// The last check of the audit chain found damage.
     pub chain_damaged: AtomicBool,
+    pub controls: crate::controls::Controls,
     /// Requests since the start.
     pub requests: AtomicU64,
     /// The process cannot go on safely and must be started again.
@@ -291,6 +292,8 @@ pub fn lasting() -> Vec<String> {
         withdrawals::COLLECTION,
         restore::REVIEW.0,
         phase::COLLECTION,
+        crate::controls::CHAIN.0,
+        crate::drill::COLLECTION,
     ];
     let own = own.map(str::to_owned).into_iter();
     own.chain(authstore::LASTING.map(authstore::collection))
@@ -340,6 +343,7 @@ impl App {
             appliance: Default::default(),
             backups: crate::backup::Backups::default(),
             chain_damaged: AtomicBool::new(false),
+            controls: crate::controls::Controls::default(),
             requests: AtomicU64::new(0),
             restart: Notify::new(),
             auth: Slot::default(),

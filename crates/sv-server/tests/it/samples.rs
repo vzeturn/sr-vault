@@ -17,6 +17,8 @@ pub struct World {
     pub admin: Person,
     /// Has "reveal" on erp, and no role.
     pub bob: Person,
+    /// The shares of this vault.
+    pub shares: Vec<String>,
 }
 
 /// Password of the account that looks people up in the directory.
@@ -62,7 +64,7 @@ impl World {
     /// Fills a new server. It needs the directory of these tests.
     pub async fn on(s: Server) -> Self {
         let code = s.setup_code();
-        s.set_up().await;
+        let shares = s.set_up().await;
         let idp = Idp::new();
         let app = s.app();
         let ctx = Context::system("test");
@@ -84,6 +86,7 @@ impl World {
             owner,
             admin,
             bob,
+            shares,
         }
     }
 }

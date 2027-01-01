@@ -698,3 +698,21 @@ Tests: crates/sv-server/tests/it/auto_unseal.rs with a made-up TPM; crates/sv-ap
 | RV4 | A right that changed since the review began is asked again, also after "keep"; the same old request twice is refused twice. Attack: taken away and given again, wider: the new one is asked too |
 | RV5 | Not finished while a line is open; finished is final; the dashboard says when the next one is due |
 | RV6 | Attack: a formula in a note or name. The table for a spreadsheet holds it as text |
+
+## Control evidence (controls.rs, drill.rs, separation.rs, evidence.rs)
+- V1 The chain is checked by the schedule once a day: result and time are kept, shown on the audit page and the first page, and
+  are an audit record. A second look within the day does nothing. A sealed vault is left alone.
+- V2 A broken chain, no check at all, or one older than 48 h (or from the future) is a warning.
+- V3 The result of the schedule does not close the setup of an empty vault.
+- V4 Drill: owner with step-up; administrator, person without a role and machine are refused. No backup: refused.
+- V5 Drill with enough shares: counts of secrets, versions, grants, accounts and audit records; a record and an audit record;
+  the vault in use is unchanged; no file of the drill is left.
+- V6 Wrong share: refused, the drill still waits. Damaged file: failed record, nothing left. Too little room: failed record.
+- V7 A second drill while one waits, and a drill while a restore waits: refused. Vault sealed in the middle: stops, nothing
+  left. A stop of the process in the middle: the next start removes what it left.
+- V8 Drill schedule 0 (off, default), 30, 90, 180 days; anything else refused; overdue is a warning on the first page.
+- V9 Separation: each rule with its person; an administrator is refused; no line for a clean vault with two owners.
+- V10 Evidence: owner and auditor with step-up; administrator, person without a role and machine refused; period from the
+  future, reversed or over 400 days refused; a name that is a formula is guarded in every table; the SHA-256 list and the
+  signature fit; no secret value in the file; an audit record.
+- V11 Retention: default 7 years, 400 days to 10 years; it removes no record; a disk that will not hold it is a warning.

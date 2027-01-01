@@ -382,6 +382,9 @@ dto!(
         given: u8,
         /// The server starts again with the restored vault.
         done: bool,
+        /// What waits is a drill: it replaces nothing.
+        #[serde(default)]
+        drill: bool,
     }
 );
 dto!(
