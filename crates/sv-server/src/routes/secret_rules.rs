@@ -66,6 +66,14 @@ fn rules(app: &App, req: &Req, on: &SecretMeta) -> Result<Response, Fail> {
 }
 
 /// Writes or takes away the rules, on top of the revision that the writer has read and of no other.
+/// A change on top of another person's change, said as such.
+pub(super) fn changed(e: sv_core::Error) -> Fail {
+    match e {
+        sv_core::Error::StaleRevision => Fail::conflict_because(CHANGED),
+        other => other.into(),
+    }
+}
+
 fn write(
     app: &App,
     req: &Req,
@@ -77,10 +85,7 @@ fn write(
     let done = app
         .vault
         .set_resource_policy_at(&req.ctx, &on.id, policy, machines, Some(expected));
-    match done {
-        Err(sv_core::Error::StaleRevision) => Err(Fail::conflict_because(CHANGED)),
-        other => Ok(other.map(drop)?),
-    }
+    done.map(drop).map_err(changed)
 }
 
 fn read(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {

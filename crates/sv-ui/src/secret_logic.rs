@@ -35,3 +35,15 @@ pub fn list_query(usual: &[(&str, &str)], tag: &str, words: &str, removed: bool)
     ]);
     query(&all)
 }
+
+/// What the dialog of "use this version again" says beside the usual sentence.
+pub fn use_again_notes(stages: &[String], rotated: bool) -> Vec<crate::i18n::L> {
+    let mut notes = Vec::new();
+    if stages.iter().any(|s| s == "AWSPENDING") {
+        notes.push(crate::k!(life.use_never));
+    }
+    if rotated {
+        notes.push(crate::k!(life.use_service));
+    }
+    notes
+}

@@ -27,7 +27,7 @@ struct Form {
     label: RwSignal<String>,
     key: RwSignal<String>,
     value: RwSignal<String>,
-    incomplete: RwSignal<bool>,
+    refused: RwSignal<Option<NotAdded>>,
 }
 
 impl Form {
@@ -39,7 +39,7 @@ impl Form {
             label: RwSignal::new("AWSCURRENT".to_owned()),
             key: RwSignal::new(String::new()),
             value: RwSignal::new(String::new()),
-            incomplete: RwSignal::new(false),
+            refused: RwSignal::new(None),
         }
     }
 
@@ -54,19 +54,24 @@ impl Form {
     }
 }
 
-pub fn section(id: &str) -> impl IntoView + use<> {
+pub fn section(id: &str, updated: Callback<()>) -> impl IntoView + use<> {
     let path = StoredValue::new(format!("/secrets/{}/rules", crate::util::enc(id)));
     let rules = fetch::<Rules>(move || path.get_value());
     view! {
         <section>
             <h3>{t!(rules.tab)}</h3>
             {notice("info", t!(rules.note))}
-            {show(rules, move |r| shown(path, r, rules))}
+            {show(rules, move |r| shown(path, r, rules, updated))}
         </section>
     }
 }
 
-fn shown(path: StoredValue<String>, r: Rules, rules: Fetch<Rules>) -> impl IntoView {
+fn shown(
+    path: StoredValue<String>,
+    r: Rules,
+    rules: Fetch<Rules>,
+    updated: Callback<()>,
+) -> impl IntoView {
     let job = Job::new();
     let removing = RwSignal::new(false);
     let editing = RwSignal::new(!r.readable);
@@ -94,14 +99,15 @@ fn shown(path: StoredValue<String>, r: Rules, rules: Fetch<Rules>) -> impl IntoV
             move |_| {
                 app().say(true, k!(rules.saved));
                 rules.reload();
+                updated.run(());
             },
         );
     };
     let add = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         let written = add_rule(old.get_value().as_deref(), &form.rule());
-        form.incomplete.set(written.is_none());
-        if let Some(policy) = written {
+        form.refused.set(written.as_ref().err().copied());
+        if let Ok(policy) = written {
             save(policy);
         }
     };
@@ -127,6 +133,7 @@ fn shown(path: StoredValue<String>, r: Rules, rules: Fetch<Rules>) -> impl IntoV
                 removing.set(false);
                 app().say(true, k!(rules.removed));
                 rules.reload();
+                updated.run(());
             },
         );
     });
@@ -144,7 +151,10 @@ fn shown(path: StoredValue<String>, r: Rules, rules: Fetch<Rules>) -> impl IntoV
                     (Kind::Tag, k!(rules.not_tag)),
                 ])}
                 {inputs(form, r.machines)}
-                {move || form.incomplete.get().then(|| notice("warn", t!(rules.incomplete)))}
+                {move || form.refused.get().map(|why| notice("warn", match why {
+                    NotAdded::Unfit => t!(rules.incomplete),
+                    NotAdded::Twice => t!(rules.twice),
+                }))}
                 <div class="section-tools">
                     <button type="submit" class="btn small" disabled=move || job.busy.get()>{t!(rules.add)}</button>
                 </div>

@@ -55,9 +55,12 @@ fn version(req: &Req) -> Result<u32, Fail> {
 }
 
 fn change(app: &App, req: &Req, on: &SecretMeta, stage: &str, put: bool) -> Result<Response, Fail> {
-    let s =
-        app.vault
-            .console_stage(&req.ctx, &on.id, version(req)?, stage, put, req.expected()?)?;
+    // Without the revision that the screen showed, a person would change what they have not seen.
+    let seen = req.expected()?.ok_or_else(Fail::invalid)?;
+    let s = app
+        .vault
+        .console_stage(&req.ctx, &on.id, version(req)?, stage, put, Some(seen))
+        .map_err(secret_rules::changed)?;
     tagged(ok(&s.meta)?, &s.revision.to_string())
 }
 

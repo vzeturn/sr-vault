@@ -250,6 +250,9 @@ dto!(
         rotation: Option<RotationSummary>,
         /// What the caller may do with this secret.
         allowed: Vec<Capability>,
+        /// The revision that was read. A change names it in If-Match.
+        #[serde(default)]
+        revision: u64,
     }
 );
 shut_dto!(

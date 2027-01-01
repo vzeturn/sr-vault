@@ -6,21 +6,28 @@ use sv_types::{RuleCondition, RuleFinding, RuleStatement};
 pub fn sentence(t: &Texts, s: &RuleStatement) -> String {
     let r = &t.rules;
     let names = s.machines.join(", ");
-    let who = match (s.except, s.everybody || s.machines.is_empty()) {
-        (true, _) => fill(r.s_except, &[("names", &names)]),
-        (false, true) => r.s_every.to_owned(),
-        (false, false) => fill(r.s_named, &[("names", &names)]),
+    let all = s.everybody || s.machines.is_empty();
+    // "Every machine may not" can be read as "not every machine may": a refusal names nobody or somebody.
+    let (form, who) = match (s.deny, s.except, all) {
+        (true, true, _) => (r.s_only, names.clone()),
+        (true, false, true) => (r.s_none, String::new()),
+        (true, false, false) => (r.s_deny, fill(r.s_named, &[("names", &names)])),
+        (false, true, _) => (r.s_allow, fill(r.s_except, &[("names", &names)])),
+        (false, false, true) => (r.s_allow, r.s_every.to_owned()),
+        (false, false, false) => (r.s_allow, fill(r.s_named, &[("names", &names)])),
     };
     let reads = ["GetSecretValue", "BatchGetSecretValue"];
     let what = if s.actions.iter().any(|a| a == "*") {
         if s.deny { r.a_any } else { r.a_every }.to_owned()
-    } else if !s.actions.is_empty() && s.actions.iter().all(|a| reads.contains(&a.as_str())) {
+    } else if s.actions.iter().any(|a| a == reads[0])
+        && s.actions.iter().all(|a| reads.contains(&a.as_str()))
+    {
         r.a_read.to_owned()
     } else {
         fill(r.a_other, &[("names", &s.actions.join(", "))])
     };
-    let form = if s.deny { r.s_deny } else { r.s_allow };
-    let mut out = fill(form, &[("who", &who), ("what", &what)]);
+    // One pass of `fill`: names that hold "{what}" stay as they are.
+    let mut out = fill(form, &[("who", &who), ("what", &what), ("names", &who)]);
     for (at, c) in s.conditions.iter().enumerate() {
         out.push(' ');
         if at > 0 {

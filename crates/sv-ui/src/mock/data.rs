@@ -424,6 +424,30 @@ pub fn hash(n: u64) -> String {
         .collect()
 }
 
+/// A secret as it is before its first input.
+pub fn blank(id: String, kind: SecretKind, sensitivity: Sensitivity, now: i64) -> SecretMeta {
+    SecretMeta {
+        id,
+        name: String::new(),
+        kind,
+        sensitivity,
+        description: String::new(),
+        fields: vec![],
+        tags: BTreeMap::new(),
+        current_version: 0,
+        created_at: now,
+        updated_at: now,
+        expires_at: None,
+        deleted_at: None,
+        purge_at: None,
+        require_reason: false,
+        require_approval: false,
+        rotation: None,
+        revision: 1,
+        allowed: vec![],
+    }
+}
+
 fn secret(i: usize, r: &Row, now: i64) -> SecretMeta {
     let (
         name,
@@ -462,6 +486,7 @@ fn secret(i: usize, r: &Row, now: i64) -> SecretMeta {
         purge_at: None,
         require_reason,
         require_approval,
+        revision: 1,
         rotation: None,
         // Its values stay hidden, but it may be changed: a change of it waits for approval.
         allowed: if name == "web/thanh-toan/webhook" {

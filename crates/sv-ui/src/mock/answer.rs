@@ -482,25 +482,8 @@ impl Store {
                 }
                 let id = format!("s-{}", self.number() % 100_000);
                 let base = self.secrets.first().cloned();
-                let mut new = SecretMeta {
-                    id,
-                    name: String::new(),
-                    kind: r.kind,
-                    sensitivity: r.sensitivity,
-                    description: String::new(),
-                    fields: vec![],
-                    tags: BTreeMap::new(),
-                    current_version: 0,
-                    created_at: now,
-                    updated_at: now,
-                    expires_at: None,
-                    deleted_at: None,
-                    purge_at: None,
-                    require_reason: false,
-                    require_approval: false,
-                    rotation: None,
-                    allowed: base.map(|b| b.allowed).unwrap_or_default(),
-                };
+                let mut new = super::data::blank(id, r.kind, r.sensitivity, now);
+                new.allowed = base.map(|b| b.allowed).unwrap_or_default();
                 change(&mut new, r, now);
                 self.secrets.push(new.clone());
                 ok(&new)

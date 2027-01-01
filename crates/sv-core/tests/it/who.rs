@@ -279,3 +279,26 @@ fn ru3_a_refused_text_says_why_and_where() {
         assert!(Policy::finding(text).is_some(), "{text}");
     }
 }
+
+#[test]
+fn ru11_a_rule_about_the_batch_call_is_told() {
+    let rig = Rig::new();
+    let (s, known) = world(&rig);
+    let policy = r#"{"Statement":{"Effect":"Deny","Principal":"*","Action":"secretsmanager:BatchGetSecretValue","Resource":"*"}}"#;
+    rig.v()
+        .set_resource_policy(
+            &user("ann"),
+            &s.meta.id,
+            Some(policy.into()),
+            BTreeMap::new(),
+        )
+        .unwrap();
+    let who = rig.v().who_may(&user("ann"), &s.meta.id, &known).unwrap();
+    let row = who.rows.iter().find(|r| r.subject == "m-1").unwrap();
+    let taken: Vec<_> = row
+        .taken
+        .iter()
+        .map(|t| (t.action.as_str(), t.always))
+        .collect();
+    assert_eq!(taken, [("BatchGetSecretValue", true)]);
+}

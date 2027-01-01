@@ -7,7 +7,12 @@ use crate::ui::{Job, button, dialog, when};
 use crate::{k, t};
 use leptos::prelude::*;
 
-pub fn dialog_for(path: String, close: Callback<()>, done: Callback<()>) -> impl IntoView {
+pub fn dialog_for(
+    path: String,
+    revision: u64,
+    close: Callback<()>,
+    done: Callback<()>,
+) -> impl IntoView {
     let job = Job::new();
     let days = RwSignal::new(*WAIT_DAYS.end());
     let path = StoredValue::new(path);
@@ -17,7 +22,7 @@ pub fn dialog_for(path: String, close: Callback<()>, done: Callback<()>) -> impl
         job.run(
             move || async move {
                 let at = format!("{}?days={}", path.get_value(), days.get_untracked());
-                api::delete(&at).await
+                api::delete_seen(&at, revision).await
             },
             move |()| {
                 app().say(true, k!(secret_removed));

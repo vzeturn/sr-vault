@@ -14,6 +14,8 @@ catalogue! {
     use_again: "Dùng lại phiên bản này" | "Use this version again";
     use_title: "Dùng lại phiên bản này?" | "Use this version again?";
     use_text: "Ứng dụng sẽ đọc giá trị của phiên bản này. Phiên bản đang dùng được giữ lại với nhãn AWSPREVIOUS." | "Applications will read the value of this version. The one in use now is kept as AWSPREVIOUS.";
+    use_never: "Giá trị này chưa bao giờ được dùng." | "This value was never in use.";
+    use_service: "Mật khẩu tại dịch vụ không được đổi." | "The password at the service is not changed.";
     used: "Đã chuyển sang phiên bản đã chọn." | "The chosen version is in use.";
     label_add: "Thêm nhãn" | "Add label";
     label_name: "Tên nhãn" | "Name of the label";

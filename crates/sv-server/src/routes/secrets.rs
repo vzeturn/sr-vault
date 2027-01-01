@@ -220,16 +220,16 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let old = meta(app, req)?;
     guard(app, req, &old, Capability::Manage, "secret.delete")?;
-    match req.query("days") {
+    // A caller that names no revision removes as before.
+    let gone = match req.query("days") {
         Some(days) => {
             let days = days.parse().map_err(|_| Fail::invalid())?;
             app.vault
-                .delete_within(&req.ctx, &old.id, days, req.expected()?)?
+                .delete_within(&req.ctx, &old.id, days, req.expected()?)
         }
-        None => app
-            .vault
-            .delete_secret(&req.ctx, &old.id, req.expected()?)?,
+        None => app.vault.delete_secret(&req.ctx, &old.id, req.expected()?),
     };
+    gone.map_err(secret_rules::changed)?;
     link::deleted(app, &old.id);
     done()
 }

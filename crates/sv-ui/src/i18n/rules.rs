@@ -10,6 +10,7 @@ catalogue! {
     only_machines: "Chỉ những máy này được đọc" | "Only these machines may read";
     only_networks: "Chỉ được đọc từ những mạng này" | "Reading only from these networks";
     only_label: "Chỉ được đọc phiên bản mang nhãn này" | "Only the version with this label may be read";
+    twice: "Quy tắc này đã có. Hãy sửa hoặc xóa quy tắc đó trước." | "This rule is there already. Change or remove it first.";
     not_tag: "Không được đọc khi có thẻ này" | "No reading while this tag is set";
     machines: "Máy được đọc" | "Machines that may read";
     networks: "Địa chỉ hoặc dải mạng, cách nhau bằng dấu cách" | "Addresses or networks, separated by spaces";
@@ -32,7 +33,9 @@ catalogue! {
     s_every: "Mọi máy" | "Every machine";
     s_except: "Mọi máy trừ {names}" | "Every machine except {names}";
     s_named: "Máy {names}" | "Machine {names}";
-    s_deny: "{who} không được {what} bí mật này" | "{who} may not {what} this secret";
+    s_deny: "{who} không được {what} bí mật này" | "{who} must not {what} this secret";
+    s_none: "Không máy nào được {what} bí mật này" | "No machine may {what} this secret";
+    s_only: "Ngoài {names}, không máy nào được {what} bí mật này" | "No machine except {names} may {what} this secret";
     s_allow: "{who} được {what} bí mật này" | "{who} may {what} this secret";
     a_read: "đọc" | "read";
     a_any: "thao tác gì với" | "do anything with";
@@ -43,7 +46,7 @@ catalogue! {
     c_net: "từ {v}" | "from {v}";
     c_net_not: "từ ngoài {v}" | "from outside {v}";
     c_label: "khi phiên bản mang nhãn {v}" | "when the version carries the label {v}";
-    c_label_not: "khi phiên bản mang một nhãn khác {v}" | "when the version carries a label other than {v}";
+    c_label_not: "khi phiên bản không mang nhãn {v}" | "when the version does not carry the label {v}";
     c_tag: "khi thẻ {k} là {v}" | "when the tag {k} is {v}";
     c_tag_not: "khi thẻ {k} không phải {v}" | "when the tag {k} is not {v}";
     c_like: "theo mẫu {v}" | "like {v}";

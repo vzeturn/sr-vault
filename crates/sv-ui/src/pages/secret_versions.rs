@@ -4,9 +4,9 @@ use crate::forms::{dialog_end, field};
 use crate::i18n::{fill, tx};
 use crate::icons::{Icon, icon};
 use crate::labels;
-use crate::secret_logic::own_label;
+use crate::secret_logic::{own_label, use_again_notes};
 use crate::state::{app, may};
-use crate::ui::{Fetch, Job, confirm, dialog, icon_text, show, when};
+use crate::ui::{Fetch, Job, confirm_with, dialog, icon_text, show, when};
 use crate::{k, t};
 use leptos::prelude::*;
 use sv_types::*;
@@ -25,16 +25,18 @@ pub fn section(
     let write = may(m, Capability::Write) && m.deleted_at.is_none();
     let base = StoredValue::new(format!("/secrets/{}/versions", crate::util::enc(&m.id)));
     let job = Job::new();
-    let using = RwSignal::new(None::<u32>);
+    // What was shown: every change names it, so nobody changes what they have not seen.
+    let (revision, rotated) = (m.revision, m.rotation.is_some());
+    let using = RwSignal::new(None::<(u32, bool)>);
     let labelling = RwSignal::new(None::<u32>);
     let act = Callback::new(move |()| {
-        let Some(v) = using.get_untracked() else {
+        let Some((v, _)) = using.get_untracked() else {
             return;
         };
         job.run(
             move || async move {
                 let at = format!("{}/{v}/current", base.get_value());
-                api::post::<_, SecretMeta>(&at, &()).await
+                api::post_seen::<_, SecretMeta>(&at, &(), revision).await
             },
             move |_| {
                 using.set(None);
@@ -48,7 +50,7 @@ pub fn section(
         job.run(
             move || async move {
                 let at = format!("{}/{version}/labels", base.get_value());
-                api::post::<_, SecretMeta>(&at, &body.get_value()).await
+                api::post_seen::<_, SecretMeta>(&at, &body.get_value(), revision).await
             },
             move |_| updated.run(()),
         );
@@ -62,6 +64,7 @@ pub fn section(
                     {list.into_iter().map(|v| {
                         let n = v.version;
                         let current = v.stages.iter().any(|s| s == "AWSCURRENT");
+                        let pending = v.stages.iter().any(|s| s == "AWSPENDING");
                         view! {
                             <li>
                                 <b>{move || fill(tx().version_n, &[("n", &n.to_string())])}</b>
@@ -79,7 +82,7 @@ pub fn section(
                                 }).collect_view()}
                                 {write.then(|| view! {
                                     <div class="section-tools">
-                                        {(!current).then(|| icon_text("btn small", Icon::Rotate, k!(life.use_again), move || using.set(Some(n))))}
+                                        {(!current).then(|| icon_text("btn small", Icon::Rotate, k!(life.use_again), move || using.set(Some((n, pending)))))}
                                         {icon_text("btn small", Icon::Plus, k!(life.label_add), move || labelling.set(Some(n)))}
                                     </div>
                                 })}
@@ -89,9 +92,12 @@ pub fn section(
                 </ol>
             })}
         </section>
-        {move || using.get().map(|_| confirm(k!(life.use_title), k!(life.use_text), k!(life.use_again), job,
-            Callback::new(move |()| using.set(None)), act))}
-        {move || labelling.get().map(|n| add(base.get_value(), n,
+        {move || using.get().map(|(_, pending)| {
+            let stages: &[String] = if pending { &["AWSPENDING".to_owned()] } else { &[] };
+            confirm_with(k!(life.use_title), k!(life.use_text), use_again_notes(stages, rotated),
+                k!(life.use_again), job, Callback::new(move |()| using.set(None)), act)
+        })}
+        {move || labelling.get().map(|n| add(base.get_value(), n, revision,
             Callback::new(move |()| labelling.set(None)),
             Callback::new(move |()| { labelling.set(None); updated.run(()); })))}
     }
@@ -107,7 +113,13 @@ fn remover(name: String, take: impl Fn(String) + Send + Sync + 'static) -> impl 
     }
 }
 
-fn add(base: String, version: u32, close: Callback<()>, done: Callback<()>) -> impl IntoView {
+fn add(
+    base: String,
+    version: u32,
+    revision: u64,
+    close: Callback<()>,
+    done: Callback<()>,
+) -> impl IntoView {
     let job = Job::new();
     let name = RwSignal::new(String::new());
     let at = StoredValue::new(format!("{base}/{version}/labels"));
@@ -119,7 +131,7 @@ fn add(base: String, version: u32, close: Callback<()>, done: Callback<()>) -> i
         });
         job.run(
             move || async move {
-                api::post::<_, SecretMeta>(&at.get_value(), &body.get_value()).await
+                api::post_seen::<_, SecretMeta>(&at.get_value(), &body.get_value(), revision).await
             },
             move |_| done.run(()),
         );

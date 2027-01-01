@@ -93,6 +93,7 @@ impl SecretRec {
                 require_approval: self.require_approval,
                 rotation: self.rotation.clone(),
                 allowed: allowed.into_iter().collect(),
+                revision: self.revision,
             },
         }
     }

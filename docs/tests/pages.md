@@ -25,3 +25,9 @@ Core: `crates/sv-core/tests/it/who.rs`. Server: `crates/sv-server/tests/it/secre
 | RU6 | (server) An unknown machine, a resource of another secret and a deleted secret are refused, nothing is stored |
 | RU7 | (console) The forms build texts that the core accepts: only these machines, only from these networks, only this label, not by tag; each is added to the statements that are there; a text that cannot be read is not overwritten |
 | RU8 | (server) Two screens read, one saves: the save and the removal of the other get 409 and change nothing; a change that names no revision, or not a number, is refused |
+| RU9 | A version with AWSCURRENT and a label of its own is still read under "only this label"; a version without the wanted label is refused; a positive label test keeps its meaning |
+| RU10 | The same form used twice joins its names (build-1 and build-2 read, build-3 does not; the same for networks); another label is refused "This rule is there already. Change or remove it first."; the same label adds nothing |
+| RU11 | A rule about the batch call alone is told as a call, not as "read"; "Who has rights" lists it; "No machine may ..." for everybody, "must not" for the rest |
+| CS1 | (console) A statement is said as a sentence in both languages; a value is shown as it is |
+| CS2 | (console) A finding says where it is; every refusal of a text is said in Vietnamese |
+| SL8 | (console) The dialog of "use again" says that an AWSPENDING value was never in use and that the password at the service is not changed |

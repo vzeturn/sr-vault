@@ -21,9 +21,10 @@ pub struct Candidate {
 const ACTION: &str = "secret.who";
 
 /// The operations that a resource policy can keep a machine from, and the right each of them needs.
-const OPERATIONS: [(&str, Capability); 8] = [
+const OPERATIONS: [(&str, Capability); 9] = [
     ("DescribeSecret", Capability::List),
     ("GetSecretValue", Capability::Use),
+    ("BatchGetSecretValue", Capability::Use),
     ("PutSecretValue", Capability::Write),
     ("UpdateSecret", Capability::Write),
     ("UpdateSecretVersionStage", Capability::Write),

@@ -228,10 +228,9 @@ impl Condition {
                     })
                 };
                 match key {
-                    Key::Stage => match ask.stages.is_empty() {
-                        true => *not,
-                        false => ask.stages.iter().any(|s| matches(s) != *not),
-                    },
+                    // A negated test holds only when no label of the version matches: a version that has the
+                    // wanted label and one more is not another one.
+                    Key::Stage => ask.stages.iter().any(|s| matches(s)) != *not,
                     Key::Tag(tag) => ask.tags.get(tag).is_some_and(|v| matches(v)) != *not,
                 }
             }

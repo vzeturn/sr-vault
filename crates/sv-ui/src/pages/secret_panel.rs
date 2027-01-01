@@ -1,7 +1,7 @@
 //! One secret: values, facts, versions, rotation.
 use crate::api::{self, Verb};
 use crate::forms::segmented;
-use crate::i18n::t;
+use crate::i18n::{fill, t, tx};
 use crate::icons::Icon;
 use crate::labels;
 use crate::live::{Place, refresh, watching};
@@ -161,7 +161,7 @@ fn details(
         {segmented(k!(code.tab_what), at, tabs)}
         {move || (at.get() == Tab::Code).then(|| meta.with_value(|m| view! { {use_in_code::section(m)} {readers::section(m)} }))}
         {move || (at.get() == Tab::Versions).then(|| meta.with_value(|m| secret_versions::section(m, versions, updated)))}
-        {move || (at.get() == Tab::Rules).then(|| meta.with_value(|m| secret_rules::section(&m.id)))}
+        {move || (at.get() == Tab::Rules).then(|| meta.with_value(|m| secret_rules::section(&m.id, updated)))}
         {move || (at.get() == Tab::Who).then(|| meta.with_value(|m| secret_who::section(&m.id)))}
         <div class="panel-part" hidden=move || at.get() != Tab::Details>
         {m.deleted_at.is_none().then(|| view! { <section><h3>{t!(values)}</h3>{reveal::fields(&m)}</section> })}
@@ -187,6 +187,7 @@ fn details(
             Callback::new(move |()| editing.set(false)),
             Callback::new(move |_| { editing.set(false); updated.run(()); })))}
         {move || removing.get().then(|| secret_delete::dialog_for(path.get_value(),
+            meta.with_value(|m| m.revision),
             Callback::new(move |()| removing.set(false)),
             Callback::new(move |()| { removing.set(false); updated.run(()); close.run(()); })))}
         {move || (on(Part::Rotation) && rotating.get()).then(|| rotation_edit::dialog_for(meta.get_value(),
