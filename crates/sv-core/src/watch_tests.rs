@@ -98,11 +98,15 @@ fn many_secrets_in_one_hour() {
         [NoticeKind::ManySecrets]
     );
     assert!(w.read(&who, &secret(AT_LEAST + 1), now).is_empty());
-    // 22 a day for eight days of which one: the mean raises the limit.
+    // One such day among nine leaves the mean low: the next day has the same limit and a notice of its own.
     let next = now + DAY;
-    for n in 0..AT_LEAST + 1 {
+    for n in 0..AT_LEAST {
         assert!(w.read(&who, &secret(n), next).is_empty(), "{n}");
     }
+    assert_eq!(
+        w.read(&who, &secret(AT_LEAST), next),
+        [NoticeKind::ManySecrets]
+    );
 }
 
 #[test]
@@ -177,8 +181,9 @@ fn the_id_of_a_notice_can_stand_in_an_address() {
     let mut w = Watch::default();
     let who = reader("saml:https://idp.example.test/a?b#c|1", None);
     w.deleted_read(&who, &secret(1), "erp/a", T0);
-    let id = w.notices.keys().next().unwrap();
-    assert!(id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()));
+    let ids: Vec<&String> = w.notices.keys().collect();
+    assert_eq!(ids.len(), 1);
+    assert!(ids[0].len() == 32 && ids[0].chars().all(|c| c.is_ascii_hexdigit()));
 }
 
 #[test]
