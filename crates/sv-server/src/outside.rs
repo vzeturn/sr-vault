@@ -207,9 +207,9 @@ pub fn save(
         .detail("user", &s.user)
         .detail("host_key", &s.host_key);
     let mut ops = vec![settings::op(SETTINGS, s)?, settings::op(SECRET, &h)?];
-    // Another place has none of the files yet, and is worth a try at once.
+    // Another place has none of the files yet, and is worth a try at once. Another host key is a server built again.
     let mut state = state(app)?;
-    if !same || old.directory != s.directory {
+    if !same || (&old.directory, &old.host_key) != (&s.directory, &s.host_key) {
         state = State::default();
     }
     (state.failures, state.next_at, state.last_error) = (0, 0, None);
@@ -452,8 +452,14 @@ fn internal(step: &'static str, f: &Fail) -> Failed {
 fn current(app: &App, run: &OutsideSettings) -> Result<bool, Fail> {
     let s = stored(app)?;
     Ok(s.enabled
-        && (&s.host, s.port, &s.user, &s.directory)
-            == (&run.host, run.port, &run.user, &run.directory))
+        && (&s.host, s.port, &s.user, &s.directory, &s.host_key)
+            == (
+                &run.host,
+                run.port,
+                &run.user,
+                &run.directory,
+                &run.host_key,
+            ))
 }
 
 /// Writes only for a run that is still current. False: it is not, and nothing was written.

@@ -12,9 +12,24 @@ use sv_server::error::Fail;
 use sv_server::outside::{Sink, due, failing, note_failure, save, send, view};
 use sv_server::state::App;
 use sv_types::outside::OutsidePut;
+use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncSeek, AsyncSeekExt as _};
 
 const DAY: i64 = 86_400_000;
+
+/// On the third day of a month: no test crosses the end of a month that it does not mean.
+async fn started() -> Server {
+    let s = Server::start().await;
+    let day = || {
+        OffsetDateTime::from_unix_timestamp(s.now() / 1000)
+            .unwrap()
+            .day()
+    };
+    while day() != 3 {
+        s.clock.advance(DAY);
+    }
+    s
+}
 
 /// Saved without a second person.
 fn alone(_: Change<'_, OutsidePut>) -> Result<Step, Fail> {
@@ -105,7 +120,7 @@ async fn the_owner_sets_the_target_and_no_secret_comes_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn bad_places_and_the_vault_itself_are_refused() {
-    let s = Server::start().await;
+    let s = started().await;
     let owner = s.owner().await;
     for (host, directory) in [
         ("files.example.test", "in/../../etc"),
@@ -125,7 +140,7 @@ async fn bad_places_and_the_vault_itself_are_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn backups_go_oldest_first_and_a_failure_waits_longer_each_time() {
-    let s = Server::start().await;
+    let s = started().await;
     let owner = s.owner().await;
     assert_eq!(
         set(&s, &owner, &target("files.example.test", "in")).await,
@@ -177,7 +192,7 @@ fn verifies(file: &[u8]) -> u64 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn months_are_archived_in_order_and_once() {
-    let s = Server::start().await;
+    let s = started().await;
     let owner = s.owner().await;
     assert_eq!(
         set(&s, &owner, &target("files.example.test", "in")).await,
@@ -246,7 +261,7 @@ impl Sink for Moves {
 /// S6
 #[tokio::test(flavor = "multi_thread")]
 async fn another_target_or_switching_off_ends_a_run_without_a_note() {
-    let s = Server::start().await;
+    let s = started().await;
     // Sets the vault up. The settings are saved directly: a sign-in does not last a month.
     s.owner().await;
     let first = target("files.example.test", "in");
@@ -281,6 +296,25 @@ async fn another_target_or_switching_off_ends_a_run_without_a_note() {
     let names = files.names();
     let months = names.iter().filter(|n| n.ends_with(".jsonl")).count();
     assert_eq!((names.len(), months), (3, 1), "{names:?}");
+}
+
+/// S10
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_built_again_gets_all_files_again() {
+    let s = started().await;
+    let owner = s.owner().await;
+    let mut body = target("files.example.test", "in");
+    assert_eq!(set(&s, &owner, &body).await, 200);
+    backup(&s);
+    send(s.app(), &Files::default()).await.unwrap();
+    body["host_key"] = json!("ssh-ed25519 SHA256:anotherOneForATest");
+    // The same server still has the same password.
+    body["password"] = Value::Null;
+    assert_eq!(set(&s, &owner, &body).await, 200);
+    assert!(view(s.app()).unwrap().has_password);
+    let files = Files::default();
+    send(s.app(), &files).await.unwrap();
+    assert_eq!(files.names().len(), 1);
 }
 
 /// A server that never takes the file of the first name that it sees, until it is repaired.
@@ -322,7 +356,7 @@ impl Sink for Stuck {
 /// S7
 #[tokio::test(flavor = "multi_thread")]
 async fn one_file_that_cannot_be_sent_holds_no_other_back() {
-    let s = Server::start().await;
+    let s = started().await;
     let owner = s.owner().await;
     let there = target("files.example.test", "in");
     assert_eq!(set(&s, &owner, &there).await, 200);
@@ -345,7 +379,7 @@ async fn one_file_that_cannot_be_sent_holds_no_other_back() {
 /// S8
 #[tokio::test(flavor = "multi_thread")]
 async fn sign_in_with_the_key_and_no_key_is_an_error_and_not_the_password() {
-    let s = Server::start().await;
+    let s = started().await;
     let owner = s.owner().await;
     let mut body = target("files.example.test", "in");
     body["by_key"] = json!(true);
@@ -360,7 +394,7 @@ async fn sign_in_with_the_key_and_no_key_is_an_error_and_not_the_password() {
 /// S9, a try that waits
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failure_noted_while_the_clock_ran_ahead_holds_nothing_back() {
-    let s = Server::start().await;
+    let s = started().await;
     let owner = s.owner().await;
     let there = target("files.example.test", "in");
     assert_eq!(set(&s, &owner, &there).await, 200);
@@ -380,7 +414,7 @@ async fn a_failure_noted_while_the_clock_ran_ahead_holds_nothing_back() {
 /// S9, the months
 #[tokio::test(flavor = "multi_thread")]
 async fn the_months_go_on_after_a_clock_that_ran_ahead() {
-    let s = Server::start().await;
+    let s = started().await;
     let owner = s.owner().await;
     let there = target("files.example.test", "in");
     assert_eq!(set(&s, &owner, &there).await, 200);

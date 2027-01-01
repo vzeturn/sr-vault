@@ -1,6 +1,6 @@
 # ADR 0011: key sign-in for the copies outside the machine
 
-Status: proposed, for the owner to accept. An amendment of ADR 0010.
+Status: accepted by the project session, 2027-01-01. An amendment of ADR 0010. D1 to D10 stay as they are.
 
 ## Context
 The vault sends backups and month files of the audit records to an SFTP server of the customer (docs/outside-copies.md).

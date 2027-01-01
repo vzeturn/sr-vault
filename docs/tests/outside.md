@@ -41,6 +41,7 @@ Old data and a wrong clock: S9.
   failure; the new target then gets all files
 - S7 a file that cannot be sent is noted, the others go on, the failure counts once for a run and stays while it sticks
 - S8 sign-in with the key and no key stored: an error, never the password
+- S10 another host key under the same name is a server built again: it gets all files again; the password stays
 - S9 a clock that ran ahead and was set back: a try that waits is due, and the months go on
 - G9 after a check that changed nothing the directory is asked again after minutes, growing up to the interval; the time
   of the last good check stays
