@@ -1,6 +1,6 @@
 //! Changes of the settings: before and after side by side, putting an old value back, and the decision of a second
 //! person. The list is on the page of the audit, what waits on that of the approvals.
-use crate::api::{self, Verb};
+use crate::api;
 use crate::forms::check;
 use crate::i18n::{L, fill, t, tx};
 use crate::icons::Icon;

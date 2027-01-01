@@ -2,7 +2,7 @@
 //! be refused. tests/owner_only.rs holds the list against docs/tests/rights.md.
 
 /// The settings that a form of the pages saves and only an owner may save.
-pub const OWNER_ONLY: [&str; 8] = [
+pub const OWNER_ONLY: [&str; 9] = [
     "/directory-check",
     "/outside",
     "/settings/access-requests",
@@ -10,6 +10,7 @@ pub const OWNER_ONLY: [&str; 8] = [
     "/settings/metrics",
     "/settings/saml",
     "/settings/second-person",
+    "/settings/sso",
     "/settings/syslog",
 ];
 
