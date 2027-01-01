@@ -558,8 +558,8 @@ const SENTENCES: &[(&str, &str)] = &[
         "Đây không phải danh sách khóa ký của Microsoft cho tổ chức này.",
     ),
     (
-        "Nobody with this name has signed in yet. The person has to try once, then the vault knows the account.",
-        "Chưa có ai đăng nhập bằng tên này. Người đó cần thử đăng nhập một lần, sau đó Kho mới biết tài khoản.",
+        "The vault knows no account of this name. Type it as the list of people shows it, a domain account often as name@domain. Somebody who is not in the list has to try to sign in once.",
+        "Kho không có tài khoản nào tên này. Hãy gõ đúng tên như trong danh sách Người dùng, tài khoản miền thường có dạng ten@mien. Ai chưa có trong danh sách thì cần thử đăng nhập một lần.",
     ),
     (
         "More than one account has this name. Use the id of the account from the audit.",

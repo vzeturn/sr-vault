@@ -1,0 +1,67 @@
+//! Words for the actions in the audit log that are not named elsewhere. Used by `actions.rs`.
+
+catalogue! {
+    []
+    grp_access: "Yêu cầu quyền" | "Requests for access";
+    acc_ask: "Xin quyền truy cập" | "Asked for access";
+    acc_decide: "Trả lời yêu cầu quyền truy cập" | "Answered a request for access";
+    acc_grant: "Cấp quyền theo yêu cầu" | "Gave the requested access";
+    acc_withdraw: "Rút yêu cầu quyền truy cập" | "Withdrew a request for access";
+    grp_review: "Rà soát quyền" | "Reviews of rights";
+    grp_service: "Dịch vụ" | "Services";
+    grp_directory: "Danh bạ" | "Directory";
+    grp_outside: "Bản sao ở máy khác" | "Copies on another machine";
+    saml: "Đăng nhập qua SAML" | "Signed in through SAML";
+    aws_policy: "Quy tắc cho máy chặn một yêu cầu" | "A rule for machines refused a request";
+    drill: "Diễn tập khôi phục" | "Restore drill";
+    drill_start: "Bắt đầu diễn tập khôi phục" | "Started a restore drill";
+    cred_check: "Thử tài khoản và mật khẩu" | "Checked an account and its password";
+    dir_gone: "Tài khoản không còn trong danh bạ" | "The account is gone from the directory";
+    dir_check: "Đối chiếu với danh bạ" | "Compared with the directory";
+    dir_groups: "Nhóm trong danh bạ đã thay đổi" | "Groups changed in the directory";
+    dir_owner: "Giữ lại chủ cuối cùng" | "Kept the last owner";
+    machine_secret: "Cấp lại mã bí mật cho máy" | "New secret for a machine";
+    metrics: "Đổi thiết lập số đo" | "Changed the metrics settings";
+    metrics_token: "Tạo mã đọc số đo" | "New token for the metrics";
+    notice: "Đánh dấu đã xem cảnh báo" | "Marked a notice as seen";
+    out_copy: "Chép bản sao lưu ra máy khác" | "Copied a backup to another machine";
+    out_key: "Hỏi khóa của máy chủ nhận bản sao" | "Asked for the key of the server for copies";
+    out_test: "Kiểm tra nơi nhận bản sao" | "Tested the place for copies";
+    rev_grant: "Đổi quyền khi rà soát" | "Changed a right in a review";
+    rev_decide: "Quyết định khi rà soát quyền" | "Decided in a review of rights";
+    rev_finish: "Kết thúc rà soát quyền" | "Finished a review of rights";
+    rev_start: "Bắt đầu rà soát quyền" | "Started a review of rights";
+    rot_denied: "Đổi danh sách tài khoản không được đổi mật khẩu" | "Changed the list of accounts that are never rotated";
+    consumers: "Xem nơi dùng bí mật" | "Read where a secret is used";
+    deleted_read: "Đọc một bí mật đã xóa" | "Read a deleted secret";
+    force_delete: "Xóa hẳn bí mật ngay" | "Deleted a secret at once";
+    policy: "Đặt quy tắc cho máy" | "Set a rule for machines";
+    policy_check: "Kiểm tra quy tắc cho máy" | "Checked a rule for machines";
+    policy_delete: "Bỏ quy tắc cho máy" | "Removed a rule for machines";
+    purge_due: "Xóa hẳn bí mật đã hết hạn giữ" | "Deleted secrets for good at the end of their time";
+    rot_read: "Xem lịch đổi mật khẩu" | "Read the rotation schedule";
+    rot_rules: "Đổi quy tắc đổi mật khẩu" | "Changed the rotation rules";
+    rot_step: "Một bước đổi mật khẩu" | "A step of a rotation";
+    unusual: "Đọc bí mật khác thường" | "Unusual reading of a secret";
+    uses: "Xem ai đã dùng bí mật" | "Read who used a secret";
+    who: "Xem ai có quyền trên bí mật" | "Read who has rights on a secret";
+    windows: "Tính lại thời gian giữ bí mật đã xóa" | "Started the keeping time of deleted secrets again";
+    svc_check: "Kiểm tra dịch vụ" | "Checked a service";
+    svc_create: "Thêm dịch vụ" | "Added a service";
+    svc_delete: "Xóa dịch vụ" | "Removed a service";
+    svc_probe: "Hỏi khóa hoặc chứng chỉ của dịch vụ" | "Asked a service for its key or certificate";
+    svc_trial: "Đổi thử mật khẩu" | "Trial rotation";
+    svc_trial_end: "Kết thúc đổi thử mật khẩu" | "Trial rotation ended";
+    svc_trust: "Tin khóa hoặc chứng chỉ của dịch vụ" | "Trusted the key or certificate of a service";
+    svc_trust_changed: "Khóa hoặc chứng chỉ của dịch vụ đã đổi" | "The key or certificate of a service changed";
+    svc_update: "Sửa dịch vụ" | "Changed a service";
+    end_all: "Đăng xuất mọi phiên" | "Ended all sessions";
+    refused_page: "Mở phần không có quyền xem" | "Opened a part without the right to see it";
+    set_decide: "Duyệt hoặc từ chối đổi cài đặt" | "Decided on a change of settings";
+    set_dir: "Đổi cách đối chiếu danh bạ" | "Changed the directory check";
+    set_out: "Đổi nơi nhận bản sao lưu" | "Changed the place for copies of backups";
+    set_out_key: "Tạo khóa để gửi bản sao lưu" | "New key for sending copies of backups";
+    set_restore: "Trả cài đặt về như trước" | "Put settings back";
+    set_sign_in: "Đổi quy định đăng nhập" | "Changed the sign-in rules";
+    set_waiting: "Đổi cài đặt đang chờ duyệt" | "A change of settings waits for approval";
+}

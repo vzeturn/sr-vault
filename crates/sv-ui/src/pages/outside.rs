@@ -119,7 +119,7 @@ fn settings(x: &OutsideView, saved: Callback<()>) -> impl IntoView + use<> {
                 {check("outside-enabled", k!(out.enabled), enabled, None)}
                 <p class="hint">{t!(out.readable)}</p>
                 {field("outside-host", k!(out.host), host).mono().view()}
-                {field("outside-port", k!(out.port), port).number().view()}
+                {field("outside-port", k!(out.port), port).number().required().view()}
                 {problem(move || (!port_ok()).then_some(k!(out.port_bad)))}
                 {field("outside-user", k!(out.user), user).mono().view()}
                 {field("outside-directory", k!(out.directory), directory).mono().hint(k!(out.directory_hint)).view()}
@@ -146,7 +146,7 @@ fn settings(x: &OutsideView, saved: Callback<()>) -> impl IntoView + use<> {
             },
             saved,
         )}
-        <div class="sheet">
+        {app().is_owner().then(|| view! { <div class="sheet">
             <p class="hint">{t!(out.test_hint)}</p>
             <p><button type="button" class="btn" disabled=move || testing.busy.get() on:click=try_it>{t!(out.test)}</button></p>
             {testing.error_line()}
@@ -160,7 +160,7 @@ fn settings(x: &OutsideView, saved: Callback<()>) -> impl IntoView + use<> {
                 };
                 notice(if done.ok { "good" } else { "bad" }, text)
             })}
-        </div>
+        </div> })}
     }
 }
 

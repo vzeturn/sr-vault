@@ -38,6 +38,7 @@ main > section { margin-bottom: var(--s6); }
 
 /* Overview */
 .attention h2 { margin: 20px 0 var(--s3); }
+.attention > h2 + p:not(.all-good) { margin-bottom: var(--s3); }
 .warnings { border: 1px solid var(--line); border-left: 4px solid var(--warn); background: var(--surface); }
 .warnings.critical { border-color: var(--danger); }
 .warnings li { display: flex; align-items: baseline; gap: var(--s3); padding: 10px var(--s4); border-bottom: 1px solid var(--line); }
@@ -81,6 +82,7 @@ main > section { margin-bottom: var(--s6); }
 .panel { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow-y: auto; padding: var(--s4) var(--s5) var(--s5); border: 1px solid var(--line); border-top: 4px solid var(--primary); background: var(--surface); }
 .panel section { padding: var(--s4) 0; border-top: 1px solid var(--line); }
 .panel section > h3 { margin-bottom: var(--s2); }
+.panel > .notice + .segmented, .panel section > .notice + *, .panel section > form + .section-tools { margin-top: var(--s4); }
 /* What follows a list of facts keeps the normal gap: a notice, and the line that says a run is going on. */
 .facts + .notice { margin-top: var(--s3); }
 .facts ~ p[role="status"] { margin-block: var(--s3); }
@@ -163,6 +165,7 @@ main > section { margin-bottom: var(--s6); }
 .tabs a:hover { background: var(--raised); }
 .tabs a[aria-current] { border-color: var(--primary); background: var(--raised); font-weight: 600; }
 .sheet { display: grid; gap: var(--s4); max-width: 860px; margin-bottom: var(--s5); padding: var(--s5); border: 1px solid var(--line); background: var(--surface); }
+.fields { display: contents; }
 .sheet .notice p { max-width: none; }
 .change { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .change .icon { width: 14px; height: 14px; }

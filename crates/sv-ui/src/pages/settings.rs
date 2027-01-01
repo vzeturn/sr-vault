@@ -4,6 +4,7 @@ use crate::forms::{check, choice, field, problem};
 use crate::i18n::L;
 use crate::labels;
 use crate::logic::{host_ok, overlay, subnet_ok};
+use crate::owner_only::owner_only;
 use crate::pages::{
     access_requests, backup, branding, config_changes, microsoft, missing, network, saml, tls,
 };
@@ -48,7 +49,7 @@ pub fn page() -> impl IntoView {
         {page_head(k!(nav_settings), k!(settings_lead), ())}
         <div class="settings">
             <nav class="tabs" aria-label=t!(nav_settings)>
-                {TABS.into_iter().filter(|(_, _, part)| has(*part)).map(|(id, label, _)| view! {
+                {TABS.into_iter().filter(|(_, _, part)| has(*part)).filter(|(id, _, _)| *id != "metrics" || app().is_owner()).map(|(id, label, _)| view! {
                     <a href=Route::Settings(id.into()).href() aria-current=move || tab.with(|t| t == id).then_some("page")>{crate::i18n::t(label)}</a>
                 }).collect_view()}
             </nav>
@@ -69,8 +70,8 @@ pub fn page() -> impl IntoView {
                     "branding" => branding::page().into_any(),
                     "saml" => saml::page().into_any(),
                     "microsoft" if on(Part::Microsoft) => microsoft::page().into_any(),
-                    "backup" if on(Part::Backup) => view! { {backup::page()}{crate::pages::controls::drills()} }.into_any(),
-                    "metrics" => crate::pages::metrics::page().into_any(),
+                    "backup" if on(Part::Backup) => view! { {backup::page()}{app().is_owner().then(crate::pages::controls::drills)} }.into_any(),
+                    "metrics" if app().is_owner() => crate::pages::metrics::page().into_any(),
                     _ => missing().into_any(),
                 })}
             </div>
@@ -130,6 +131,7 @@ pub fn form_then<T: Serialize + 'static>(
     after: Callback<()>,
 ) -> impl IntoView {
     let (job, probe) = (Job::new(), Job::new());
+    let closed = owner_only(path) && !app().is_owner();
     let answer = RwSignal::new(None::<TestResult>);
     let from_draft = app()
         .draft
@@ -143,7 +145,7 @@ pub fn form_then<T: Serialize + 'static>(
     });
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
-        if valid() {
+        if valid() && !closed {
             job.run(
                 move || async move { api::send::<_, serde_json::Value>(Verb::Put, path, &read()).await },
                 move |_| {
@@ -166,19 +168,22 @@ pub fn form_then<T: Serialize + 'static>(
             <h2>{crate::i18n::t(title)}</h2>
             <p class="lead">{crate::i18n::t(lead)}</p>
             {move || draft.get().then(|| notice("info", t!(ready.draft)))}
-            {fields}
+            {closed.then(|| notice("info", t!(set_owner_only)))}
+            <fieldset class="fields" disabled=closed>{fields}</fieldset>
             {move || answer.get().map(|r| {
                 let text = move || said(app().lang.get(), &r.message).unwrap_or_else(|| r.message.clone());
                 notice(if r.ok { "good" } else { "bad" }, view! { <b>{if r.ok { t!(test_ok).into_any() } else { t!(test_bad).into_any() }}</b>" "{text} })
             })}
             {probe.error_line()}
             {job.error_line()}
-            <footer>
-                {can_test.then(|| view! {
-                    <button type="button" class="btn" disabled=move || probe.busy.get() on:click=move |_| try_it()>{t!(test)}</button>
-                })}
-                {crate::ui::submit_when("btn primary", k!(save), job, valid)}
-            </footer>
+            {(!closed).then(|| view! {
+                <footer>
+                    {can_test.then(|| view! {
+                        <button type="button" class="btn" disabled=move || probe.busy.get() on:click=move |_| try_it()>{t!(test)}</button>
+                    })}
+                    {crate::ui::submit_when("btn primary", k!(save), job, valid)}
+                </footer>
+            })}
         </form>
     }
 }

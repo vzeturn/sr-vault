@@ -134,6 +134,10 @@ pub fn message(good: bool, text: L) -> impl IntoView {
 
 fn open(screen: Memo<&'static str>) -> impl IntoView {
     let menu = RwSignal::new(false);
+    let closed = Memo::new(move |_| {
+        let roles = app().roles.get();
+        app().route.with(|r| !r.open_to(&roles))
+    });
     let shortcut = window_event_listener(leptos::ev::keydown, move |e| {
         if (e.ctrl_key() || e.meta_key()) && e.key().eq_ignore_ascii_case("k") {
             e.prevent_default();
@@ -195,6 +199,10 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
                 <main id="main" tabindex="-1">
                     {wrong_codes()}
                     {move || match screen.get() {
+                        // An address that was typed: say it, and ask the server nothing that it would refuse.
+                        "audit" | "access" | "machines" if closed.get() => {
+                            blank(Icon::Lock, k!(no_permission), k!(no_permission_text), ()).into_any()
+                        }
                         "secrets" => pages::secrets::page().into_any(),
                         "approvals" => pages::approvals::page().into_any(),
                         "developers" => pages::developers::page().into_any(),

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.2701.9"
+version = "0.2701.10"
 edition = "2024"
 license = "Apache-2.0"
 publish = false

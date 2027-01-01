@@ -1,12 +1,13 @@
 //! A right for a limited time: ask with a reason and the number of a change ticket, a second person decides, and the right
 //! ends by itself. The part is on the page of the approvals.
-use crate::api::{self, Verb};
+use crate::api;
 use crate::forms::{check, dialog_end, field, many};
 use crate::i18n::{fill, tx};
 use crate::icons::Icon;
 use crate::labels;
+use crate::pages::settings::form;
 use crate::state::app;
-use crate::ui::{Job, blank, button, dialog, fetch, page_head, show, tag, when};
+use crate::ui::{Job, blank, button, dialog, fetch, show, tag, when};
 use crate::util::enc;
 use crate::{k, t};
 use leptos::prelude::*;
@@ -223,34 +224,21 @@ fn decide(
     )
 }
 
-/// On the page of the settings, for an owner: must a request name its ticket?
+/// On the page of the settings: must a request name its ticket?
 pub fn ticket_rule() -> impl IntoView {
     let shown = fetch::<AccessRequestSettings>(|| "/settings/access-requests".into());
-    view! {
-        {page_head(k!(req.title), k!(req.lead), ())}
-        {show(shown, move |s: AccessRequestSettings| {
-            let required = RwSignal::new(s.ticket_required);
-            let job = Job::new();
-            let send = move |e: leptos::ev::SubmitEvent| {
-                e.prevent_default();
-                job.run(
-                    move || {
-                        let body = AccessRequestSettings { ticket_required: required.get_untracked() };
-                        async move { api::send::<_, AccessRequestSettings>(Verb::Put, "/settings/access-requests", &body).await }
-                    },
-                    move |_| {
-                        app().say(true, k!(saved));
-                        shown.reload();
-                    },
-                );
-            };
-            view! {
-                <form on:submit=send>
-                    {check("ticket-required", k!(req.ticket_required), required, None)}
-                    {job.error_line()}
-                    {crate::ui::submit("btn primary", k!(save), job)}
-                </form>
-            }
-        })}
-    }
+    show(shown, move |x: AccessRequestSettings| {
+        let required = RwSignal::new(x.ticket_required);
+        form(
+            k!(req.title),
+            k!(req.lead),
+            "/settings/access-requests",
+            false,
+            || true,
+            move || AccessRequestSettings {
+                ticket_required: required.get_untracked(),
+            },
+            check("ticket-required", k!(req.ticket_required), required, None),
+        )
+    })
 }

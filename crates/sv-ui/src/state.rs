@@ -220,6 +220,9 @@ impl App {
     pub fn is_admin(self) -> bool {
         self.has_role(&[SystemRole::Owner, SystemRole::Admin])
     }
+    pub fn is_owner(self) -> bool {
+        self.has_role(&[SystemRole::Owner])
+    }
 
     pub fn say(self, good: bool, text: L) {
         let id = self

@@ -59,6 +59,9 @@ refusal in the audit chain. The tests talk to a server in the same process over 
 - A4 Setup code works for no other person, and not a second time.
 - A5 Directory sign-in through a directory made for the test; both ways in are one person.
 - A6 Logout, seal, disabled account, password change, TOTP reset: the old session is dead at once.
+- A17 (A) Sealed by hand, then opened with the shares, or by the TPM after a restart of the machine: no session from before is
+  good again. A restart without a seal by hand ends none.
+  Also when the data folder took no mark at the seal and the server alone started again.
 - A7 Step-up lasts for its time and not longer.
 - A8 SAML: start sets the browser cookie, the answer without it is refused. A step-up starts only with a POST and the CSRF
   token; a link cannot start it.

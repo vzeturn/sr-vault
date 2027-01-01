@@ -284,6 +284,8 @@ pub struct App {
     changes: Mutex<()>,
     /// Lost notes for which everything has ended already, see withdrawals.rs.
     withdrawals: Mutex<BTreeSet<String>>,
+    /// Sealed by hand: the sessions from before are over, also where no mark could be written.
+    pub(crate) sessions_over: AtomicBool,
     pub(crate) setup: phase::Watch,
     pub services: crate::services::work::Runner,
 }
@@ -327,6 +329,7 @@ impl App {
     /// With a vault that is open already: for tests with a storage that fails.
     pub fn with_vault(config: Config, hooks: Hooks, vault: Vault) -> Result<Arc<Self>, StartError> {
         let vault = Arc::new(vault);
+        let sealed_by_hand = crate::temp::sealed_by_hand(&config).exists();
         let mut hooks = hooks;
         hooks
             .rotate
@@ -361,13 +364,14 @@ impl App {
             life: Mutex::new(()),
             accounts: Mutex::new(()),
             withdrawals: Mutex::default(),
+            sessions_over: AtomicBool::new(sealed_by_hand),
             setup: phase::Watch::default(),
             config,
         };
         crate::brand::load(&app);
         if let Some(auto) = &app.hooks.auto_unseal
             && app.vault.status().auto_unseal
-            && !crate::temp::sealed_by_hand(&app.config).exists()
+            && !sealed_by_hand
             && let Err(e) = app
                 .vault
                 .unseal_auto(&Context::system("start"), auto.as_ref())
@@ -444,7 +448,7 @@ impl App {
         let first = !shut && self.auth().is_err();
         // What a restored backup brings along goes before anybody asks for the state of its setup.
         let ready = if first {
-            restore::forget_sessions(self)
+            restore::end_sessions(self).and_then(|()| restore::forget_sessions(self))
         } else {
             Ok(())
         };
