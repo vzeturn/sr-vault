@@ -78,6 +78,8 @@ fn open(reply: &Reply) -> BTreeMap<String, String> {
 #[tokio::test]
 async fn only_owners_and_auditors_with_a_second_factor_make_the_evidence() {
     let w = World::new().await;
+    // Later than the second factor of the sign-in counts for.
+    w.s.clock.advance(6 * 60_000);
     let asked = period(&w, -30, 0);
     w.owner
         .post(EVIDENCE, &asked)
@@ -85,6 +87,7 @@ async fn only_owners_and_auditors_with_a_second_factor_make_the_evidence() {
         .fails(403, "step_up_required");
     w.admin.step_up(&w.s).await;
     w.admin.post(EVIDENCE, &asked).await.fails(403, "forbidden");
+    w.bob.step_up(&w.s).await;
     w.bob.post(EVIDENCE, &asked).await.fails(403, "forbidden");
     let anonymous = w.s.client().post(EVIDENCE, &asked).await;
     assert!(anonymous.status == 401 || anonymous.status == 403);

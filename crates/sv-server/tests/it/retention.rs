@@ -24,6 +24,8 @@ async fn warned(w: &World) -> bool {
 async fn records_are_kept_seven_years_unless_an_owner_says_otherwise_and_none_is_removed() {
     let w = World::new().await;
     assert_eq!(w.owner.get(SETTING).await.is(200).json()["days"], 2555);
+    // Later than the second factor of the sign-in counts for.
+    w.s.clock.advance(6 * 60_000);
     w.owner
         .put(SETTING, &json!({ "days": 400 }))
         .await
