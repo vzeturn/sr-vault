@@ -53,7 +53,7 @@ impl SecretRec {
         Ok(())
     }
     /// A rotation that is not over. It may still need every version that was AWSPENDING in it.
-    fn rotating(&self) -> bool {
+    pub(crate) fn rotating(&self) -> bool {
         use RotationState::*;
         let state = self.rotation.as_ref().map(|r| r.state);
         matches!(state, Some(Pending | Set | Tested | Failed))
@@ -158,7 +158,7 @@ pub(crate) fn version_key(id: &Uuid, version: u32) -> Vec<u8> {
     k
 }
 
-fn check_stages(stages: &[String]) -> Result<()> {
+pub(crate) fn check_stages(stages: &[String]) -> Result<()> {
     if stages.len() > MAX_STAGES {
         return Err(Error::Invalid("at most 20 stages"));
     }

@@ -1,7 +1,7 @@
 //! All texts. One line per key: Vietnamese | English. "{name}" marks are filled in by `fill`.
 
 catalogue! {
-    [review rot acme bak chg code ctl dev help live machine ms out place plan ready rec req setup start watch]
+    [review rot acme bak chg code ctl dev help life live machine ms out place plan ready rec req rules setup start watch]
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";

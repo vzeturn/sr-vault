@@ -4,8 +4,10 @@ use crate::i18n::{Lang, fill};
 
 mod change;
 mod controls;
+mod life;
 mod outside;
 mod rights;
+mod rules;
 mod watch;
 
 /// Each line of an answer is one sentence. None: at least one of them is not known.
@@ -60,6 +62,8 @@ pub fn list() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         .iter()
         .chain(rights::SENTENCES)
         .chain(outside::SENTENCES)
+        .chain(life::SENTENCES)
+        .chain(rules::SENTENCES)
         .chain(change::SENTENCES)
         .chain(controls::SENTENCES)
         .chain(watch::SENTENCES)

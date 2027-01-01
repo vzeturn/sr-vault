@@ -1,7 +1,8 @@
 //! Resource policies of secrets. A policy only takes rights away: the grants of the vault stay the limit. Who is a
 //! manager of the secret writes and reads it, because it names other machines.
-use super::model::{self, arn, find, input};
+use super::model::{self, arn, arn_end, find, input};
 use super::{AwsFail, Call, Done, ok};
+use crate::error::Fail;
 use crate::state::App;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -13,8 +14,9 @@ use sv_types::{Capability, Outcome};
 /// One policy per secret, with the name of the default policy of AWS.
 const DEFAULT: &str = "default";
 const MALFORMED: &str = "MalformedPolicyDocumentException";
-const UNKNOWN_MACHINE: &str = "A principal of the policy is not a machine of this vault.";
-const WRONG_RESOURCE: &str = "A resource of the policy is not this secret.";
+pub(crate) const UNKNOWN_MACHINE: &str =
+    "A principal of the policy is not a machine of this vault.";
+pub(crate) const WRONG_RESOURCE: &str = "A resource of the policy is not this secret.";
 const PUBLIC: &str = "The policy gives access to everybody.";
 const LOCK_OUT: &str = "The policy would keep its writer from changing it.";
 
@@ -37,16 +39,15 @@ fn parse(text: &str) -> Result<Policy, AwsFail> {
 
 /// The id of every machine that the policy names, or nothing when a name is not a machine: a name with a slip
 /// would protect nothing.
-fn known_machines(app: &App, policy: &Policy) -> Result<Option<BTreeMap<String, String>>, AwsFail> {
+pub(crate) fn known_machines(
+    app: &App,
+    policy: &Policy,
+) -> Result<Option<BTreeMap<String, String>>, Fail> {
     let mut named = policy.machines().peekable();
     if named.peek().is_none() {
         return Ok(Some(BTreeMap::new()));
     }
-    let all = app
-        .auth()?
-        .machines
-        .list()
-        .map_err(crate::error::Fail::from)?;
+    let all = app.auth()?.machines.list().map_err(Fail::from)?;
     let pin = |n: &str| {
         let machine = all.iter().find(|m| m.name == n)?;
         Some((n.to_owned(), machine.id.to_string()))
@@ -55,11 +56,8 @@ fn known_machines(app: &App, policy: &Policy) -> Result<Option<BTreeMap<String, 
 }
 
 /// The end of the ARN that the resource of a policy is compared with.
-fn resource(call: &Call, s: &Secret) -> String {
-    let whole = arn(call, &s.meta.name, &s.meta.id);
-    whole
-        .split_once(":secret:")
-        .map_or_else(String::new, |(_, end)| end.to_owned())
+fn resource(s: &Secret) -> String {
+    arn_end(&s.meta.name, &s.meta.id)
 }
 
 #[derive(Serialize)]
@@ -111,7 +109,7 @@ pub fn put(app: &Arc<App>, call: &Call) -> Done {
     }
     let policy = parse(&i.resource_policy)?;
     let s = managed(app, call, &i.secret_id)?;
-    if !policy.fits(&resource(call, &s)) {
+    if !policy.fits(&resource(&s)) {
         return Err(AwsFail::new(MALFORMED, WRONG_RESOURCE));
     }
     if i.block_public_policy == Some(true) && policy.public() {
@@ -198,7 +196,7 @@ pub fn validate(app: &Arc<App>, call: &Call) -> Done {
     }
     if let Some(id) = &i.secret_id {
         let s = managed(app, call, id)?;
-        if !policy.fits(&resource(call, &s)) {
+        if !policy.fits(&resource(&s)) {
             find_one("Resource", WRONG_RESOURCE);
         }
         if known_machines(app, &policy)?.is_none() {
