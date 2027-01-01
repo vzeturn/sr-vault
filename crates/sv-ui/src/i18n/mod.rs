@@ -12,6 +12,7 @@ macro_rules! catalogue { ([$($m:ident)*] $($k:ident: $vi:literal | $en:literal;)
 
 mod acme;
 mod bak;
+mod chg;
 mod code;
 mod help;
 mod live;
@@ -20,6 +21,7 @@ mod ms;
 mod place;
 mod ready;
 mod rec;
+mod req;
 mod review;
 mod rot;
 mod setup;
@@ -43,6 +45,8 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             place::ALL,
             ready::ALL,
             rec::ALL,
+            req::ALL,
+            chg::ALL,
             review::ALL,
             rot::ALL,
             setup::ALL,

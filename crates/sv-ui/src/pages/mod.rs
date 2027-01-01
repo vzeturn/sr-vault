@@ -1,4 +1,5 @@
 pub mod access;
+pub mod access_requests;
 pub mod accounts;
 pub mod acme;
 pub mod approvals;
@@ -6,6 +7,7 @@ pub mod audit;
 pub mod backup;
 pub mod branding;
 pub mod changes;
+pub mod config_changes;
 pub mod dashboard;
 pub mod guide;
 pub mod guide_sign_in;

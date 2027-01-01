@@ -8,6 +8,7 @@ use axum::response::Response;
 use std::sync::Arc;
 use sv_types::SystemRole;
 
+pub mod access_requests;
 pub mod accounts;
 pub mod app;
 pub mod approvals;
@@ -15,6 +16,7 @@ pub mod audit;
 pub mod auth;
 pub mod backup;
 pub mod brand;
+pub mod config_changes;
 pub mod dashboard;
 pub mod grants;
 pub mod machines;
@@ -216,7 +218,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 25] {
+fn tables() -> [&'static [Route]; 27] {
     [
         system::ROUTES,
         setup::ROUTES,
@@ -226,6 +228,8 @@ fn tables() -> [&'static [Route]; 25] {
         use_in_code::ROUTES,
         uses::ROUTES,
         app::ROUTES,
+        access_requests::ROUTES,
+        config_changes::ROUTES,
         approvals::ROUTES,
         grants::ROUTES,
         machines::ROUTES,

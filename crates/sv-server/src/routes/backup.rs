@@ -95,7 +95,9 @@ fn put_settings(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new: BackupSettings = req.json()?;
     schedule::check(&new)?;
     let _one = app.changes();
-    save(app, req, BACKUP, &schedule::settings(app)?, &new)?;
+    if let Some(held) = save(app, req, BACKUP, &schedule::settings(app)?, &new)? {
+        return Ok(held);
+    }
     // With other settings it is worth another try.
     app.backups.set_failed(None);
     ok(&new)

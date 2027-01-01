@@ -1,10 +1,13 @@
 //! Names, colours, logos and fonts of the organisation. The page shows them before the unseal too, so a copy lies in a
 //! plain file; the original is in the vault, where a backup takes it along.
+use crate::config_changes::{self, Change, Step, Write};
+use crate::dispatch::{Req, ok};
 use crate::error::Fail;
 use crate::routes::settings::CHANGE;
 use crate::settings;
 use crate::state::App;
 use crate::tls::write_private;
+use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
@@ -166,12 +169,34 @@ fn keep(app: &App, look: Look) {
     }
 }
 
+fn recorded(
+    app: &App,
+    req: &Req,
+    look: Look,
+    ops: Vec<KvOp>,
+    change: &str,
+) -> Result<Response, Fail> {
+    let (old, new) = (words(&app.look.get().brand), words(&look.brand));
+    let record = Change {
+        what: NAME,
+        old: &old,
+        new: &new,
+        secrets: &[],
+        refs: &[],
+    };
+    let write = match config_changes::prepare(app, req, record)? {
+        Step::Held(held) => return Ok(held),
+        Step::Write(write) => write,
+    };
+    ok(&save(app, &req.ctx, look, ops, change, write)?)
+}
 fn save(
     app: &App,
     ctx: &Context,
     mut look: Look,
     mut ops: Vec<KvOp>,
     change: &str,
+    write: Write,
 ) -> Result<Brand, Fail> {
     look.flags();
     look.brand.revision += 1;
@@ -179,13 +204,23 @@ fn save(
     let event = AuditEvent::new(CHANGE, Outcome::Success)
         .target(NAME, None)
         .detail("changed", change);
+    let event = write.mark(event);
+    ops.extend(write.ops);
     app.vault.kv_write(ctx, ops, vec![event])?;
     let brand = look.brand.clone();
     keep(app, look);
     Ok(brand)
 }
 
-pub fn change(app: &App, ctx: &Context, input: BrandInput) -> Result<Brand, Fail> {
+/// What a record of changes shows of a look: the pictures are not kept.
+fn words(brand: &Brand) -> BrandInput {
+    BrandInput {
+        product_name: brand.product_name.clone(),
+        organisation: brand.organisation.clone(),
+        colours: brand.colours.clone(),
+    }
+}
+pub fn change(app: &App, req: &Req, input: BrandInput) -> Result<Response, Fail> {
     let text = |t: &str, max: usize| {
         let t = t.trim().to_owned();
         let good = t.chars().count() <= max && !t.chars().any(char::is_control);
@@ -202,17 +237,17 @@ pub fn change(app: &App, ctx: &Context, input: BrandInput) -> Result<Brand, Fail
     look.brand.product_name = name;
     look.brand.organisation = organisation;
     look.brand.colours = input.colours;
-    save(app, ctx, look, Vec::new(), "names and colours")
+    recorded(app, req, look, Vec::new(), "names and colours")
 }
 
 /// Back to the neutral look. The revision goes on, so that browsers do not keep an old file.
-pub fn reset(app: &App, ctx: &Context) -> Result<Brand, Fail> {
+pub fn reset(app: &App, req: &Req) -> Result<Response, Fail> {
     let _one = app.changes();
     let old = app.look.get();
     let mut look = Look::default();
     look.brand.revision = old.brand.revision;
     let ops = ALL.iter().map(|(_, name)| delete(name)).collect();
-    save(app, ctx, look, ops, "reset")
+    recorded(app, req, look, ops, "reset")
 }
 
 /// None removes the file.
@@ -245,7 +280,7 @@ pub fn asset(
             }
         }
     };
-    save(app, ctx, look, vec![op], name)
+    save(app, ctx, look, vec![op], name, Write::default())
 }
 
 fn delete(name: &str) -> KvOp {

@@ -1,13 +1,15 @@
 //! Who may do what: grants on folders, system roles, and local accounts.
 use crate::api::{self, Verb};
 use crate::forms::{check, choice, dialog_end, field, many, problem, segmented};
-use crate::i18n::t;
+use crate::i18n::{fill, t, tx};
 use crate::icons::Icon;
 use crate::labels;
 use crate::pages::{accounts, people, reviews};
 use crate::parts::{Part, on};
 use crate::state::app;
-use crate::ui::{Job, blank, confirm, dialog, fetch, icon_text, page_head, show, table, tag, when};
+use crate::ui::{
+    Fetch, Job, blank, confirm, dialog, fetch, icon_text, page_head, show, table, tag, when,
+};
 use crate::util::enc;
 use crate::{k, t};
 use leptos::prelude::*;
@@ -31,6 +33,8 @@ pub fn page() -> impl IntoView {
 fn grants() -> impl IntoView {
     let list = fetch::<Page<Grant>>(|| "/grants".into());
     let editing = RwSignal::new(None::<Option<Grant>>);
+    // The ticket of a right that a request for access made.
+    let requests = fetch::<Page<AccessRequest>>(|| "/access-requests".into());
     let done = Callback::new(move |()| {
         editing.set(None);
         list.reload();
@@ -44,7 +48,7 @@ fn grants() -> impl IntoView {
             if p.items.is_empty() {
                 return blank(Icon::People, k!(grants_none), k!(grants_none_text), ()).into_any();
             }
-            let rows = p.items.into_iter().map(|g| row(g, editing)).collect();
+            let rows = p.items.into_iter().map(|g| row(g, editing, requests)).collect();
             let heads = vec![(k!(col_who), ""), (k!(col_kind), "opt2"), (k!(folder), ""), (k!(col_rights), ""), (k!(expires), "opt")];
             table(k!(grants), heads, rows).into_any()
         })}
@@ -52,8 +56,22 @@ fn grants() -> impl IntoView {
     }
 }
 
-fn row(g: Grant, editing: RwSignal<Option<Option<Grant>>>) -> AnyView {
+fn row(
+    g: Grant,
+    editing: RwSignal<Option<Option<Grant>>>,
+    requests: Fetch<Page<AccessRequest>>,
+) -> AnyView {
     let edit = g.clone();
+    let made = g.id.clone();
+    let ticket = move || {
+        let of = requests
+            .ready()?
+            .items
+            .into_iter()
+            .find(|r| r.grant_id.as_ref() == Some(&made));
+        let t = of.map(|r| r.ticket).filter(|t| !t.is_empty())?;
+        Some(view! { <p class="quiet">{move || fill(tx().req.ticket_is, &[("ticket", &t)])}</p> })
+    };
     view! {
         <tr>
             <td><button type="button" class="link strong" on:click=move |_| editing.set(Some(Some(edit.clone())))>{g.subject_display}</button></td>
@@ -67,7 +85,7 @@ fn row(g: Grant, editing: RwSignal<Option<Option<Grant>>>) -> AnyView {
                 {g.system_role.map(|r| tag("ink", labels::role(r)))}
                 {g.capabilities.into_iter().map(|c| tag("plain", labels::capability(c))).collect_view()}
             </span></td>
-            <td class="opt nowrap">{match g.expires_at { Some(e) => when(e).into_any(), None => t!(no_expiry).into_any() }}</td>
+            <td class="opt nowrap">{match g.expires_at { Some(e) => when(e).into_any(), None => t!(no_expiry).into_any() }}{ticket}</td>
         </tr>
     }
     .into_any()

@@ -1,6 +1,7 @@
 //! Services: the systems whose passwords the vault may change. See docs/services.md.
 use super::secrets::demand;
 use super::{NORMAL, SMALL};
+use crate::config_changes::{self, Change, Step};
 use crate::dispatch::{Req, done, ok, page};
 use crate::error::Fail;
 use crate::routes::{Access, Route};
@@ -184,13 +185,32 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let _one = app.changes();
     let _use = app.services.service_alone(id).ok_or_else(work::busy)?;
     let (mut row, revision) = service(app, id)?;
-    if input.revision != Some(revision) {
+    // A value that is put back has no revision, also when it had to wait; that nothing changed since then is checked
+    // with the record.
+    let put_back = req.order.is_some() && input.revision.is_none();
+    if !put_back && input.revision != Some(revision) {
         return Err(refuse("conflict", "Somebody else changed this service."));
     }
     if input.driver != row.driver {
         return Err(refuse("conflict", "The type of a service cannot change."));
     }
     free(app, &input, id)?;
+    let kept = |i: ServiceInput| ServiceInput {
+        revision: None,
+        ..i
+    };
+    let old = ServiceInput {
+        name: row.name.clone(),
+        driver: row.driver,
+        version: row.version.clone(),
+        way: row.way,
+        instances: row.instances.clone(),
+        options: row.options.clone(),
+        admin_secret: row.admin_secret.clone(),
+        trial_secret: row.trial_secret.clone(),
+        revision: None,
+    };
+    let new = kept(input.clone());
     let before = row.settings();
     let address = row.instances != input.instances;
     let version = row.version != input.version || row.way != input.way;
@@ -229,10 +249,22 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             row.to(ServiceState::Reachable, None, app.now());
         }
     }
-    let ops = vec![put(SERVICE, id, &row, Some(revision))?];
-    let made = app
-        .vault
-        .kv_write(&req.ctx, ops, vec![event("service.update", &row)])?;
+    let what = format!("service:{id}");
+    let change = Change {
+        what: &what,
+        old: &old,
+        new: &new,
+        secrets: &[],
+        refs: &["admin_secret", "trial_secret"],
+    };
+    let write = match config_changes::prepare(app, req, change)? {
+        Step::Held(held) => return Ok(held),
+        Step::Write(write) => write,
+    };
+    let event = write.mark(event("service.update", &row));
+    let mut ops = vec![put(SERVICE, id, &row, Some(revision))?];
+    ops.extend(write.ops);
+    let made = app.vault.kv_write(&req.ctx, ops, vec![event])?;
     crate::outbound::refresh(app);
     show(app, &row, made.first().copied().unwrap_or(revision + 1))
 }

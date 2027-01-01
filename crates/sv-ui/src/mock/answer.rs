@@ -199,6 +199,26 @@ impl Store {
             (_, ["machines", rest @ ..]) => self.machine_routes(verb, rest, json, now),
             (_, ["services", rest @ ..]) => self.service_routes(verb, rest, json, now),
             (_, ["reviews", rest @ ..]) => self.review_routes(verb, rest, json, now),
+            (_, ["config-changes", rest @ ..]) => self.setting_change_routes(verb, rest, json),
+            (Get | Put, ["settings", "second-person"]) => {
+                if verb == crate::api::Verb::Put {
+                    self.second_person = body::<SecondPerson>(json)?.required;
+                }
+                ok(&SecondPerson {
+                    required: self.second_person,
+                })
+            }
+            (_, ["access-requests", rest @ ..]) => self.request_routes(verb, rest, json, now),
+            (Get | Put, ["settings", "access-requests"]) => {
+                if verb == Put {
+                    self.stepped_up(now)?;
+                    let s: AccessRequestSettings = body(json)?;
+                    self.ticket_required = s.ticket_required;
+                }
+                ok(&AccessRequestSettings {
+                    ticket_required: self.ticket_required,
+                })
+            }
             (Put, ["settings", "reviews"]) => {
                 self.stepped_up(now)?;
                 let s: ReviewSettings = body(json)?;

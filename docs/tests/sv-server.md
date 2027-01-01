@@ -712,3 +712,31 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 | RV4 | A right that changed since the review began is asked again, also after "keep"; the same old request twice is refused twice. Attack: taken away and given again, wider: the new one is asked too |
 | RV5 | Not finished while a line is open; finished is final; the dashboard says when the next one is due |
 | RV6 | Attack: a formula in a note or name. The table for a spreadsheet holds it as text |
+
+## Requests for access (tests/it/access_requests.rs)
+
+(A) is an attack.
+
+- AR1 A person asks for a right on a folder for some hours with a reason; another owner or administrator approves with fewer hours: one grant for that person, it ends at now + hours, the audit record has the ids of the request and the ticket, the list shows the grant and the ticket. After the end the right is gone.
+- AR2 (A) Own request, and a second identity of the same person: refused, no grant.
+- AR3 (A) A machine cannot ask; a person without a role cannot decide; longer hours than asked; a system role or any unknown field in the request: refused, nothing is kept.
+- AR4 (A) Decided twice, also two at once: one grant.
+- AR5 Hours outside 1 to 720, a reason outside 5 to 500 signs, a ticket over 60 signs, no right, a folder with a bad form: refused. A folder that does not exist answers like one that does. The eleventh open request is refused.
+- AR6 Withdrawn by the requester only; a request nobody decided ends after 7 days and cannot be approved. Others see only their own.
+- AR7 The setting "a ticket is required": off at first; on, a request without a ticket is refused. A damaged row of it requires the ticket.
+
+## Changes of settings (tests/it/config_changes.rs)
+
+- CC1 Every PUT of a setting keeps {what, who, when, before, after, ticket, reason; the last two come as ?ticket= and ?reason=}; the audit record has its id; the same value again keeps nothing.
+- CC2 (A) A secret is only "changed": a made-up password word is in no answer and not in the stored bytes.
+- CC3 "Put back" applies "before" through the checked function of the PUT and is a change itself; refused (409) after a newer change and when the secret of "before" is no longer known.
+- CC4 (A) Who reads (owner, administrator, auditor) and who puts back (owner, administrator, fresh code); a setting of an owner is not put back by an administrator.
+- CC5 At most 1,000 records are kept, the newest.
+
+## Second person for settings (tests/it/config_changes.rs)
+
+- SP1 Only an owner switches it, and only on while two people may decide.
+- SP2 With it a PUT answers 202 and changes nothing; another owner or administrator approves, then it is applied. The requester, and a second identity of the same person, cannot approve (A). Refuse and withdraw drop it.
+- SP3 (A) The switch cannot be switched off by one person. An emergency account of an owner is not excepted.
+- SP4 (A) Approved twice, also two at once: applied once. A waiting change whose setting changed since, or older than 7 days, is not applied.
+- SP5 A restore under the switch waits too. A damaged row of the switch counts as on.

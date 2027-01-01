@@ -34,7 +34,9 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,
 }; }
 
 /// `BackupInfo` is not exported here: the core has a type of the same name.
+pub mod access_request;
 pub mod admin;
+pub mod config_change;
 pub mod microsoft;
 pub mod readiness;
 pub mod recovery;
@@ -42,6 +44,7 @@ pub mod review;
 pub mod rotation;
 pub mod services;
 mod wipe;
+pub use access_request::*;
 pub use admin::{
     AppSecret, ApprovalDecision, ApprovalInput, AutoUnsealChange, Brand, BrandAsset, BrandColours,
     BrandFonts, BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest,
@@ -53,6 +56,7 @@ pub use admin::{
     SsoSettings, StepUpRequest, TestResult, TlsImport, TotpEnrolRequest, TotpEnrolment,
     UnlinkInput, UnsealRequest, UpdateInfo, Weakening,
 };
+pub use config_change::*;
 pub use microsoft::*;
 pub use readiness::*;
 pub use review::*;

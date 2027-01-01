@@ -3,7 +3,7 @@ use crate::forms::{choice, dialog_end, field, segmented};
 use crate::i18n::{fill, tx};
 use crate::icons::Icon;
 use crate::labels;
-use crate::pages::changes;
+use crate::pages::{access_requests, changes, config_changes};
 use crate::route::Route;
 use crate::state::app;
 use crate::ui::{Job, blank, dialog, fetch, notice, page_head, secret_name, show, tag, when};
@@ -19,6 +19,8 @@ pub fn page() -> impl IntoView {
         {page_head(k!(nav_approvals), k!(approvals_lead),
             segmented(k!(col_state), waiting, vec![(true, k!(app_waiting)), (false, k!(approvals_done))]))}
         {changes::section(waiting)}
+        {access_requests::section(waiting)}
+        {config_changes::waiting_section(waiting)}
         <h2 class="views-title">{t!(views_title)}</h2>
         {show(list, move |p: Page<Approval>| move || {
             let items: Vec<Approval> =

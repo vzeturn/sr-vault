@@ -5,12 +5,14 @@
     clippy::panic,
     clippy::print_stdout
 )]
+mod access_requests;
 mod acme;
 mod acme_ca;
 mod acme_real;
 mod address;
 mod auto_unseal;
 mod aws;
+mod config_changes;
 mod idp;
 mod machine_identity;
 mod pages;

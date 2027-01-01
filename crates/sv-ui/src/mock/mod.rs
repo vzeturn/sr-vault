@@ -3,6 +3,7 @@
 mod answer;
 mod auth;
 mod certificate;
+mod change;
 mod data;
 mod extra;
 mod machines;

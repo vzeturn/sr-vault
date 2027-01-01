@@ -32,11 +32,11 @@ pub static ROUTES: &[Route] = &[
     .while_sealed()
     .in_setup(),
     Route::put("/api/v1/settings/brand", SETTERS, ACTION, |app, req| {
-        ok(&brand::change(app, &req.ctx, req.json()?)?)
+        brand::change(app, req, req.json()?)
     })
     .json(SMALL),
     Route::delete("/api/v1/settings/brand", SETTERS, ACTION, |app, req| {
-        ok(&brand::reset(app, &req.ctx)?)
+        brand::reset(app, req)
     }),
     Route::put(SLOT, SETTERS, ACTION, |app, req| {
         let data = std::fs::read(req.file()?).map_err(dispatch::disk)?;

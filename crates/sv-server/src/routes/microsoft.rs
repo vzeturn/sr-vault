@@ -180,7 +180,9 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if new.enabled {
         microsoft::may_be_on(app, &*app.auth()?, &old, &new)?;
     }
-    save(app, req, MICROSOFT, &old, &new)?;
+    if let Some(held) = save(app, req, MICROSOFT, &old, &new)? {
+        return Ok(held);
+    }
     app.reload_auth()?;
     ok(&status(app, new)?)
 }
