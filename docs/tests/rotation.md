@@ -76,3 +76,53 @@ Unit tests are in `crates/sv-rotate/src/drivers/ad_tests.rs`; the cases marked "
 | A14 | Old data: a stored service of another kind is not touched; Active Directory rows did not exist before | no migration |
 | A15 | No connection: nothing is sent, `unreachable` | real run "no connection" |
 | A16 | Check, trial, rotate now, one account and two in turn with the engine of the vault; the former password is accepted or refused afterwards (say which) | real run |
+
+## MySQL and MariaDB
+
+Unit tests are in `crates/sv-rotate/src/drivers/mysql_tests.rs` and `mysql_wire_tests.rs`; the cases marked "real run" are lines of `crates/sv-rotate/examples/real_mysql.rs` against MySQL and MariaDB in containers (`docs/rotation.md`). Listed before the code.
+
+| # | Case | Status |
+|---|------|--------|
+| M1 | A name or password with quotes, backslash (with and without NO_BACKSLASH_ESCAPES), NUL or unicode cannot leave its quotes; NUL is refused | unit `attack_a_value_cannot_leave_its_quotes` |
+| M2 | An account is `user@host` or `'user'@'host'`; empty user or host, control signs, text after the quotes: refused; one user with two hosts has one owner | unit `an_account_is_user_and_host` |
+| M3 | root, the accounts of the server, anonymous accounts, SUPER, SYSTEM_USER, CREATE USER, ROLE_ADMIN, ALL, grant option or writing on `*.*`, writing in `mysql`, PROXY, also through roles, the rotation account, the deny list, plugins that are no password plugin: never changed | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" |
+| M4 | What cannot be read (grant line, plugin, lock state) is refused | unit `what_cannot_be_read_is_refused` |
+| M5 | A server without TLS: refused, not one byte of the client is sent | unit `attack_no_tls_means_nothing_is_sent`; real run "no TLS on the server refused" |
+| M6 | A wrong certificate: the sign-in (user name, password or hash) is not sent | unit `attack_a_wrong_certificate_gets_no_sign_in`; real run "wrong certificate" |
+| M7 | A packet over the size limit, cut short, or with a wrong length inside: an error, no panic, no large allocation | unit `attack_packets_are_bounded` |
+| M8 | The server asks for clear text, GSSAPI or another plugin: nothing of the password is sent | unit `attack_other_sign_in_plugins_get_nothing` |
+| M9 | Only an error that proves no change is "not applied"; interrupted, shutting down, unknown code or lost connection after the ALTER is "unknown" (stopped half way) | unit `only_some_errors_prove_no_change`; real run "connection cut after the ALTER" |
+| M10 | The server signs the vault in as another account (anonymous, skip-grant-tables, same name at another host): not accepted | unit `another_account_of_the_same_name_does_not_count`; real run "same name with two hosts" |
+| M11 | Read-only server or replica: refused | unit `attack_protected_accounts_are_never_changed`; real run "read-only server refused" (a replica was not run) |
+| M12 | The rotation account lacks CREATE USER (wrong permission): `missing_right`, the old password stays | real run "right missing" |
+| M13 | No password in a log: own output, container log, general log, binary log | real run "no password in logs" |
+| M14 | Twice and two at once: the engine holds one run per secret (case 7); the driver keeps no state between calls | engine, unchanged |
+| M15 | Old data: no stored row of this kind exists before; other kinds are not touched | no migration |
+| M16 | No connection: nothing is sent, `unreachable` | real run "no connection" |
+| M17 | Check, trial, change, new accepted, old refused, two accounts in turn, strange names | real run |
+| M18 | Password rules of the server that the password of the vault may not meet are told by the check; a server that would force the clear password into a log is refused | unit `password_rules_are_told` (no server with a password check plugin was run) |
+| M19 | An answer comes after its time limit: the connection is broken, the late answer is not taken for the one of the next question, the ALTER is not sent on it | unit `attack_a_late_answer_is_not_taken_for_the_next_one` |
+| M20 | The account holds a second password: refused, because the old one would stay valid | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" (MySQL) |
+| M21 | The questions before the change take over 20 s together: "not applied", nothing was sent | no test: read in the code only |
+
+## Linux over SSH
+
+Unit tests are in `crates/sv-rotate/src/drivers/linux_tests.rs` (rules) and `linux_ssh_tests.rs` (an SSH server inside the test process); the cases marked "real run" are lines of `crates/sv-rotate/examples/real_ssh.rs` against servers in containers (`docs/rotation.md`). Listed before the code.
+
+| # | Case | Status |
+|---|------|--------|
+| L1 | A name that is not a portable user name (colon, line break, NUL, space, leading dash, quotes, shell signs, unicode, too long) is refused before a connection; a password with NUL, CR or LF is refused | unit `attack_a_strange_name_or_password_is_refused`; real run "strange names" |
+| L2 | The command that changes the password is fixed text; name and password go only to standard input, one line | unit `the_change_command_has_no_variable_part`, `attack_the_password_goes_only_to_standard_input` |
+| L3 | root, every uid 0, uid below UID_MIN or 1000, nobody, the rotation account, a rotation account that is root, members of sudo, wheel, admin, root, docker, lxd, incus, libvirt, disk, kmem, shadow, staff, an account with a sudo rule, a user id used twice, the deny list, an account that is not in /etc/passwd, a locked or expired account: refused | unit `attack_protected_accounts_are_never_changed`; real run "protected accounts refused" |
+| L4 | Empty or unknown is unsafe: account state, groups, /etc/passwd, login.defs, the sudo rules or the expiry date that cannot be read is refused | unit `what_cannot_be_read_is_refused` |
+| L5 | A wrong or changed host key: `host_key_not_trusted`, no sign-in message reaches the server; no pin, no sign-in | unit `attack_a_wrong_host_key_gets_no_sign_in`; real run "wrong host key" |
+| L6 | A server that only offers SHA-1 algorithms or CBC is refused before the sign-in | unit `attack_old_algorithms_are_not_offered`; real run "SHA-1 only server refused" |
+| L7 | One sign-in attempt per connection; keyboard-interactive with one hidden question only; a second question or a second factor gets nothing | unit `attack_only_one_password_question_is_answered` |
+| L8 | Stopped half way: the connection is lost, the command has no exit status or the time is over after the line was sent: "unknown"; only a known refusal is "not applied" | unit `a_cut_after_the_line_is_unknown`, `only_some_answers_prove_no_change`; real run "connection cut after the password was sent" |
+| L9 | Wrong permission: the sudo right is missing: `missing_right`, the old password stays | real run "sudo right missing" |
+| L10 | The password rule of the server refuses: `password_policy`, the old password stays, the words of the server carry no password | unit `only_some_answers_prove_no_change`; real run "refused by the password rule" |
+| L11 | Twice and two at once: the engine holds one run per secret (case 7); the driver keeps no state between calls; one account through two host names is two owners, so one service per server | unit `one_server_one_name_one_owner`; engine unchanged |
+| L12 | Old data: no stored service of kind `linux` exists before (the kind was refused); other kinds and their stored trust are not touched | no migration; test `rights_and_refusals` |
+| L13 | No connection: nothing is sent, `unreachable` | real run "no connection" |
+| L14 | No password in a log: own output, container log, auth log, process list while the command runs | real run "no password in logs" |
+| L15 | Check, trial, change, new accepted, old refused, two accounts in turn | real run |

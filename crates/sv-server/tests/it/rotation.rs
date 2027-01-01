@@ -77,7 +77,7 @@ async fn rights_and_refusals() {
 
     owner.step_up(&s).await;
     // `.test` never resolves: no step below can reach any server.
-    let mut service = json!({"name": "made-up", "driver": "mysql", "version": "2022",
+    let mut service = json!({"name": "made-up", "driver": "webhook", "version": "2022",
         "way": "rotation_account", "instances": [{"host": "db.example.test", "port": 1433,
         "named_instance": null}], "options": {}, "admin_secret": id, "trial_secret": trial,
         "revision": 0});
