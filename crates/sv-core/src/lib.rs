@@ -39,6 +39,7 @@ mod reveal;
 mod rotation;
 mod seal;
 mod secrets;
+mod stage_edit;
 mod state;
 mod store;
 mod unlock;

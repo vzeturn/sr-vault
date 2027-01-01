@@ -425,6 +425,7 @@ fn secret(i: usize, r: &Row, now: i64) -> SecretMeta {
         updated_at: now - changed * DAY - 3 * HOUR,
         expires_at: ends.map(|d| now + d * DAY),
         deleted_at: None,
+        purge_at: None,
         require_reason,
         require_approval,
         rotation: None,

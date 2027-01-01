@@ -436,6 +436,7 @@ impl Store {
                     updated_at: now,
                     expires_at: None,
                     deleted_at: None,
+                    purge_at: None,
                     require_reason: false,
                     require_approval: false,
                     rotation: None,

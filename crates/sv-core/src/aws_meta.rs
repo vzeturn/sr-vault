@@ -231,12 +231,24 @@ impl Vault {
 
     /// Delete with a recovery window of 7 to 30 days. `manage`.
     pub fn delete_secret_within(&self, ctx: &Context, id: &str, days: u32) -> Result<Secret> {
+        self.delete_within(ctx, id, days, None)
+    }
+
+    /// The same, refused when somebody else changed the secret since `expected`.
+    pub fn delete_within(
+        &self,
+        ctx: &Context,
+        id: &str,
+        days: u32,
+        expected: Option<u64>,
+    ) -> Result<Secret> {
         if !(7..=30).contains(&days) {
-            return Err(Error::Invalid("the recovery window is 7 to 30 days"));
+            return Err(Error::Invalid("The waiting time is 7 to 30 days."));
         }
         let action = "secret.delete";
         self.manage(ctx, id, Capability::Manage, action, move |rec, now| {
             live(rec)?;
+            crate::secrets::check_revision(rec, expected)?;
             rec.deleted_at = Some(now);
             rec.aws.recover_until = Some(now + TimeMs::from(days) * DAY_MS);
             Ok(())

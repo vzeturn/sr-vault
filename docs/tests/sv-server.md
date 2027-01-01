@@ -712,3 +712,14 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 | RV4 | A right that changed since the review began is asked again, also after "keep"; the same old request twice is refused twice. Attack: taken away and given again, wider: the new one is asked too |
 | RV5 | Not finished while a line is open; finished is final; the dashboard says when the next one is due |
 | RV6 | Attack: a formula in a note or name. The table for a spreadsheet holds it as text |
+
+## Description and tags, version labels, deletion in the console (tests/it/secret_labels.rs)
+
+| Id | Case |
+|---|---|
+| SL1 | The list is narrowed by a tag (key, or key=value) and by words of the description; without a right nothing shows |
+| SL2 | "Use this version again" moves AWSCURRENT, the old one gets AWSPREVIOUS. Attack: without the fresh code nothing changes; an unknown version is not found |
+| SL3 | Own labels are put and taken. Attack: AWS labels, HTML and unknown keys are refused; a label is not taken from a version that does not have it. HTML in a tag comes back as the text that was sent |
+| SL4 | Attack: no sign-in, no right, "reveal" only and "list" only change nothing, on each new route |
+| SL5 | Attack: during a rotation AWSCURRENT does not move and the versions of the run are not touched (409 with a sentence) |
+| SL6 | Deletion with a waiting time of 7 to 30 days: the day is in the answer, restore clears it. Attack: 6, 31, a word; "write" without "manage" |

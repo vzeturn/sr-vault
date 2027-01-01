@@ -23,6 +23,7 @@ pub mod persons;
 pub mod recovery;
 pub mod reviews;
 pub mod rotation;
+pub mod secret_labels;
 pub mod secrets;
 pub mod services;
 pub mod settings;
@@ -216,13 +217,14 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 25] {
+fn tables() -> [&'static [Route]; 26] {
     [
         system::ROUTES,
         setup::ROUTES,
         recovery::ROUTES,
         auth::ROUTES,
         secrets::ROUTES,
+        secret_labels::ROUTES,
         use_in_code::ROUTES,
         uses::ROUTES,
         app::ROUTES,

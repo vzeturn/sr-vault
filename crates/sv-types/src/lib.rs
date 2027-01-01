@@ -226,6 +226,9 @@ dto!(
         updated_at: TimeMs,
         expires_at: Option<TimeMs>,
         deleted_at: Option<TimeMs>,
+        /// A deleted secret with a waiting time: from then on it is removed for good.
+        #[serde(default)]
+        purge_at: Option<TimeMs>,
         require_reason: bool,
         require_approval: bool,
         rotation: Option<RotationSummary>,
