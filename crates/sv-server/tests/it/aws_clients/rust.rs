@@ -164,5 +164,11 @@ async fn rust_sdk() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "real run in a container, see docs/manual/aws-clients.md"]
 async fn rust_cache() {
-    run("rust-cache", CACHE_PROGRAM, "aws_secretsmanager_caching = \"=3.0.0\"\n", CACHE).await;
+    run(
+        "rust-cache",
+        CACHE_PROGRAM,
+        "aws_secretsmanager_caching = \"=3.0.0\"\n",
+        CACHE,
+    )
+    .await;
 }

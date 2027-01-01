@@ -1,13 +1,13 @@
 //! External Secrets Operator with its AWS provider in a throw-away k3s.
 use super::Bench;
-use super::bench::{NETWORK, docker, network, tail};
+use super::bench::{docker, tail};
 use serde_json::json;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 const NODE: &str = "sv-sdk-k3s";
-const IMAGE: &str = "rancher/k3s:v1.37.4-k3s1";
+const IMAGE: &str = "rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a";
 const CHART: &str = "3.0.0";
 
 fn apply(manifest: &str) {
@@ -18,9 +18,18 @@ fn apply(manifest: &str) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(manifest.as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(manifest.as_bytes())
+        .unwrap();
     let done = child.wait_with_output().unwrap();
-    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
 }
 
 fn kubectl(args: &[&str]) -> (bool, String) {
@@ -36,10 +45,29 @@ async fn until(what: &str, seconds: u64, mut ready: impl FnMut() -> bool) {
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
-    let state = kubectl(&["get", "pods,externalsecrets,secretstores,jobs", "--all-namespaces"]).1;
-    let events = kubectl(&["get", "events", "--all-namespaces", "--sort-by=.lastTimestamp"]).1;
+    let state = kubectl(&[
+        "get",
+        "pods,externalsecrets,secretstores,jobs",
+        "--all-namespaces",
+    ])
+    .1;
+    let events = kubectl(&[
+        "get",
+        "events",
+        "--all-namespaces",
+        "--sort-by=.lastTimestamp",
+    ])
+    .1;
+    let helm = kubectl(&[
+        "-n",
+        "kube-system",
+        "logs",
+        "job/helm-install-external-secrets",
+        "--tail=20",
+    ])
+    .1;
     docker(&["rm", "--force", "--volumes", NODE]);
-    panic!("{what} did not happen\n{state}\n{}", tail(&events));
+    panic!("{what} did not happen\n{state}\n{}\n{helm}", tail(&events));
 }
 
 fn operator(address: &str, host: &str, ca: &str) -> String {
@@ -122,11 +150,19 @@ fn seen_by_pod(value: &str) -> bool {
 #[ignore = "real run in a k3s container, needs about 5 minutes"]
 async fn external_secrets_in_k3s() {
     let b = Bench::new().await;
-    network();
     docker(&["rm", "--force", "--volumes", NODE]);
     let (ok, text) = docker(&[
-        "run", "--detach", "--privileged", "--name", NODE, "--network", NETWORK, "--add-host",
-        "host.docker.internal:host-gateway", IMAGE, "server", "--disable=traefik",
+        // The default bridge: on a network of our own the pods cannot reach the name server of Docker.
+        "run",
+        "--detach",
+        "--privileged",
+        "--name",
+        NODE,
+        "--add-host",
+        "host.docker.internal:host-gateway",
+        IMAGE,
+        "server",
+        "--disable=traefik",
         "--disable=metrics-server",
     ]);
     assert!(ok, "{text}");
@@ -143,10 +179,22 @@ async fn external_secrets_in_k3s() {
     apply(&operator(&b.address, host, &b.ca()));
     until("the operator runs", 240, || {
         kubectl(&["get", "crd", "externalsecrets.external-secrets.io"]).0
-            && kubectl(&["-n", "external-secrets", "rollout", "status", "deploy/external-secrets", "--timeout=2s"]).0
+            && kubectl(&[
+                "-n",
+                "external-secrets",
+                "rollout",
+                "status",
+                "deploy/external-secrets",
+                "--timeout=2s",
+            ])
+            .0
     })
     .await;
-    b.call("CreateSecret", json!({ "Name": "erp/k8s/k", "SecretString": "v1" })).await;
+    b.call(
+        "CreateSecret",
+        json!({ "Name": "erp/k8s/k", "SecretString": "v1" }),
+    )
+    .await;
     // Made up and gone with this container.
     let key = format!(
         "apiVersion: v1\nkind: Secret\nmetadata: {{ name: vault-key }}\nstringData: {{ id: \"{}\", secret: \"{}\" }}\n",
@@ -156,10 +204,13 @@ async fn external_secrets_in_k3s() {
     apply(WORKLOAD);
     until("the pod sees the value", 180, || seen_by_pod("v1")).await;
     println!("kubernetes: ok pod_sees_value");
-    b.call("PutSecretValue", json!({ "SecretId": "erp/k8s/k", "SecretString": "v2" })).await;
+    b.call(
+        "PutSecretValue",
+        json!({ "SecretId": "erp/k8s/k", "SecretString": "v2" }),
+    )
+    .await;
     until("the pod sees the new value", 180, || seen_by_pod("v2")).await;
     println!("kubernetes: ok pod_sees_new_value");
     println!("{}", kubectl(&["version"]).1);
     docker(&["rm", "--force", "--volumes", NODE]);
-    docker(&["network", "rm", NETWORK]);
 }

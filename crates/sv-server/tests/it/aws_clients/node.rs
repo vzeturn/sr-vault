@@ -108,5 +108,8 @@ process.exit(0);
 #[ignore = "real run in a container, see docs/manual/aws-clients.md"]
 async fn javascript() {
     let files = [("Dockerfile", DOCKERFILE), ("main.mjs", PROGRAM)];
-    Bench::new().await.check("javascript", &files, LIFECYCLE).await;
+    Bench::new()
+        .await
+        .check("javascript", &files, LIFECYCLE)
+        .await;
 }

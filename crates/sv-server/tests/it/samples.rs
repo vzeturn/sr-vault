@@ -6,8 +6,8 @@ use redb::backends::InMemoryBackend;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use sv_auth::clock::ManualClock;
-use sv_server::Config;
 use sv_core::{AuditEvent, Context, Options, Vault};
+use sv_server::Config;
 use sv_server::state::App;
 use sv_types::{Capability, Outcome, SystemRole};
 

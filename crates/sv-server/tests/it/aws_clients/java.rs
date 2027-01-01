@@ -180,6 +180,10 @@ async fn java() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "real run in a container, see docs/manual/aws-clients.md"]
 async fn java_cache() {
-    let caching = ("com.amazonaws.secretsmanager", "aws-secretsmanager-caching-java", "2.2.1");
+    let caching = (
+        "com.amazonaws.secretsmanager",
+        "aws-secretsmanager-caching-java",
+        "2.2.1",
+    );
     run("java-cache", CACHE_PROGRAM, &[caching, SDK, NOLOG], CACHE).await;
 }

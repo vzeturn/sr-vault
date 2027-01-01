@@ -2,7 +2,7 @@
 use super::Bench;
 
 const DOCKERFILE: &str = r#"
-FROM hashicorp/terraform:1.17.3
+FROM hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f
 WORKDIR /tf
 COPY main.tf .
 RUN terraform init -no-color -input=false
@@ -83,7 +83,11 @@ step terraform_destroy terraform destroy -auto-approve
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "real run in a container, see docs/manual/aws-clients.md"]
 async fn terraform() {
-    let files = [("Dockerfile", DOCKERFILE), ("main.tf", MAIN), ("run.sh", RUN)];
+    let files = [
+        ("Dockerfile", DOCKERFILE),
+        ("main.tf", MAIN),
+        ("run.sh", RUN),
+    ];
     let expect = [
         "terraform_apply",
         "terraform_data_source",

@@ -39,7 +39,9 @@ fn value(password: &str) -> String {
 }
 
 fn sql(statement: &str) {
-    let (ok, text) = docker(&["exec", DATABASE, "psql", "-U", "app", "-d", "app", "-c", statement]);
+    let (ok, text) = docker(&[
+        "exec", DATABASE, "psql", "-U", "app", "-d", "app", "-c", statement,
+    ]);
     assert!(ok, "{}", tail(&text));
 }
 
@@ -58,13 +60,32 @@ async fn jdbc_postgresql() {
     docker(&["rm", "--force", "--volumes", DATABASE]);
     let password = format!("POSTGRES_PASSWORD={FIRST}");
     let (ok, text) = docker(&[
-        "run", "--detach", "--name", DATABASE, "--network", super::bench::NETWORK, "--env",
-        "POSTGRES_USER=app", "--env", &password, "postgres:17-alpine",
+        "run",
+        "--detach",
+        "--name",
+        DATABASE,
+        "--network",
+        super::bench::NETWORK,
+        "--env",
+        "POSTGRES_USER=app",
+        "--env",
+        &password,
+        "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
     ]);
     assert!(ok, "{text}");
     // Over TCP: the server of the first start listens on its socket only.
     for _ in 0..60 {
-        if docker(&["exec", DATABASE, "pg_isready", "-h", "127.0.0.1", "-U", "app"]).0 {
+        if docker(&[
+            "exec",
+            DATABASE,
+            "pg_isready",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "app",
+        ])
+        .0
+        {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -73,7 +94,11 @@ async fn jdbc_postgresql() {
     b.call("CreateSecret", body).await;
     let program = PROGRAM.replace("«HELPERS»", HELPERS);
     let pom = pom(&[
-        ("com.amazonaws.secretsmanager", "aws-secretsmanager-jdbc", "3.0.1"),
+        (
+            "com.amazonaws.secretsmanager",
+            "aws-secretsmanager-jdbc",
+            "3.0.1",
+        ),
         ("org.postgresql", "postgresql", "42.7.15"),
         ("org.slf4j", "slf4j-nop", "2.0.20"),
     ]);

@@ -40,5 +40,8 @@ case("cache_refresh", cache.get_secret_string(name) == "v2")
 #[ignore = "real run in a container, see docs/manual/aws-clients.md"]
 async fn python_cache() {
     let files = [("Dockerfile", DOCKERFILE), ("main.py", CACHE_PROGRAM)];
-    Bench::new().await.check("python-cache", &files, CACHE).await;
+    Bench::new()
+        .await
+        .check("python-cache", &files, CACHE)
+        .await;
 }

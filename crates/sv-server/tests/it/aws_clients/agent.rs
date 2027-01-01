@@ -53,7 +53,11 @@ case "$(read_value)" in *'"SecretString":"v2"'*) echo "@ok agent_new_value" ;; *
 #[ignore = "real run in a container, see docs/manual/aws-clients.md"]
 async fn secrets_manager_agent() {
     let b = Bench::new().await;
-    let files = [("Dockerfile", DOCKERFILE), ("config.toml", CONFIG), ("run.sh", RUN)];
+    let files = [
+        ("Dockerfile", DOCKERFILE),
+        ("config.toml", CONFIG),
+        ("run.sh", RUN),
+    ];
     let expect = ["agent_read", "agent_token_required", "agent_new_value"];
     b.check("agent", &files, &expect).await;
 }

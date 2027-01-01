@@ -104,7 +104,7 @@ check('throttle_retry', function () use ($describe) {
 "#;
 
 const RUBY_DOCKERFILE: &str = r#"
-FROM ruby:3.4-slim-trixie
+FROM ruby:3.4-slim-trixie@sha256:99bc83f8c9df265e93b92afda71c3a01af9e826b51208383c48619c1e57ef109
 RUN gem install --no-document aws-sdk-secretsmanager:1.154.0 rexml
 COPY main.rb /main.rb
 COPY ca.pem /ca.pem

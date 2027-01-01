@@ -24,7 +24,9 @@ static REQUESTS: OnceLock<Arc<AtomicU64>> = OnceLock::new();
 struct Count(Arc<AtomicU64>);
 impl std::io::Write for Count {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        if b.windows(9).any(|w| w == b"request\x1b[" || w == b": request") {
+        if b.windows(9)
+            .any(|w| w == b"request\x1b[" || w == b": request")
+        {
             self.0.fetch_add(1, Relaxed);
         }
         Ok(b.len())
@@ -106,7 +108,10 @@ impl Bench {
         use Capability::{List, Manage, Reveal, Rotate, Use, Write};
         let ops = machine(&w, "ops", &[List, Reveal, Use, Write, Rotate, Manage]).await;
         let app = machine(&w, "app", &[List, Use]).await;
-        let address = format!("https://host.docker.internal:{}", w.s.running.address.port());
+        let address = format!(
+            "https://host.docker.internal:{}",
+            w.s.running.address.port()
+        );
         network();
         Self {
             w,
@@ -125,7 +130,13 @@ impl Bench {
     pub async fn call(&self, operation: &str, body: Value) -> Value {
         let (body, target) = (body.to_string(), format!("secretsmanager.{operation}"));
         for _ in 0..40 {
-            let c = sign(&self.w.s.client(), &self.ops.key, self.w.s.now(), &target, &body);
+            let c = sign(
+                &self.w.s.client(),
+                &self.ops.key,
+                self.w.s.now(),
+                &target,
+                &body,
+            );
             let r = c.send(hyper::Method::POST, "/", body.clone()).await;
             if r.status == 200 {
                 return r.json();
@@ -183,7 +194,10 @@ impl Bench {
             command.args(["--env", key]).env(key, value);
         }
         command.arg(format!("sv-sdk-{name}"));
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut child = command.spawn().expect("docker run");
         let mut input = child.stdin.take().unwrap();
         let (send, mut lines) = tokio::sync::mpsc::unbounded_channel();
