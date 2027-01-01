@@ -146,7 +146,8 @@ fn use_database(engine: Engine, string: bool, rotating: bool) -> Vec<String> {
     try:
         return connect(secret())
 {}
-    # The password was changed: read it again, once.
+    # The password was changed: the vault has the new one within two seconds. Read it again, once.
+    time.sleep(2)
     return connect(secret(fresh=True))"#,
         refused(engine, string)
     ));

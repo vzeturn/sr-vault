@@ -14,7 +14,9 @@ where
     let wanted = EnvFilter::try_new(filter).unwrap_or_else(|_| EnvFilter::new("info"));
     let safe = filter_fn(|m| {
         let own = m.target().starts_with("sv_") || m.target().starts_with("sr_vaultd");
-        own || *m.level() <= Level::INFO
+        // The driver encrypts the connection itself, below this library, which then warns that nothing is encrypted.
+        let untrue = m.target().starts_with("tiberius::client::connection");
+        own || (*m.level() <= Level::INFO && !untrue)
     });
     let print = tracing_subscriber::fmt::layer().with_writer(to);
     Registry::default()

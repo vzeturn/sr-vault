@@ -3,19 +3,24 @@
 use super::{Access, Route};
 use crate::dispatch::{Req, done, ok};
 use crate::error::Fail;
+use crate::people;
+use crate::services::link;
 use crate::state::App;
 use axum::http::{HeaderValue, header};
 use axum::response::Response;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use sv_core::{NewVersion, Opened, Secret, SecretFilter, SecretRef, SecretValues};
+use sv_core::{AuditEvent, NewVersion, Opened, Secret, SecretFilter, SecretRef, SecretValues};
 use sv_types::{
-    Capability, Folder, RevealRequest, SecretInput, SecretKind, SecretMeta, Sensitivity,
+    Capability, Folder, Outcome, RevealRequest, SecretInput, SecretKind, SecretMeta, Sensitivity,
     VersionInfo, Weakening,
 };
 
 const CHECKED: Access = Access::Person("sv-core checks the grants of the person");
+
+/// Names the check of a sign-in that a new secret comes from.
+const CHECK_TICKET_HEADER: &str = "x-check-ticket";
 
 pub static ROUTES: &[Route] = &[
     Route::get("/api/v1/secrets", CHECKED, list),
@@ -58,13 +63,13 @@ pub fn tagged(mut res: Response, tag: &str) -> Result<Response, Fail> {
     Ok(res)
 }
 
-fn meta(app: &App, req: &Req) -> Result<SecretMeta, Fail> {
+pub(super) fn meta(app: &App, req: &Req) -> Result<SecretMeta, Fail> {
     let id = SecretRef::Id(req.param("id").to_owned());
     Ok(app.vault.get_secret(&req.ctx, &id)?.meta)
 }
 
 /// Critical secrets ask for a fresh second factor. Somebody without the right gets the refusal of the core instead.
-fn guard(
+pub(super) fn guard(
     app: &App,
     req: &Req,
     on: &SecretMeta,
@@ -75,6 +80,23 @@ fn guard(
         req.need_step_up(app, action, on)?;
     }
     Ok(())
+}
+
+/// For routes that go on with the rights of the server: the core is not asked there, so the right of the person is
+/// asked here.
+pub(super) fn demand(
+    app: &App,
+    req: &Req,
+    on: &SecretMeta,
+    right: Capability,
+    action: &'static str,
+) -> Result<(), Fail> {
+    if !on.allowed.contains(&right) {
+        let event = AuditEvent::new(action, Outcome::Denied).target(&on.id, Some(&on.name));
+        app.refused(&req.ctx, event);
+        return Err(Fail::forbidden());
+    }
+    guard(app, req, on, right, action)
 }
 
 fn folder_of(name: &str) -> &str {
@@ -128,7 +150,22 @@ fn list(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    answer(&app.vault.create_secret(&req.ctx, req.json()?, None)?)
+    let input: SecretInput = req.json()?;
+    let Some(ticket) = req.header(CHECK_TICKET_HEADER).map(str::to_owned) else {
+        return answer(&app.vault.create_secret(&req.ctx, input, None)?);
+    };
+    // The values were proven at a service a moment ago: the new secret is bound to it.
+    let tickets = &app.services.tickets;
+    let (good, bind) = tickets.take(app, &req.ctx, &ticket, &input)?;
+    let made = match app.vault.create_secret(&req.ctx, input, None) {
+        Ok(made) => made,
+        Err(e) => {
+            tickets.put_back(&ticket, good);
+            return Err(e.into());
+        }
+    };
+    link::attach(app, &req.ctx, &made.meta, &bind, Some(&good))?;
+    answer(&made)
 }
 
 fn read(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -170,18 +207,30 @@ fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     guard(app, req, &old, Capability::Manage, "secret.delete")?;
     app.vault
         .delete_secret(&req.ctx, &old.id, req.expected()?)?;
+    link::deleted(app, &old.id);
     done()
 }
 
 fn restore(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let old = meta(app, req)?;
     guard(app, req, &old, Capability::Manage, "secret.restore")?;
+    if old.deleted_at.is_some() {
+        link::coming_back(app, &old.id)?;
+    }
     answer(&app.vault.restore_secret(&req.ctx, &old.id)?)
+}
+
+/// The author by name, where the vault knows the person; else the id as it is stored.
+fn named(app: &App, mut v: VersionInfo) -> VersionInfo {
+    if let Ok(Some(k)) = people::get(&app.vault, &v.created_by) {
+        v.created_by = k.display;
+    }
+    v
 }
 
 fn versions(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let all = app.vault.versions(&req.ctx, req.param("id"))?;
-    let all: Vec<VersionInfo> = all.iter().rev().map(sv_core::VersionRecord::info).collect();
+    let all: Vec<VersionInfo> = all.iter().rev().map(|v| named(app, v.info())).collect();
     ok(&all)
 }
 
@@ -229,6 +278,7 @@ fn reveal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let Opened {
         version, values, ..
     } = app.vault.reveal(&req.ctx, &on.id, &request)?;
+    link::revealed(app, &on.id)?;
     ok(&Shown {
         version: version.version,
         values: &values,

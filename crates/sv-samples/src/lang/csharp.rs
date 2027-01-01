@@ -143,7 +143,8 @@ const OPEN_ROTATING: &str = r#"
         }
         catch («REFUSED»)
         {
-            // The password was changed: read it again, once.
+            // The password was changed: the vault has the new one within two seconds. Read it again, once.
+            await Task.Delay(TimeSpan.FromSeconds(2));
             return await ConnectAsync(await SecretAsync(fresh: true));
         }
     }

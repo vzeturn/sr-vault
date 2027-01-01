@@ -49,7 +49,7 @@ Every secret has a tab "Use in code".
 | POST /services/{id}/check; POST /services/{id}/trial; GET /services/{id}/reports | Checklist, trial, history |
 | POST /credentials/check | Check values before saving; answers a one-time ticket |
 | POST /secrets with ticket; POST /secrets/{id}/service | Save as checked; attach an existing secret |
-| GET/PUT /secrets/{id}/rotation; POST /secrets/{id}/rotate | As before; PUT is refused unless the service is ready and the credential checked |
+| GET/PUT /secrets/{id}/rotation; POST /secrets/{id}/rotate | As before; PUT is refused unless the service is ready and the credential checked. POST goes on with a run that failed; `{"repair": true}` (administrator) sets a new password |
 | GET /secrets/{id}/consumers | Applications with access, last read, version read |
 
 /rotation-targets is replaced by /services.

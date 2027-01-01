@@ -73,8 +73,8 @@ catalogue! {
     note_api_address: "API_URL là địa chỉ mà khóa dùng cho. Một số hệ thống cần tiêu đề khác X-Api-Key." | "API_URL is the address that the key is for. Some systems want another header than X-Api-Key.";
     note_ssh_user: "Tên người dùng cho khóa SSH cũng là một trường của bí mật." | "The user name for the SSH key is a field of the secret too.";
     note_ssh_agent: "Khóa được đưa vào ssh-agent đang chạy; agent quên khóa sau thời hạn đã định." | "The key goes to the running ssh-agent, which forgets it after the time given.";
-    note_rotation: "Giá trị được giữ một phút và được đọc lại một lần sau khi đăng nhập bị từ chối: đổi mật khẩu không cần khởi động lại." | "The value is kept for one minute and read again once after a refused sign-in: a rotation needs no restart.";
-    note_rotation_fresh: "Khi đăng nhập bị từ chối, mã đọc lại giá trị mới một lần." | "The caller asks for a fresh value once when a sign-in is refused.";
+    note_rotation: "Khi kho đổi mật khẩu của một tài khoản, đăng nhập có thể bị từ chối đến khoảng 2 giây. Mã này chờ 2 giây, đọc lại giá trị mới một lần rồi đăng nhập lại; không cần khởi động lại ứng dụng. Giá trị được giữ trong bộ nhớ một phút." | "While the vault changes the password of a single account, a sign-in can be refused for up to about 2 seconds. This code waits 2 seconds, reads the new value once and signs in again; the application needs no restart. The value is kept in memory for one minute.";
+    note_rotation_fresh: "Khi kho đổi mật khẩu của một tài khoản, đăng nhập có thể bị từ chối đến khoảng 2 giây: hãy chờ 2 giây, gọi lại với giá trị mới một lần." | "While the vault changes the password of a single account, a sign-in can be refused for up to about 2 seconds: wait 2 seconds and ask for a fresh value once.";
     note_php_keeps: "PHP chỉ giữ giá trị trong một lượt yêu cầu hoặc một worker." | "PHP keeps the value for the time of one request or worker only.";
     note_odbc_driver: "Cần Microsoft ODBC Driver 18 for SQL Server." | "Needs Microsoft ODBC Driver 18 for SQL Server.";
     note_needs_curl_jq: "Cần curl 8.3 trở lên và jq." | "Needs curl 8.3 or newer, and jq.";

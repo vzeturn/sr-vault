@@ -252,6 +252,10 @@ Races and stops
 - OUT4 A name that points to the machine itself, or to very many addresses, opens nothing more (A).
 - OUT5 A machine that does not do it: the settings are saved, and it is asked again a minute later. A sealed vault changes nothing.
 - OUT6 After a restore the servers of the restored settings are told, not the ones of before.
+- OUT7 Every instance of a service for rotation is told with exactly its port, before the vault connects to it for the first time.
+- OUT8 Another address of a service takes the place of the old one; after the service is deleted nothing stays open.
+- OUT9 A refused service, such as one at the address of the vault itself, opens nothing (A).
+- OUT10 A service of a type that this version does not know is still let out; a damaged row shuts out only itself and is told in the log.
 
 ## Forwarding of the audit (syslog.rs)
 - Y1 RFC 5424 over TLS, framed as in RFC 5425; every record once and in order, with its number and hash.

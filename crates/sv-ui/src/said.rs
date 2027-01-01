@@ -290,6 +290,102 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Có một chứng thư không đọc được.",
     ),
     (
+        "The service is not ready: a check and a trial must pass first.",
+        "Dịch vụ chưa sẵn sàng: phải qua bước kiểm tra và chạy thử trước.",
+    ),
+    (
+        "Somebody else is changing this service.",
+        "Có người khác đang sửa dịch vụ này.",
+    ),
+    (
+        "This kind of system is not available.",
+        "Loại hệ thống này chưa dùng được.",
+    ),
+    (
+        "This account must never be changed by the vault.",
+        "Kho không bao giờ được đổi mật khẩu của tài khoản này.",
+    ),
+    (
+        "Another secret holds this account.",
+        "Một bí mật khác đang giữ tài khoản này.",
+    ),
+    (
+        "The secret is not bound to a service.",
+        "Bí mật chưa được gắn với dịch vụ nào.",
+    ),
+    (
+        "The present value was not proven by a sign-in at the service.",
+        "Giá trị hiện tại chưa được xác nhận bằng một lần đăng nhập vào dịch vụ.",
+    ),
+    (
+        "The secret has no field username and password.",
+        "Bí mật không có trường username và password.",
+    ),
+    (
+        "A rotation of this secret is not finished.",
+        "Một lần đổi mật khẩu của bí mật này chưa xong.",
+    ),
+    (
+        "The vault is working with this service. Try again shortly.",
+        "Kho đang làm việc với dịch vụ này. Hãy thử lại sau ít phút.",
+    ),
+    (
+        "The last rotation of this secret did not fail.",
+        "Lần đổi mật khẩu gần nhất của bí mật này không bị lỗi.",
+    ),
+    (
+        "Rotation is off for this secret.",
+        "Bí mật này chưa bật tự động đổi mật khẩu.",
+    ),
+    (
+        "A trial or another change of this service is running.",
+        "Dịch vụ này đang chạy thử hoặc đang được sửa.",
+    ),
+    (
+        "The service was changed during the check.",
+        "Dịch vụ đã bị sửa trong lúc kiểm tra.",
+    ),
+    (
+        "Too many wrong passwords for this account. Try again later.",
+        "Tài khoản này nhập sai mật khẩu quá nhiều lần. Hãy thử lại sau.",
+    ),
+    (
+        "This check does not belong to these values.",
+        "Lần kiểm tra này không phải của các giá trị đang nhập.",
+    ),
+    (
+        "Another service has this name.",
+        "Đã có dịch vụ khác mang tên này.",
+    ),
+    (
+        "Another service has this address.",
+        "Đã có dịch vụ khác dùng địa chỉ này.",
+    ),
+    (
+        "Somebody else changed this service.",
+        "Người khác vừa sửa dịch vụ này.",
+    ),
+    (
+        "The type of a service cannot change.",
+        "Không đổi được loại của dịch vụ.",
+    ),
+    (
+        "Secrets are bound to this service.",
+        "Đang có bí mật gắn với dịch vụ này.",
+    ),
+    (
+        "The server does not answer now.",
+        "Máy chủ hiện không trả lời.",
+    ),
+    (
+        "The server shows another fingerprint now.",
+        "Máy chủ hiện đưa ra một dấu vân tay chứng thư khác.",
+    ),
+    (
+        "This is no certificate of a CA in PEM form.",
+        "Đây không phải là chứng thư CA dạng PEM.",
+    ),
+    (
         "Set the address of this server first: the certificate is for it.",
         "Hãy đặt địa chỉ của máy chủ này trước, vì chứng thư được cấp cho địa chỉ đó.",
     ),

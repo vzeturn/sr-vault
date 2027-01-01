@@ -3,6 +3,8 @@
 name: ci
 on:
   pull_request:
+    # edited: another base branch is another change to check.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   schedule:

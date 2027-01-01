@@ -49,6 +49,15 @@ pub fn who(r: &AuditRecord) -> impl Fn() -> String + Send + 'static {
     }
 }
 
+/// An author as a history shows it: the vault's own rotation in words.
+pub fn author(by: &str) -> String {
+    if by == "rotation" {
+        tx().rot.by_vault.to_owned()
+    } else {
+        by.to_owned()
+    }
+}
+
 pub fn options<T: All + Copy>(f: fn(T) -> L) -> Vec<(T, L)> {
     T::ALL.iter().map(|v| (*v, f(*v))).collect()
 }

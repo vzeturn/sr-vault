@@ -59,6 +59,10 @@ dto!(
         instances: Vec<ServiceInstance>,
         #[serde(default)]
         options: BTreeMap<String, String>,
+        /// The secret with the login that sets the passwords of other accounts. The vault never changes it for this.
+        admin_secret: Id,
+        /// The secret with a login that is only there for the trial: its password changes.
+        trial_secret: Id,
         /// Needed for PUT: the revision that was read. Another one: 409.
         #[serde(default)]
         revision: Option<u64>,
@@ -101,8 +105,8 @@ dto!(
         /// Why it needs a check: address, instances, trust, rotation_account, version.
         state_reason: Option<String>,
         trust: Vec<ServiceTrust>,
-        rotation_account: Option<String>,
-        trial_account: Option<String>,
+        admin_secret: Id,
+        trial_secret: Id,
         last_check: Option<TimeMs>,
         last_trial: Option<TimeMs>,
         /// Secrets that use it. DELETE is refused while there are any.
@@ -176,8 +180,6 @@ dto!(
         code: String,
         state: CheckState,
         message: String,
-        /// Command or step that repairs it.
-        repair: Option<String>,
     }
 );
 dto!(
@@ -275,6 +277,32 @@ dto!(
         summary: Option<RotationSummary>,
         /// Why rotation cannot be switched on or does not run: no_service, not_ready, not_checked, denied.
         refused: Option<String>,
+        /// The last run stands still until somebody has repaired its cause and starts it again: why. None: it was
+        /// good, somebody has begun, or the vault goes on alone.
+        #[serde(default)]
+        waiting: Option<String>,
+        /// Newest first; empty for a person without the right to rotate.
+        #[serde(default)]
+        history: Vec<RotationEvent>,
+    }
+);
+dto!(
+    /// POST /secrets/{id}/rotate: rotate now, or go on with a run that stands still.
+    pub struct RotateRequest {
+        /// An administrator has a new password set although the servers refuse the stored one.
+        #[serde(default)]
+        repair: bool,
+    }
+);
+dto!(
+    /// Something that happened to the rotation of a secret, as the audit log keeps it.
+    pub struct RotationEvent {
+        time: TimeMs,
+        action: String,
+        outcome: Outcome,
+        by: String,
+        /// Reason code of a failure.
+        problem: Option<String>,
     }
 );
 dto!(

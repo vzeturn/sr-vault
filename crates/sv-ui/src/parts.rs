@@ -1,5 +1,5 @@
 //! Which parts of the interface this release has. This is the only place that decides it: menus, pages, buttons, addresses and
-//! calls to the server all ask here. A part goes on together with its routes; tests/calls.rs compares both.
+//! calls to the server all ask here. A part goes on together with its routes; tests/rotation.rs compares both.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
@@ -44,8 +44,13 @@ pub const ALL: [Part; 13] = [
 pub const fn released(p: Part) -> bool {
     match p {
         // Not in 0.1.0.
-        Part::Rotation | Part::Services | Part::Readiness => false,
-        Part::Samples | Part::Microsoft | Part::Certificate | Part::Backup | Part::Restore => true,
+        Part::Services | Part::Readiness => false,
+        Part::Rotation
+        | Part::Samples
+        | Part::Microsoft
+        | Part::Certificate
+        | Part::Backup
+        | Part::Restore => true,
         // The server has no route for them yet.
         Part::Network | Part::Clock | Part::Firewall | Part::Update | Part::Rekey => false,
     }

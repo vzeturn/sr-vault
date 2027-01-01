@@ -24,6 +24,7 @@ summary { padding: 2px 0; cursor: pointer; }
 .breaks { overflow-wrap: anywhere; }
 .quiet { color: var(--text-2); font-size: var(--fs-s); }
 .hint { color: var(--text-2); font-size: var(--fs-s); max-width: 68ch; }
+p .mono { overflow-wrap: anywhere; }
 .lead { color: var(--text-2); max-width: 68ch; }
 .stack { display: grid; gap: var(--s4); align-content: start; }
 .grow { flex: 1; }

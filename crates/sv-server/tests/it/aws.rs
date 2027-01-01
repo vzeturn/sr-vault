@@ -7,6 +7,7 @@ use hyper::Method;
 use serde_json::{Value, json};
 use sv_core::Context;
 use sv_server::aws::{OPERATIONS, WRITE_AHEAD_MS};
+use sv_server::services::{LINK, link::Link, put, read};
 use sv_types::{Capability, RotationDriver, RotationState, RotationSummary, SubjectKind};
 
 async fn call(w: &World, key: &Key, op: &str, body: &Value) -> Reply {
@@ -410,6 +411,50 @@ async fn ap1_every_operation_and_parameter_answers_and_names_its_errors() {
         )
         .await;
     }
+}
+
+/// A deleted secret comes back without rotation, whoever deleted it: also one that was deleted before this rule.
+#[tokio::test]
+async fn deleted_and_restored_is_not_rotated() {
+    let (w, ops, _) = world().await;
+    let id = json!({ "SecretId": "erp/db" });
+    let shown = done(&w, &ops.key, "DescribeSecret", &id).await;
+    let vault = &w.s.app().vault;
+    let system = Context::system("test");
+    let all = vault
+        .list_secrets(&system, &Default::default(), None, 100)
+        .unwrap();
+    let secret = all.items.iter().find(|s| s.name == "erp/db").unwrap();
+    assert!(shown["ARN"].is_string());
+    let rotated = || {
+        let link: Link = serde_json::from_value(json!({"service": "made-up", "account": "app",
+            "database": null, "checked_at": 1, "checked_version": 1, "epoch": 0, "denied": false,
+            "held": false, "config": {"driver": "mssql", "strategy": "single_user",
+            "target_id": "made-up", "interval_days": 30, "window": null, "password_length": 32,
+            "after_reveal": false}, "managed_since": 1, "last_reveal": null}))
+        .unwrap();
+        let op = put(LINK, &secret.id, &link, None).unwrap();
+        vault.kv_write(&system, vec![op], Vec::new()).unwrap();
+    };
+    let off = || {
+        let row = read::<Link>(w.s.app(), LINK, &secret.id).unwrap().unwrap();
+        row.0.config.is_none()
+    };
+    rotated();
+    done(&w, &ops.key, "DeleteSecret", &id).await;
+    assert!(off(), "deleted by the AWS API");
+    rotated();
+    done(&w, &ops.key, "RestoreSecret", &id).await;
+    assert!(off(), "restored by the AWS API");
+    done(&w, &ops.key, "DeleteSecret", &id).await;
+    rotated();
+    let page = format!("/api/v1/secrets/{}/restore", secret.id);
+    w.owner.post(&page, &json!({})).await.is(200);
+    assert!(off(), "restored on the page");
+    // A call that changes nothing switches nothing off.
+    rotated();
+    call(&w, &ops.key, "RestoreSecret", &id).await;
+    assert!(!off(), "it was not deleted");
 }
 
 #[tokio::test]

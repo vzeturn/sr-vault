@@ -7,6 +7,26 @@ publish.workspace = true
 
 [dependencies]
 sv-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+uuid = { workspace = true }
+async-trait = "0.1"
+aws-lc-rs = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+tokio-util = { version = "0.7", features = ["compat"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "std"] }
+x509-parser = "0.18"
+base64 = "0.22"
+tiberius = { workspace = true, features = ["tds73"] } # TLS is ours, see src/drivers/tds.rs
+
+[dev-dependencies]
+rcgen = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

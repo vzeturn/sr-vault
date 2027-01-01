@@ -20,6 +20,7 @@ mod ms;
 mod place;
 mod ready;
 mod rec;
+mod rot;
 mod setup;
 mod start;
 mod texts;
@@ -41,6 +42,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             place::ALL,
             ready::ALL,
             rec::ALL,
+            rot::ALL,
             setup::ALL,
             start::ALL,
         ]

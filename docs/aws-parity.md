@@ -21,8 +21,8 @@ Parameters: 61 met, 14 different, 20 missing (95).
 | [GetRandomPassword](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetRandomPassword.html) | Met | `get-random-password`: every parameter; all classes excluded and length 5000 (InvalidParameterException) | - |
 | [DeleteSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DeleteSecret.html) | Different | `delete-secret`: window 30 and 7; window 6, window with force (InvalidParameterException); delete again (InvalidRequestException); force; no manage right (AccessDeniedException) | force delete is off unless the server setting aws_force_delete is on; force on an unknown secret answers ResourceNotFoundException |
 | [RestoreSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RestoreSecret.html) | Met | `restore-secret`: restore; unknown secret; a live secret answers InvalidRequestException (the AWS page does not say what it answers) | - |
-| [RotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RotateSecret.html) | Different | `rotate-secret`: store rate() and cron() rules with RotateImmediately false; both rule kinds, rate(2 hours), Lambda ARN (InvalidParameterException); rotate now with nothing set up (InvalidRequestException) | no Lambda; rotation itself is the engine of the vault; rotate-now with a set-up engine was not run |
-| [CancelRotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_CancelRotateSecret.html) | Different | `cancel-rotate-secret`: forget stored rules; unknown secret | forgets the rules only; a rotation set up in the vault is changed there |
+| [RotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RotateSecret.html) | Different | `rotate-secret`: store rate() and cron() rules with RotateImmediately false; both rule kinds, rate(2 hours), Lambda ARN (InvalidParameterException); rotate now with nothing set up (InvalidRequestException) | no Lambda; rotation itself is the engine of the vault; rotate-now with a set-up engine: 3 changes with one account and 4 with two (docs/rotation.md); the answer has no VersionId |
+| [CancelRotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_CancelRotateSecret.html) | Different | `cancel-rotate-secret`: forget stored rules; unknown secret | forgets the rules only; a rotation set up in the vault is changed there (InvalidRequestException, run) |
 | [UpdateSecretVersionStage](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UpdateSecretVersionStage.html) | Met | `update-secret-version-stage`: move, add, remove a label; AWSCURRENT without RemoveFromVersionId and removing AWSCURRENT (InvalidParameterException); unknown version or secret | - |
 | [TagResource](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_TagResource.html) | Met | `tag-resource`: add, replace; prefix aws: (InvalidParameterException); unknown secret; use-only caller (AccessDeniedException) | - |
 | [UntagResource](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UntagResource.html) | Met | `untag-resource`: remove, then DescribeSecret shows none; unknown secret | - |
@@ -168,12 +168,12 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 
 | Item | State | Proof or equivalent |
 |---|---|---|
-| Schedule (rate, cron) and time window | in work | CLI `rotate-secret` stores the rules and `describe-secret` shows them; the engine does not follow them yet |
-| Rotate now | in work | CLI `rotate-secret` stores the request |
-| Cancel | in work | CLI `cancel-rotate-secret` |
-| Single account | in work | rotation engine of the vault; not run here |
-| Two alternating accounts | in work | not run here |
-| Ready for databases | in work | rotation engine of the vault; not run here |
+| Schedule (rate, cron) and time window | done another way | period in days and allowed hours are set at the secret and the engine keeps them (SQL Server, docs/rotation.md); rules by CLI `rotate-secret` are stored and shown, the engine does not follow them |
+| Rotate now | met | CLI `rotate-secret` against SQL Server 2022: the new password signs in, the old one is refused |
+| Cancel | done another way | switched off at the secret in the vault; CLI `cancel-rotate-secret` forgets stored rules only and says so |
+| Single account | met | SQL Server 2022, AWS CLI loop: 3 changes, 466 sign-ins, 1 refused for each change, back after at most 1.8 s |
+| Two alternating accounts | met | SQL Server 2022, AWS CLI loop, clock moved on by 12 h: 4 changes, 2237 sign-ins, none refused |
+| Ready for databases | in work | SQL Server 2022 runs; no other database |
 | Template for other kinds | in work | not run here |
 | Find secrets that are not rotated | missing | not built as a filter |
 | Rotate keys of outside services (28 partners) | missing | not built |

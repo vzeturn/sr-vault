@@ -2,6 +2,7 @@
 use super::model::{self, find, input, seconds};
 use super::ops::{Changed, OnlyId};
 use super::{AwsFail, Call, Done, ok};
+use crate::services::link;
 use crate::state::App;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -48,6 +49,7 @@ pub fn delete(app: &Arc<App>, call: &Call) -> Done {
             (s, at + i64::from(days) * DAY_MS)
         }
     };
+    link::deleted(app, &s.id);
     let mut out = Changed::new(call, &s);
     out.deletion_date = Some(seconds(gone_at));
     ok(&out)
@@ -55,8 +57,11 @@ pub fn delete(app: &Arc<App>, call: &Call) -> Done {
 
 pub fn restore(app: &Arc<App>, call: &Call) -> Done {
     let i: OnlyId = input(call)?;
-    let id = find(app, call, &i.secret_id)?.meta.id;
-    let s = app.vault.restore_secret(&call.ctx, &id)?.meta;
+    let old = find(app, call, &i.secret_id)?.meta;
+    if old.deleted_at.is_some() && old.allowed.contains(&Capability::Manage) {
+        link::coming_back(app, &old.id)?;
+    }
+    let s = app.vault.restore_secret(&call.ctx, &old.id)?.meta;
     ok(&Changed::new(call, &s))
 }
 
@@ -193,9 +198,7 @@ pub fn rotate(app: &Arc<App>, call: &Call) -> Done {
         app.vault.set_aws_rotation(&call.ctx, &s.id, rules)?;
     }
     if let Some(start) = start {
-        let event = AuditEvent::new("rotation.request", Outcome::Success);
-        app.vault
-            .record(&call.ctx, event.target(&s.id, Some(&s.name)))?;
+        // It records who asked.
         start(app, &call.ctx, &s.id)?;
     }
     ok(&Changed::new(call, &s))

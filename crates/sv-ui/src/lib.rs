@@ -16,6 +16,7 @@ pub mod guide;
 pub mod i18n;
 mod icons;
 mod labels;
+mod live;
 pub mod logic;
 mod microsoft;
 #[cfg(feature = "mock")]

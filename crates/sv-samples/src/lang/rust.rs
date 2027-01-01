@@ -146,8 +146,11 @@ pub async fn open_connection() -> Result<«TYPE», Failure> {
 const OPEN_ROTATING: &str = r#"
 pub async fn open_connection() -> Result<«TYPE», Failure> {
     match connect(&secret(false).await?).await {
-        // The password was changed: read it again, once.
-        Err(error) if refused(&error) => connect(&secret(true).await?).await,
+        // The password was changed: the vault has the new one within two seconds. Read it again, once.
+        Err(error) if refused(&error) => {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            connect(&secret(true).await?).await
+        }
         result => result,
     }
 }

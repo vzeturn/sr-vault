@@ -1,0 +1,34 @@
+# Rotation: test cases
+
+Cases 1 to 5 are in `crates/sv-server/tests/it/rotation.rs`, cases 6 to 9 in `rotation_sql.rs` (ignored by default, see `docs/rotation.md`). Status says what is a test now.
+
+| # | Case | Status |
+|---|------|--------|
+| 1 | A person with List, Reveal and Write but without Rotate: switch on, switch off, rotate now, attach and list readers answer 403, each with a denied audit record | test `rights_and_refusals` |
+| 2 | A kind that never ran against a real server, and a way that never ran, are refused with `kind_not_available` | test `rights_and_refusals` |
+| 3 | With Rotate but no service: 409 `no_service`; a login that the person may not reveal is not accepted for a service | test `rights_and_refusals` |
+| 4 | Names added to the deny list are kept (the fixed names are in code, not in the stored list) | test `rights_and_refusals` |
+| 5 | A fixed name (`sa`) written with case, spaces and brackets is refused as the login of a trial; the other names and the comparison rule | test `rights_and_refusals` and unit test in `sv-rotate` |
+| 6 | Real SQL Server: check, trial, rotate by hand, one account and two in turn, schedule | tests `rotate_now`, `by_schedule`, `client_during_rotations` |
+| 7 | Twice and two at once: a second run of one secret is refused; a missed time runs once after a restart | tests `rotate_now`, `by_schedule` |
+| 8 | Stopped half way: network lost, vault stopped, SQL Server refuses; the password in use is never lost, with a warning and an audit record | tests `network_lost`, `vault_killed`, `server_refuses` |
+| 9 | Wrong certificate, and a certificate that changed, are refused | test `wrong_certificate`; a wrong fingerprint at set-up is refused in the test bench |
+| 10 | Switch off, or unbind, right after the vault was killed in a run: refused with `rotation_running`, and the stopped run is said at once (warning and audit record), once | test `stopped_work_is_said` |
+| 11 | A trial that was stopped with the vault is said in its report and in the audit, once; a trial that runs is not called stopped | test `stopped_work_is_said` |
+| 12 | A failed rotation is sent to the page as a reason code, never as text of the engine or an address; an unknown or old value gets one general sentence | unit test in `sv-ui` |
+| 13 | The page of a secret gets what happened to its rotation (newest first) only for a person who may rotate; others get an empty list | tests `rights_and_refusals`, `stopped_work_is_said` |
+| 14 | A run failed and a server may have its new value: switch off, unbind and attach are refused, the timer goes on after its waiting time, also with period 0; once the engine has dropped the value the run is over. Rows of an older version, a run without such a value and a run that cannot be read | `rotation_open.rs`: `failed_with_a_value_that_may_be_live`, `failed_in_an_older_version`, `failed_without_a_value`, `a_run_that_cannot_be_read` |
+| 15 | An open run is proven by any of its values: the current, the waiting and the kept ones | unit test `an_open_run_is_proven_by_any_of_its_values` |
+| 16 | The mark of a stopped run is not taken for a change by a person | `rotation_open.rs`: `a_mark_is_no_edit` |
+| 17 | Deleted by the AWS API or the page and restored by either: rotation is off; a restore of a secret that was not deleted changes nothing | `aws.rs`: `deleted_and_restored_is_not_rotated` |
+| 18 | A host name that leads back to the vault is refused after it was resolved | unit test `attack_a_name_that_leads_back_to_the_vault` |
+| 19 | One person cannot use up the tries of an account | unit test `attack_one_person_uses_up_the_tries_of_an_account` |
+| 20 | A new check of the same account keeps the time of the last reveal; another account starts without one | unit test `a_new_check_does_not_forget_who_saw_the_password` |
+| 21 | Random faults, killed runs and edits by people: the rules of the engine hold, and the timer alone ends every open run | `crates/sv-rotate/tests/invariants.rs` |
+| 22 | A run that waits for a person: the page gets the reason as a code; a run that the vault goes on with alone has none | `rotation_again.rs`: `the_page_is_told_why_it_waits` |
+| 23 | Try again without the right to rotate, set a new password without being an administrator, and a body that is not right: refused, nothing sent | `rotation_again.rs`: `who_may_start_it_again` |
+| 24 | Try again over the limits of a person or an account is refused; tries that were not used are given back | `rotation_again.rs`: `it_keeps_to_the_limits` |
+| 25 | The server refuses until the limit; try again while it still refuses keeps every value; repaired, it ends with the right password | `rotation_again.rs`: `again_after_the_limit` (SQL Server) |
+| 26 | The admin login is refused, other secrets stand still; right again, two presses at once are one run and both secrets end well | `rotation_again.rs`: `again_after_the_rotation_account` (SQL Server) |
+| 27 | An administrator sets a new password where the stored one is refused | `rotation_again.rs`: `an_administrator_sets_a_new_password` (SQL Server) |
+| 28 | Which buttons the page shows after a failed run | unit test `a_run_that_stands_still_can_be_started_again` in `sv-ui` |

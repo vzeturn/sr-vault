@@ -244,3 +244,120 @@ pub fn weakened(old: &SecretMeta, new: &SecretInput) -> Vec<Weakening> {
     .filter_map(|(yes, w)| yes.then_some(w))
     .collect()
 }
+
+/// The buttons of a secret whose last rotation failed: (try again, set a new password). A new password helps only when
+/// the server refuses the stored one, and only an administrator may ask for it.
+pub fn rotation_again(state: RotationState, waiting: Option<&str>, admin: bool) -> (bool, bool) {
+    use RotationState::{Pending, Set, Tested};
+    if matches!(state, Pending | Set | Tested) {
+        return (false, false);
+    }
+    let refused = ["password_rejected", "no_working_password", "sign_in_limit"];
+    let repair = admin && waiting.is_some_and(|w| refused.contains(&w));
+    (state == RotationState::Failed || waiting.is_some(), repair)
+}
+
+/// The sentence for a reason code of the server. Anything else, also text an older version kept, gets one general
+/// sentence: the page never shows what came from the other side.
+pub fn rotation_reason(code: &str) -> crate::i18n::L {
+    use crate::k;
+    match code {
+        "account_blocked" => k!(rot.why_account_blocked),
+        "account_disabled" => k!(rot.why_account_disabled),
+        "account_locked" => k!(rot.why_account_locked),
+        "account_not_found" => k!(rot.why_account_not_found),
+        "account_taken" => k!(rot.why_account_taken),
+        "changed_meanwhile" => k!(rot.why_changed),
+        "clock_differs" => k!(rot.why_clock),
+        "config" => k!(rot.why_config),
+        "denied" => k!(rot.why_denied),
+        "denied_account" => k!(rot.why_denied_account),
+        "interrupted" => k!(rot.why_interrupted),
+        "missing_right" => k!(rot.why_missing_right),
+        "no_account" => k!(rot.why_no_account),
+        "no_answer" => k!(rot.why_no_answer),
+        "no_working_password" => k!(rot.why_no_password),
+        "not_checked" => k!(rot.why_not_checked),
+        "not_proven" => k!(rot.why_not_proven),
+        "not_ready" => k!(rot.why_not_ready),
+        "not_supported" => k!(rot.why_not_supported),
+        "password_policy" => k!(rot.why_policy),
+        "password_rejected" => k!(rot.why_rejected),
+        "privileged_account" => k!(rot.why_privileged),
+        "read_only" => k!(rot.why_read_only),
+        "refused" => k!(rot.why_refused),
+        "rotation_account_refused" => k!(rot.why_rotation_refused),
+        "rotation_account_stopped" => k!(rot.why_rotation_stopped),
+        "rotation_off" => k!(rot.why_off),
+        "sign_in_limit" => k!(rot.why_sign_in_limit),
+        "store" => k!(rot.why_store),
+        "tls_not_offered" => k!(rot.why_tls_not_offered),
+        "tls_not_trusted" => k!(rot.why_tls_not_trusted),
+        "too_recent" => k!(rot.why_too_recent),
+        "unreachable" => k!(rot.why_unreachable),
+        "busy" => k!(rot.why_busy),
+        "held" => k!(rot.why_held),
+        _ => k!(rot.why_other),
+    }
+}
+
+/// Hours between the clock of this computer and UTC at one moment, from their parts.
+pub fn hour_offset(local: [u32; 6], utc: [u32; 6]) -> i64 {
+    let minutes = |p: [u32; 6]| i64::from(p[3]) * 60 + i64::from(p[4]);
+    (minutes(local) - minutes(utc) + 30).div_euclid(60)
+}
+
+/// An hour of the day moved by some hours.
+pub fn shift_hour(hour: u8, by: i64) -> u8 {
+    u8::try_from((i64::from(hour) + by).rem_euclid(24)).unwrap_or(0)
+}
+
+/// "Change now" beside the schedule: nothing runs, and nothing waits for "try again".
+pub fn change_now(state: RotationState) -> bool {
+    matches!(state, RotationState::Idle | RotationState::Finished)
+}
+
+/// What a page does at a tick while it watches a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watch {
+    Reload,
+    /// A person types in a dialog: a reload could take it away.
+    Wait,
+    /// The run ended: reload once more, then stop.
+    Last,
+    Stop,
+}
+
+/// No run is watched for longer than this; the person still has the button.
+const WATCH_LIMIT_MS: i64 = 180_000;
+
+pub fn watch(running: bool, waited_ms: i64, typing: bool) -> Watch {
+    if waited_ms >= WATCH_LIMIT_MS {
+        Watch::Stop
+    } else if typing {
+        Watch::Wait
+    } else if running {
+        Watch::Reload
+    } else {
+        Watch::Last
+    }
+}
+
+/// Somebody asked for a change and the vault has not yet written its end: the state may still be the old one.
+pub fn asked_and_not_ended(history: &[sv_types::RotationEvent]) -> bool {
+    let newest = |action: &str, good: bool| {
+        history
+            .iter()
+            .filter(|e| e.action == action && (!good || e.outcome == sv_types::Outcome::Success))
+            .map(|e| e.time)
+            .max()
+    };
+    newest("rotation.request", true)
+        .is_some_and(|asked| Some(asked) > newest("rotation.run", false))
+}
+
+/// Two accounts in turn need the name of the second account as a field of the secret.
+pub fn lacks_second_account(strategy: sv_types::RotationStrategy, fields: &[String]) -> bool {
+    strategy == sv_types::RotationStrategy::AlternatingUsers
+        && !fields.iter().any(|f| f == "alternate_username")
+}

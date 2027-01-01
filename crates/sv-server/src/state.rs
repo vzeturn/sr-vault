@@ -50,6 +50,8 @@ pub struct Hooks {
     pub rotate: Option<Arc<RotateNow>>,
     pub outside_copy: Option<Arc<OutsideCopy>>,
     pub hash_cost: HashCost,
+    /// Tests only: services at addresses of this machine.
+    pub local_services: bool,
 }
 
 impl Default for Hooks {
@@ -62,6 +64,7 @@ impl Default for Hooks {
             rotate: None,
             outside_copy: None,
             hash_cost: HashCost::default(),
+            local_services: false,
         }
     }
 }
@@ -273,6 +276,7 @@ pub struct App {
     /// Lost notes for which everything has ended already, see withdrawals.rs.
     withdrawals: Mutex<BTreeSet<String>>,
     pub(crate) setup: phase::Watch,
+    pub services: crate::services::work::Runner,
 }
 
 pub struct LifeGuard<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
@@ -290,6 +294,7 @@ pub fn lasting() -> Vec<String> {
     ];
     let own = own.map(str::to_owned).into_iter();
     own.chain(authstore::LASTING.map(authstore::collection))
+        .chain(crate::services::COLLECTIONS.map(str::to_owned))
         .collect()
 }
 
@@ -310,12 +315,18 @@ impl App {
 
     /// With a vault that is open already: for tests with a storage that fails.
     pub fn with_vault(config: Config, hooks: Hooks, vault: Vault) -> Result<Arc<Self>, StartError> {
+        let vault = Arc::new(vault);
+        let mut hooks = hooks;
+        hooks
+            .rotate
+            .get_or_insert_with(|| Arc::new(crate::services::work::start));
         let app = Self {
+            services: crate::services::work::Runner::new(&vault, &hooks.clock),
             proxies: config.proxies()?,
             limiter: Limiter::new(&config.limits),
             temp: Temp::open(&config)?,
             tls: TlsState::open(&config)?,
-            vault: Arc::new(vault),
+            vault,
             denials: Denials::default(),
             machine_tries: MachineTries::new(Arc::clone(&hooks.clock))?,
             hooks,

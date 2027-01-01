@@ -121,6 +121,89 @@ fn check_names(collection: &str, key: &str) -> Result<()> {
 }
 
 impl Tx<'_> {
+    /// The changes in their order. Also returns the collections with a lasting row among them.
+    pub fn kv_apply(&mut self, ops: Vec<KvOp>) -> Result<(Vec<u64>, BTreeSet<String>)> {
+        let mut out = Vec::with_capacity(ops.len());
+        let mut lasting = BTreeSet::new();
+        for op in ops {
+            let (collection, key, expected, put) = match op {
+                KvOp::Put {
+                    collection,
+                    key,
+                    value,
+                    expires_at,
+                    expected,
+                } => (collection, key, expected, Some((value, expires_at))),
+                KvOp::Delete {
+                    collection,
+                    key,
+                    expected,
+                } => (collection, key, expected, None),
+            };
+            let id = (collection, key);
+            let old = self.kv_index(&id);
+            let lasts = matches!(put, Some((_, None)));
+            let live = old.filter(|i| !over(i.expires_at, self.now));
+            let lost = self.cache.kv_lost.clone();
+            if expected.is_some() && live.is_none() {
+                // The caller would learn that nothing is there, or that somebody changed it.
+                if lost.hides(&id) || (lasts && lost.unnamed()) {
+                    return Err(Error::Integrity);
+                }
+            }
+            // Without a condition the write takes the place of a lost row.
+            let lost = lost.row_of(&id).filter(|_| old.is_none());
+            if let Some(row) = &lost {
+                Arc::make_mut(&mut self.cache.kv_lost).remove(row);
+            }
+            let lasted = lost.is_some() || old.is_some_and(|i| i.expires_at.is_none());
+            let row = old.map(|i| i.row).or(lost);
+            if expected.is_some_and(|e| e != live.map_or(0, |i| i.revision)) {
+                return Err(Error::StaleRevision);
+            }
+            match put {
+                Some((value, expires_at)) => {
+                    // Revisions go on after an expired record, so an old one can never match again.
+                    let revision = old.map_or(0, |i| i.revision) + 1;
+                    let row = row.unwrap_or_else(Uuid::new_v4);
+                    let r = KvRow {
+                        collection: id.0.clone(),
+                        key: id.1.clone(),
+                        revision,
+                        expires_at,
+                        value,
+                        unproven: None,
+                    };
+                    let plain = encode(&r);
+                    self.put_sealed(T::Kv, row.as_bytes(), &plain)?;
+                    if lasts || lasted {
+                        lasting.insert(r.collection);
+                        self.mark(row, Some(id.clone()), lasts.then_some(plain));
+                    }
+                    let index = KvIndex {
+                        row,
+                        revision,
+                        expires_at,
+                    };
+                    self.set_kv_index(id, Some(index));
+                    out.push(revision);
+                }
+                None => {
+                    if let Some(row) = row {
+                        self.remove(T::Kv, row.as_bytes());
+                        if lasted {
+                            lasting.insert(id.0.clone());
+                            self.mark(row, Some(id.clone()), None);
+                        }
+                        self.set_kv_index(id, None);
+                    }
+                    out.push(0);
+                }
+            }
+        }
+        Ok((out, lasting))
+    }
+
     /// The schema of the file goes up together with the data that needs it, and never down.
     pub(crate) fn raise(&mut self, n: u32) -> Result<()> {
         if let Some(new) = store::raised(self.get(T::Meta, row::SCHEMA)?, n)? {
@@ -270,84 +353,7 @@ impl Vault {
             if let Some(n) = schema {
                 tx.raise(n)?;
             }
-            let mut out = Vec::with_capacity(ops.len());
-            let mut lasting = BTreeSet::new();
-            for op in ops {
-                let (collection, key, expected, put) = match op {
-                    KvOp::Put {
-                        collection,
-                        key,
-                        value,
-                        expires_at,
-                        expected,
-                    } => (collection, key, expected, Some((value, expires_at))),
-                    KvOp::Delete {
-                        collection,
-                        key,
-                        expected,
-                    } => (collection, key, expected, None),
-                };
-                let id = (collection, key);
-                let old = tx.kv_index(&id);
-                let lasts = matches!(put, Some((_, None)));
-                let live = old.filter(|i| !over(i.expires_at, tx.now));
-                let lost = tx.cache.kv_lost.clone();
-                if expected.is_some() && live.is_none() {
-                    // The caller would learn that nothing is there, or that somebody changed it.
-                    if lost.hides(&id) || (lasts && lost.unnamed()) {
-                        return Err(Error::Integrity);
-                    }
-                }
-                // Without a condition the write takes the place of a lost row.
-                let lost = lost.row_of(&id).filter(|_| old.is_none());
-                if let Some(row) = &lost {
-                    Arc::make_mut(&mut tx.cache.kv_lost).remove(row);
-                }
-                let lasted = lost.is_some() || old.is_some_and(|i| i.expires_at.is_none());
-                let row = old.map(|i| i.row).or(lost);
-                if expected.is_some_and(|e| e != live.map_or(0, |i| i.revision)) {
-                    return Err(Error::StaleRevision);
-                }
-                match put {
-                    Some((value, expires_at)) => {
-                        // Revisions go on after an expired record, so an old one can never match again.
-                        let revision = old.map_or(0, |i| i.revision) + 1;
-                        let row = row.unwrap_or_else(Uuid::new_v4);
-                        let r = KvRow {
-                            collection: id.0.clone(),
-                            key: id.1.clone(),
-                            revision,
-                            expires_at,
-                            value,
-                            unproven: None,
-                        };
-                        let plain = encode(&r);
-                        tx.put_sealed(T::Kv, row.as_bytes(), &plain)?;
-                        if lasts || lasted {
-                            lasting.insert(r.collection);
-                            tx.mark(row, Some(id.clone()), lasts.then_some(plain));
-                        }
-                        let index = KvIndex {
-                            row,
-                            revision,
-                            expires_at,
-                        };
-                        tx.set_kv_index(id, Some(index));
-                        out.push(revision);
-                    }
-                    None => {
-                        if let Some(row) = row {
-                            tx.remove(T::Kv, row.as_bytes());
-                            if lasted {
-                                lasting.insert(id.0.clone());
-                                tx.mark(row, Some(id.clone()), None);
-                            }
-                            tx.set_kv_index(id, None);
-                        }
-                        out.push(0);
-                    }
-                }
-            }
+            let (out, lasting) = tx.kv_apply(ops)?;
             if events.is_empty() && !lasting.is_empty() {
                 let names: Vec<_> = lasting.into_iter().collect();
                 let event = AuditEvent::new("collection.write", Outcome::Success);

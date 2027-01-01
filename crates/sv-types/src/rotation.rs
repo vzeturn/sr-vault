@@ -65,10 +65,15 @@ dto!(
         system: bool,
     }
 );
+/// Never changed by the vault, whatever the settings say.
+pub const NEVER_ROTATED: [&str; 1] = ["sa"];
+/// Nor any account whose name starts like this.
+pub const NEVER_ROTATED_START: &str = "smile";
+
 dto!(
-    /// Installation-wide rotation settings.
+    /// Installation-wide rotation settings: GET and PUT /rotation/denied.
     pub struct RotationSettings {
-        /// Accounts no driver may change, on any target. Empty by default.
+        /// Accounts an administrator added to `NEVER_ROTATED`.
         denied_accounts: Vec<String>,
     }
 );
