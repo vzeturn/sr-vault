@@ -4,6 +4,7 @@ use crate::api::{self, Verb};
 use crate::forms::check;
 use crate::i18n::{L, fill, t, tx};
 use crate::icons::Icon;
+use crate::pages::settings::form_then;
 use crate::state::app;
 use crate::ui::{Job, blank, button, dialog, fetch, show, table, when};
 use crate::util::enc;
@@ -238,30 +239,20 @@ fn row(c: ConfigChange, done: Callback<()>) -> impl IntoView {
 /// On the page of the settings, for an owner: does a change need a second person?
 pub fn second_person_rule() -> impl IntoView {
     let shown = fetch::<SecondPerson>(|| "/settings/second-person".into());
-    view! {
-        {show(shown, move |s: SecondPerson| {
-            let required = RwSignal::new(s.required);
-            let job = Job::new();
-            let send = move |e: leptos::ev::SubmitEvent| {
-                e.prevent_default();
-                job.run(
-                    move || {
-                        let body = SecondPerson { required: required.get_untracked() };
-                        async move { api::send::<_, SecondPerson>(Verb::Put, "/settings/second-person", &body).await }
-                    },
-                    move |_| {
-                        app().say(true, k!(saved));
-                        shown.reload();
-                    },
-                );
-            };
-            view! {
-                <form on:submit=send>
-                    {check("second-person", k!(chg.second_person), required, Some(k!(chg.second_hint)))}
-                    {job.error_line()}
-                    {crate::ui::submit("btn primary", k!(save), job)}
-                </form>
-            }
-        })}
-    }
+    show(shown, move |x: SecondPerson| {
+        let required = RwSignal::new(x.required);
+        let reload = Callback::new(move |()| shown.reload());
+        form_then(
+            k!(chg.second_title),
+            k!(chg.second_hint),
+            "/settings/second-person",
+            false,
+            || true,
+            move || SecondPerson {
+                required: required.get_untracked(),
+            },
+            check("second-person", k!(chg.second_person), required, None),
+            reload,
+        )
+    })
 }

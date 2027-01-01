@@ -18,9 +18,26 @@ use sv_types::*;
 
 pub fn page() -> impl IntoView {
     let tab = RwSignal::new(0u8);
+    // Only what the server shows to this person.
+    let (admin, owner) = (app().is_admin(), app().is_owner());
+    let tabs = [
+        (true, 0, k!(grants)),
+        (admin, 1, k!(people)),
+        (owner, 2, k!(local_accounts)),
+        (true, 3, k!(review.title)),
+        (
+            owner || app().has_role(&[SystemRole::Auditor]),
+            4,
+            k!(ctl.sep_tab),
+        ),
+    ];
+    let tabs = tabs
+        .into_iter()
+        .filter(|(shown, _, _)| *shown)
+        .map(|(_, n, label)| (n, label))
+        .collect();
     view! {
-        {page_head(k!(nav_access), k!(access_lead),
-            segmented(k!(nav_access), tab, vec![(0, k!(grants)), (1, k!(people)), (2, k!(local_accounts)), (3, k!(review.title)), (4, k!(ctl.sep_tab))]))}
+        {page_head(k!(nav_access), k!(access_lead), segmented(k!(nav_access), tab, tabs))}
         {move || match tab.get() {
             0 => grants().into_any(),
             1 => people::list().into_any(),

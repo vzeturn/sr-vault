@@ -56,6 +56,7 @@ catalogue! {
     svc_trust_changed: "Khóa hoặc chứng chỉ của dịch vụ đã đổi" | "The key or certificate of a service changed";
     svc_update: "Sửa dịch vụ" | "Changed a service";
     end_all: "Đăng xuất mọi phiên" | "Ended all sessions";
+    refused_page: "Mở phần không có quyền xem" | "Opened a part without the right to see it";
     set_decide: "Duyệt hoặc từ chối đổi cài đặt" | "Decided on a change of settings";
     set_dir: "Đổi cách đối chiếu danh bạ" | "Changed the directory check";
     set_out: "Đổi nơi nhận bản sao lưu" | "Changed the place for copies of backups";

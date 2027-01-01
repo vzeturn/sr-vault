@@ -11,6 +11,7 @@ catalogue! {
     nav_rotation: "Đổi mật khẩu" | "Rotation";
     nav_audit: "Nhật ký" | "Audit log";
     nav_access: "Quyền truy cập" | "Access";
+    set_owner_only: "Chỉ chủ sở hữu đổi được mục này." | "Only an owner can change this.";
     nav_settings: "Cài đặt" | "Settings";
     nav_system: "Hệ thống" | "System";
     skip: "Đến nội dung chính" | "Skip to content";

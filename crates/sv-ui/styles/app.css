@@ -38,6 +38,7 @@ main > section { margin-bottom: var(--s6); }
 
 /* Overview */
 .attention h2 { margin: 20px 0 var(--s3); }
+.attention > h2 + p:not(.all-good) { margin-bottom: var(--s3); }
 .warnings { border: 1px solid var(--line); border-left: 4px solid var(--warn); background: var(--surface); }
 .warnings.critical { border-color: var(--danger); }
 .warnings li { display: flex; align-items: baseline; gap: var(--s3); padding: 10px var(--s4); border-bottom: 1px solid var(--line); }
@@ -163,6 +164,7 @@ main > section { margin-bottom: var(--s6); }
 .tabs a:hover { background: var(--raised); }
 .tabs a[aria-current] { border-color: var(--primary); background: var(--raised); font-weight: 600; }
 .sheet { display: grid; gap: var(--s4); max-width: 860px; margin-bottom: var(--s5); padding: var(--s5); border: 1px solid var(--line); background: var(--surface); }
+.fields { display: contents; }
 .sheet .notice p { max-width: none; }
 .change { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .change .icon { width: 14px; height: 14px; }

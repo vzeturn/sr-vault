@@ -213,6 +213,8 @@ pub fn words(action: &str) -> Option<L> {
         "access.decide" => k!(act.acc_decide),
         "access.grant" => k!(act.acc_grant),
         "access.withdraw" => k!(act.acc_withdraw),
+        // A call that was refused before its own code ran stands with its address.
+        a if a.starts_with("/api/") => k!(act.refused_page),
         _ => return None,
     })
 }
