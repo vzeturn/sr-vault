@@ -218,7 +218,7 @@ pub fn save(
         let first = previous_month(month_of(app.now()));
         let start = month_start(first).ok_or_else(Fail::internal)?;
         let (y, m) = previous_month(first);
-        state.archived = Some((y, m, last_before(app, ctx, start)?));
+        state.archived = Some((y, m, last_before(app, start)?));
     }
     ops.push(settings::op(STATE, &state)?);
     let event = write.mark(event);
@@ -385,12 +385,14 @@ pub fn due(app: &App) -> Result<bool, Fail> {
 }
 
 /// The number of the last record before this time; 0 if there is none.
-fn last_before(app: &App, ctx: &Context, ms: i64) -> Result<u64, Fail> {
+/// Asked with the rights of the vault: who approves a setting may have no right to read the records.
+fn last_before(app: &App, ms: i64) -> Result<u64, Fail> {
     let filter = sv_core::AuditFilter {
         to: Some(ms - 1),
         ..sv_core::AuditFilter::default()
     };
-    let page = app.vault.audit_query(ctx, &filter, None, 1)?;
+    let ctx = Context::system("outside");
+    let page = app.vault.audit_query(&ctx, &filter, None, 1)?;
     Ok(page.items.first().map_or(0, |r| r.seq))
 }
 
@@ -538,9 +540,9 @@ async fn send_for<S: Sink>(app: &Arc<App>, sink: &S, run: &OutsideSettings) -> R
         let made = tokio::task::spawn_blocking(move || {
             let after = match after {
                 Some(seq) => seq,
-                None => last_before(&app2, &ctx2, start)?,
+                None => last_before(&app2, start)?,
             };
-            let through = last_before(&app2, &ctx2, end)?.max(after);
+            let through = last_before(&app2, end)?.max(after);
             Ok::<_, Fail>((month_file(&app2, &ctx2, after + 1, through)?, through))
         });
         let (file, through) = made
