@@ -8,6 +8,7 @@ use crate::state::App;
 use axum::response::Response;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use sv_auth::Secret;
 use sv_auth::crypto::{random_token, sha256_hex};
 use sv_core::{Context, SealStatus};
@@ -205,10 +206,6 @@ fn unseal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let (ctx, set) = share_set(req)?;
     let after = app.vault.unseal_share(&ctx, &input.share)?;
-    if !after.sealed {
-        // Mostly there is none.
-        let _ = std::fs::remove_file(crate::temp::sealed_by_hand(&app.config));
-    }
     app.sync_auth(&life);
     with_set(ok(&state_of(app, &after))?, &set)
 }
@@ -237,18 +234,16 @@ fn seal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     app.sessions_over.store(true, Ordering::SeqCst);
     let done = app.vault.seal(&req.ctx);
+    // A disk that hangs does not hold up the answer: the keys are gone.
     let dir = app.config.data_dir.clone();
-    let end_sessions = move || {
+    let (written, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         if let Err(error) = setup::end_sessions(&dir) {
-            tracing::error!(%error, "a restart of the machine alone can leave the sessions as they are");
+            tracing::error!(%error, "after a restart of the machine the sessions from before can be good again");
         }
-    };
-    if done.is_ok() {
-        end_sessions();
-    } else {
-        // A disk that hangs does not hold up the answer: the keys are gone.
-        std::thread::spawn(end_sessions);
-    }
+        let _ = written.send(());
+    });
+    let _ = wait.recv_timeout(Duration::from_secs(2));
     app.sync_auth(&life);
     done?;
     ok(&state_of(app, &app.vault.status()))

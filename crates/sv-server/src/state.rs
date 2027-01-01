@@ -329,6 +329,7 @@ impl App {
     /// With a vault that is open already: for tests with a storage that fails.
     pub fn with_vault(config: Config, hooks: Hooks, vault: Vault) -> Result<Arc<Self>, StartError> {
         let vault = Arc::new(vault);
+        let sealed_by_hand = crate::temp::sealed_by_hand(&config).exists();
         let mut hooks = hooks;
         hooks
             .rotate
@@ -363,14 +364,14 @@ impl App {
             life: Mutex::new(()),
             accounts: Mutex::new(()),
             withdrawals: Mutex::default(),
-            sessions_over: AtomicBool::new(false),
+            sessions_over: AtomicBool::new(sealed_by_hand),
             setup: phase::Watch::default(),
             config,
         };
         crate::brand::load(&app);
         if let Some(auto) = &app.hooks.auto_unseal
             && app.vault.status().auto_unseal
-            && !crate::temp::sealed_by_hand(&app.config).exists()
+            && !sealed_by_hand
             && let Err(e) = app
                 .vault
                 .unseal_auto(&Context::system("start"), auto.as_ref())

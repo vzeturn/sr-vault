@@ -133,6 +133,30 @@ async fn attack_a_session_from_before_a_seal_by_hand_is_dead() {
     again(&first, &s, &r).get(ME).await.is(200);
 }
 
+// A17
+#[tokio::test(flavor = "multi_thread")]
+async fn attack_a_seal_ends_the_sessions_also_when_the_disk_took_no_mark() {
+    let s = Server::start().await;
+    let code = s.setup_code();
+    let shares = s.set_up().await;
+    let first = s.enrol("local", OWNER, PASSWORD, &code).await;
+    let r = s.sign_in("local", OWNER, PASSWORD, &first).await.is(200);
+    first.post("/api/v1/seal", &json!({})).await.is(200);
+    std::fs::remove_file(sv_server::setup::sessions_over_mark(
+        &s.app().config.data_dir,
+    ))
+    .unwrap();
+
+    let s = s.again().await;
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    let before = Person::from(&s.client(), &r, first.totp.clone());
+    before
+        .get("/api/v1/auth/me")
+        .await
+        .fails(401, "unauthenticated");
+    assert!(!sv_server::temp::sealed_by_hand(&s.app().config).exists());
+}
+
 // AU5
 #[tokio::test(flavor = "multi_thread")]
 async fn a_setup_with_the_tpm_opens_by_itself_and_one_without_is_refused() {

@@ -471,6 +471,7 @@ pub fn end_sessions(app: &App) -> Result<(), Fail> {
     )?;
     // Last: whatever stops this before, the next try does it again.
     setup::remove(&mark).map_err(disk)?;
+    setup::remove(&crate::temp::sealed_by_hand(&app.config)).map_err(disk)?;
     app.sessions_over.store(false, Ordering::SeqCst);
     Ok(())
 }
