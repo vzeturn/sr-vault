@@ -38,5 +38,5 @@ catalogue! {
     own: "Tự quyết quyền của mình" | "Decided about their own right";
     remove_title: "Thu hồi quyền này?" | "Take this right away?";
     remove_text: "Quyền mất hiệu lực ngay khi bấm." | "The right ends as soon as you press the button.";
-    note: "Lý do (không bắt buộc)" | "Reason (optional)";
+    note: "Lý do" | "Reason";
 }

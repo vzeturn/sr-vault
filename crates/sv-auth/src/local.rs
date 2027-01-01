@@ -137,6 +137,9 @@ fn check_policy(name: &str, password: &Secret) -> Result<(), AuthError> {
             "the password must not contain the user name".into(),
         ));
     }
+    if sv_types::password::easy_to_guess(p) {
+        return Err(AuthError::Config("the password is easy to guess".into()));
+    }
     Ok(())
 }
 

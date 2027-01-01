@@ -173,24 +173,26 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Cancel | done another way | `cancel-rotate-secret` pauses the timer, `rotate-secret` starts it again (automated test); the service and the schedule stay at the secret |
 | Single account | met | SQL Server 2022, AWS CLI loop: 3 changes, 466 sign-ins, 1 refused for each change, back after at most 1.8 s |
 | Two alternating accounts | met | SQL Server 2022, AWS CLI loop, clock moved on by 12 h: 4 changes, 2237 sign-ins, none refused |
-| Ready for databases | in work | SQL Server 2022 runs; no other database |
-| Template for other kinds | in work | not run here |
+| Ready for databases | met | SQL Server 2022; PostgreSQL 14, 17, 18; MySQL 8.0, 8.4; MariaDB 10.11, 11.4, each against a real server in a container ([rotation.md](rotation.md)). MySQL and MariaDB through the driver and the engine, not through the API. No Oracle, no Db2, no Redshift, no MongoDB |
+| Template for other kinds | done another way | Active Directory accounts over LDAPS: run against Samba 4.22, not against Windows Server. No script of the customer runs in the vault |
 | Find secrets that are not rotated | missing | not built as a filter |
-| Rotate keys of outside services (28 partners) | missing | not built |
+| Rotate keys of outside services (28 partners) | project owner: not wanted | the vault has no way out to the internet |
 
 ### D. How applications read ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets.html))
 
 | Item | State | Proof or equivalent |
 |---|---|---|
 | SDK for Python | met | boto3 1.44.9, 18 of 18 |
-| SDK for Java, .NET, Go, Rust | missing | not run; an SDK given the address of this endpoint may work |
-| SDK with cache | missing | no cache library was run |
-| JDBC | missing | not run |
+| SDK for Java, .NET, Go, Rust | met | 2027-01-01, 14 of 14 each: Java 2.61.10, .NET 4.1.100.1, Go v1.53.6, Rust 1.135.0 (AP5). Java has no class of its own for AccessDenied, as with AWS: the error code says it |
+| SDK for JavaScript, PHP, Ruby | met | 14 of 14 each: 3.1200.0, 3.416.2, 1.154.0 (AP5) |
+| SDK with cache | met | Python 1.2.0, Java 2.2.1, Go v2.3.0, .NET 3.0.0, Rust 3.0.0: second read without a request, new value after the time of the cache (AP6) |
+| JDBC | met | aws-secretsmanager-jdbc 3.0.1 with PostgreSQL 17: connects, and again after a change of the password (AP7). SQL Server not run |
 | CLI | met | CLI 2.41.2 |
-| Kubernetes CSI | missing | not built. A pod can sign in with the token of its service account (MI9) |
-| Local agent | missing | not built; the API for applications answers `If-None-Match` (AP3) |
+| Kubernetes CSI | not possible | the AWS provider of secrets-store-csi-driver (main 16335ae) cannot sign in with a key pair: `credential_provider/irsa_credential_provider.go:47` signs in at AWS STS, and Pod Identity has a fixed address (`pod_identity_credential_provider.go:18`). The vault has no STS |
+| External Secrets Operator | met | chart 3.0.0 in k3s 1.37.4: a pod sees the value and the new one (AP7) |
+| Local agent | met | AWS Secrets Manager Agent 4.0.1 (now aws-workload-credentials-provider, e3ac0c5), source unchanged: reads on localhost with its token, refused without, new value (AP7, AP8) |
 | GitHub Actions, GitLab | done another way | a job signs in with its own token, without a stored password: docs/manual/machines-without-a-password.md. Run with a token of github.com (MI9); GitLab not run. No ready-made action |
-| Terraform or CloudFormation | missing | not built |
+| Terraform or CloudFormation | met for Terraform | Terraform 1.17.3, provider aws 6.75.0: apply, data source, second plan empty, destroy (AP7). CloudFormation is a service of AWS: not possible |
 | AI coding agents | missing | not built |
 
 ### E. Replicas ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/replicate-secrets.html))
@@ -236,6 +238,24 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | High availability | project owner: not needed now | not built |
 | Quotas | done another way | limits and rate limits of the vault; AWS numbers not compared |
 | Compliance documents | missing | none |
+
+### I. Beyond AWS: controls that an audit of access asks for
+
+Not part of AWS Secrets Manager. The list follows the questions of a SOX 404 audit of IT controls and NIST SP 800-53; [standards.md](standards.md) has the single controls. Whether a company fulfils them is the opinion of its auditor.
+
+| Item | State | Proof or what is missing |
+|---|---|---|
+| Certificate for HTTPS | met | own authority, upload, ACME (test server Pebble, no public authority tried), guided in the first setup |
+| Sign-in through a provider | met | OpenID Connect and SAML against Keycloak in a container; real Entra tenant not run |
+| Only the provider, second factor asked for | met | rules with a way back for owners (server tests, pressed in Chrome and seen in Firefox) |
+| Group sync or SCIM, passkey | missing | rights come from the groups of the directory at sign-in; no SCIM |
+| Review of rights by period | met | start, keep, revoke with a reason, end, CSV file (server tests, pressed in Chrome) |
+| Separation of duties, checks by the clock, evidence file, years of keeping | in work | on a branch |
+| Access for a time, with a request and a second person | partly | grants with an end: met. Request with a ticket number: in work |
+| Settings with before and after, approver, way back | partly | before and after for the sign-in rules only |
+| Forwarding of the audit to a collector | partly | syslog over TLS; no write-once store |
+| Restore drill by schedule with a record | missing | backup by schedule is there; the restore is tried by hand |
+| Opening by the TPM after a restart | met | virtual TPM on the test machine; no physical TPM tried |
 
 ## Differences to know before moving an application
 

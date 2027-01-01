@@ -36,12 +36,12 @@ fn machine_input(name: &str) -> Value {
 }
 
 /// A machine that signs in to both ways: its AWS key and its token for the API for applications.
-struct App {
-    id: String,
-    key: Key,
+pub struct App {
+    pub id: String,
+    pub key: Key,
     token: Client,
 }
-async fn machine(w: &World, name: &str, may: &[Capability]) -> App {
+pub async fn machine(w: &World, name: &str, may: &[Capability]) -> App {
     let made = w.owner.post("/api/v1/machines", &machine_input(name)).await;
     let made = made.is(200).json();
     let id = made["machine"]["id"].as_str().unwrap().to_owned();

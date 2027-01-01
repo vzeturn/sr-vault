@@ -33,6 +33,13 @@ Written before the code. The container tests (LDAP, V9) and V1 are ignored in a 
 | S26 | Every single byte of a valid response changed, one at a time | never another identity |
 | S27 | HMAC algorithm with the public certificate as key; signature over another element; two references | refused |
 
+## Password of a local account (sv-types/src/password.rs)
+| # | Case | Expected |
+|---|---|---|
+| PW1 | 14 and more characters made of common words (also with signs for letters, Vietnamese ones, the product), rows of keys or numbers, one character, a part that repeats | refused as easy to guess |
+| PW2 | A sentence of several words, random text, Vietnamese with accents | accepted |
+| PW3 | An account that has such a password from before | still signs in; the rule is asked when a password is set |
+
 ## LDAP (tests/ldap_ad.rs, real Samba AD in a container; tests in src/ldap for the parts without network)
 | # | Case | Expected |
 |---|---|---|

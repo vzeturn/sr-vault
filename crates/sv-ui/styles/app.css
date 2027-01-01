@@ -31,6 +31,7 @@ kbd { padding: 0 5px; border: 1px solid var(--line); font-size: 11px; }
 .page-head h1 { font: 800 var(--fs-page)/1.1 var(--font-head); letter-spacing: -0.02em; }
 .page-head p { color: var(--text-2); max-width: 72ch; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+td .one-line { flex-wrap: nowrap; gap: var(--s2); }
 .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s3); }
 .section-tools { display: flex; flex-wrap: wrap; gap: var(--s3); }
 main > section { margin-bottom: var(--s6); }

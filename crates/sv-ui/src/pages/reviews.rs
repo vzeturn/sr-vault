@@ -260,7 +260,7 @@ fn line(
         .into_any()
     } else if may {
         view! {
-            <span class="actions">
+            <span class="actions one-line">
                 <button type="button" class="btn" disabled=move || job.busy.get() on:click=move |_| keep.run(kept.clone())>{t!(review.keep)}</button>
                 <button type="button" class="btn" on:click=move |_| removing.set(Some(whole.clone()))>{t!(review.remove)}</button>
             </span>
