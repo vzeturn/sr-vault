@@ -74,3 +74,28 @@ Unit tests are in `crates/sv-rotate/src/drivers/ad_tests.rs`; the cases marked "
 | A14 | Old data: a stored service of another kind is not touched; Active Directory rows did not exist before | no migration |
 | A15 | No connection: nothing is sent, `unreachable` | real run "no connection" |
 | A16 | Check, trial, rotate now, one account and two in turn with the engine of the vault; the former password is accepted or refused afterwards (say which) | real run |
+
+## MySQL and MariaDB
+
+Unit tests are in `crates/sv-rotate/src/drivers/mysql_tests.rs` and `mysql_wire_tests.rs`; the cases marked "real run" are lines of `crates/sv-rotate/examples/real_mysql.rs` against MySQL and MariaDB in containers (`docs/rotation.md`). Listed before the code.
+
+| # | Case | Status |
+|---|------|--------|
+| M1 | A name or password with quotes, backslash (with and without NO_BACKSLASH_ESCAPES), NUL or unicode cannot leave its quotes; NUL is refused | unit `attack_a_value_cannot_leave_its_quotes` |
+| M2 | An account is `user@host` or `'user'@'host'`; empty user or host, control signs, text after the quotes: refused; one user with two hosts has one owner | unit `an_account_is_user_and_host` |
+| M3 | root, the accounts of the server, anonymous accounts, SUPER, SYSTEM_USER, ALL, grant option on `*.*`, PROXY, also through roles, the rotation account, the deny list, plugins that are no password plugin: never changed | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" |
+| M4 | What cannot be read (grant line, plugin, lock state) is refused | unit `what_cannot_be_read_is_refused` |
+| M5 | A server without TLS: refused, not one byte of the client is sent | unit `attack_no_tls_means_nothing_is_sent`; real run "no TLS" |
+| M6 | A wrong certificate: the sign-in (user name, password or hash) is not sent | unit `attack_a_wrong_certificate_gets_no_sign_in`; real run "wrong certificate" |
+| M7 | A packet over the size limit, cut short, or with a wrong length inside: an error, no panic, no large allocation | unit `attack_packets_are_bounded` |
+| M8 | The server asks for clear text, GSSAPI or another plugin: nothing of the password is sent | unit `attack_other_sign_in_plugins_get_nothing` |
+| M9 | Only an error that proves no change is "not applied"; interrupted, shutting down, unknown code or lost connection after the ALTER is "unknown" (stopped half way) | unit `only_some_errors_prove_no_change`; real run "connection cut after the ALTER" |
+| M10 | The server signs the vault in as another account (anonymous, skip-grant-tables, same name at another host): not accepted | unit `another_account_of_the_same_name_does_not_count`; real run "same name with two hosts" |
+| M11 | Read-only server or replica: refused | unit `attack_protected_accounts_are_never_changed`; real run |
+| M12 | The rotation account lacks CREATE USER (wrong permission): `missing_right`, the old password stays | real run "right missing" |
+| M13 | No password in a log: own output, container log, general log, binary log | real run "no password in logs" |
+| M14 | Twice and two at once: the engine holds one run per secret (case 7); the driver keeps no state between calls | engine, unchanged |
+| M15 | Old data: no stored row of this kind exists before; other kinds are not touched | no migration |
+| M16 | No connection: nothing is sent, `unreachable` | real run "no connection" |
+| M17 | Check, trial, change, new accepted, old refused, two accounts in turn, strange names | real run |
+| M18 | Password rules of the server that the password of the vault may not meet are told by the check; a server that would force the clear password into a log is refused | unit `password_rules_are_told`; real run |
