@@ -12,6 +12,7 @@ mod address;
 mod auto_unseal;
 mod aws;
 mod directory_check;
+mod aws_clients;
 mod idp;
 mod machine_identity;
 mod outside;
