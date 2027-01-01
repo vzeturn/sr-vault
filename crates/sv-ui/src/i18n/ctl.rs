@@ -5,6 +5,7 @@ catalogue! {
     chain_ok: "Không thấy hư hỏng. Số bản ghi đã kiểm tra: {n}." | "No damage found. Records checked: {n}.";
     chain_bad: "Chuỗi bị hỏng từ bản ghi số {n}." | "The chain is damaged from record {n}.";
     chain_never: "Kho chưa kiểm tra chuỗi lần nào." | "The vault has not checked the chain yet.";
+    chain_not_compared: "Không so được với bản sao bên ngoài." | "Not compared with a copy outside.";
     chain_stale: "Đã quá 48 giờ chưa kiểm tra." | "Not checked for more than 48 hours.";
     warn_unchecked: "Chuỗi nhật ký chưa được kiểm tra trong 48 giờ qua." | "The audit chain was not checked in the last 48 hours.";
     warn_drill: "Đã quá hạn diễn tập khôi phục." | "A drill of the restore is overdue.";

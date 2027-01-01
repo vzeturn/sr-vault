@@ -213,6 +213,13 @@ impl Watch {
     }
 }
 
+/// The socket of the root helper beside the server. Only an appliance has one.
+#[must_use]
+pub fn helper() -> Option<PathBuf> {
+    let socket = std::env::var_os("SV_SYSD_SOCKET").filter(|s| !s.is_empty());
+    socket.map(PathBuf::from)
+}
+
 fn clip(s: &str, max: usize) -> String {
     s.chars()
         .take(max)

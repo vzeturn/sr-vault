@@ -26,6 +26,7 @@ pub fn chain_line(last: Option<ChainCheck>) -> impl IntoView {
             view! {
                 <p class=if c.ok && !stale { "hint" } else { "warn" }>
                     {t!(ctl.chain_title)}": "{when(c.time)}" "{words}
+                    {(!c.compared).then(|| view! { " "{t!(ctl.chain_not_compared)} })}
                     {stale.then(|| view! { " "{t!(ctl.chain_stale)} })}
                 </p>
             }
@@ -80,8 +81,9 @@ pub fn drills() -> impl IntoView {
         e.prevent_default();
         job.run(
             move || {
-                let body = UnsealRequest {
+                let body = admin::RestoreShareRequest {
                     share: share.get_untracked().trim().to_owned(),
+                    drill: true,
                 };
                 async move { api::post::<_, RestoreState>("/restore/shares", &body).await }
             },

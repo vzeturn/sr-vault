@@ -107,7 +107,7 @@ fn allowed(app: &App, origin: &Origin) -> Result<(), Fail> {
 
 fn state(app: &App, step: &mut Step, set: &str) -> RestoreState {
     if matches!(step, Step::Waiting(w) if w.since + WAIT_MS < app.now()) {
-        drop_waiting(app, step);
+        drop_waiting(app, step, Some("No shares came within an hour."));
     }
     let given = match &*step {
         Step::Waiting(w) => w.sets.iter().find(|s| s.id == set),
@@ -121,11 +121,16 @@ fn state(app: &App, step: &mut Step, set: &str) -> RestoreState {
     }
 }
 
-fn drop_waiting(app: &App, step: &mut Step) {
+/// `why`: a drill that ends here without its check gets its record with this sentence.
+fn drop_waiting(app: &App, step: &mut Step, why: Option<&str>) {
     if let Err(e) = setup::remove(&setup::waiting_file(&app.config.data_dir)) {
         tracing::warn!(kind = %e.kind(), "the file of a restore cannot be removed");
     }
-    *step = Step::Nothing;
+    if let (Step::Waiting(w), Some(why)) = (std::mem::take(step), why)
+        && let Origin::Drill(who, backup) = &w.origin
+    {
+        crate::drill::failed(app, who, backup, why);
+    }
 }
 
 /// How far a restore is. `set` names the browser that gives shares.
@@ -227,6 +232,9 @@ pub fn take(
         let event = AuditEvent::new(RESTORE, Outcome::Success);
         note(app, ctx, event.detail("step", "file"))?;
     }
+    if matches!(&*step, Step::Waiting(w) if matches!(w.origin, Origin::Drill(..))) {
+        drop_waiting(app, &mut step, Some("A restore took its place."));
+    }
     fs::rename(upload, setup::waiting_file(&app.config.data_dir)).map_err(disk)?;
     *step = Step::Waiting(Waiting {
         since: app.now(),
@@ -243,7 +251,7 @@ pub fn cancel(app: &App, ctx: &Context) -> Result<(), Fail> {
     }
     let event = AuditEvent::new("backup.restore_cancel", Outcome::Success);
     note(app, ctx, event)?;
-    drop_waiting(app, &mut step);
+    drop_waiting(app, &mut step, Some("The drill was cancelled."));
     Ok(())
 }
 
@@ -295,6 +303,7 @@ pub fn give(
     source: IpAddr,
     set: &str,
     share: &str,
+    drill: bool,
 ) -> Result<RestoreState, Fail> {
     let dir = &app.config.data_dir;
     let mut step = app.backups.step();
@@ -304,9 +313,24 @@ pub fn give(
         return Err(NOTHING);
     };
     let origin = w.origin.clone();
+    // A share meant for a drill must never go into a restore, also when the one took the place of the other.
+    match (&origin, drill) {
+        (Origin::Drill(..), false) => {
+            return Err(Fail::conflict_because(
+                "What waits now is a drill. A share for a restore is not taken.",
+            ));
+        }
+        (Origin::Setup | Origin::Owner(_), true) => {
+            return Err(Fail::conflict_because(
+                "What waits now is a restore. A share for a drill is not taken.",
+            ));
+        }
+        _ => {}
+    }
     if let Err(f) = allowed(app, &origin) {
         if !f.status.is_server_error() {
-            drop_waiting(app, &mut step);
+            let why = "The drill was not allowed any more.";
+            drop_waiting(app, &mut step, Some(why));
         }
         return Err(f);
     }
@@ -317,10 +341,7 @@ pub fn give(
     match &proof {
         Ok(()) | Err(Error::TooFewShares) => {}
         Err(Error::Integrity | Error::Crypto) => {
-            drop_waiting(app, &mut step);
-            if let Origin::Drill(who, backup) = &origin {
-                crate::drill::failed(app, who, backup, "The backup is damaged.");
-            }
+            drop_waiting(app, &mut step, Some("The backup is damaged."));
             return Err(DAMAGED);
         }
         Err(e) => {
@@ -333,10 +354,7 @@ pub fn give(
     }
     if let Err(f) = also_ours(app, ctx, &origin, &mine, proof.is_ok()) {
         if !f.status.is_server_error() {
-            drop_waiting(app, &mut step);
-            if let Origin::Drill(who, backup) = &origin {
-                crate::drill::failed(app, who, backup, &f.message);
-            }
+            drop_waiting(app, &mut step, Some(&f.message));
         }
         return Err(f);
     }
@@ -362,7 +380,7 @@ pub fn give(
         // The same way as a restore up to here. Nothing is replaced.
         let done = crate::drill::run(app, who, backup, &mine);
         let mut step = app.backups.step();
-        drop_waiting(app, &mut step);
+        drop_waiting(app, &mut step, None);
         drop(step);
         done?;
         return Ok(how_far(app, set));
@@ -375,7 +393,7 @@ pub fn give(
         // The last share can be given again, unless that cannot help.
         *step = waiting;
         if !f.status.is_server_error() {
-            drop_waiting(app, &mut step);
+            drop_waiting(app, &mut step, None);
         }
         return Err(f);
     }

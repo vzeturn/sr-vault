@@ -5,7 +5,9 @@ use crate::routes::reviews;
 use crate::state::App;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use sv_core::{AuditFilter, Context, SecretFilter, policy};
-use sv_types::{Capability, Grant, ReviewAnswer, Separation, SeparationLine, SystemRole, TimeMs};
+use sv_types::{
+    Capability, Grant, Review, ReviewAnswer, Separation, SeparationLine, SystemRole, TimeMs,
+};
 
 const PAGE: usize = 1000;
 
@@ -122,8 +124,7 @@ fn given_at(app: &App, ctx: &Context) -> Result<HashMap<String, TimeMs>, Fail> {
 }
 
 /// For each grant the last time that a review kept it just as it is.
-fn kept_at(app: &App, grants: &[&Grant]) -> Result<Option<TimeMs>, Fail> {
-    let all = reviews::all(app)?;
+fn kept_at(all: &[Review], grants: &[&Grant]) -> Option<TimeMs> {
     let kept = |g: &&Grant| {
         let lines = all.iter().flat_map(|r| &r.lines);
         lines
@@ -133,13 +134,14 @@ fn kept_at(app: &App, grants: &[&Grant]) -> Result<Option<TimeMs>, Fail> {
     };
     // One grant that no review kept: the combination was not kept.
     let each: Option<Vec<TimeMs>> = grants.iter().map(kept).collect();
-    Ok(each.and_then(|all| all.into_iter().min()))
+    each.and_then(|all| all.into_iter().min())
 }
 
 pub fn table(app: &App, ctx: &Context) -> Result<Separation, Fail> {
     let all = everybody(app, ctx)?;
     let times = given_at(app, ctx)?;
     let approved = approved(app)?;
+    let reviewed = reviews::all(app)?;
     let mut lines = Vec::new();
     let mut add = |who: &Who, rule: &str, detail: String, grants: &[&Grant]| {
         let since: Option<Vec<TimeMs>> = grants.iter().map(|g| times.get(&g.id).copied()).collect();
@@ -149,7 +151,7 @@ pub fn table(app: &App, ctx: &Context) -> Result<Separation, Fail> {
             rule: rule.to_owned(),
             detail,
             since: since.and_then(|all| all.into_iter().max()),
-            kept_at: kept_at(app, grants)?,
+            kept_at: kept_at(&reviewed, grants),
         });
         Ok::<(), Fail>(())
     };

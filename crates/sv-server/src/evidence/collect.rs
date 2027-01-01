@@ -4,8 +4,9 @@ use super::{Period, Words};
 use crate::error::Fail;
 use crate::routes::reviews::{self, utc};
 use crate::state::App;
-use crate::{backup, drill, people, separation, services, sign_in_rules};
+use crate::{appliance, backup, people, separation, services, sign_in_rules};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use sv_core::{AuditFilter, Context};
 use sv_types::{AuditRecord, Outcome, TimeMs};
@@ -54,13 +55,32 @@ fn sheets(r: &AuditRecord) -> Vec<Sheet> {
     if a.starts_with("backup.") {
         out.push(Sheet::Backups);
     }
-    if a == "audit.verify" {
+    if matches!(
+        a,
+        "audit.verify"
+            | "audit.accept_damage"
+            | "audit.differs"
+            | "audit.spool_lost"
+            | "audit.prune"
+    ) {
         out.push(Sheet::Chain);
     }
     if a == "settings.sign_in" {
         out.push(Sheet::SignIn);
     }
-    let changes = CHANGES.iter().any(|p| a.starts_with(p)) || a == "sessions.end_all";
+    if a.starts_with("appliance.update.") {
+        out.push(Sheet::Upgrades);
+    }
+    // A refused drill is among the refusals.
+    if a == "backup.drill" && r.outcome != Outcome::Denied {
+        out.push(Sheet::Drills);
+    }
+    let of_machine = a.starts_with("appliance.") && !a.starts_with("appliance.update.");
+    let changes = CHANGES.iter().any(|p| a.starts_with(p))
+        || a == "sessions.end_all"
+        || of_machine
+        || a.starts_with("recovery.")
+        || a.starts_with("approval.");
     if r.outcome == Outcome::Success && changes {
         out.push(Sheet::Changes);
     }
@@ -79,12 +99,39 @@ fn when(t: Option<TimeMs>) -> String {
     t.map(utc).unwrap_or_default()
 }
 
+/// A line of the drills, from the record of the audit: the short list holds only the newest.
+fn drill_line(book: &mut Book, who: &str, r: &AuditRecord) -> Result<(), Fail> {
+    let detail = |key: &str| r.details.get(key).map_or("", String::as_str);
+    let backup_time = detail("backup_time").parse().map(utc).unwrap_or_default();
+    let ok = (r.outcome == Outcome::Success).to_string();
+    let time = utc(r.time);
+    let mut cells = vec![
+        time.as_str(),
+        who,
+        r.target_id.as_deref().unwrap_or_default(),
+    ];
+    cells.extend([backup_time.as_str(), ok.as_str(), detail("because")]);
+    let counts = [
+        "secrets",
+        "versions",
+        "grants",
+        "accounts",
+        "audit_records",
+        "duration_ms",
+    ];
+    cells.extend(counts.map(detail));
+    book.row(Sheet::Drills, &cells)
+}
+
 fn record(book: &mut Book, sheet: Sheet, r: &AuditRecord) -> Result<(), Fail> {
     let who = if r.actor_display.is_empty() {
         &r.actor_id
     } else {
         &r.actor_display
     };
+    if sheet == Sheet::Drills {
+        return drill_line(book, who, r);
+    }
     let target = r.target_name.as_ref().or(r.target_id.as_ref());
     let details: Vec<String> = r.details.iter().map(|(k, v)| format!("{k}={v}")).collect();
     book.row(
@@ -110,7 +157,7 @@ pub(super) fn fill(
     period: Period,
     words: Words,
     book: &mut Book,
-) -> Result<u64, Fail> {
+) -> Result<(u64, BTreeMap<String, u64>), Fail> {
     book.note(Sheet::SignIn, words.note_rules())?;
     let stored = sign_in_rules::load(&app.vault)?;
     let since = Some(stored.since).filter(|t| *t > 0);
@@ -130,13 +177,18 @@ pub(super) fn fill(
         ..Default::default()
     };
     let (mut records, mut cursor) = (0, None::<String>);
+    let mut unfiled = BTreeMap::new();
     loop {
         let page = app
             .vault
             .audit_query(ctx, &filter, cursor.as_deref(), 1000)?;
         for r in &page.items {
             records += 1;
-            for sheet in sheets(r) {
+            let found = sheets(r);
+            if found.is_empty() {
+                *unfiled.entry(r.action.clone()).or_insert(0) += 1;
+            }
+            for sheet in found {
                 record(book, sheet, r)?;
             }
         }
@@ -148,7 +200,7 @@ pub(super) fn fill(
 
     access(app, ctx, period, words, book)?;
     operations(app, period, words, book)?;
-    Ok(records)
+    Ok((records, unfiled))
 }
 
 fn access(
@@ -253,26 +305,11 @@ fn operations(app: &Arc<App>, period: Period, words: Words, book: &mut Book) -> 
         }
     }
 
-    let drills = drill::list(app)?.records;
-    for d in drills.iter().filter(|d| period.holds(d.time)) {
-        let counts = [
-            d.secrets,
-            d.versions,
-            d.grants,
-            d.accounts,
-            d.audit_records,
-            d.duration_ms,
-        ]
-        .map(|n| n.to_string());
-        let mut cells = vec![utc(d.time), d.who.clone(), d.backup_id.clone()];
-        cells.extend([utc(d.backup_time), d.ok.to_string(), d.why.clone()]);
-        cells.extend(counts);
-        let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
-        book.row(Sheet::Drills, &cells)?;
-    }
-
-    book.note(
-        Sheet::Upgrades,
-        &format!("{} {}", words.note_upgrades(), env!("CARGO_PKG_VERSION")),
-    )
+    let note = if appliance::helper().is_some() {
+        words.note_version()
+    } else {
+        words.note_upgrades()
+    };
+    let note = format!("{note} {}", env!("CARGO_PKG_VERSION"));
+    book.note(Sheet::Upgrades, &note)
 }

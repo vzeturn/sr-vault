@@ -733,3 +733,13 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - V11 Retention: default 7 years, 400 days to 10 years; it removes no record; a disk that will not hold it is a warning.
   Only an owner with step-up sets it, owner and auditor read it; a number out of bounds or no number is refused; the same
   number twice changes nothing else.
+- V12 (tests evidence_gaps.rs) A damaged part of the audit log, accepted with shares, is named in index.html and its record is
+  in chain_checks.csv. Every record of the period is in a table or is counted by its action in index.html.
+- V13 The evidence checks the chain against the copy outside before it signs; a log that does not pass gets no file, with a
+  sentence. The file says the time and result of that check and of the last one before it, and "not compared" when there is no
+  copy to compare with.
+- V14 The vault is sealed while a drill examines the copy: it stops at the next step. A share says whether it is for a drill;
+  one meant for the other is refused before it is looked at; without the word it is meant for a restore.
+- V15 A drill has a record when it starts and one when it ends, also when it is cancelled, replaced by a restore or run out.
+  A copy that cannot be removed is no good drill. The drills of the evidence come from the audit, not from the short list.
+- V16 The working files of the evidence count in the temporary space.

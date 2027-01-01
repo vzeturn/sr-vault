@@ -8,6 +8,7 @@ use std::sync::Arc;
 use sv_core::{AuditEvent, Context, Options, Vault};
 use sv_server::config::Config;
 use sv_server::state::App;
+use sv_server::state::Hooks;
 use sv_types::{Capability, Outcome, SystemRole};
 
 /// A server in use: people with their roles. Everything is made up.
@@ -31,7 +32,7 @@ pub fn ldap() -> Value {
         "user_filter": "(sAMAccountName={user})", "group_base_dn": "" })
 }
 
-async fn start(change: impl FnOnce(&mut Config)) -> Server {
+async fn start(change: impl FnOnce(&mut Config), set: impl FnOnce(&mut Hooks)) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let (mut config, clock) = (config(&dir), clock());
     change(&mut config);
@@ -39,6 +40,7 @@ async fn start(change: impl FnOnce(&mut Config)) -> Server {
     hooks.directory = Some(Arc::new(Directory));
     hooks.rotate = Some(Arc::new(|_, _, _| Ok(())));
     hooks.machine = Some(Arc::new(crate::setting_up::TestMachine::of(clock.clone())));
+    set(&mut hooks);
     let options = Options {
         clock: {
             let clock = clock.clone();
@@ -64,7 +66,10 @@ impl World {
         Self::with(|_| {}).await
     }
     pub async fn with(change: impl FnOnce(&mut Config)) -> Self {
-        Self::on(start(change).await).await
+        Self::on(start(change, |_| {}).await).await
+    }
+    pub async fn hooked(set: impl FnOnce(&mut Hooks)) -> Self {
+        Self::on(start(|_| {}, set).await).await
     }
     /// Fills a new server. It needs the directory of these tests.
     pub async fn on(s: Server) -> Self {

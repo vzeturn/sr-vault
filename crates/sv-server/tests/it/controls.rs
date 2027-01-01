@@ -89,6 +89,21 @@ fn secret(w: &World, name: &str, require_approval: bool) {
         .unwrap();
 }
 
+/// Three shares for a drill from one browser. The answer to the last one.
+pub async fn drill_shares(w: &World) -> Reply {
+    let (mut c, mut last) = (w.s.client(), None);
+    for (n, share) in w.shares[..3].iter().enumerate() {
+        let body = json!({ "share": share, "drill": true });
+        let r = c.post(SHARES, &body).await;
+        if n < 2 {
+            let seen = crate::people::cookie(&r);
+            c = w.s.client().with("cookie", &seen);
+        }
+        last = Some(r);
+    }
+    last.unwrap()
+}
+
 async fn start(w: &World) -> Reply {
     w.owner.step_up(&w.s).await;
     w.owner.post(DRILLS, &json!({})).await
@@ -132,7 +147,7 @@ async fn a_drill_counts_what_the_backup_holds_and_changes_nothing() {
         (&seen["waiting"], &seen["drill"]),
         (&json!(true), &json!(true))
     );
-    let done = w.s.shares(SHARES, &w.shares[..3]).await.json();
+    let done = drill_shares(&w).await.json();
     assert_eq!(done["waiting"], false);
     assert_eq!(done["done"], false);
 
@@ -199,7 +214,7 @@ async fn a_wrong_share_a_damaged_file_and_too_little_room() {
     start(&w).await.is(200);
     let r =
         w.s.client()
-            .post(SHARES, &json!({ "share": "made-up" }))
+            .post(SHARES, &json!({ "share": "made-up", "drill": true }))
             .await;
     assert!(r.status.is_client_error());
     let seen = w.s.client().get("/api/v1/restore").await.is(200).json();
@@ -212,7 +227,7 @@ async fn a_wrong_share_a_damaged_file_and_too_little_room() {
     bad[at] ^= 1;
     std::fs::write(&file, &bad).unwrap();
     start(&w).await.is(200);
-    w.s.shares(SHARES, &w.shares[..3]).await;
+    drill_shares(&w).await;
     let r = drills(&w).await["records"][0].clone();
     assert_eq!(
         (&r["ok"], &r["why"]),
@@ -225,7 +240,7 @@ async fn a_wrong_share_a_damaged_file_and_too_little_room() {
     // A file with a hole: long, and no room on the disk is used.
     let open = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
     open.set_len(1 << 43).unwrap();
-    w.s.shares(SHARES, &w.shares[..3]).await;
+    drill_shares(&w).await;
     let r = drills(&w).await["records"][0].clone();
     assert_eq!(r["why"], "There is too little room for the drill.", "{r}");
     nothing_left(&w.s);
@@ -236,7 +251,7 @@ async fn a_sealed_vault_stops_a_drill_and_a_stopped_process_leaves_nothing() {
     let (w, _) = backed_up().await;
     start(&w).await.is(200);
     w.s.app().vault.seal(&Context::system("test")).unwrap();
-    let body = json!({ "share": w.shares[0] });
+    let body = json!({ "share": w.shares[0], "drill": true });
     let r = w.s.client().post(SHARES, &body).await;
     assert!(!r.status.is_success());
     assert_eq!(files_of(&w.s.app().config.data_dir.join("drill")), 0);
@@ -264,7 +279,7 @@ async fn a_drill_is_asked_for_by_the_schedule() {
     assert!(warnings(&w).await.contains(&"drill_overdue".to_owned()));
 
     start(&w).await.is(200);
-    w.s.shares(SHARES, &w.shares[..3]).await;
+    drill_shares(&w).await;
     assert_eq!(drills(&w).await["overdue"], false);
     assert!(!warnings(&w).await.contains(&"drill_overdue".to_owned()));
     w.admin.step_up(&w.s).await;

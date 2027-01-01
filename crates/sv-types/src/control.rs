@@ -9,6 +9,9 @@ dto!(
         ok: bool,
         checked: u64,
         first_bad_seq: Option<u64>,
+        /// It was compared with a copy outside the vault. Results kept before this field say no.
+        #[serde(default)]
+        compared: bool,
     }
 );
 dto!(

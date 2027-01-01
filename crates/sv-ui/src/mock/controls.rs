@@ -16,6 +16,7 @@ impl Store {
             ok: true,
             checked: 1204,
             first_bad_seq: None,
+            compared: true,
         }
     }
 

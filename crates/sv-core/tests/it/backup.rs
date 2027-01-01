@@ -74,10 +74,13 @@ fn a_restored_copy_proves_every_record() {
     let s = texts(&rig.shares);
     restore_backup(&mut data.as_slice(), &s[2..], &file).unwrap();
     let v = Vault::open(&file, rig.options.clone()).unwrap();
-    assert!(v.prove_contents(&sys()).is_err(), "sealed");
+    assert!(v.prove_contents(&sys(), &|| false).is_err(), "sealed");
     unseal(&v, &rig.shares);
-    assert!(v.prove_contents(&user("owner")).is_err(), "the system only");
-    let proven = v.prove_contents(&sys()).unwrap();
+    assert!(
+        v.prove_contents(&user("owner"), &|| false).is_err(),
+        "the system only"
+    );
+    let proven = v.prove_contents(&sys(), &|| false).unwrap();
     assert_eq!((proven.secrets, proven.versions), (2, 2));
     assert!(proven.grants > 0 && proven.audit_records > 0);
     // Nothing of the counting is a reveal.

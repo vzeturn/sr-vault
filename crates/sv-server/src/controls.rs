@@ -54,6 +54,7 @@ pub fn keep(app: &App, status: &ChainStatus) {
         ok: status.ok,
         checked: status.checked,
         first_bad_seq: status.first_bad_seq,
+        compared: status.compared,
     };
     let held = app.controls.last.lock();
     *held.unwrap_or_else(PoisonError::into_inner) = Some(check.clone());
@@ -75,7 +76,18 @@ pub fn keep(app: &App, status: &ChainStatus) {
     }
 }
 
-/// Once a day. The core writes the audit record.
+/// Checks the chain against what the copy outside confirmed and keeps the result. The core writes the audit record.
+pub fn check(app: &App, ctx: &Context) -> Result<ChainStatus, Fail> {
+    let known = match &app.hooks.outside_copy {
+        Some(f) => f(app),
+        None => syslog::confirmed(app),
+    };
+    let found = app.vault.audit_verify(ctx, known.as_ref())?;
+    keep(app, &found);
+    Ok(found)
+}
+
+/// Once a day.
 pub fn look(app: &App) {
     let status = app.vault.status();
     if status.sealed || !status.initialised {
@@ -94,16 +106,8 @@ pub fn look(app: &App) {
         }
         *tried = Some(now);
     }
-    let known = match &app.hooks.outside_copy {
-        Some(f) => f(app),
-        None => syslog::confirmed(app),
-    };
-    match app
-        .vault
-        .audit_verify(&Context::system("schedule"), known.as_ref())
-    {
-        Ok(found) => keep(app, &found),
-        Err(e) => tracing::error!(code = e.code(), "the chain check did not run"),
+    if let Err(f) = check(app, &Context::system("schedule")) {
+        tracing::error!(code = f.code, "the chain check did not run");
     }
 }
 

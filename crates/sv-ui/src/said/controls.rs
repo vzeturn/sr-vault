@@ -42,6 +42,35 @@ pub const SENTENCES: &[(&str, &str)] = &[
     ),
     ("The vault was sealed.", "Kho đã bị niêm phong."),
     (
+        "The audit log does not pass its check, so no file is made.",
+        "Nhật ký không qua được bước kiểm tra nên không lập tệp.",
+    ),
+    (
+        "What waits now is a drill. A share for a restore is not taken.",
+        "Đang chờ một lần diễn tập. Không nhận mảnh dành cho khôi phục.",
+    ),
+    (
+        "What waits now is a restore. A share for a drill is not taken.",
+        "Đang chờ khôi phục. Không nhận mảnh dành cho diễn tập.",
+    ),
+    (
+        "No shares came within an hour.",
+        "Trong một giờ không có mảnh nào đến.",
+    ),
+    ("The drill was cancelled.", "Lần diễn tập đã bị hủy."),
+    (
+        "A restore took its place.",
+        "Một lần khôi phục đã thay chỗ.",
+    ),
+    (
+        "The drill was not allowed any more.",
+        "Lần diễn tập không còn được phép.",
+    ),
+    (
+        "The files of the drill cannot be removed.",
+        "Không xóa được các tệp của lần diễn tập.",
+    ),
+    (
         "The period ends before it begins.",
         "Kỳ kết thúc trước khi bắt đầu.",
     ),

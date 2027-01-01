@@ -71,11 +71,18 @@ fn load(app: &App, id: &str) -> Result<Review, Fail> {
 
 /// The newest first.
 pub(crate) fn all(app: &App) -> Result<Vec<Review>, Fail> {
-    let rows = app.vault.kv_list(COLLECTION, None, KEPT)?;
-    let mut out = rows
-        .iter()
-        .map(|r| read(&r.value))
-        .collect::<Result<Vec<_>, _>>()?;
+    // A page at a time, by rising id: the newest come last.
+    let (mut out, mut after) = (Vec::new(), None::<String>);
+    loop {
+        let rows = app.vault.kv_list(COLLECTION, after.as_deref(), KEPT)?;
+        for row in &rows {
+            out.push(read(&row.value)?);
+        }
+        match rows.last() {
+            Some(row) if rows.len() >= KEPT => after = Some(row.key.clone()),
+            _ => break,
+        }
+    }
     out.sort_by_key(|r| std::cmp::Reverse(r.started_at));
     Ok(out)
 }

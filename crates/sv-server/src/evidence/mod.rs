@@ -5,16 +5,18 @@ mod tables;
 mod tar;
 mod words;
 
+use crate::controls;
 use crate::error::Fail;
 use crate::routes::reviews::{cell, utc};
 use crate::state::App;
 use crate::temp::{Kind, Temporary, broken};
 use aws_lc_rs::digest;
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use sv_core::{AuditEvent, Context};
-use sv_types::{Outcome, TimeMs};
+use sv_types::{ChainCheckState, ChainStatus, Outcome, TimeMs};
 use tables::{Book, Part};
 use words::CONTROLS;
 pub use words::Words;
@@ -84,14 +86,32 @@ pub fn make(
     words: Words,
 ) -> Result<Made, Fail> {
     period.check(app.now())?;
+    let before = controls::state(app);
+    // A log that does not pass, an older copy of the vault file for one, gets no signed evidence.
+    let found = controls::check(app, ctx)?;
+    if !found.ok {
+        return Err(Fail::conflict_because(
+            "The audit log does not pass its check, so no file is made.",
+        ));
+    }
     let limit = MAX_BYTES.min(app.config.temp_bytes / 4);
+    // The tables are files of their own until the archive holds them.
+    let _room = app.temp.hold(limit)?;
     let mut book = Book::new(&app.config.temp_dir, limit, words)?;
-    let records = collect::fill(app, ctx, period, words, &mut book)?;
+    let (records, unfiled) = collect::fill(app, ctx, period, words, &mut book)?;
     let parts = book.finish()?;
 
     let day = |t: TimeMs| utc(t).chars().take(10).collect::<String>();
     let name = format!("evidence-{}-{}", day(period.from), day(period.to));
-    let index = index(app, ctx, period, words, &parts)?;
+    let checks = checks(app, words, &before, &found)?;
+    let index = index(
+        app,
+        ctx,
+        period,
+        words,
+        &parts,
+        &(checks + &left_out(words, &unfiled)),
+    )?;
     let head = cell("control") + ",\"itgc_area\",\"what_the_vault_does\",\"files\"\r\n";
     let controls = CONTROLS
         .iter()
@@ -153,12 +173,67 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// The check made for this file, the one before it and the damaged parts that the log holds.
+fn checks(
+    app: &App,
+    w: Words,
+    before: &ChainCheckState,
+    now: &ChainStatus,
+) -> Result<String, Fail> {
+    let line = |time: TimeMs, ok: bool, compared: bool| {
+        let (result, against) = (w.result(ok), w.compared(compared));
+        format!("{}, {result}, {against}", utc(time))
+    };
+    let last = before.last.as_ref().map_or_else(
+        || w.never().to_owned(),
+        |c| {
+            let old = if before.stale { w.stale() } else { "" };
+            line(c.time, c.ok, c.compared) + old
+        },
+    );
+    let mut out = format!(
+        "<p>{}: {}</p>\n<p>{}: {}</p>\n<h2>{}</h2>\n<ul>\n",
+        w.check_made(),
+        escape(&line(app.now(), now.ok, now.compared)),
+        w.check_before(),
+        escape(&last),
+        w.gaps()
+    );
+    let gaps = app.vault.audit_gaps(&Context::system("evidence"))?;
+    for gap in &gaps {
+        let accepted = w.accepted_in(gap.record);
+        out.push_str(&format!(
+            "<li>{} - {}{accepted}</li>\n",
+            gap.first, gap.last
+        ));
+    }
+    if gaps.is_empty() {
+        out.push_str(&format!("<li>{}</li>\n", w.none()));
+    }
+    out.push_str("</ul>\n");
+    Ok(out)
+}
+
+/// What is in no table is counted, so that nothing is lost without a word.
+fn left_out(w: Words, unfiled: &BTreeMap<String, u64>) -> String {
+    let mut out = format!("<h2>{}</h2>\n<ul>\n", w.unfiled());
+    for (action, count) in unfiled {
+        out.push_str(&format!("<li>{}: {count}</li>\n", escape(action)));
+    }
+    if unfiled.is_empty() {
+        out.push_str(&format!("<li>{}</li>\n", w.none()));
+    }
+    out.push_str("</ul>\n");
+    out
+}
+
 fn index(
     app: &App,
     ctx: &Context,
     period: Period,
     w: Words,
     parts: &[Part],
+    more: &str,
 ) -> Result<String, Fail> {
     let mut out = format!(
         "<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title></head><body>\n<h1>{}</h1>\n<p><strong>{}</strong></p>\n",
@@ -187,6 +262,7 @@ fn index(
             out.push_str(&format!("<p><strong>{}</strong></p>\n", w.before_oldest()));
         }
     }
+    out.push_str(more);
     out.push_str(&format!(
         "<table border=\"1\">\n<tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr>\n",
         w.control(),

@@ -198,6 +198,10 @@ pub fn start(app: &App, ctx: &Context, set: &str) -> Result<RestoreState, Fail> 
     }
     let origin = Origin::Drill(Box::new(ctx.clone()), Box::new(backup.clone()));
     let taken = restore::take(app, ctx, origin, set, &copy);
+    if taken.is_ok() {
+        let event = AuditEvent::new("backup.drill_start", Outcome::Success);
+        app.vault.record(ctx, event.target(&backup.id, None))?;
+    }
     if let Err(f) = &taken {
         let _ = fs::remove_file(&copy);
         if f.code != "conflict" || f.message.contains("shares than") {
@@ -217,7 +221,8 @@ pub(crate) fn run(
     let mut record = blank(app, ctx, backup);
     let done = examine(app, shares);
     // Whatever happened.
-    if let Err(e) = clear(&app.config.data_dir) {
+    let removed = clear(&app.config.data_dir);
+    if let Err(e) = &removed {
         tracing::error!(kind = %e.kind(), "the files of a drill cannot be removed");
     }
     match done {
@@ -231,6 +236,11 @@ pub(crate) fn run(
             record.audit_records = proven.audit_records;
         }
         Err(why) => record.why = why.to_owned(),
+    }
+    // What is left of the copy is the whole vault, so this is no good drill.
+    if removed.is_err() {
+        record.ok = false;
+        record.why = "The files of the drill cannot be removed.".to_owned();
     }
     record.duration_ms = u64::try_from(app.now() - record.time).unwrap_or(0);
     note(app, ctx, record)
@@ -257,6 +267,16 @@ fn examine(app: &App, shares: &[Zeroizing<String>]) -> Result<(Proven, u64), &'s
         lasting: crate::state::lasting(),
         ..Options::default()
     };
+    let stop = || {
+        if let Some(f) = &app.hooks.examining {
+            f(app);
+        }
+        app.vault.status().sealed
+    };
+    // Nothing of the copy is unsealed for a vault that is sealed by now.
+    if stop() {
+        return Err(CONTENT);
+    }
     let copy = Vault::open(&file, options).map_err(|_| OPEN)?;
     let system = Context::system("drill");
     for share in shares {
@@ -265,7 +285,7 @@ fn examine(app: &App, shares: &[Zeroizing<String>]) -> Result<(Proven, u64), &'s
         }
         copy.unseal_share(&system, share).map_err(|_| OPEN)?;
     }
-    let proven = copy.prove_contents(&system).map_err(|_| CONTENT)?;
+    let proven = copy.prove_contents(&system, &stop).map_err(|_| CONTENT)?;
     let accounts = authstore::collection(Table::LocalAccount);
     let held = copy.contents().map_err(|_| CONTENT)?;
     let accounts = held.rows.iter().filter(|r| r.collection == accounts);

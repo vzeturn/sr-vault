@@ -134,6 +134,72 @@ impl Words {
             "Note: the vault does not record upgrades. The version that made this file:",
         )
     }
+
+    pub fn note_version(self) -> &'static str {
+        self.pick(
+            "Các lần nâng cấp ghi trong bảng là của máy này. Phiên bản đã lập tệp này:",
+            "The upgrades of this machine are in the table. The version that made this file:",
+        )
+    }
+    pub fn check_made(self) -> &'static str {
+        self.pick(
+            "Lần kiểm tra chuỗi nhật ký cho tệp này",
+            "Check of the audit chain made for this file",
+        )
+    }
+    pub fn check_before(self) -> &'static str {
+        self.pick(
+            "Lần kiểm tra trước khi lập tệp",
+            "Last check before this file",
+        )
+    }
+    pub fn result(self, ok: bool) -> &'static str {
+        if ok {
+            self.pick("đạt", "passed")
+        } else {
+            self.pick("không đạt", "failed")
+        }
+    }
+    pub fn compared(self, compared: bool) -> &'static str {
+        if compared {
+            self.pick(
+                "đã so với một bản sao bên ngoài",
+                "compared with a copy outside",
+            )
+        } else {
+            self.pick(
+                "không so được với bản sao bên ngoài",
+                "not compared with a copy outside",
+            )
+        }
+    }
+    pub fn stale(self) -> &'static str {
+        self.pick(" (đã cũ)", " (old)")
+    }
+    pub fn never(self) -> &'static str {
+        self.pick("chưa từng kiểm tra", "never checked")
+    }
+    pub fn gaps(self) -> &'static str {
+        self.pick(
+            "Các đoạn nhật ký bị hỏng hoặc bị thiếu",
+            "Damaged or missing parts of the audit log",
+        )
+    }
+    pub fn accepted_in(self, record: u64) -> String {
+        format!(
+            "{} {record}",
+            self.pick(", được chấp nhận tại bản ghi", ", accepted in record")
+        )
+    }
+    pub fn none(self) -> &'static str {
+        self.pick("không có", "none")
+    }
+    pub fn unfiled(self) -> &'static str {
+        self.pick(
+            "Các bản ghi trong kỳ không nằm trong bảng nào",
+            "Records of the period that are in no table",
+        )
+    }
 }
 
 impl Control {

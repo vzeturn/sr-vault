@@ -20,10 +20,14 @@ pub struct Proven {
 impl Vault {
     /// Every secret value, every other row and the whole audit chain. System only. `Integrity`: something does not
     /// open, is lost or does not fit; nothing says which value.
-    pub fn prove_contents(&self, ctx: &Context) -> Result<Proven> {
+    pub fn prove_contents(
+        &self,
+        ctx: &Context,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Proven> {
         self.authorize(ctx, &[], "backup.drill")?;
         let held = self.contents()?;
-        let long = self.shared.long_job();
+        let long = self.shared.long_job().stopped_by(stop);
         let cache = rd(&self.shared.cache).clone();
         let mut proven = Proven {
             secrets: cache.secrets.len() as u64,

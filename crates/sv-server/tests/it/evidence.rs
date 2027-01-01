@@ -48,7 +48,7 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 /// The files of the tar, as the tar of the system reads it.
-fn open(reply: &Reply) -> BTreeMap<String, String> {
+pub fn open(reply: &Reply) -> BTreeMap<String, String> {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("evidence.tar");
     std::fs::write(&file, &reply.body).unwrap();

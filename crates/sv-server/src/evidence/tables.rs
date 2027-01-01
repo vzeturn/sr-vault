@@ -14,7 +14,7 @@ pub(super) const TOO_LARGE: &str =
 
 const AUDIT: &str = "time,who,method,from,action,target,outcome,reason,details";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Sheet {
     SignIn,
     People,
@@ -53,7 +53,7 @@ const SHEETS: [(&str, &str); 13] = [
         "time,who,backup,backup_time,ok,why,secrets,versions,grants,accounts,audit_records,duration_ms",
     ),
     ("chain_checks.csv", AUDIT),
-    ("upgrades.csv", "time,who,version"),
+    ("upgrades.csv", AUDIT),
     ("refusals.csv", AUDIT),
 ];
 
