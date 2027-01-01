@@ -46,15 +46,42 @@ pub fn contrast(a: Rgb, b: Rgb) -> f64 {
 
 /// Grounds of the two looks. tests/look.rs checks that they are the ones in styles/tokens.css.
 pub const LIGHT: [(&str, Rgb); 3] = [
-    ("--bg", Rgb(0xf3, 0xf5, 0xf6)),
+    ("--bg", WHITE),
     ("--surface", WHITE),
-    ("--raised", Rgb(0xe8, 0xec, 0xee)),
+    ("--raised", Rgb(0xf2, 0xf2, 0xf2)),
 ];
 pub const DARK: [(&str, Rgb); 3] = [
-    ("--bg", Rgb(0x0d, 0x1c, 0x26)),
-    ("--surface", Rgb(0x15, 0x2b, 0x39)),
-    ("--raised", Rgb(0x1f, 0x38, 0x48)),
+    ("--bg", Rgb(0x0d, 0x0d, 0x0d)),
+    ("--surface", Rgb(0x14, 0x14, 0x14)),
+    ("--raised", Rgb(0x1f, 0x1f, 0x1f)),
 ];
+
+/// Text of the dark look.
+pub const DARK_TEXT: Rgb = WHITE;
+
+/// The colours of the style sheet under the names that `derive` uses, for the preview of a vault without its own
+/// colours. tests/look.rs checks them against styles/tokens.css.
+pub fn look(dark: bool) -> Vec<(&'static str, Rgb)> {
+    let yellow = Rgb(0xff, 0xb9, 0x1d);
+    let mut out = vec![
+        ("--primary", yellow),
+        ("--primary-hover", Rgb(0xe6, 0xa1, 0x00)),
+        ("--on-primary", BLACK),
+        ("--link", if dark { WHITE } else { BLACK }),
+        ("--focus", if dark { yellow } else { BLACK }),
+        ("--nav", BLACK),
+        ("--nav-text", Rgb(0xd9, 0xd9, 0xd9)),
+        ("--nav-on", Rgb(0x26, 0x26, 0x26)),
+        ("--nav-on-text", WHITE),
+        ("--nav-mark", yellow),
+    ];
+    if !dark {
+        out.push(("--text", BLACK));
+        out.push(("--ink", BLACK));
+        out.push(("--on-ink", WHITE));
+    }
+    out
+}
 
 /// Moves a colour towards another one until it reaches the contrast on every ground.
 fn until(start: Rgb, towards: Rgb, grounds: &[(&str, Rgb)], min: f64) -> Rgb {
@@ -151,6 +178,19 @@ pub const PAIRS: &[(&str, &str, f64)] = &[
     ("--focus", "--raised", 3.0),
     ("--ring-on", "--ring-off", 3.0),
     ("--ring-on", "--surface", 3.0),
+    ("--text", "--accent-soft", 4.5),
+    ("--text-2", "--accent-soft", 4.5),
+    ("--text-3", "--raised", 4.5),
+    ("--warn-text", "--surface", 4.5),
+    ("--danger", "--raised", 4.5),
+    ("--code-keyword", "--code", 4.5),
+    ("--code-string", "--code", 4.5),
+    ("--code-type", "--code", 4.5),
+    ("--code-number", "--code", 4.5),
+    ("--on-paper", "--paper", 4.5),
+    ("--line-strong", "--raised", 3.0),
+    ("--warn", "--surface", 3.0),
+    ("--ok", "--surface", 3.0),
 ];
 
 /// What the branding page shows about one of the colours.
