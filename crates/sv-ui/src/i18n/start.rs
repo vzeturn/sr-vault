@@ -45,6 +45,7 @@ catalogue! {
     sso_ldap: "Active Directory (LDAPS)" | "Active Directory (LDAPS)";
     sso_ldap_text: "Mạng không có internet. Nhân viên dùng mật khẩu Windows và Mã 6 số." | "A network without internet. People use their Windows password and a 6-digit code.";
     sso_on: "Đang bật" | "On";
+    sso_require: "Đăng nhập thử được rồi, bạn có thể bắt buộc dùng cách này: chọn Microsoft hoặc SAML, rồi xem phần \"Bắt buộc đăng nhập một lần và lớp thứ hai\" ở bên dưới." | "Once this sign-in works you can require it: pick Microsoft or SAML and see \"Require single sign-on and a second factor\" below.";
     saml_1: "Ở nhà cung cấp danh tính, tạo một ứng dụng SAML cho kho." | "At the identity provider, make a SAML application for the vault.";
     saml_2: "Chép hai giá trị bên dưới sang đó: Entity ID và địa chỉ nhận trả lời (ACS). Chọn Name ID kiểu persistent, ký assertion và gửi kèm nhóm của người dùng." | "Copy the two values below into it: entity ID and reply address (ACS). Choose the persistent name ID, sign the assertion and send the groups of the person.";
     saml_3: "Tải tệp metadata XML của nhà cung cấp về, rồi chọn tệp đó bên dưới." | "Download the metadata XML of the provider and choose the file below.";

@@ -176,4 +176,17 @@ catalogue! {
     saml_no_tenant: "Không có trong tệp" | "Not in the file";
     saml_expiry_later: "Kho đọc ngày hết hạn sau khi lưu" | "The vault reads the end date after saving";
     saml_by_hand: "Xem hoặc sửa nội dung XML và các giá trị khác" | "Show or change the XML and the other values";
+    emergency: "Tài khoản khẩn cấp" | "Emergency account";
+    only_title: "Bắt buộc đăng nhập một lần và lớp thứ hai" | "Require single sign-on and a second factor";
+    only_lead: "Hai công tắc này áp dụng cho mọi lần đăng nhập vào kho." | "These two switches apply to every sign-in to the vault.";
+    only_switch: "Chỉ đăng nhập qua nhà cung cấp danh tính" | "Sign in only through the identity provider";
+    only_switch_hint: "Mật khẩu miền và mật khẩu nội bộ bị từ chối, trừ tài khoản khẩn cấp của chủ sở hữu." | "Domain and local passwords are refused, except for the emergency accounts of the owners.";
+    proved_switch: "Lớp thứ hai phải có bằng chứng" | "The second factor must be proved";
+    proved_switch_hint: "Nhà cung cấp không xác nhận đã dùng lớp thứ hai thì kho hỏi thêm mã của ứng dụng xác thực." | "Where the provider does not confirm a second factor, the vault asks for the code of its authenticator app.";
+    need_provider: "Chưa bật được: đăng nhập Microsoft và SAML đều đang tắt." | "Cannot be switched on yet: neither Microsoft nor SAML sign-in is on.";
+    need_admin: "Chưa bật được: chưa có quản trị viên hoặc chủ sở hữu nào đăng nhập qua nhà cung cấp." | "Cannot be switched on yet: no administrator or owner has signed in through the provider.";
+    only_ask: "Chỉ cho đăng nhập một lần?" | "Allow single sign-on only?";
+    only_ask_text: "Người đã đăng nhập bằng mật khẩu sẽ bị đăng xuất. Tài khoản khẩn cấp của chủ sở hữu vẫn dùng được." | "People who signed in with a password are signed out. The emergency account of the owner still works.";
+    only_yes: "Bật" | "Switch on";
+    only_owner: "Chỉ chủ sở hữu đổi được phần này." | "Only an owner can change this.";
 }

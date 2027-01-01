@@ -1,5 +1,5 @@
 //! In-memory API with made-up data, for work on the screens and for screenshots. Never part of a release build.
-//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared | auto | autosaml | onlysso | mslink | mskey | onlylocal | msoff | mstested | msfail | msnoway | lateclock | slowrestart | acmeon | acmefail in the address chooses the situation.
+//! ?mock=setup | sealed | signin | empty | error | noperm | offline | confirm | damaged | compared | auto | autosaml | onlysso | mslink | mskey | onlylocal | msoff | mstested | msfail | msnoway | lateclock | slowrestart | onlyprovider | acmeon | acmefail in the address chooses the situation.
 mod answer;
 mod auth;
 mod certificate;

@@ -751,4 +751,20 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "{n} alerts about wrong passwords or codes in the last 24 hours. See the audit.",
         "{n} cảnh báo về mật khẩu hoặc mã sai trong 24 giờ qua. Hãy xem nhật ký.",
     ),
+    (
+        "Switch on the sign-in at Microsoft or SAML first, and let an administrator or an owner sign in through it once.",
+        "Hãy bật đăng nhập Microsoft hoặc SAML trước, rồi để một quản trị viên hoặc chủ sở hữu đăng nhập qua đó một lần.",
+    ),
+    (
+        "An administrator or an owner has to sign in through the identity provider once before this can be switched on.",
+        "Một quản trị viên hoặc chủ sở hữu phải đăng nhập qua nhà cung cấp một lần rồi mới bật được.",
+    ),
+    (
+        "Only the identity provider may be used to sign in: switch that off first, then the provider.",
+        "Đang chỉ cho đăng nhập qua nhà cung cấp: hãy tắt quy định đó trước, rồi mới tắt nhà cung cấp.",
+    ),
+    (
+        "At most 10 authentication context values, each of 1 to 256 characters.",
+        "Tối đa 10 giá trị ngữ cảnh xác thực, mỗi giá trị từ 1 đến 256 ký tự.",
+    ),
 ];
