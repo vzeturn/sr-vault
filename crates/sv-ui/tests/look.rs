@@ -1,7 +1,8 @@
 //! The look: black, white and one yellow accent with straight edges. Colour values live in styles/tokens.css; these
 //! tests read that file and check every pair of colours that is used, in the light and in the dark look.
+#![allow(clippy::expect_used, clippy::print_stdout)]
 use std::collections::BTreeMap;
-use sv_types::BrandColours;
+use sv_types::{Brand, BrandColours};
 use sv_ui::brand::{DARK, DARK_TEXT, LIGHT, PAIRS, Rgb, contrast, derive, look};
 
 const TOKENS: &str = include_str!("../styles/tokens.css");
@@ -128,6 +129,27 @@ fn own_brand_colours_keep_the_contrast() {
             );
         }
     }
+}
+
+#[test]
+fn the_new_and_the_former_default_count_as_no_own_colours() {
+    let colours = |accent: &str, ink: &str, action: &str| BrandColours {
+        accent: accent.into(),
+        ink: ink.into(),
+        action: action.into(),
+    };
+    let now = Brand::default().colours;
+    assert_eq!(now, colours("#ffb91d", "#000000", "#000000"));
+    let [(_, light), _] = looks();
+    assert_eq!(Rgb::parse(&now.accent), light.get("--primary").copied());
+    assert!(now.is_default());
+    // What a vault may have stored before the new look, in any letter case.
+    assert!(colours("#fdb913", "#152b39", "#0082c4").is_default());
+    assert!(colours("#FDB913", "#152B39", "#0082C4").is_default());
+    // Only a whole triple: one colour of its own is a brand, and nothing is not a default.
+    assert!(!colours("#fdb913", "#000000", "#000000").is_default());
+    assert!(!colours("#ffb91d", "#000000", "#0082c4").is_default());
+    assert!(!colours("", "", "").is_default());
 }
 
 #[test]

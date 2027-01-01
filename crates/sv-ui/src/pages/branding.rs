@@ -16,10 +16,16 @@ pub fn page() -> impl IntoView {
     let old = app().brand.get_untracked();
     let name = RwSignal::new(old.product_name);
     let organisation = RwSignal::new(old.organisation);
+    // A vault that stored the former default has no colours of its own: the form shows those of today.
+    let stored = if old.colours.is_default() {
+        Brand::default().colours
+    } else {
+        old.colours
+    };
     let (accent, ink, action) = (
-        RwSignal::new(old.colours.accent),
-        RwSignal::new(old.colours.ink),
-        RwSignal::new(old.colours.action),
+        RwSignal::new(stored.accent),
+        RwSignal::new(stored.ink),
+        RwSignal::new(stored.action),
     );
     let colours = Memo::new(move |_| {
         let c = |s: RwSignal<String>| s.with(|s| s.trim().to_lowercase());
@@ -144,7 +150,7 @@ fn preview(
         move || {
             // A vault without its own colours shows the style sheet, so the preview does too.
             let made = colours.with(|c| {
-                if *c == Brand::default().colours {
+                if c.is_default() {
                     Some(look(dark))
                 } else if usable(c) {
                     derive(c, dark)
