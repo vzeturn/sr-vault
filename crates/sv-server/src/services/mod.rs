@@ -10,7 +10,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use sv_core::{Context, KvOp, SecretBytes};
 use sv_rotate::driver::{Driver, Target};
-use sv_rotate::drivers::{ad, mssql, mysql, postgres};
+use sv_rotate::drivers::{ad, linux, mssql, mysql, postgres};
 use sv_rotate::tls::{OPT_CA, OPT_FINGERPRINT, leads_back};
 use sv_types::*;
 
@@ -300,6 +300,7 @@ impl ServiceRow {
             RotationDriver::ActiveDirectory => {
                 Ok(Arc::new(ad::ActiveDirectoryDriver::new(deny::list(app)?)))
             }
+            RotationDriver::Linux => Ok(Arc::new(linux::LinuxDriver::new(deny::list(app)?))),
             _ => Err(not_available()),
         }
     }
@@ -327,15 +328,20 @@ impl ServiceRow {
             if self.flag("privileged_accounts") && self.driver == RotationDriver::Mssql {
                 options.insert("allow_sysadmin".to_owned(), "true".to_owned());
             }
+            let kind = self.driver.trust_kind();
             match self.trust_of(&instance) {
                 Some(Trusted {
                     ca_pem: Some(pem), ..
-                }) => {
+                }) if kind == TrustKind::Certificate => {
                     options.insert(OPT_CA.to_owned(), pem.clone());
                 }
-                Some(t) if t.shown.kind == TrustKind::Certificate => {
+                Some(t) if t.shown.kind == kind => {
                     let print = t.shown.fingerprint.clone().ok_or_else(not_ready)?;
-                    options.insert(OPT_FINGERPRINT.to_owned(), print);
+                    let option = match kind {
+                        TrustKind::Certificate => OPT_FINGERPRINT,
+                        TrustKind::HostKey => linux::OPT_HOST_KEY,
+                    };
+                    options.insert(option.to_owned(), print);
                 }
                 Some(_) => return Err(not_ready()),
                 None if trusted => return Err(not_ready()),
