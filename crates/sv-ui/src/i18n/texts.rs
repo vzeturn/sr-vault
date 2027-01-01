@@ -497,7 +497,7 @@ catalogue! {
     password_again: "Nhập lại mật khẩu" | "Password again";
     password_new: "Mật khẩu mới" | "New password";
     password_keep: "Để trống để giữ mật khẩu cũ. Mật khẩu mới cần ít nhất 14 ký tự." | "Leave empty to keep the old one. A new one needs at least 14 characters.";
-    password_rule: "Ít nhất 14 ký tự. Một câu dài dễ nhớ hơn ký tự lạ." | "At least 14 characters. A long phrase is easier than odd characters.";
+    password_rule: "Ít nhất 14 ký tự. Một câu dài của riêng bạn dễ nhớ hơn ký tự lạ; đừng chỉ dùng từ phổ biến, ngày tháng hay dãy phím." | "At least 14 characters. A long phrase of your own is easier than odd characters; not only common words, dates or rows of keys.";
     password_short: "Mật khẩu cần ít nhất 14 ký tự." | "The password needs at least 14 characters.";
     password_differs: "Hai mật khẩu không giống nhau." | "The two passwords differ.";
     enrol_make: "Tạo mã đăng ký" | "Create enrolment code";

@@ -272,6 +272,7 @@ pub fn rotation_reason(code: &str) -> crate::i18n::L {
         "config" => k!(rot.why_config),
         "denied" => k!(rot.why_denied),
         "denied_account" => k!(rot.why_denied_account),
+        "host_key_not_trusted" => k!(rot.why_host_key),
         "interrupted" => k!(rot.why_interrupted),
         "missing_right" => k!(rot.why_missing_right),
         "no_account" => k!(rot.why_no_account),

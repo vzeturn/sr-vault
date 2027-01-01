@@ -164,10 +164,21 @@ fn attack_protected_accounts_are_never_changed() {
         // The line as MySQL sends it: no blank between dynamic rights.
         "GRANT CONNECTION_ADMIN,SYSTEM_USER ON *.* TO `a`@`%`",
         "GRANT ROLE_ADMIN ON *.* TO `a`@`%`",
+        // To act as any other account, root included.
+        "GRANT SET USER ON *.* TO `a`@`%`",
+        "GRANT SET_USER_ID ON *.* TO `a`@`%`",
+        "GRANT SELECT, SET_ANY_DEFINER ON *.* TO `a`@`%`",
         "GRANT SELECT, CREATE USER ON *.* TO `a`@`%`",
         "GRANT SELECT, INSERT, UPDATE ON *.* TO `a`@`%`",
         "GRANT UPDATE ON `mysql`.* TO `a`@`%`",
         "GRANT INSERT ON `mysql`.`global_priv` TO `a`@`%`",
+        // A right on one column is enough to write a password.
+        "GRANT SELECT (`User`, `Host`), UPDATE (`Host`, `authentication_string`) ON `mysql`.`user` TO `a`@`%`",
+        // The name of a schema in a grant is a pattern.
+        "GRANT UPDATE ON `%`.* TO `a`@`%`",
+        "GRANT UPDATE ON `%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%l`.* TO `a`@`%`",
+        "GRANT SELECT, INSERT ON `my%`.* TO `a`@`%`",
+        "GRANT DELETE ON `mysq_`.* TO `a`@`%`",
         "GRANT ALL PRIVILEGES ON *.* TO `a`@`%` WITH GRANT OPTION",
         "GRANT SELECT ON *.* TO `a`@`%` WITH GRANT OPTION",
         "GRANT PROXY ON ''@'' TO `a`@`%` WITH GRANT OPTION",
@@ -180,6 +191,11 @@ fn attack_protected_accounts_are_never_changed() {
         "GRANT SELECT ON `mysql`.* TO `a`@`%`",
         "GRANT CONNECTION_ADMIN,BACKUP_ADMIN ON *.* TO `a`@`%`",
         "GRANT ALL PRIVILEGES ON `shop`.* TO `a`@`%` WITH GRANT OPTION",
+        "GRANT SELECT (`User`) ON `mysql`.`user` TO `a`@`%`",
+        "GRANT ALL PRIVILEGES ON `my_shop%`.* TO `a`@`%`",
+        "GRANT ALL PRIVILEGES ON `mysq\\_`.* TO `a`@`%`",
+        // Only the name of a whole schema is a pattern, not the one before a table.
+        "GRANT UPDATE ON `mysq_`.`t` TO `a`@`%`",
         "SET DEFAULT ROLE `r` FOR `a`@`%`",
     ] {
         assert!(!is_high(&line(low)), "{low}");

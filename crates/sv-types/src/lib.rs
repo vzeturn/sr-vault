@@ -36,6 +36,7 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,
 /// `BackupInfo` is not exported here: the core has a type of the same name.
 pub mod admin;
 pub mod microsoft;
+pub mod password;
 pub mod readiness;
 pub mod recovery;
 pub mod review;
@@ -131,8 +132,16 @@ impl RotationDriver {
     pub fn proven(self) -> bool {
         matches!(
             self,
-            Self::Mssql | Self::Postgres | Self::Mysql | Self::ActiveDirectory
+            Self::Mssql | Self::Postgres | Self::Mysql | Self::ActiveDirectory | Self::Linux
         )
+    }
+
+    /// What an administrator confirms before anything of a sign-in goes to the server.
+    pub fn trust_kind(self) -> TrustKind {
+        match self {
+            Self::Linux => TrustKind::HostKey,
+            _ => TrustKind::Certificate,
+        }
     }
 }
 tags!(RotationStrategy {

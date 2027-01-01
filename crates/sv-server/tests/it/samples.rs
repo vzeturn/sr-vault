@@ -5,7 +5,9 @@ use crate::support::{OPEN_LONG_ENOUGH_MS, OWNER, PASSWORD, Server, clock, config
 use redb::backends::InMemoryBackend;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use sv_auth::clock::ManualClock;
 use sv_core::{AuditEvent, Context, Options, Vault};
+use sv_server::Config;
 use sv_server::state::App;
 use sv_types::{Capability, Outcome, SystemRole};
 
@@ -29,8 +31,14 @@ pub fn ldap() -> Value {
 }
 
 async fn start() -> Server {
+    start_as(|_| {}, clock()).await
+}
+
+/// The server of these tests with other settings and another time.
+pub async fn start_as(change: impl FnOnce(&mut Config), clock: Arc<ManualClock>) -> Server {
     let dir = tempfile::tempdir().unwrap();
-    let (config, clock) = (config(&dir), clock());
+    let mut config = config(&dir);
+    change(&mut config);
     let mut hooks = hooks(&clock);
     hooks.directory = Some(Arc::new(Directory));
     hooks.rotate = Some(Arc::new(|_, _, _| Ok(())));

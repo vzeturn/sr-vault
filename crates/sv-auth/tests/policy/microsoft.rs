@@ -643,10 +643,11 @@ impl World {
 
     /// An administrator with a break-glass account and a fresh step-up.
     pub async fn root(&self, name: &str) -> NewSession {
-        // Digits only: the password must not hold the name, not even by chance.
+        // No vowels: the password must not hold the name, not even by chance.
+        let signs: Vec<char> = "bcdfgjkmpqvwxzBCDFGJKMPQVWXZ-+=".chars().collect();
         let random = random_token().unwrap();
-        let digits = random.expose().bytes().map(|b| b.to_string());
-        let password = Secret::new(digits.collect());
+        let random = random.expose().bytes();
+        let password = Secret::new(random.map(|b| signs[b as usize % signs.len()]).collect());
         self.local.create(name, password.clone()).await.unwrap();
         let (session, _) = self.with_password(Realm::BreakGlass, name, &password).await;
         self.make_admin(&session);

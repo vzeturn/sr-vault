@@ -11,6 +11,7 @@ mod acme_real;
 mod address;
 mod auto_unseal;
 mod aws;
+mod aws_clients;
 mod idp;
 mod machine_identity;
 mod pages;
