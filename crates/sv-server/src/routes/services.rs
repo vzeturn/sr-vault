@@ -4,6 +4,7 @@ use super::{NORMAL, SMALL};
 use crate::config_changes::{self, Change, Step};
 use crate::dispatch::{Req, done, ok, page};
 use crate::error::Fail;
+use crate::people;
 use crate::routes::{Access, Route};
 use crate::services::check::ReportRow;
 use crate::services::{
@@ -13,6 +14,7 @@ use crate::services::{
 use crate::state::App;
 use axum::http::StatusCode;
 use axum::response::Response;
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use sv_core::{AuditEvent, Context, SecretRef};
@@ -143,7 +145,7 @@ fn denied(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
     ok(&deny::settings(app)?)
 }
 fn set_denied(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    ok(&deny::set(app, &req.ctx, req.json()?)?)
+    deny::set(app, req, req.json()?)
 }
 fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let input: ServiceInput = req.json()?;
@@ -151,12 +153,29 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     usable(app, req, &input, "service.create")?;
     let _one = app.changes();
     free(app, &input, "")?;
+    let mut new = serde_json::to_value(&input).map_err(|_| Fail::internal())?;
+    if let Some(fields) = new.as_object_mut() {
+        fields.remove("revision");
+    }
+    let what = format!("{}{}", config_changes::SERVICE_NEW, input.name);
+    let change = Change {
+        what: &what,
+        old: &json!({}),
+        new: &new,
+        secrets: &[],
+        refs: &["admin_secret", "trial_secret"],
+        file: None,
+    };
+    let write = match config_changes::prepare(app, req, change)? {
+        Step::Held(held) => return Ok(held),
+        Step::Write(write) => write,
+    };
     let id = uuid::Uuid::now_v7().to_string();
     let row = ServiceRow::new(id.clone(), input, app.now());
-    let ops = vec![put(SERVICE, &id, &row, Some(0))?];
-    let made = app
-        .vault
-        .kv_write(&req.ctx, ops, vec![event("service.create", &row)])?;
+    let event = write.mark(event("service.create", &row));
+    let mut ops = vec![put(SERVICE, &id, &row, Some(0))?];
+    ops.extend(write.ops);
+    let made = app.vault.kv_write(&req.ctx, ops, vec![event])?;
     crate::outbound::refresh(app);
     show(app, &row, made.first().copied().unwrap_or(1))
 }
@@ -166,9 +185,16 @@ fn read(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 /// A new epoch when an administrator who is no owner changes where passwords would be sent: what was proven for the
-/// old address must not be given to the new one.
-fn moved(app: &App, ctx: &Context, row: &mut ServiceRow) -> Result<(), Fail> {
-    if row.last_check.is_none() || owner(app, ctx)? {
+/// old address must not be given to the new one. Of a change that waited, it is the person who asked for it who counts.
+fn moved(app: &App, req: &Req, row: &mut ServiceRow) -> Result<(), Fail> {
+    if row.last_check.is_none() {
+        return Ok(());
+    }
+    let by_owner = match config_changes::asked_by(app, req)? {
+        Some(id) => people::certain_roles(app, &id)?.contains(&SystemRole::Owner),
+        None => owner(app, &req.ctx)?,
+    };
+    if by_owner {
         return Ok(());
     }
     row.epoch += 1;
@@ -185,10 +211,9 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let _one = app.changes();
     let _use = app.services.service_alone(id).ok_or_else(work::busy)?;
     let (mut row, revision) = service(app, id)?;
-    // A value that is put back has no revision, also when it had to wait; that nothing changed since then is checked
-    // with the record.
-    let put_back = req.order.is_some() && input.revision.is_none();
-    if !put_back && input.revision != Some(revision) {
+    // A value that is put back has no revision. One that waited has an old one, because a check of the service makes a
+    // new revision too. That nobody changed the settings since then is checked with the record.
+    if req.order.is_none() && input.revision != Some(revision) {
         return Err(refuse("conflict", "Somebody else changed this service."));
     }
     if input.driver != row.driver {
@@ -230,7 +255,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         row.trust.retain(|t| names.contains(&t.shown.instance));
     }
     if address {
-        moved(app, &req.ctx, &mut row)?;
+        moved(app, req, &mut row)?;
     }
     if before != row.settings() || address {
         let reason = match (address, version) {
@@ -256,6 +281,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         new: &new,
         secrets: &[],
         refs: &["admin_secret", "trial_secret"],
+        file: None,
     };
     let write = match config_changes::prepare(app, req, change)? {
         Step::Held(held) => return Ok(held),
@@ -357,13 +383,33 @@ fn trust(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         confirmed_by: req.ctx.actor.display.clone(),
         confirmed_at: app.now(),
     };
+    // Only now: the server had up to half a minute to answer.
+    let _one = app.changes();
+    let trusted = Trusted { shown, ca_pem };
+    let before = row
+        .trust
+        .iter()
+        .find(|t| t.shown.instance == input.instance);
+    let what = format!("{}{id}", config_changes::SERVICE_TRUST);
+    let change = Change {
+        what: &what,
+        old: &shown_trust(&input.instance, before),
+        new: &shown_trust(&input.instance, Some(&trusted)),
+        secrets: &[],
+        refs: &[],
+        file: None,
+    };
+    let write = match config_changes::prepare(app, req, change)? {
+        Step::Held(held) => return Ok(held),
+        Step::Write(write) => write,
+    };
     let old = row.settings();
     row.trust.retain(|t| t.shown.instance != input.instance);
-    row.trust.push(Trusted { shown, ca_pem });
+    row.trust.push(trusted);
     row.trust
         .sort_by(|a, b| a.shown.instance.cmp(&b.shown.instance));
     if old != row.settings() {
-        moved(app, &req.ctx, &mut row)?;
+        moved(app, req, &mut row)?;
         if row.state == ServiceState::Ready {
             row.to(ServiceState::NeedsCheck, Some("trust"), app.now());
         }
@@ -371,10 +417,22 @@ fn trust(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if row.trusted() && matches!(row.state, ServiceState::Draft | ServiceState::NeedsCheck) {
         row.to(ServiceState::Reachable, None, app.now());
     }
-    let ops = vec![put(SERVICE, id, &row, Some(revision))?];
+    let mut ops = vec![put(SERVICE, id, &row, Some(revision))?];
     let event = event("service.trust", &row).detail("instance", &input.instance);
+    let event = write.mark(event);
+    ops.extend(write.ops);
     let made = app.vault.kv_write(&req.ctx, ops, vec![event])?;
     show(app, &row, made.first().copied().unwrap_or(revision + 1))
+}
+/// What a record of changes shows of a trust: a certificate by its hash.
+fn shown_trust(instance: &str, t: Option<&Trusted>) -> serde_json::Value {
+    let ca = t.and_then(|t| t.ca_pem.as_ref());
+    json!({
+        "instance": instance,
+        "fingerprint": t.and_then(|t| t.shown.fingerprint.as_ref()),
+        "ca_subject": t.and_then(|t| t.shown.ca_subject.as_ref()),
+        "ca_certificate": ca.map(|pem| config_changes::hash(pem.as_bytes())),
+    })
 }
 fn reports(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let (row, _) = service(app, req.param("id"))?;

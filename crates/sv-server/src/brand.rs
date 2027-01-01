@@ -14,6 +14,7 @@ use bytes::Bytes;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -176,13 +177,24 @@ fn recorded(
     ops: Vec<KvOp>,
     change: &str,
 ) -> Result<Response, Fail> {
-    let (old, new) = (words(&app.look.get().brand), words(&look.brand));
+    let now = app.look.get();
+    let mut old = words(&now.brand)?;
+    // Back to the delivered look: the pictures go too, and who decides has to see that.
+    if !ops.is_empty() && !now.files.is_empty() {
+        let pictures: BTreeMap<&String, String> = now
+            .files
+            .iter()
+            .map(|(name, data)| (name, config_changes::hash(data)))
+            .collect();
+        old[config_changes::PICTURES] = json!(pictures);
+    }
     let record = Change {
         what: NAME,
         old: &old,
-        new: &new,
+        new: &words(&look.brand)?,
         secrets: &[],
         refs: &[],
+        file: None,
     };
     let write = match config_changes::prepare(app, req, record)? {
         Step::Held(held) => return Ok(held),
@@ -213,12 +225,13 @@ fn save(
 }
 
 /// What a record of changes shows of a look: the pictures are not kept.
-fn words(brand: &Brand) -> BrandInput {
-    BrandInput {
+fn words(brand: &Brand) -> Result<Value, Fail> {
+    let input = BrandInput {
         product_name: brand.product_name.clone(),
         organisation: brand.organisation.clone(),
         colours: brand.colours.clone(),
-    }
+    };
+    serde_json::to_value(input).map_err(|_| Fail::internal())
 }
 pub fn change(app: &App, req: &Req, input: BrandInput) -> Result<Response, Fail> {
     let text = |t: &str, max: usize| {
@@ -253,16 +266,35 @@ pub fn reset(app: &App, req: &Req) -> Result<Response, Fail> {
 /// None removes the file.
 pub fn asset(
     app: &App,
-    ctx: &Context,
+    req: &Req,
     slot: &BrandAsset,
     data: Option<Vec<u8>>,
-) -> Result<Brand, Fail> {
+) -> Result<Response, Fail> {
     if let Some(d) = &data {
         check_file(slot, d)?;
     }
     let name = file_name(slot);
     let _one = app.changes();
     let mut look = (*app.look.get()).clone();
+    let hash = |data: Option<&[u8]>| json!({ "picture": data.map(config_changes::hash) });
+    let slot = serde_json::to_value(slot).map_err(|_| Fail::internal())?;
+    let what = format!(
+        "{}{}",
+        config_changes::BRAND_FILE,
+        slot.as_str().unwrap_or_default()
+    );
+    let record = Change {
+        what: &what,
+        old: &hash(look.files.get(name).map(|d| &**d)),
+        new: &hash(data.as_deref()),
+        secrets: &[],
+        refs: &[],
+        file: data.as_deref(),
+    };
+    let write = match config_changes::prepare(app, req, record)? {
+        Step::Held(held) => return Ok(held),
+        Step::Write(write) => write,
+    };
     let op = match data {
         None => {
             look.files.remove(name);
@@ -280,7 +312,7 @@ pub fn asset(
             }
         }
     };
-    save(app, ctx, look, vec![op], name, Write::default())
+    ok(&save(app, &req.ctx, look, vec![op], name, write)?)
 }
 
 fn delete(name: &str) -> KvOp {

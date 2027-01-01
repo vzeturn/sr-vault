@@ -5,32 +5,32 @@ use serde_json::{Value, json};
 use sv_core::{AuditEvent, Context};
 use sv_types::{Outcome, SystemRole};
 
-const CHANGES: &str = "/api/v1/config-changes";
-const WAITING: &str = "/api/v1/config-changes/waiting";
-const SESSION: &str = "/api/v1/settings/session";
-const SECOND: &str = "/api/v1/settings/second-person";
-const BRAND: &str = "/api/v1/settings/brand";
+pub const CHANGES: &str = "/api/v1/config-changes";
+pub const WAITING: &str = "/api/v1/config-changes/waiting";
+pub const SESSION: &str = "/api/v1/settings/session";
+pub const SECOND: &str = "/api/v1/settings/second-person";
+pub const BRAND: &str = "/api/v1/settings/brand";
 /// A made-up word that must be found nowhere.
 const WORD: &str = "zitronenfalter-erfunden";
 
-fn session(idle: u16) -> Value {
+pub fn session(idle: u16) -> Value {
     json!({ "idle_minutes": idle, "absolute_hours": 10, "step_up_minutes": 30 })
 }
 
-async fn items(p: &Person, path: &str) -> Vec<Value> {
+pub async fn items(p: &Person, path: &str) -> Vec<Value> {
     let r = p.get(path).await.is(200).json();
     r["items"].as_array().unwrap().clone()
 }
 
-async fn idle(p: &Person) -> Value {
+pub async fn idle(p: &Person) -> Value {
     p.get(SESSION).await.is(200).json()["idle_minutes"].clone()
 }
 
-fn restore(change: &Value) -> String {
+pub fn restore(change: &Value) -> String {
     format!("{CHANGES}/{}/restore", change["id"].as_str().unwrap())
 }
 
-fn decide(change: &Value) -> String {
+pub fn decide(change: &Value) -> String {
     format!("{WAITING}/{}/decide", change["id"].as_str().unwrap())
 }
 

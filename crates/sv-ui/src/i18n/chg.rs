@@ -18,7 +18,7 @@ catalogue! {
     done: "Đã áp dụng thay đổi." | "The change is applied.";
     dropped: "Đã bỏ thay đổi đang chờ." | "The waiting change is dropped.";
     second_person: "Thay đổi cài đặt cần người thứ hai phê duyệt" | "Changes of settings need a second person";
-    second_hint: "Cần có hai chủ sở hữu hoặc quản trị viên là hai người khác nhau. Tắt mục này cũng cần người thứ hai." | "Two owners or administrators who are two people are needed. Switching it off needs a second person too.";
+    second_hint: "Cần có một chủ sở hữu và thêm một chủ sở hữu hoặc quản trị viên là người khác. Tắt mục này cũng cần người thứ hai." | "An owner and one more owner or administrator, who are two people, are needed. Switching it off needs a second person too.";
     sign_in: "Quy tắc đăng nhập" | "Sign-in rules";
     saml: "SAML" | "SAML";
     sso: "Đăng nhập một lần" | "Single sign-on";
@@ -31,4 +31,8 @@ catalogue! {
     reviews: "Rà soát quyền" | "Reviews of rights";
     access_requests: "Yêu cầu quyền truy cập" | "Requests for access";
     service: "Dịch vụ đổi mật khẩu" | "Rotation service";
+    service_new: "Dịch vụ đổi mật khẩu mới" | "New rotation service";
+    service_trust: "Chứng thực máy chủ của dịch vụ" | "Trust in the server of a service";
+    denied_accounts: "Tài khoản không bao giờ đổi mật khẩu" | "Accounts that are never changed";
+    brand_file: "Hình và phông chữ thương hiệu" | "Pictures and fonts of the brand";
 }

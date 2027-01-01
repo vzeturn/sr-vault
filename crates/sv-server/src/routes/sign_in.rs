@@ -81,6 +81,7 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         new: &saved.rules,
         secrets: &[],
         refs: &[],
+        file: None,
     };
     let write = match config_changes::prepare(app, req, change)? {
         Step::Held(held) => return Ok(held),

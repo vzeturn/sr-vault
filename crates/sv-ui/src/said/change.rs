@@ -68,11 +68,35 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Không còn biết bí mật của lúc đó. Hãy nhập lại trên trang cài đặt.",
     ),
     (
-        "The person who asked for this change may not make it any more.",
-        "Người yêu cầu thay đổi này không còn quyền thực hiện.",
+        "The person who asked for this change may not make it any more, or that cannot be checked now.",
+        "Người yêu cầu thay đổi này không còn quyền thực hiện, hoặc hiện không thể kiểm tra quyền đó.",
     ),
     (
-        "Two people who may decide are needed first: two owners or administrators whose accounts are known to be of two people.",
-        "Trước hết cần hai người được quyết định: hai chủ sở hữu hoặc quản trị viên có tài khoản được biết là của hai người khác nhau.",
+        "Two people who may decide are needed first: an owner, and one more owner or administrator, whose accounts are known to be of two people.",
+        "Trước hết cần hai người được quyết định: một chủ sở hữu và thêm một chủ sở hữu hoặc quản trị viên, có tài khoản được biết là của hai người khác nhau.",
+    ),
+    (
+        "This change is too large to wait for a second person.",
+        "Thay đổi này quá lớn để chờ người thứ hai phê duyệt.",
+    ),
+    (
+        "This cannot be put back. Change or delete the service on its page.",
+        "Không thể đặt lại mục này. Hãy sửa hoặc xóa dịch vụ trên trang của dịch vụ.",
+    ),
+    (
+        "Pictures are not kept. Upload the picture again.",
+        "Hình ảnh không được lưu lại. Hãy tải hình lên lần nữa.",
+    ),
+    (
+        "A value of that time was too long to be kept. Enter it again on the page of the setting.",
+        "Một giá trị của lúc đó quá dài nên không được lưu. Hãy nhập lại trên trang cài đặt.",
+    ),
+    (
+        "You made twenty requests in 24 hours. Try again tomorrow.",
+        "Bạn đã gửi hai mươi yêu cầu trong 24 giờ. Hãy thử lại vào ngày mai.",
+    ),
+    (
+        "The account of this person is switched off or gone.",
+        "Tài khoản của người này đã bị tắt hoặc không còn.",
     ),
 ];

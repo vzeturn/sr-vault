@@ -1,7 +1,8 @@
-//! Requests for access. Cases AR1 to AR7 of docs/tests/sv-server.md.
+//! Requests for access. Cases AR1 to AR8 of docs/tests/sv-server.md.
 use crate::people::Person;
 use crate::samples::World;
 use serde_json::{Value, json};
+use sv_core::{Context, KvOp, SecretBytes};
 
 const ASKS: &str = "/api/v1/access-requests";
 const GRANTS: &str = "/api/v1/grants";
@@ -184,4 +185,47 @@ async fn a_request_is_checked_and_ends() {
         .post(&decide(&late), &json!({ "approve": true }))
         .await;
     r.fails(409, "conflict");
+}
+
+/// AR8: who asks and withdraws again and again does not push what was decided out of the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn decided_requests_stay_in_the_list() {
+    let w = World::new().await;
+    for _ in 0..20 {
+        let id = asked(&w.bob, "erp", 1).await;
+        let path = format!("{ASKS}/{id}/withdraw");
+        w.bob.post(&path, &json!({})).await.is(200);
+    }
+    let more = wanted("erp", 1);
+    w.bob.post(ASKS, &more).await.fails(409, "conflict");
+
+    // A full list: the withdrawn ones go first, although they are newer than the decided ones.
+    let vault = &w.s.app().vault;
+    let rows = vault.kv_list("access_requests", None, 1_000).unwrap();
+    let mut old: Value = serde_json::from_slice(rows[0].value.expose()).unwrap();
+    old["state"] = json!("refused");
+    old["requested_at"] = json!(1);
+    let mut ops: Vec<KvOp> = (0..980)
+        .map(|n| {
+            old["id"] = json!(format!("{n:015}-old"));
+            KvOp::Put {
+                collection: "access_requests".into(),
+                key: format!("{n:015}-old"),
+                value: SecretBytes::new(old.to_string().into_bytes()),
+                expires_at: None,
+                expected: None,
+            }
+        })
+        .collect();
+    while !ops.is_empty() {
+        let some = ops.split_off(ops.len().saturating_sub(50));
+        let ctx = Context::system("test");
+        vault.kv_write(&ctx, some, Vec::new()).unwrap();
+    }
+    w.s.clock.advance(24 * HOUR);
+    let bob = w.s.new_session("bob", &w.bob).await;
+    asked(&bob, "erp", 1).await;
+    let all = vault.kv_list("access_requests", None, 1_001).unwrap();
+    assert_eq!(all.len(), 1_000);
+    assert_eq!(all.iter().filter(|r| r.key.ends_with("-old")).count(), 980);
 }

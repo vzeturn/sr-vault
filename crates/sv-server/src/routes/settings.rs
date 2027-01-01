@@ -111,6 +111,7 @@ pub(super) fn save<T: Serialize>(
         new,
         secrets,
         refs: &[],
+        file: None,
     };
     let write = match config_changes::prepare(app, req, change)? {
         Step::Held(answer) => return Ok(Some(answer)),

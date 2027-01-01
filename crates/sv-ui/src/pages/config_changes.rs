@@ -25,7 +25,11 @@ fn kind(what: &str) -> L {
         "reviews" => k!(chg.reviews),
         "access_requests" => k!(chg.access_requests),
         "second_person" => k!(chg.second_person),
+        "denied_accounts" => k!(chg.denied_accounts),
         w if w.starts_with("service:") => k!(chg.service),
+        w if w.starts_with("service_new:") => k!(chg.service_new),
+        w if w.starts_with("service_trust:") => k!(chg.service_trust),
+        w if w.starts_with("brand_file:") => k!(chg.brand_file),
         _ => k!(chg.setting),
     }
 }

@@ -5,6 +5,8 @@ use super::settings::{CHANGE, OWNER, save};
 use super::{Access, Route, SMALL, grants};
 use crate::dispatch::{Req, ok, page};
 use crate::error::Fail;
+use crate::identity::LOCAL;
+use crate::people;
 use crate::settings as stored;
 use crate::state::App;
 use axum::response::Response;
@@ -21,6 +23,8 @@ pub const SETTINGS: &str = "access_requests";
 const DECIDE: &str = "access.decide";
 const KEPT: usize = 1_000;
 const OPEN_PER_PERSON: usize = 10;
+/// Also those that were withdrawn: otherwise one person could push the decided requests of everybody out of the list.
+const PER_DAY: usize = 20;
 const HOUR: TimeMs = 3_600_000;
 const OPEN_FOR: TimeMs = 7 * 24 * HOUR;
 
@@ -156,19 +160,26 @@ fn ask(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let auth = app.auth()?;
     let people = auth.sign_in.people();
     let me = people.person_of(&req.ctx.actor.id)?;
-    let mut open = 0;
-    for k in known
-        .iter()
-        .filter(|k| k.request.state == AccessState::Open)
-    {
-        open += usize::from(people.person_of(&k.request.requester_id)? == me);
+    let now = app.now();
+    let (mut open, mut today) = (0, 0);
+    for r in known.iter().map(|k| &k.request) {
+        let is_open = r.state == AccessState::Open;
+        let is_new = now < r.requested_at + 24 * HOUR;
+        if (is_open || is_new) && people.person_of(&r.requester_id)? == me {
+            open += usize::from(is_open);
+            today += usize::from(is_new);
+        }
     }
     if open >= OPEN_PER_PERSON {
         return Err(Fail::conflict_because(
             "Ten of your requests are open. Withdraw one first.",
         ));
     }
-    let now = app.now();
+    if today >= PER_DAY {
+        return Err(Fail::conflict_because(
+            "You made twenty requests in 24 hours. Try again tomorrow.",
+        ));
+    }
     let r = AccessRequest {
         id: format!("{now:015}-{}", uuid::Uuid::new_v4().simple()),
         requester_id: req.ctx.actor.id.clone(),
@@ -188,8 +199,16 @@ fn ask(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     };
     let mut ops = vec![op(&r, None)?];
     if known.len() >= KEPT {
-        let oldest = known.iter().find(|k| k.request.state != AccessState::Open);
-        let Some(oldest) = oldest else {
+        // What was decided is kept longest: it says why somebody had a right.
+        let withdrawn = |k: &&Kept| {
+            matches!(
+                k.request.state,
+                AccessState::Withdrawn | AccessState::Expired
+            )
+        };
+        let ended = |k: &&Kept| k.request.state != AccessState::Open;
+        let oldest = known.iter().find(withdrawn);
+        let Some(oldest) = oldest.or_else(|| known.iter().find(ended)) else {
             return Err(Fail::conflict_because("Too many requests are open."));
         };
         ops.push(KvOp::Delete {
@@ -223,6 +242,12 @@ fn decide(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if d.approve {
         let denied = event(DECIDE, &request, Outcome::Denied);
         different_people(app, req, &request.requester_id, denied)?;
+        let who = &request.requester_id;
+        if who.starts_with(LOCAL) && !people::enabled(&*app.auth()?, who)? {
+            return Err(Fail::conflict_because(
+                "The account of this person is switched off or gone.",
+            ));
+        }
     }
     let hours = d.hours.unwrap_or(request.hours);
     if d.approve && !(1..=request.hours).contains(&hours) {

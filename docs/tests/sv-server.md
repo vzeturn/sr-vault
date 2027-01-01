@@ -728,6 +728,7 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - AR5 Hours outside 1 to 720, a reason outside 5 to 500 signs, a ticket over 60 signs, no right, a folder with a bad form: refused. A folder that does not exist answers like one that does. The eleventh open request is refused.
 - AR6 Withdrawn by the requester only; a request nobody decided ends after 7 days and cannot be approved. Others see only their own.
 - AR7 The setting "a ticket is required": off at first; on, a request without a ticket is refused. A damaged row of it requires the ticket.
+- AR8 (A) More than 20 requests of one person in 24 hours are refused, withdrawn ones included; in a full list the withdrawn and ended ones go first. A request of a local account that is switched off is not approved.
 
 ## Changes of settings (tests/it/config_changes.rs)
 
@@ -736,11 +737,23 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - CC3 "Put back" applies "before" through the checked function of the PUT and is a change itself; refused (409) after a newer change and when the secret of "before" is no longer known.
 - CC4 (A) Who reads (owner, administrator, auditor) and who puts back (owner, administrator, fresh code); a setting of an owner is not put back by an administrator.
 - CC5 At most 1,000 records are kept, the newest.
+- CC6 (A) A record that this version cannot read is left out of the list with a line in the log, and the next change is saved and recorded. Where the file itself is damaged a change is saved without the older records, and nothing is put back.
+- CC7 A value over 64 KiB (metadata of a provider) is kept as its SHA-256; such a record is not put back.
+- CC8 A new service, its trust and the pictures of the look are in the list, but cannot be put back: nothing of them can be saved again. The answer says what to do.
 
 ## Second person for settings (tests/it/config_changes.rs)
 
-- SP1 Only an owner switches it, and only on while two people may decide.
+- SP1 Only an owner switches it, and only on while two people may decide, one of them an owner (A: two administrators alone could never ask to switch it off). Local accounts count only while they are enabled.
 - SP2 With it a PUT answers 202 and changes nothing; another owner or administrator approves, then it is applied. The requester, and a second identity of the same person, cannot approve (A). Refuse and withdraw drop it.
 - SP3 (A) The switch cannot be switched off by one person. An emergency account of an owner is not excepted.
 - SP4 (A) Approved twice, also two at once: applied once. A waiting change whose setting changed since, or older than 7 days, is not applied.
 - SP5 A restore under the switch waits too. A damaged row of the switch counts as on.
+- SP6 (A) At the decision the person who asked must still have the role: groups as the directory gives them now, never the stored ones. A group of an identity provider, which nobody can ask, and a directory that does not answer give nothing. A local account that is switched off gives nothing.
+- SP7 (A) A new service, the trust in its server and the accounts that are never changed wait too. An update that waited is applied although a check has made a new revision of the service.
+- SP8 (A) A picture waits with its bytes: what is approved is what was uploaded; the decision and the refusal both wipe the copy. "Back to the delivered look" shows the pictures that go, and is not applied when one of them has changed since.
+- SP9 (A) What nobody decided in 7 days is wiped from the store, with the password or picture in it.
+- SP10 (A) Tenant and client id at Microsoft: an owner has to ask; an administrator can be the second person.
+- SP11 A put back that only waits is not recorded as done.
+- SP12 (A) A new address of a service needs a new check unless the person who asked is an owner; who approves does not count.
+
+Not covered by the switch: to delete a service, to probe or check one, the links and keys of Microsoft sign-in, rights and accounts (they have rules of their own).
