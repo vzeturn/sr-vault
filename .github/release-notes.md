@@ -6,11 +6,15 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **Review of rights.** An owner goes through every right that exists, keeps it or takes it away; the result stays with name and time and can be saved as a table. The first page reminds when the next review is due.
-- **Rotation of passwords in Active Directory**, next to SQL Server and PostgreSQL. The account of the vault needs the right "Reset password" and nothing more; built-in, administrator, computer and managed service accounts are never changed. Tried with Samba as domain controller, **not with Windows Server**; see docs/rotation.md.
-- **Stricter sign-in, off at first.** An owner can demand that everybody signs in through Microsoft or SAML (local accounts of owners stay as the emergency way), and that a second factor is proved. Not tried with a real Microsoft tenant.
-- **What an application notices at a rotation.** With one account, sign-ins can be refused for up to two seconds at a change: read the secret again, wait two seconds, sign in again, as the samples in "Use in code" do. With two accounts in turn there was no refusal in the trial; the second account is named in the field `alternate_username`.
-- **Way back.** A version before 0.2701.9 does not know the two sign-in rules: after going back both are off without a word. Before you go back, open each secret whose rotation has failed or waits and finish it: the password in force may then be the version with the label AWSPENDING.
+- **The page of a secret can do everything.** Versions with their labels, use an older version again, tags, search by tag, removal with a waiting time of 7 to 30 days and taking it back, rules for machines (only these machines, these networks, this label), and a list of who has which right, also as CSV.
+- **Requests and a second person.** A person asks for a right for a limited time and another one approves it. Every change of a setting is kept with what was before, can be put back, and can wait for a second person (off at first).
+- **Copies outside.** The vault sends each backup, and once a month the signed audit records, to an SFTP server. Groups from Active Directory can be checked every few hours.
+- **Rotation** also for MySQL, MariaDB and Linux accounts over SSH (tried in containers, see docs/rotation.md), and with cron and rate expressions as AWS clients write them.
+- **Evidence for an auditor.** A signed file for a period: who has rights, reviews, rotations, changes, sign-in rules. docs/standards.md says what each control of ISO 27001 and NIST rests on and what is missing. This is no certificate, and the vault makes no claim of FIPS validation.
+- **Watching.** Unusual reading and reads of a removed secret raise a notice; numbers for a monitoring system with a token of their own.
+- **For developers.** A page with the ways to read a secret, and runs of the genuine AWS libraries and tools against the vault: docs/aws-parity.md lists what is the same, what is different and what is missing.
+- **Passwords that are easy to guess are refused** when one is set. Passwords that are there stay valid.
+- **Way back.** A version before this one does not know the second person for settings: after going back it has no effect, without a word. It reads rotation expressions as plain days and goes on with a paused secret (docs/rotation.md).
 
 ## Files
 | File | Purpose |
