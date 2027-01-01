@@ -90,11 +90,7 @@ fn join(statements: &mut [Value], added: &Value, rule: &RuleForm) -> Result<bool
 fn same_kind(old: &Value, added: &Value, path: &[&str]) -> bool {
     let plain = |value: &Value| {
         let mut value = value.clone();
-        if let Some(names) = at_mut(&mut value, path) {
-            *names = Value::Null;
-        } else {
-            return None;
-        }
+        *at_mut(&mut value, path)? = Value::Null;
         let all = value.as_object_mut()?;
         all.remove("Sid");
         for key in ["Action", "Resource"] {
