@@ -6,10 +6,9 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **Machines without a stored password.** An application can sign in with a signed token of its platform. GitHub Actions and Kubernetes were tried with real tokens. GitLab was tried with made-up tokens only, and no key address of a real issuer was tried. See docs/manual/machines-without-a-password.md.
-- **A machine secret has an end.** The secret id of a new machine ends after 90 days, and its number of uses can be limited.
-- **Certificates by ACME.** The vault can order its certificate from an ACME server that it reaches, and renews it by itself.
-- **Way back.** The first new machine, the first signed token that a machine trusts, or the first sign-in with one changes the vault file, and a version before this one refuses to open it. Make a backup before the update: to go back after that, install the older version and restore the backup.
+- **Rotation of passwords for SQL Server.** An administrator registers the server once (address, certificate, check, trial). On a secret, a person with the right to rotate switches on a schedule, or changes the password at once. The new password is stored first, signs in at the server, and only then takes the place of the old one. When something fails, the password in use stays, the page says the reason, and "Try again" goes on with the same run. Tried with SQL Server 2022 only; see docs/rotation.md.
+- **What an application notices.** With one account, sign-ins can be refused for up to two seconds at a change: read the secret again, wait two seconds, sign in again, as the samples in "Use in code" do. With two accounts in turn there was no refusal in 2237 sign-ins over four changes; the second account is named in the field `alternate_username`, and two changes are at least 12 hours apart.
+- **Way back.** Before you go back, open each secret whose rotation has failed or waits and finish it. The older version does not finish it; the password in force may then be the version with the label AWSPENDING.
 
 ## Files
 | File | Purpose |
@@ -49,11 +48,11 @@ Not tested by this run: Hyper-V, VMware, Proxmox, real hardware, BIOS.
 
 ## Not in this version
 These parts are in work and switched off. The interface does not show them, and the server refuses their calls.
-- Password rotation, and the guided set-up of the systems whose passwords are rotated
 - The check of the environment (readiness)
 - Updates and network settings in the browser: both are done at the console of the machine
 
 ## Known limits
+- Passwords are rotated on SQL Server only. The list of accounts that are never rotated has no page yet, only the API.
 - One signed export of the audit log holds at most 256 MiB. Forward the log to another machine if you expect more.
 - When an owner links a Microsoft account whose name differs, another owner with a directory account has to confirm it.
 
