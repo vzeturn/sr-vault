@@ -1,8 +1,10 @@
 //! When a rotation runs, set by a page and by an AWS client: one truth. Cases: rules of each kind, a rule that is no
 //! rule, switched off and on again, off twice, off while a change is open, nothing set up, no right, an old server's
 //! row. No server is reached.
+use crate::people::Person;
 use crate::rotation_open::Bench;
 use crate::signer::{Key, sign};
+use crate::support::{OWNER, PASSWORD};
 use serde_json::{Value, json};
 use sv_types::{Capability, SubjectKind};
 
@@ -164,17 +166,19 @@ async fn an_aws_client_switches_the_rotation_off_and_on() {
 
     // A page that is saved switches it on too, whatever it sends.
     c.done("CancelRotateSecret", &one).await;
-    b.owner.step_up(&b.s).await;
+    let r = b.s.sign_in("local", OWNER, PASSWORD, &b.owner).await;
+    let owner = Person::from(&b.s.client(), &r.is(200), b.owner.totp.clone());
+    owner.step_up(&b.s).await;
     let mut body = plan(&b);
     body["paused"] = json!(true);
     body["schedule"] = json!({ "expression": "cron(0 8 L * ? *)", "hours": null });
-    b.owner.put(&path, &body).await.is(200);
-    let page = b.owner.get(&path).await.is(200).json();
+    owner.put(&path, &body).await.is(200);
+    let page = owner.get(&path).await.is(200).json();
     assert_eq!(page["config"]["paused"], false);
     assert_eq!(
         page["config"]["schedule"]["expression"],
         "cron(0 8 L * ? *)"
     );
     body["schedule"]["expression"] = json!("cron(0 8 L * L *)");
-    b.owner.put(&path, &body).await.is(400);
+    owner.put(&path, &body).await.is(400);
 }
