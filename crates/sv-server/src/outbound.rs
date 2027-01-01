@@ -5,7 +5,7 @@
 //! servers: after a change, before a test with values that are not saved yet, and every minute, because a name can get
 //! another address. The machine keeps its last list, also over a restart, so a sealed vault needs to say nothing.
 use crate::machine::Machine;
-use crate::services::{self, SERVICE, ServiceRow};
+use crate::services::{self, SERVICE};
 use crate::settings::{self, LDAP};
 use crate::setup::wait;
 use crate::state::App;
@@ -51,6 +51,17 @@ impl Ways {
 struct Directory {
     mode: LdapMode,
     urls: Vec<String>,
+}
+
+/// A service for rotation. Its other fields stay out: a type that this version does not know shuts nobody out.
+#[derive(Deserialize)]
+struct Service {
+    instances: Vec<Instance>,
+}
+#[derive(Deserialize)]
+struct Instance {
+    host: String,
+    port: Option<u16>,
 }
 
 /// After a change and every minute. A machine that does not do it is asked again a minute later.
@@ -103,8 +114,11 @@ fn saved(app: &App) -> Option<Vec<Server>> {
     }
     out.extend(crate::acme::server(app));
     // Not readable now: what is open stays.
-    let rows = services::all::<ServiceRow>(app, SERVICE).ok()?;
-    out.extend(rows.iter().flat_map(|(_, row, _)| of_service(row)));
+    let rows = services::all::<serde_json::Value>(app, SERVICE).ok()?;
+    out.extend(
+        rows.into_iter()
+            .flat_map(|(id, row, _)| of_service(&id, row)),
+    );
     // Last: when there are too many, the directory and the log server stay.
     let machines = app.auth().ok().and_then(|a| a.machines.list().ok());
     out.extend(
@@ -116,11 +130,14 @@ fn saved(app: &App) -> Option<Vec<Server>> {
     Some(out)
 }
 
-/// Every instance with its port. Only an administrator registers them.
-fn of_service(row: &ServiceRow) -> Vec<Server> {
-    let server =
-        |i: &sv_types::ServiceInstance| Some((i.host.trim_matches(['[', ']']).to_owned(), i.port?));
-    row.instances.iter().filter_map(server).collect()
+/// Every instance with its port. One damaged row closes only its own way, not those of everybody else.
+fn of_service(id: &str, row: serde_json::Value) -> Vec<Server> {
+    let Ok(row) = serde_json::from_value::<Service>(row) else {
+        tracing::error!(id, "a service cannot be read: no way out is opened for it");
+        return vec![];
+    };
+    let server = |i: Instance| Some((i.host.trim_matches(['[', ']']).to_owned(), i.port?));
+    row.instances.into_iter().filter_map(server).collect()
 }
 
 fn issuer_server(trust: &JwtTrust) -> Option<Server> {

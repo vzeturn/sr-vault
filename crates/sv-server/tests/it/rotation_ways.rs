@@ -1,4 +1,4 @@
-//! The firewall of the appliance and the services for rotation (OUT7..OUT9 in docs/tests/sv-server.md).
+//! The firewall of the appliance and the services for rotation (OUT7..OUT10 in docs/tests/sv-server.md).
 //! No server is reached: the addresses are those of documentation.
 use crate::rotation::login;
 use crate::setting_up::TestMachine;
@@ -6,6 +6,8 @@ use crate::support::Server;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use sv_core::Context;
+use sv_server::services::{SERVICE, put};
 use sv_types::Capability;
 
 fn at(text: &str) -> SocketAddr {
@@ -16,7 +18,7 @@ fn open(machine: &TestMachine, to: &str) -> bool {
     ways.last().is_some_and(|w| w.contains(&at(to)))
 }
 
-// OUT7, OUT8, OUT9
+// OUT7, OUT8, OUT9, OUT10
 #[tokio::test(flavor = "multi_thread")]
 async fn the_firewall_opens_for_exactly_the_servers_of_the_services() {
     let machine = Arc::new(TestMachine::default());
@@ -63,4 +65,15 @@ async fn the_firewall_opens_for_exactly_the_servers_of_the_services() {
     assert!(!open(&machine, first) && !open(&machine, second));
     owner.delete(&path).await.is(204);
     assert!(!open(&machine, "192.0.2.21:1433"));
+
+    // OUT10: a row of a newer version is still let out, a damaged one shuts out only itself.
+    let newer = json!({"driver": "not known here", "instances": [one("192.0.2.22", 1433)]});
+    let rows = [("newer", newer), ("damaged", json!({"instances": 7}))];
+    let ops = rows.map(|(id, row)| put(SERVICE, id, &row, None).unwrap());
+    let vault = &s.app().vault;
+    vault
+        .kv_write(&Context::system("test"), ops.into(), vec![])
+        .unwrap();
+    tokio::task::block_in_place(|| sv_server::outbound::refresh(s.app()));
+    assert!(open(&machine, "192.0.2.22:1433"));
 }
