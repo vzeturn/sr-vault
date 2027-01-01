@@ -145,7 +145,10 @@ fn wh3_what_a_rule_takes_from_a_machine() {
     };
     let by = |id: &str| known.iter().find(|c| c.actor.id == id).unwrap();
     assert!(!read(by("m-1")), "always taken");
-    assert!(read(by("dora")), "a person is never kept out by a rule");
+    // A person reads by the way of persons; the read of programs refuses every person.
+    let bob = ctx(by("bob").actor.clone());
+    let seen = rig.v().reveal(&bob, &s.meta.id, &ask(Some("a test")));
+    assert!(seen.is_ok(), "a person is never kept out by a rule");
 }
 
 #[test]
