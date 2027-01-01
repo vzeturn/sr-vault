@@ -17,18 +17,20 @@ pub const ADMIN_OPTION_SINCE: i32 = 160_000;
 pub const SERVER: &str = "SELECT pg_catalog.current_setting('server_version_num')::int4, \
     pg_catalog.current_setting('password_encryption'), \
     pg_catalog.current_setting('transaction_read_only') = 'on', \
-    r.rolsuper, r.rolcreaterole, r.rolname::text \
+    r.rolsuper, r.rolcreaterole, session_user::text \
     FROM pg_catalog.pg_roles r WHERE r.rolname = current_user";
 
 /// One role. A member of a role that can do everything, or that reaches the files and programs of the server,
-/// counts as a superuser.
+/// counts as a superuser. Before version 16 that holds for every role with CREATEROLE: it can make itself such a member.
 pub const ROLE: &str = "SELECT r.rolname::text, r.rolsuper, r.rolcanlogin, \
     r.rolreplication OR r.rolbypassrls, \
     coalesce(r.rolvaliduntil <= pg_catalog.now(), false), \
     coalesce(pg_catalog.isfinite(r.rolvaliduntil), false), \
     EXISTS (SELECT 1 FROM pg_catalog.pg_roles s WHERE (s.rolsuper OR s.rolname::text IN \
     ('pg_execute_server_program', 'pg_write_server_files', 'pg_read_server_files')) \
-    AND s.oid <> r.oid AND pg_catalog.pg_has_role(r.oid, s.oid, 'MEMBER')), \
+    AND s.oid <> r.oid AND pg_catalog.pg_has_role(r.oid, s.oid, 'MEMBER')) \
+    OR (r.rolcreaterole AND r.rolname <> session_user \
+    AND pg_catalog.current_setting('server_version_num')::int4 < 160000), \
     pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER WITH ADMIN OPTION'), \
     (SELECT pg_catalog.count(*) FROM pg_catalog.pg_stat_activity a \
     WHERE a.usename = r.rolname AND a.pid <> pg_catalog.pg_backend_pid()) \

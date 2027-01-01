@@ -81,7 +81,8 @@ pub async fn connect(
             .ssl_mode(SslMode::Require)
             .channel_binding(ChannelBinding::Require)
             .application_name("SR Vault")
-            .options("-c search_path=pg_catalog");
+            // The server gives up before this side does, so a change that waits is not made later behind its back.
+            .options("-c search_path=pg_catalog -c lock_timeout=20s -c statement_timeout=25s");
         let (client, connection) = config
             .connect_raw(tcp, pinned)
             .await
@@ -107,6 +108,10 @@ fn why(error: &tokio_postgres::Error, scrub: &Scrubber) -> DriverError {
     if let Some(answer) = error.as_db_error() {
         let text = scrub.clean(&tls::plain(answer.message()));
         return match answer.code().code() {
+            "42501" => DriverError::refused(
+                "missing_right",
+                "the account has no CONNECT right on the database",
+            ),
             "28P01" => DriverError::refused("password_rejected", "the server refused the sign-in"),
             // No rule for this host, no right to sign in, too many sessions, no such database.
             "28000" | "53300" | "3D000" => DriverError::refused(
