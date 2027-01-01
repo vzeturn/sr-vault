@@ -46,6 +46,7 @@ pub mod server;
 pub mod services;
 pub mod settings;
 pub mod setup;
+pub mod sign_in_rules;
 pub mod space;
 mod split;
 pub mod state;

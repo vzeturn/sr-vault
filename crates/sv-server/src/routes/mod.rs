@@ -27,6 +27,7 @@ pub mod secrets;
 pub mod services;
 pub mod settings;
 pub mod setup;
+pub mod sign_in;
 pub mod system;
 pub mod tls;
 pub mod use_in_code;
@@ -215,7 +216,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 24] {
+fn tables() -> [&'static [Route]; 25] {
     [
         system::ROUTES,
         setup::ROUTES,
@@ -236,6 +237,7 @@ fn tables() -> [&'static [Route]; 24] {
         brand::ROUTES,
         dashboard::ROUTES,
         settings::ROUTES,
+        sign_in::ROUTES,
         microsoft::ROUTES,
         tls::ROUTES,
         services::ROUTES,

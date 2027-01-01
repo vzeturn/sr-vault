@@ -85,7 +85,7 @@ secret_dto!(
 );
 shown!(MicrosoftFinish);
 secret_dto!(
-    /// Exactly one of the two is set.
+    /// Exactly one of `me`, `link_ticket` and `factor` is set.
     pub struct MicrosoftSignIn {
         me: Option<Me>,
         /// First Microsoft sign-in of this person: the directory password is asked for once.
@@ -95,6 +95,9 @@ secret_dto!(
         /// With `link_ticket`: name of the Microsoft account, to be shown with "use another account".
         #[serde(default)]
         microsoft_name: Option<String>,
+        /// The vault asks for the code of its own app first, as after a password.
+        #[serde(default)]
+        factor: Option<NextFactor>,
     }
 );
 shown!(MicrosoftSignIn, return_to);

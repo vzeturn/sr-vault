@@ -43,6 +43,11 @@ A new key is accepted when two different administrators have reported it within 
 - **Alert "sign-in with an unknown key":** Microsoft may have changed the key. Open the key page as an administrator and read the keys again. Until then people sign in with the directory account.
 - **You do not trust a key:** remove it. Every session that rests on it ends at once. Accepting and removing ask for a TOTP code each time, also right after your sign-in. It comes back only if an owner confirms it with TOTP.
 
+## Require single sign-on and a second factor
+An owner finds the two switches under Settings, below the Microsoft or SAML sign-in. They can be switched on once an administrator or an owner has signed in through the provider. "Sign in only through the identity provider" refuses directory and local passwords, except for local accounts with the Owner role: keep one and try it, because it is the way in when the provider does not answer. It signs out the others who used a password, and the last provider cannot be switched off while it is on. "The second factor must be proved" opens a session only when the signed answer of the provider says that a second factor was used (OpenID Connect: `amr` holds `mfa`, or `acr` or `acrs` holds a value that the owner named through `PUT /api/v1/settings/sign-in`; SAML: the multiple authentication value or the REFEDS MFA context). Otherwise the vault asks for the code of its own authenticator app. It does not end sessions that are already open.
+
+A version of the server before 0.2701.9 does not know the two switches: after going back to one, both rules are off without a word. Set them again after the next update.
+
 ## When it does not work
 - **Microsoft cannot be reached:** the browser needs access to login.microsoftonline.com. Use the directory sign-in, then the break-glass account.
 - **The directory cannot be reached:** people with a linked account cannot come in through Microsoft either, because their rights cannot be read. Use the break-glass account.

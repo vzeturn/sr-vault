@@ -46,6 +46,7 @@ pub fn signed_out(scene: &str) -> bool {
             | "auto"
             | "onlysso"
             | "autosaml"
+            | "onlyprovider"
             | "mslink"
             | "mskey"
             | "onlylocal"

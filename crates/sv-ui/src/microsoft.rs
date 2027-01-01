@@ -35,6 +35,8 @@ enum Stage {
         back: String,
         name: Option<String>,
     },
+    /// Microsoft named no proved second factor: the code of the vault's own app, and the page to go to.
+    Second(NextFactor, String),
     /// The password was right. Both names, then the code; and the page to go to.
     Factor(MicrosoftLinkFactor, String),
     /// Signed in, but Microsoft counts only after an administrator has confirmed the link. Until when it waits.
@@ -134,6 +136,7 @@ pub fn page(arrival: Arrival) -> impl IntoView {
                 view! { <div class="stack" role="status"><h1>{t(title)}</h1><p class="lead">{t(text)}</p></div> }.into_any()
             }
             Stage::Link { ticket, back, name } => link(ticket, back, name, stage).into_any(),
+            Stage::Second(next, back) => second(next, back).into_any(),
             Stage::Factor(f, back) => factor(f, back, stage).into_any(),
             Stage::Waits(until, back) => waits(until, back).into_any(),
             Stage::Tested(account) => tested(account).into_any(),
@@ -206,6 +209,8 @@ async fn signed_in(code: Zeroizing<String>, state: Zeroizing<String>) -> Result<
             back: a.return_to.clone(),
             name: a.microsoft_name.clone(),
         })
+    } else if let Some(next) = a.factor.clone() {
+        Ok(Stage::Second(next, a.return_to.clone()))
     } else if let Some(me) = a.me.clone() {
         enter(me, &a.return_to).await;
         Ok(Stage::Working)
@@ -232,6 +237,31 @@ async fn enter(me: Me, back: &str) {
         let _ = report_keys().await;
     }
     browser::load(back);
+}
+
+fn second(next: NextFactor, back: String) -> impl IntoView {
+    let flow = signin::Flow {
+        done: Callback::new(move |s: SignedIn| {
+            let back = back.clone();
+            spawn_local(async move { enter(s.me.clone(), &back).await });
+        }),
+        back: Callback::new(|()| browser::load("/signin?manual=1")),
+        back_label: k!(back_to_signin),
+        send_label: k!(signin_send),
+    };
+    view! {
+        <div class="stack">
+            {if next.enrolled {
+                signin::code_form(next.ticket.clone(), None, flow).into_any()
+            } else {
+                signin::enrol(next.ticket.clone(), flow).into_any()
+            }}
+            {signin::lost_help(signin::Kinds {
+                directory: false,
+                provider: Some("Microsoft".to_owned()),
+            })}
+        </div>
+    }
 }
 
 /// The first time only: the password of the directory account shows whose rights these are.

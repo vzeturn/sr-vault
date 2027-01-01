@@ -1,5 +1,6 @@
 //! SAML: the second choice. Two values go to the identity provider, one file comes back.
 use super::microsoft::auto_sheet;
+use super::require_sso;
 use super::settings::{form, prefilled, s, text};
 use crate::entra::tenant_of;
 use crate::forms::{check, field, problem};
@@ -15,6 +16,7 @@ pub fn page() -> impl IntoView {
     view! {
         {show(now, content)}
         {auto_sheet()}
+        {require_sso::sheet()}
     }
 }
 

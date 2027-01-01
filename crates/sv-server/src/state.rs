@@ -484,6 +484,7 @@ impl App {
         let kept: Arc<dyn Store> = store.clone();
 
         // A wrong or damaged setting switches off this way in, never the break-glass accounts.
+        let rules = crate::sign_in_rules::load(&self.vault)?;
         let sso = settings::sso(&self.vault)?;
         let saml: Option<SamlSettings> = settings::readable(&self.vault, settings::SAML)?;
         let saml = saml.filter(|s| s.enabled);
@@ -562,6 +563,7 @@ impl App {
             microsoft,
             auto_sign_in: (saml.is_some() || microsoft) && sso.auto_sign_in,
             off_after_recovery,
+            only_provider: rules.rules.only_provider,
         };
         let sign_in = SignIn::new(SignInParts {
             throttle: Throttle::new(ThrottleConfig::default(), Arc::clone(&clock))?,
@@ -580,6 +582,7 @@ impl App {
             ),
             sessions: Sessions::new(kept, clock, policy),
             alerts,
+            policy: crate::sign_in_rules::policy(&self.vault, &rules),
         })?;
         Ok(Arc::new(Auth {
             sign_in,

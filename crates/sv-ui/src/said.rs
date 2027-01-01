@@ -2,6 +2,8 @@
 //! is not shown as a reason (`tests/said.rs` finds the missing ones). `{name}` stands for a part that differs.
 use crate::i18n::{Lang, fill};
 
+mod rights;
+
 /// Each line of an answer is one sentence. None: at least one of them is not known.
 pub fn said(lang: Lang, text: &str) -> Option<String> {
     let lines: Option<Vec<_>> = text.lines().map(|l| one(lang, l)).collect();
@@ -9,7 +11,7 @@ pub fn said(lang: Lang, text: &str) -> Option<String> {
 }
 
 fn one(lang: Lang, line: &str) -> Option<String> {
-    SENTENCES.iter().find_map(|(en, vi)| {
+    list().find_map(|(en, vi)| {
         let parts = parts(en, line)?;
         Some(match lang {
             Lang::En => line.to_owned(),
@@ -48,54 +50,12 @@ fn parts<'a>(pattern: &'a str, line: &'a str) -> Option<Vec<(&'a str, &'a str)>>
     (line == pattern).then_some(out)
 }
 
-/// English, Vietnamese.
-pub const SENTENCES: &[(&str, &str)] = &[
-    (
-        "A review needs a name of at most 100 signs.",
-        "Đợt rà soát cần một tên, tối đa 100 ký tự.",
-    ),
-    (
-        "A review lasts 1 to 90 days.",
-        "Một đợt rà soát kéo dài từ 1 đến 90 ngày.",
-    ),
-    (
-        "Another review is still open. Finish it first.",
-        "Còn một đợt rà soát chưa xong. Hãy kết thúc đợt đó trước.",
-    ),
-    (
-        "There are too many grants for one review.",
-        "Có quá nhiều quyền cho một đợt rà soát.",
-    ),
-    (
-        "A note has at most 200 signs.",
-        "Lý do dài tối đa 200 ký tự.",
-    ),
-    ("This review is finished.", "Đợt rà soát này đã kết thúc."),
-    (
-        "This right is already decided.",
-        "Quyền này đã được quyết định.",
-    ),
-    (
-        "There is no room for this note. Leave it out.",
-        "Không còn chỗ cho lý do này. Hãy bỏ trống.",
-    ),
-    ("This right is already gone.", "Quyền này không còn nữa."),
-    (
-        "This right has changed since the review began. Look at it again.",
-        "Quyền này đã đổi từ khi đợt rà soát bắt đầu. Hãy xem lại.",
-    ),
-    (
-        "Another owner has to decide about a right of your own.",
-        "Quyền của chính bạn phải do một chủ sở hữu khác quyết định.",
-    ),
-    (
-        "Some rights are not decided yet.",
-        "Còn quyền chưa quyết định.",
-    ),
-    (
-        "A review is due every 7 to 366 days, or never.",
-        "Chu kỳ rà soát là 7 đến 366 ngày, hoặc không nhắc.",
-    ),
+/// English, Vietnamese: every sentence of the lists.
+pub fn list() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    SENTENCES.iter().chain(rights::SENTENCES)
+}
+
+const SENTENCES: &[(&str, &str)] = &[
     (
         "No code can be written for this secret.",
         "Bí mật này không viết được mã mẫu.",
@@ -683,6 +643,10 @@ pub const SENTENCES: &[(&str, &str)] = &[
     (
         "This account is linked to somebody else.",
         "Tài khoản này đã được liên kết với người khác.",
+    ),
+    (
+        "The link waits for an administrator. No session was opened: sign in with Microsoft once it is confirmed.",
+        "Việc liên kết đang chờ quản trị viên. Chưa mở phiên nào: hãy đăng nhập bằng Microsoft sau khi được xác nhận.",
     ),
     ("This name is taken.", "Tên này đã có người dùng."),
     (

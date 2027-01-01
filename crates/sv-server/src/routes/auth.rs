@@ -3,7 +3,7 @@
 //! A sign-in succeeds only when its audit record is on the disk: without it the new session is closed again.
 //! A refused one is recorded with the reason and a fingerprint of the typed name, because people type passwords
 //! into the wrong field.
-use super::{Access, Route, SMALL, microsoft};
+use super::{Access, Route, SMALL, microsoft, sign_in};
 use crate::authstore::{Change, audited};
 use crate::back::HOME;
 use crate::dispatch::{self, COOKIE, CSRF_HEADER, Req, bucket, done, ok, set_cookie};
@@ -392,6 +392,16 @@ fn saml_finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             tracing::info!(%clock, "sign-in at the identity provider");
             let event = AuditEvent::new("auth.sign_in", Outcome::Success).detail("signer", signer);
             opened(app, &auth, req, &session, event, |_| redirect(&page))
+        }
+        Ok(SamlOutcome::FactorNeeded {
+            first,
+            signer,
+            clock,
+        }) => {
+            tracing::info!(%clock, "sign-in at the identity provider without a proved second factor");
+            let event = AuditEvent::new("auth.saml", Outcome::Success).detail("signer", signer);
+            sign_in::note_first(app, req, &first, event)?;
+            sign_in::ask_after_saml(&first)
         }
         Ok(SamlOutcome::SteppedUp {
             session,

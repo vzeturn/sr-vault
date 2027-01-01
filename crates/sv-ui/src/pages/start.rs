@@ -218,6 +218,7 @@ fn sign_in(known: Known) -> impl IntoView {
                 // The page of Microsoft leads through its own steps.
                 _ => None,
             }}
+            <p class="quiet">{t!(start.sso_require)}</p>
         </section>
         {move || shown.get().map(|w| match w {
             Way::Microsoft => microsoft::page().into_any(),

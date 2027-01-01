@@ -17,6 +17,7 @@ use crate::error::{AuthError, Refusal};
 use crate::person::oidc_identity;
 use crate::principal::{MicrosoftSignIn, Principal, login_of};
 use crate::redirect::{REQUEST_TTL_MS, Starts, browser_value};
+use crate::signin::Evidence;
 use crate::store::{Store, Table, decode, load, save_new};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use keys::{Judged, KeyStore};
@@ -130,6 +131,8 @@ pub struct OidcSignIn {
     /// Identity of the Microsoft account, without groups.
     pub principal: Principal,
     pub return_path: String,
+    /// What the token says about the second factor.
+    pub evidence: Evidence,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -398,6 +401,7 @@ impl OidcService {
         });
         Ok(OidcSignIn {
             principal,
+            evidence: claims.evidence(),
             return_path: request.return_path,
         })
     }
