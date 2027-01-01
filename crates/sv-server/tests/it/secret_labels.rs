@@ -217,6 +217,8 @@ fn rotating(w: &World, id: &str, state: RotationState) {
         last_success: None,
         next_run: None,
         last_error: None,
+        rules: None,
+        paused: false,
     };
     tokio::task::block_in_place(|| {
         w.s.app()
