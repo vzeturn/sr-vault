@@ -76,7 +76,7 @@ catalogue! {
     auto_none: "Máy này không có chip TPM nên sau mỗi lần khởi động lại phải nhập đủ mảnh khóa." | "This machine has no TPM, so the key shares are needed after every restart.";
     auto_start: "Bật tự mở" | "Switch it on";
     auto_stop: "Tắt tự mở" | "Switch it off";
-    auto_start_ask: "Kho sẽ tự mở sau khi máy khởi động lại, kể cả khi trước đó đã niêm phong bằng tay. Ai lấy được cả máy ảo lẫn TPM của nó thì mở được kho." | "The vault opens by itself after a restart, also when somebody sealed it by hand before. Whoever takes the virtual machine and its TPM can open the vault.";
+    auto_start_ask: "Kho sẽ tự mở sau khi máy khởi động lại, kể cả khi trước đó đã niêm phong bằng tay. Ai lấy được cả máy ảo lẫn TPM của nó thì mở được kho. Hãy giữ khóa khôi phục ổ đĩa cẩn thận như mảnh khóa." | "The vault opens by itself after a restart, also when somebody sealed it by hand before. Whoever takes the virtual machine and its TPM can open the vault. Guard the recovery key of the disk like the key shares.";
     auto_stop_ask: "Lần khởi động sau, kho chỉ mở khi nhập đủ mảnh khóa. Hãy chắc rằng người giữ mảnh có mặt được." | "After the next restart only the key shares open the vault. Make sure that their holders can be there.";
     auto_is_on: "Đã bật tự mở kho." | "The vault opens by itself now.";
     auto_is_off: "Đã tắt tự mở kho." | "Only the key shares open the vault now.";

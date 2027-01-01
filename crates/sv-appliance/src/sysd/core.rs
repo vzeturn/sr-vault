@@ -74,9 +74,11 @@ pub struct Core<R: Runner> {
     /// Sets the clock of the machine, in milliseconds since 1970. Another one in unit tests.
     pub(super) step: fn(i64) -> nix::Result<()>,
     pub(super) commit: Option<Commit>,
-    data: DataState,
+    pub(super) data: DataState,
     /// "tpm" or "key_file".
     pub(super) data_key: &'static str,
+    /// Opened with the recovery key: until the next start the TPM has not vouched for this system.
+    pub(super) by_recovery: bool,
     pub(super) slot: Slot,
     other_usable: bool,
     update: UpdateState,
@@ -87,7 +89,7 @@ pub struct Core<R: Runner> {
     /// DHCP name servers that the firewall lets through.
     dns: Vec<IpAddr>,
     ticks: u32,
-    wrong: u32,
+    pub(super) wrong: u32,
     next_login: u64,
 }
 
@@ -109,6 +111,7 @@ impl<R: Runner> Core<R> {
             commit: None,
             data: DataState::Locked,
             data_key: "key_file",
+            by_recovery: false,
             other_usable: false,
             update: UpdateState::None,
             bans: Bans::default(),
@@ -600,27 +603,7 @@ impl<R: Runner> Core<R> {
                 self.event("console.password", by, true, String::new());
                 done()
             }
-            Request::UnlockData { recovery_key } => {
-                if self.data != DataState::Locked {
-                    return Err(error(
-                        ErrorCode::Failed,
-                        "the data partition is already open",
-                    ));
-                }
-                self.slow_down()?;
-                let keep_other = self.not_current();
-                if let Err(e) =
-                    unlock::with_recovery(&self.runner, &self.boot.id, &recovery_key, keep_other)
-                {
-                    note(&format!("recovery key: {e}"));
-                    self.event("data.unlock", by, false, "wrong recovery key".into());
-                    return Err(self.wrong_answer());
-                }
-                self.wrong = 0;
-                self.opened();
-                self.event("data.unlock", by, true, "recovery key".into());
-                done()
-            }
+            Request::UnlockData { recovery_key } => self.unlock_data(by, &recovery_key),
             Request::SetupCode => Ok((Response::SetupCode(self.setup_code()), After::Nothing)),
             Request::Events { after } => {
                 Ok((Response::Events(self.events.after(after)), After::Nothing))
@@ -667,7 +650,7 @@ impl<R: Runner> Core<R> {
         Ok((Response::Done, After::Power(verb)))
     }
 
-    fn slow_down(&self) -> Result<(), Response> {
+    pub(super) fn slow_down(&self) -> Result<(), Response> {
         let now = boot_ms();
         if now < self.next_login {
             return Err(error(
@@ -678,7 +661,7 @@ impl<R: Runner> Core<R> {
         Ok(())
     }
     /// 1, 2, 4 ... 60 seconds. Never a lock for good: that would keep the owner out.
-    fn wrong_answer(&mut self) -> Response {
+    pub(super) fn wrong_answer(&mut self) -> Response {
         self.next_login = boot_ms() + (1000u64 << self.wrong.min(6)).min(60_000);
         self.wrong = self.wrong.saturating_add(1);
         error(ErrorCode::WrongPassword, "wrong password or key")

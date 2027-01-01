@@ -684,4 +684,6 @@ Tests: crates/sv-server/tests/it/auto_unseal.rs with a made-up TPM; crates/sv-ap
 - AU3 (A) Another machine, or a TPM that refuses: the vault stays sealed.
 - AU4 (A) A machine without a TPM opens nothing and says that it cannot.
 - AU5 Chosen in the setup: on with a TPM, refused with a reason without one.
+- AU7 (A) The helper: after the recovery key opened the data partition, it does not open the root key until the next start.
+- AU8 (A) Sealed by hand, then the server alone starts again: it stays sealed. After a restart of the machine it opens.
 - AU6 (A) The helper: the key is never on a command line, the console cannot ask for it, a machine with a key file is refused, a strange answer gives no key.

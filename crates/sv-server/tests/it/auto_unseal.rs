@@ -70,6 +70,24 @@ async fn the_owner_switches_it_and_a_restart_shows_it() {
     assert_eq!(state(&s).await, (true, true, false));
 }
 
+// AU8
+#[tokio::test(flavor = "multi_thread")]
+async fn attack_a_server_that_starts_again_does_not_undo_a_seal_by_hand() {
+    let tpm = Arc::new(MadeUpTpm::default());
+    let (a, b, c) = (tpm.clone(), tpm.clone(), tpm);
+    let s = Server::with_hooks(|_| {}, move |h| h.auto_unseal = Some(a)).await;
+    let owner = s.owner().await;
+    owner.put(PATH, &json!({"on": true})).await.is(200);
+    owner.post("/api/v1/seal", &json!({})).await.is(200);
+    let s = s.again_with(|_| {}, move |h| h.auto_unseal = Some(b)).await;
+    assert_eq!(state(&s).await, (true, true, true));
+
+    // The machine starts again: its memory is empty.
+    std::fs::remove_file(sv_server::temp::sealed_by_hand(&s.app().config)).unwrap();
+    let s = s.again_with(|_| {}, move |h| h.auto_unseal = Some(c)).await;
+    assert_eq!(state(&s).await, (false, true, true));
+}
+
 // AU5
 #[tokio::test(flavor = "multi_thread")]
 async fn a_setup_with_the_tpm_opens_by_itself_and_one_without_is_refused() {

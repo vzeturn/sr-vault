@@ -20,6 +20,8 @@ WorkingDirectory=/data/vault
 # others can open.
 RuntimeDirectory=sr-vault
 RuntimeDirectoryMode=0700
+# Holds also the note that somebody sealed the vault by hand: only a restart of the machine ends that.
+RuntimeDirectoryPreserve=restart
 Environment=SV_SYSD_SOCKET=/run/sv/sysd.sock
 UMask=0077
 LimitCORE=0

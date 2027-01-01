@@ -1,6 +1,8 @@
 //! Opens the LUKS2 data partition: key file on the root disk, TPM, or the recovery key typed at the console.
+use super::core::{Answer, Core, done, error};
 use crate::cmd::Runner;
 use crate::measure::{self, Tpm};
+use crate::proto::{DataState, ErrorCode};
 use crate::secret::SecretText;
 use crate::slots::{DATA, DiskId, KEY, Slot};
 use std::fs::{self, File};
@@ -19,6 +21,30 @@ pub fn key_file(device: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
     File::open(device)?.read_exact(&mut b)?;
     Ok(b.starts_with(KEY_MAGIC)
         .then(|| Zeroizing::new(b[8..].to_vec())))
+}
+
+impl<R: Runner> Core<R> {
+    /// The recovery key, typed at the console.
+    pub(super) fn unlock_data(&mut self, by: &str, typed: &SecretText) -> Answer {
+        if self.data != DataState::Locked {
+            return Err(error(
+                ErrorCode::Failed,
+                "the data partition is already open",
+            ));
+        }
+        self.slow_down()?;
+        let keep_other = self.not_current();
+        if let Err(e) = with_recovery(&self.runner, &self.boot.id, typed, keep_other) {
+            super::note(&format!("recovery key: {e}"));
+            self.event("data.unlock", by, false, "wrong recovery key".into());
+            return Err(self.wrong_answer());
+        }
+        self.wrong = 0;
+        self.by_recovery = true;
+        self.opened();
+        self.event("data.unlock", by, true, "recovery key".into());
+        done()
+    }
 }
 
 fn mounted() -> bool {

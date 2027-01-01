@@ -204,6 +204,10 @@ fn unseal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let (ctx, set) = share_set(req)?;
     let after = app.vault.unseal_share(&ctx, &input.share)?;
+    if !after.sealed {
+        // Mostly there is none.
+        let _ = std::fs::remove_file(crate::temp::sealed_by_hand(&app.config));
+    }
     app.sync_auth(&life);
     with_set(ok(&state_of(app, &after))?, &set)
 }
@@ -226,6 +230,10 @@ fn seal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let life = app.life();
     // Counted refusals still have to find the chain open.
     app.denials.flush(&app.vault);
+    // First: a disk that fails below ends the process.
+    if let Err(error) = std::fs::write(crate::temp::sealed_by_hand(&app.config), []) {
+        tracing::error!(%error, "a restart of the server alone can open the vault again");
+    }
     let done = app.vault.seal(&req.ctx);
     app.sync_auth(&life);
     done?;

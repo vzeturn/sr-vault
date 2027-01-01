@@ -17,7 +17,9 @@ The core could keep the root key sealed by the machine, but the appliance had no
 
 ## Consequences
 - Whoever takes the virtual machine together with its virtual TPM can start it, and it opens by itself. Protect the files of the TPM on the host like the shares. The page says so before it is switched on.
-- Sealing by hand holds until the next restart. In an emergency: switch it off first, then seal.
+- The recovery key of the data partition, together with this machine and its TPM, can lead to the root key: a person who starts another signed system there opens the partition with it. Guard it like the shares. On our own system the vault does not open by itself after the recovery key was typed; the shares are needed once.
+- Switching it off removes the sealed key from the vault file, not from older copies of the disk; on this machine the TPM still opens those.
+- Sealing by hand holds until the next restart of the machine; a restart of the server alone does not undo it. In an emergency: switch it off first, then seal.
 - While it is on, a program that runs as the user of the vault can ask for the root key also while the vault is sealed. Without it, it could not.
 - After a change of Secure Boot (new keys, other firmware) the shares are needed once; then switch it off and on again.
 

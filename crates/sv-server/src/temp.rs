@@ -21,6 +21,13 @@ const PREFIX: &str = "sr-vault-";
 /// At one time over all people, for each kind. One person has one of a kind.
 const JOBS: usize = 4;
 
+/// There while somebody has sealed the vault by hand. In memory: a restart of the server keeps it, one of the machine does not, so a server
+/// that crashes does not undo an emergency seal (docs/adr/0009).
+#[must_use]
+pub fn sealed_by_hand(config: &Config) -> PathBuf {
+    config.temp_dir.join("sealed-by-hand")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Export,

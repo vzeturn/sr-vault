@@ -68,8 +68,15 @@ impl<R: Runner> Core<R> {
         Ok((Response::SealedRoot(sealed), After::Nothing))
     }
 
+    /// Not after the recovery key: one person with that key would take the place of the holders of the shares.
     pub(super) fn open_root(&self, sealed: &str) -> Answer {
         self.needs_tpm()?;
+        if self.by_recovery {
+            return Err(error(
+                ErrorCode::Failed,
+                "the recovery key opened the data partition: the shares are needed once",
+            ));
+        }
         if !is_sealed(sealed) {
             return Err(error(ErrorCode::Invalid, "not a sealed key"));
         }
@@ -150,6 +157,14 @@ mod tests {
             ErrorCode::Invalid
         );
         assert_eq!(code(c.open_root("QUJD")), ErrorCode::Invalid);
+        assert!(c.runner.seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn attack_the_recovery_key_does_not_take_the_place_of_the_shares() {
+        let mut c = core("tpm", Ok(KEY));
+        c.by_recovery = true;
+        assert_eq!(code(c.open_root("QUJD")), ErrorCode::Failed);
         assert!(c.runner.seen.borrow().is_empty());
     }
 
