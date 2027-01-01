@@ -202,9 +202,7 @@ fn rotation(
     let state = m.rotation.clone();
     let running = state.as_ref().is_some_and(|r| busy(r.state));
     // "Change now" beside the schedule. After a failure the block with "try again" below has this place.
-    let idle = state
-        .as_ref()
-        .is_some_and(|r| change_now(r.state));
+    let idle = state.as_ref().is_some_and(|r| change_now(r.state));
     let path = format!("/secrets/{}", crate::util::enc(&m.id));
     let base = StoredValue::new(path.clone());
     let job = Job::new();
