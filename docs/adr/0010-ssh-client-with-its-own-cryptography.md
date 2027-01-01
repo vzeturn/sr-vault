@@ -1,6 +1,7 @@
 # ADR 0010: the SSH client of the rotation brings its own key exchange
 
 Status: accepted. An exception to section 3 of the specification (one cryptographic library, AWS-LC).
+Amended by ADR 0011 for outside copies only: the same client, and sign-in with a key made by the vault.
 
 ## Context
 Changing the password of a Linux account needs an SSH client. No Rust client does the whole protocol with AWS-LC; the ones in C are ruled out for the same reason as the C libraries for SAML, LDAP and SQL.

@@ -271,6 +271,7 @@ fn update() -> impl IntoView {
 
 fn backup() -> impl IntoView {
     let list = fetch::<Vec<BackupInfo>>(|| "/backups".into());
+    let sent = fetch::<sv_types::outside::OutsideView>(|| "/outside".into());
     let make = Job::new();
     let start = move || {
         make.run(
@@ -291,20 +292,24 @@ fn backup() -> impl IntoView {
             </div>
             <p class="lead">{t!(backup_text)}</p>
             {make.error_line()}
-            {show(list, |l: Vec<BackupInfo>| {
+            {show(list, move |l: Vec<BackupInfo>| {
                 if l.is_empty() {
                     return blank(Icon::Disk, k!(backups_none), k!(backups_none_text), ()).into_any();
                 }
-                let rows = l.into_iter().map(|b| view! {
+                let rows = l.into_iter().map(|b| {
+                    let id = b.id.clone();
+                    let copied = move || sent.data.with(|d| matches!(d, Load::Ready(o) if o.copies.iter().any(|c| c.id == id)));
+                    view! {
                     <tr>
                         <td class="nowrap">{when(b.created_at)}</td>
                         <td class="opt2">{b.created_by}</td>
                         <td class="nowrap num">{bytes(b.bytes)}</td>
                         <td class="opt mono breaks">{b.sha256}</td>
                         <td class="nowrap">{download_button(format!("/api/v1/backups/{}/file", enc(&b.id)))}</td>
+                        <td class="opt">{move || copied().then(|| crate::ui::tag("good", k!(out.sent)))}</td>
                     </tr>
-                }.into_any()).collect();
-                let heads = vec![(k!(col_time), ""), (k!(col_who), "opt2"), (k!(col_size), "num"), (k!(sha256), "opt"), (k!(file), "")];
+                }.into_any()}).collect();
+                let heads = vec![(k!(col_time), ""), (k!(col_who), "opt2"), (k!(col_size), "num"), (k!(sha256), "opt"), (k!(file), ""), (k!(out.outside), "opt")];
                 table(k!(backup), heads, rows).into_any()
             })}
         </section>

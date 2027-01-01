@@ -83,6 +83,7 @@ pub fn page() -> impl IntoView {
                     {problem(move || (!keep_ok()).then_some(k!(bak.keep_bad)))}
                 },
             )}
+            {super::outside::card()}
         }
     })
 }

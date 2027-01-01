@@ -59,6 +59,12 @@ pub fn list(app: &App) -> std::io::Result<Vec<BackupInfo>> {
     Ok(kept(app)?.into_iter().map(|b| b.info).collect())
 }
 
+/// The daily ones, the oldest first.
+pub(crate) fn scheduled(app: &App) -> std::io::Result<Vec<BackupInfo>> {
+    let daily = kept(app)?.into_iter().rev().filter(|b| b.scheduled);
+    Ok(daily.map(|b| b.info).collect())
+}
+
 /// Of the daily ones. A time in the future is of a clock that was wrong.
 pub fn newest_scheduled(app: &App, now: i64) -> std::io::Result<Option<i64>> {
     let all = kept(app)?.into_iter().filter(|b| b.scheduled);
@@ -187,6 +193,12 @@ pub fn warnings(app: &App, out: &mut Vec<Warning>) -> Result<(), Fail> {
         say(
             "backup_failed",
             "The daily backup failed. See the audit.".to_owned(),
+        );
+    }
+    if let Some(times) = crate::outside::failing(app)? {
+        say(
+            "copy_failed",
+            format!("The copy outside the machine failed {times} times. See the audit."),
         );
     }
     if !daily {

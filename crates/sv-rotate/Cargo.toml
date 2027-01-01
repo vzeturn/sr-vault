@@ -17,6 +17,7 @@ uuid = { workspace = true }
 async-trait = "0.1"
 # AWS-LC only (no ring, no openssl): AEAD ciphers are AWS-LC, key exchange and host key check are Rust.
 russh = { workspace = true, features = ["aws-lc-rs", "cipher-aes-gcm", "key-ecdsa", "key-rsa", "kex-ecdh"] }
+russh-sftp = { workspace = true }
 ldap3 = { workspace = true, features = ["tls-rustls-aws-lc-rs"] } # TLS trust is ours, see src/drivers/ad_conn.rs
 aws-lc-rs = { workspace = true }
 rustls = { workspace = true }

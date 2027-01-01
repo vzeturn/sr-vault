@@ -29,6 +29,7 @@ AWS-LC 5 is with NIST ("comment resolution", 22 December 2026) and has no certif
 | Processor | whatever the customer's host has | not on the list in general |
 | Password hashing | Argon2id | not an algorithm approved by NIST |
 | SSH to Linux targets (rotation) | `russh` 0.67: AES-GCM and ChaCha20-Poly1305 through AWS-LC; key exchange, host key check and hashes in Rust libraries (`curve25519-dalek`, `ed25519-dalek`, `p256`, `p384`, `rsa`, `sha2`) | outside the module, except AES-GCM |
+| SSH to the SFTP server of the outside copies (off by default) | the same `russh`; with "sign in with the key of the vault" also an Ed25519 signature with a long-lived key of ours in `ed25519-dalek` (ADR 0011). A site that needs a validated module keeps outside copies off | outside the module, except AES-GCM |
 | Key shares | Shamir, library `blahaj` | outside the module |
 | SAML signatures, PFX import | Rust libraries `samael-crypto`, `p12-keystore` | outside the module |
 | Vault encryption | AES-256-GCM, HKDF-SHA-256, HMAC-SHA-256, Ed25519 through AWS-LC | algorithms are in the module; approved use of each call not checked |

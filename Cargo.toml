@@ -44,6 +44,8 @@ tokio-postgres = { version = "0.7.19", default-features = false }
 postgres-protocol = "0.6"
 mysql_async = { version = "0.37.1", default-features = false }
 russh = { version = "0.67.1", default-features = false }
+# SFTP messages only, over the channel of russh. Rust, Apache-2.0.
+russh-sftp = "4.0.0"
 totp-rs = "6"
 argon2 = "0.6"
 blahaj = "0.7"

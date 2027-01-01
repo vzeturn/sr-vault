@@ -113,6 +113,7 @@ fn saved(app: &App) -> Option<Vec<Server>> {
         out.push((log.host.trim().to_owned(), log.port));
     }
     out.extend(crate::acme::server(app));
+    out.extend(crate::outside::server(app));
     // Not readable now: what is open stays.
     let rows = services::all::<serde_json::Value>(app, SERVICE).ok()?;
     out.extend(
