@@ -153,6 +153,9 @@ impl Store {
     ) -> Out {
         match (verb, parts) {
             (Get, ["status"]) => ok(&self.status(now)),
+            (_, ["outside", ..] | ["directory-check"]) => {
+                self.outside(verb, parts, json, now).unwrap_or(Err(MISSING))
+            }
             (_, ["setup", rest @ ..]) => self.setup_routes(verb, rest, json, now),
             (Get, ["brand"]) => ok(&self.brand),
             (Post, ["init"]) => {

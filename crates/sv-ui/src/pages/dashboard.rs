@@ -148,6 +148,7 @@ fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
         "backup_failed" => (Some(k!(bak.warn_failed)), "#/audit"),
         "backup_off" => (Some(k!(bak.warn_off)), "#/settings/backup"),
         "restored" => (Some(k!(bak.warn_restored)), "#/system"),
+        "copy_failed" => (Some(k!(out.warn)), "#/settings/backup"),
         "review_due" => (Some(k!(warn_review)), "#/access"),
         "rotation_failed" => (Some(k!(warn_rotation)), "#/rotation"),
         "syslog_down" => (Some(k!(warn_syslog)), "#/settings/syslog"),

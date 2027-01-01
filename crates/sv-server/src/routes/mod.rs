@@ -19,12 +19,14 @@ pub mod brand;
 pub mod config_changes;
 pub mod controls;
 pub mod dashboard;
+mod directory_check;
 pub mod evidence;
 pub mod grants;
 pub mod machines;
 pub mod metrics;
 pub mod microsoft;
 pub mod notices;
+mod outside;
 pub mod persons;
 pub mod recovery;
 pub mod reviews;
@@ -259,6 +261,8 @@ fn tables() -> [&'static [Route]; 33] {
         services::ROUTES,
         rotation::ROUTES,
         crate::aws::ROUTES,
+        outside::ROUTES,
+        directory_check::ROUTES,
     ]
 }
 

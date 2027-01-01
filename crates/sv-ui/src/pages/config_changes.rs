@@ -26,6 +26,8 @@ fn kind(what: &str) -> L {
         "drill" => k!(chg.drill),
         "retention" => k!(chg.retention),
         "metrics" => k!(chg.metrics),
+        "outside" => k!(chg.outside),
+        "directory_check" => k!(chg.directory_check),
         "access_requests" => k!(chg.access_requests),
         "second_person" => k!(chg.second_person),
         "denied_accounts" => k!(chg.denied_accounts),

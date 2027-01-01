@@ -8,6 +8,7 @@ mod controls;
 mod data;
 mod extra;
 mod machines;
+mod outside;
 mod probe;
 mod ready;
 mod review;

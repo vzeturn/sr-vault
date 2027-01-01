@@ -41,6 +41,7 @@ pub mod control;
 pub mod dashboard;
 pub mod expression;
 pub mod microsoft;
+pub mod outside;
 mod pages;
 pub mod password;
 pub mod readiness;

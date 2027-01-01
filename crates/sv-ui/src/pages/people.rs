@@ -62,6 +62,7 @@ pub fn list() -> impl IntoView {
         {move || ending.get().map(|_| confirm(k!(unlink_title), k!(unlink_text), k!(unlink), job,
             Callback::new(move |()| ending.set(None)), unlink))}
         {move || enrolling.get().then(|| enrol_code(Callback::new(move |()| enrolling.set(false))))}
+        {move || app().is_admin().then(super::group_check::card)}
     }
 }
 

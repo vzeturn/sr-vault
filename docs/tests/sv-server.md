@@ -751,6 +751,7 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - CC6 (A) A record that this version cannot read is left out of the list with a line in the log, and the next change is saved and recorded. Where the file itself is damaged a change is saved without the older records, and nothing is put back.
 - CC7 A value over 64 KiB (metadata of a provider) is kept as its SHA-256; such a record is not put back.
 - CC9 (A) No PUT below /settings goes past the record and the second person: every one is in the list, a new one too. The restore drill, the time the audit is kept and the numbers for a monitoring system wait for the second person like the others. A new token for the numbers is no setting: it is in the audit only.
+- CC10 (A) The server for the copies outside and the interval of the group check are kept and wait like the settings below /settings. The SFTP password is in no record and no answer. A new key of the vault for that server is in the audit only.
 - CC8 A new service, its trust and the pictures of the look are in the list, but cannot be put back: nothing of them can be saved again. The answer says what to do.
 
 ## Second person for settings (tests/it/config_changes.rs)

@@ -32,6 +32,9 @@ pub struct Known {
     /// The groups of the last sign-in. None: not known.
     #[serde(default)]
     pub groups: Option<Vec<String>>,
+    /// The directory said at this time that the account is gone or disabled. The next sign-in clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<i64>,
 }
 
 impl Known {
@@ -49,6 +52,7 @@ impl Known {
             method: AuthMethod::BreakGlass,
             last_seen: None,
             groups: Some(Vec::new()),
+            gone: None,
         }
     }
     pub fn save(&self, now: i64) -> Result<KvOp, Fail> {
@@ -91,6 +95,7 @@ pub fn seen(app: &App, who: &Principal) -> Result<Option<KvOp>, Fail> {
         method: who.method,
         last_seen: Some(app.now()),
         groups: Some(who.groups.clone()),
+        gone: None,
     };
     // The display name of a break-glass account comes from an administrator, not from the sign-in.
     if who.method == AuthMethod::BreakGlass {
@@ -120,6 +125,7 @@ pub fn met(app: &App, who: &Principal) -> Result<Option<KvOp>, Fail> {
         method: who.method,
         last_seen: None,
         groups: Some(who.groups.clone()),
+        gone: None,
     };
     known.save(app.now()).map(Some)
 }
@@ -136,8 +142,9 @@ fn actor(app: &App, auth: &Auth, id: &str) -> Result<Actor, Fail> {
     let mut a = identity::nobody();
     a.id = id.to_owned();
     a.method = known.as_ref().map(|k| k.method);
+    let gone = known.as_ref().is_some_and(|k| k.gone.is_some());
     let stored = known.and_then(|k| k.groups);
-    let (saml, ldap) = if id.starts_with(LOCAL) {
+    let (saml, ldap) = if gone || id.starts_with(LOCAL) {
         (Some(Vec::new()), Some(Vec::new()))
     } else if id.starts_with("ldap:") {
         (Some(Vec::new()), now_in_directory(auth, id, stored))

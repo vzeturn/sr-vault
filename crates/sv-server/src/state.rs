@@ -266,6 +266,8 @@ pub struct App {
     pub(crate) issuer_keys: crate::issuer_keys::IssuerKeys,
     pub appliance: crate::appliance::Watch,
     pub backups: crate::backup::Backups,
+    pub outside: crate::outside::Outside,
+    pub directory_checks: crate::directory_check::Checks,
     /// The last check of the audit chain found damage.
     pub chain_damaged: AtomicBool,
     pub controls: crate::controls::Controls,
@@ -348,6 +350,8 @@ impl App {
             acme: crate::acme::Acme::default(),
             appliance: Default::default(),
             backups: crate::backup::Backups::default(),
+            outside: crate::outside::Outside::default(),
+            directory_checks: crate::directory_check::Checks::default(),
             chain_damaged: AtomicBool::new(false),
             controls: crate::controls::Controls::default(),
             requests: AtomicU64::new(0),

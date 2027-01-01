@@ -45,6 +45,8 @@ const KINDS: &[(&str, &str)] = &[
     ("drill", "/api/v1/settings/drill"),
     ("retention", "/api/v1/settings/audit"),
     ("metrics", "/api/v1/settings/metrics"),
+    ("outside", "/api/v1/outside"),
+    ("directory_check", "/api/v1/directory-check"),
     ("denied_accounts", "/api/v1/rotation/denied"),
     (SWITCH, "/api/v1/settings/second-person"),
 ];

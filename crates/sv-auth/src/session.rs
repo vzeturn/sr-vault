@@ -418,6 +418,15 @@ impl Sessions {
         Ok(())
     }
 
+    /// Who has a session now, with the groups that the session holds.
+    pub(crate) fn open_principals(&self) -> Result<Vec<Principal>, AuthError> {
+        let now = self.clock.now_ms();
+        let all = self.store.list(Table::Session, now)?;
+        all.iter()
+            .map(|(_, raw)| Ok(decode::<Record>(raw)?.principal))
+            .collect()
+    }
+
     /// `over` gets the person of a session and the switch that it was kept at.
     pub(crate) fn close_where(
         &self,

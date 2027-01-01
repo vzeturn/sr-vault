@@ -29,6 +29,7 @@ pub mod schedule;
 pub mod scrub;
 pub mod secret;
 pub mod service;
+pub mod sftp;
 pub mod signin;
 pub mod store;
 pub mod tls;

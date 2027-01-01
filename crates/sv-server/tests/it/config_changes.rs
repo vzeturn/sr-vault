@@ -141,6 +141,48 @@ async fn a_password_is_in_no_record() {
         .fails(409, "conflict");
 }
 
+/// CC10
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_for_the_copies_outside_waits_too() {
+    const OUTSIDE: &str = "/api/v1/outside";
+    const CHECK: &str = "/api/v1/directory-check";
+    let w = World::new().await;
+    w.owner.step_up(&w.s).await;
+    let mut body = crate::outside::target("files.example.test", "in");
+    body["password"] = json!(WORD);
+    w.owner.put(OUTSIDE, &body).await.is(200);
+    let all = items(&w.owner, CHANGES).await;
+    assert_eq!(all[0]["what"], "outside");
+    assert_eq!(all[0]["after"]["host"], "\"files.example.test\"");
+    assert_eq!(all[0]["after"]["password"], "changed");
+    assert!(!serde_json::to_string(&all).unwrap().contains(WORD));
+
+    let eve = w.s.person("eve").await;
+    w.s.give_role(&eve, SystemRole::Owner);
+    w.admin.step_up(&w.s).await;
+    let on = json!({ "required": true });
+    w.owner.put(SECOND, &on).await.is(200);
+    eve.step_up(&w.s).await;
+    body["host"] = json!("other.example.test");
+    let held = eve.put(OUTSIDE, &body).await.is(202);
+    assert!(!held.text().contains(WORD));
+    let held = held.json();
+    let host = async || {
+        let now = eve.get(OUTSIDE).await.is(200).json();
+        now["settings"]["host"].clone()
+    };
+    assert_eq!(host().await, "files.example.test");
+    let yes = json!({ "approve": true });
+    w.admin.post(&decide(&held), &yes).await.is(200);
+    assert_eq!(host().await, "other.example.test");
+
+    let hours = async || eve.get(CHECK).await.is(200).json()["settings"]["hours"].clone();
+    let held = eve.put(CHECK, &json!({ "hours": 0 })).await.is(202).json();
+    assert_eq!(hours().await, 4);
+    w.admin.post(&decide(&held), &yes).await.is(200);
+    assert_eq!(hours().await, 0);
+}
+
 /// SP1 to SP5.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_person_approves_a_change() {
