@@ -3,7 +3,7 @@ use super::{Access, Route};
 use crate::dispatch::{Req, ok};
 use crate::error::Fail;
 use crate::state::App;
-use crate::{outbound, outside, setup};
+use crate::{config_changes, outbound, outside, setup};
 use axum::response::Response;
 use std::sync::Arc;
 use sv_core::AuditEvent;
@@ -41,7 +41,12 @@ pub static ROUTES: &[Route] = &[
 
 fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new: OutsidePut = req.json()?;
-    outside::save(app, &req.ctx, &new)?;
+    let held = outside::save(app, &req.ctx, &new, |c| {
+        config_changes::prepare(app, req, c)
+    })?;
+    if let Some(held) = held {
+        return Ok(held);
+    }
     ok(&outside::view(app)?)
 }
 

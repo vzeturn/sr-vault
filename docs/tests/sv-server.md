@@ -716,3 +716,77 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 | RV4 | A right that changed since the review began is asked again, also after "keep"; the same old request twice is refused twice. Attack: taken away and given again, wider: the new one is asked too |
 | RV5 | Not finished while a line is open; finished is final; the dashboard says when the next one is due |
 | RV6 | Attack: a formula in a note or name. The table for a spreadsheet holds it as text |
+
+## Requests for access (tests/it/access_requests.rs)
+
+(A) is an attack.
+
+- AR1 A person asks for a right on a folder for some hours with a reason; another owner or administrator approves with fewer hours: one grant for that person, it ends at now + hours, the audit record has the ids of the request and the ticket, the list shows the grant and the ticket. After the end the right is gone.
+- AR2 (A) Own request, and a second identity of the same person: refused, no grant.
+- AR3 (A) A machine cannot ask; a person without a role cannot decide; longer hours than asked; a system role or any unknown field in the request: refused, nothing is kept.
+- AR4 (A) Decided twice, also two at once: one grant.
+- AR5 Hours outside 1 to 720, a reason outside 5 to 500 signs, a ticket over 60 signs, no right, a folder with a bad form: refused. A folder that does not exist answers like one that does. The eleventh open request is refused.
+- AR6 Withdrawn by the requester only; a request nobody decided ends after 7 days and cannot be approved. Others see only their own.
+- AR7 The setting "a ticket is required": off at first; on, a request without a ticket is refused. A damaged row of it requires the ticket.
+- AR8 (A) More than 20 requests of one person in 24 hours are refused, withdrawn ones included; in a full list the withdrawn and ended ones go first. A request of a local account that is switched off is not approved.
+
+## Changes of settings (tests/it/config_changes.rs)
+
+- CC1 Every PUT of a setting keeps {what, who, when, before, after, ticket, reason; the last two come as ?ticket= and ?reason=}; the audit record has its id; the same value again keeps nothing.
+- CC2 (A) A secret is only "changed": a made-up password word is in no answer and not in the stored bytes.
+- CC3 "Put back" applies "before" through the checked function of the PUT and is a change itself; refused (409) after a newer change and when the secret of "before" is no longer known.
+- CC4 (A) Who reads (owner, administrator, auditor) and who puts back (owner, administrator, fresh code); a setting of an owner is not put back by an administrator.
+- CC5 At most 1,000 records are kept, the newest.
+- CC6 (A) A record that this version cannot read is left out of the list with a line in the log, and the next change is saved and recorded. Where the file itself is damaged a change is saved without the older records, and nothing is put back.
+- CC7 A value over 64 KiB (metadata of a provider) is kept as its SHA-256; such a record is not put back.
+- CC9 (A) No PUT below /settings goes past the record and the second person: every one is in the list, a new one too. The restore drill, the time the audit is kept and the numbers for a monitoring system wait for the second person like the others. A new token for the numbers is no setting: it is in the audit only.
+- CC10 (A) The server for the copies outside and the interval of the group check are kept and wait like the settings below /settings. The SFTP password is in no record and no answer. A new key of the vault for that server is in the audit only.
+- CC8 A new service, its trust and the pictures of the look are in the list, but cannot be put back: nothing of them can be saved again. The answer says what to do.
+
+## Second person for settings (tests/it/config_changes.rs)
+
+- SP1 Only an owner switches it, and only on while two people may decide, one of them an owner (A: two administrators alone could never ask to switch it off). Local accounts count only while they are enabled.
+- SP2 With it a PUT answers 202 and changes nothing; another owner or administrator approves, then it is applied. The requester, and a second identity of the same person, cannot approve (A). Refuse and withdraw drop it.
+- SP3 (A) The switch cannot be switched off by one person. An emergency account of an owner is not excepted.
+- SP4 (A) Approved twice, also two at once: applied once. A waiting change whose setting changed since, or older than 7 days, is not applied.
+- SP5 A restore under the switch waits too. A damaged row of the switch counts as on.
+- SP6 (A) At the decision the person who asked must still have the role: groups as the directory gives them now, never the stored ones. A group of an identity provider, which nobody can ask, and a directory that does not answer give nothing. A local account that is switched off gives nothing.
+- SP7 (A) A new service, the trust in its server and the accounts that are never changed wait too. An update that waited is applied although a check has made a new revision of the service.
+- SP8 (A) A picture waits with its bytes: what is approved is what was uploaded; the decision and the refusal both wipe the copy. "Back to the delivered look" shows the pictures that go, and is not applied when one of them has changed since.
+- SP9 (A) What nobody decided in 7 days is wiped from the store, with the password or picture in it.
+- SP10 (A) Tenant and client id at Microsoft: an owner has to ask; an administrator can be the second person.
+- SP11 A put back that only waits is not recorded as done.
+- SP12 (A) A new address of a service needs a new check unless the person who asked is an owner; who approves does not count.
+
+Not covered by the switch, one person is enough: the address and the certificate of the vault (ACME, CSR, import), automatic unseal, to restore a backup, to confirm or remove what a recovery switched off, to delete a service, to probe or check one, the links and keys of Microsoft sign-in, rights and accounts (they have rules of their own).
+
+## Control evidence (controls.rs, drill.rs, separation.rs, evidence.rs)
+- V1 The chain is checked by the schedule once a day: result and time are kept, shown on the audit page and the first page, and
+  are an audit record. A second look within the day does nothing. A sealed vault is left alone.
+- V2 A broken chain, no check at all, or one older than 48 h (or from the future) is a warning.
+- V3 The result of the schedule does not close the setup of an empty vault.
+- V4 Drill: owner with step-up; administrator, person without a role and machine are refused. No backup: refused.
+- V5 Drill with enough shares: counts of secrets, versions, grants, accounts and audit records; a record and an audit record;
+  the vault in use is unchanged; no file of the drill is left.
+- V6 Wrong share: refused, the drill still waits. Damaged file: failed record, nothing left. Too little room: failed record.
+- V7 A second drill while one waits, and a drill while a restore waits: refused. Vault sealed in the middle: stops, nothing
+  left. A stop of the process in the middle: the next start removes what it left.
+- V8 Drill schedule 0 (off, default), 30, 90, 180 days; anything else refused; overdue is a warning on the first page.
+- V9 Separation: each rule with its person; an administrator is refused; no line for a clean vault with two owners.
+- V10 Evidence: owner and auditor with step-up; administrator, person without a role and machine refused; period from the
+  future, reversed or over 400 days refused; a name that is a formula is guarded in every table; the SHA-256 list and the
+  signature fit; no secret value in the file; an audit record; a table without data says so; a second request while a
+  file is being made is refused; a file over the size limit is refused with a sentence; a period that begins before the oldest record says so.
+- V11 Retention: default 7 years, 400 days to 10 years; it removes no record; a disk that will not hold it is a warning.
+  Only an owner with step-up sets it, owner and auditor read it; a number out of bounds or no number is refused; the same
+  number twice changes nothing else.
+- V12 (tests evidence_gaps.rs) A damaged part of the audit log, accepted with shares, is named in index.html and its record is
+  in chain_checks.csv. Every record of the period is in a table or is counted by its action in index.html.
+- V13 The evidence checks the chain against the copy outside before it signs; a log that does not pass gets no file, with a
+  sentence. The file says the time and result of that check and of the last one before it, and "not compared" when there is no
+  copy to compare with.
+- V14 The vault is sealed while a drill examines the copy: it stops at the next step. A share says whether it is for a drill;
+  one meant for the other is refused before it is looked at; without the word it is meant for a restore.
+- V15 A drill has a record when it starts and one when it ends, also when it is cancelled, replaced by a restore or run out. A drill that a restart of the server cut off has only the first one: its files are removed at the start, before the vault is open.
+  A copy that cannot be removed is no good drill. The drills of the evidence come from the audit, not from the short list.
+- V16 The working files of the evidence count in the temporary space.

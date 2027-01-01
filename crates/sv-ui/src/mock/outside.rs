@@ -39,7 +39,7 @@ impl Store {
         Some(match (verb, parts) {
             (Get, ["outside"]) => ok(&view),
             (Put, ["outside"]) => body::<OutsidePut>(json).and_then(|new| {
-                view.settings = new.settings;
+                view.settings = new.settings.clone();
                 self.settings.insert("outside".into(), json!(view));
                 ok(&view)
             }),

@@ -38,6 +38,9 @@ pub type RotateNow = dyn Fn(&Arc<App>, &Context, &str) -> Result<(), Fail> + Sen
 /// The last audit record that is known outside, for tests. Without it [`crate::syslog::confirmed`] is asked.
 pub type OutsideCopy = dyn Fn(&App) -> Option<sv_core::AuditAnchor> + Send + Sync;
 
+/// Called by a drill each time it looks whether it may go on.
+pub type Examining = dyn Fn(&App) + Send + Sync;
+
 /// Parts that other modules or tests put in.
 #[derive(Clone)]
 pub struct Hooks {
@@ -48,6 +51,7 @@ pub struct Hooks {
     /// Restart and clock of the machine. None: a person does it by hand.
     pub machine: Option<Arc<dyn Machine>>,
     pub rotate: Option<Arc<RotateNow>>,
+    pub examining: Option<Arc<Examining>>,
     pub outside_copy: Option<Arc<OutsideCopy>>,
     pub hash_cost: HashCost,
     /// Tests only: services at addresses of this machine.
@@ -63,6 +67,7 @@ impl Default for Hooks {
             machine: None,
             rotate: None,
             outside_copy: None,
+            examining: None,
             hash_cost: HashCost::default(),
             local_services: false,
         }
@@ -265,8 +270,10 @@ pub struct App {
     pub directory_checks: crate::directory_check::Checks,
     /// The last check of the audit chain found damage.
     pub chain_damaged: AtomicBool,
+    pub controls: crate::controls::Controls,
     /// Requests since the start.
     pub requests: AtomicU64,
+    pub metrics: crate::metrics::Counters,
     /// The process cannot go on safely and must be started again.
     pub restart: Notify,
     auth: Slot,
@@ -293,6 +300,8 @@ pub fn lasting() -> Vec<String> {
         withdrawals::COLLECTION,
         restore::REVIEW.0,
         phase::COLLECTION,
+        crate::controls::CHAIN.0,
+        crate::drill::COLLECTION,
     ];
     let own = own.map(str::to_owned).into_iter();
     own.chain(authstore::LASTING.map(authstore::collection))
@@ -344,7 +353,9 @@ impl App {
             outside: crate::outside::Outside::default(),
             directory_checks: crate::directory_check::Checks::default(),
             chain_damaged: AtomicBool::new(false),
+            controls: crate::controls::Controls::default(),
             requests: AtomicU64::new(0),
+            metrics: Default::default(),
             restart: Notify::new(),
             auth: Slot::default(),
             life: Mutex::new(()),

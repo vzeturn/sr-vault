@@ -72,6 +72,7 @@ pub(crate) struct Shared {
     /// Last durable audit record.
     pub head: RwLock<Option<Chain>>,
     pub counters: Mutex<Counters>,
+    pub watch: Mutex<crate::watch::Watch>,
     pub newest: Mutex<Newest>,
     pub space: RwLock<Space>,
     pub outside_copy: RwLock<OutsideCopy>,
@@ -106,6 +107,7 @@ impl Shared {
             confirming: Mutex::default(),
             head: RwLock::default(),
             counters: Mutex::default(),
+            watch: Mutex::default(),
             newest: Mutex::default(),
             space: RwLock::default(),
             outside_copy: RwLock::default(),
@@ -335,7 +337,7 @@ fn wrap<R: Send + 'static>(
 
 /// What a commit may do on a full disk.
 #[derive(Clone, Copy, PartialEq)]
-enum Need {
+pub(crate) enum Need {
     /// Can wait: only with the room that is there, never with the reserve.
     Later,
     /// Gives up the reserve, and is refused when that does not help.
@@ -545,7 +547,7 @@ impl Engine {
     ) -> Result<R> {
         self.run_with(Need::Now, f)
     }
-    fn run_with<R: Send + 'static>(
+    pub(crate) fn run_with<R: Send + 'static>(
         &mut self,
         need: Need,
         f: impl FnOnce(&mut Tx<'_>) -> Result<R> + Send + 'static,

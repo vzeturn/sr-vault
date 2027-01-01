@@ -7,7 +7,7 @@ const MIB: u64 = 1 << 20;
 /// Bytes between two looks at the disk.
 const STEP: u64 = 8 * MIB;
 
-fn free(dir: &Path) -> io::Result<u64> {
+pub(crate) fn free(dir: &Path) -> io::Result<u64> {
     let s = rustix::fs::statvfs(dir)?;
     Ok(s.f_bavail.saturating_mul(s.f_frsize))
 }

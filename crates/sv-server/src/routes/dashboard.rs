@@ -2,12 +2,13 @@
 use super::{Access, Route};
 use crate::dispatch::{Req, ok};
 use crate::error::Fail;
+use crate::services::rotation_state;
 use crate::state::App;
 use crate::syslog;
 use axum::response::Response;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use sv_core::{AuditCounts, AuditFilter, Context, OutsideCopy, SecretFilter, Space};
+use sv_core::{AuditCounts, AuditFilter, Context, OutsideCopy, Space};
 use sv_types::{ApprovalState, Dashboard, Machine, Outcome, Severity, SystemRole, Warning};
 
 pub static ROUTES: &[Route] = &[Route::get(
@@ -43,10 +44,18 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             .filter(|a| a.state == ApprovalState::Waiting)
             .count() as u64,
         warnings: Vec::new(),
+        chain_check: None,
         recent: Vec::new(),
+        rotation: Default::default(),
     };
+    let listed = rotation_state::listed(app, ctx)?;
+    out.rotation = rotation_state::counts(app, &listed, app.now())?;
     if roles.is_empty() {
-        (out.secrets, out.expiring) = own_secrets(app, ctx)?;
+        let soon = app.now() + 30 * DAY;
+        let ending = listed
+            .iter()
+            .filter(|s| s.expires_at.is_some_and(|t| t <= soon));
+        (out.secrets, out.expiring) = (listed.len() as u64, ending.count() as u64);
         return ok(&out);
     }
     let stats = app.vault.stats()?;
@@ -72,6 +81,7 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         out.recent = app.vault.audit_query(ctx, &all, None, 10)?.items;
     }
     out.warnings = warnings(app, &counts)?;
+    out.chain_check = crate::controls::last_chain(app);
     // The names of machines are for those who may list them.
     if roles.iter().any(|r| *r != SystemRole::Operator) {
         let machines = machines.unwrap_or_default();
@@ -83,28 +93,6 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn count(all: &AuditCounts, want: impl Fn(&str, Outcome) -> bool) -> u64 {
     let hits = all.counts.iter().filter(|((a, o), _)| want(a, *o));
     hits.map(|(_, n)| n).sum()
-}
-
-/// Secrets that the caller may list, and how many of them end within 30 days.
-fn own_secrets(app: &App, ctx: &Context) -> Result<(u64, u64), Fail> {
-    let (mut all, mut ending, mut cursor) = (0, 0, None);
-    let soon = app.now() + 30 * DAY;
-    loop {
-        let filter = SecretFilter::default();
-        let page = app
-            .vault
-            .list_secrets(ctx, &filter, cursor.as_deref(), 1000)?;
-        all += page.items.len() as u64;
-        let ends = page
-            .items
-            .iter()
-            .filter(|s| s.expires_at.is_some_and(|t| t <= soon));
-        ending += ends.count() as u64;
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok((all, ending));
-        }
-    }
 }
 
 pub fn warn(severity: Severity, code: &str, message: impl Into<String>) -> Warning {
@@ -189,6 +177,9 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
         }
     }
     syslog::warnings(app, &mut out)?;
+    crate::controls::warnings(app, &mut out)?;
+    crate::drill::warnings(app, &mut out)?;
+    crate::retention::warnings(app, &mut out)?;
     crate::acme::warnings(app, &mut out);
     crate::backup::warnings(app, &mut out)?;
     crate::appliance::warnings(app, &mut out);

@@ -170,20 +170,33 @@ async fn a_real_acme_server_issues_renews_and_a_refused_challenge_changes_nothin
     assert!(checks > 0);
 
     // Renewal, when the clock says so.
-    w.s.clock.set(state.next_order.unwrap());
-    acme::turn(w.s.app()).await;
-    let state = acme::state(w.s.app());
-    assert_eq!(state.error, "", "{}", state.problem);
-    let second = served().await;
-    assert_ne!(second, first);
+    // Pebble takes an old check once in a hundred orders, also when it is told never to: then the next one is looked at.
+    let mut state = state;
+    for _ in 0..3 {
+        w.s.clock.set(state.next_order.unwrap());
+        acme::turn(w.s.app()).await;
+        state = acme::state(w.s.app());
+        assert_eq!(state.error, "", "{}", state.problem);
+        if door.passed.load(SeqCst) > checks {
+            break;
+        }
+    }
+    let mut kept = served().await;
+    assert_ne!(kept, first);
     assert!(door.passed.load(SeqCst) > checks);
 
     // The challenge cannot be checked: the certificate stays.
     door.open.store(false, SeqCst);
-    w.s.clock.set(state.next_order.unwrap());
-    acme::turn(w.s.app()).await;
-    let state = acme::state(w.s.app());
+    for _ in 0..3 {
+        w.s.clock.set(state.next_order.unwrap());
+        acme::turn(w.s.app()).await;
+        state = acme::state(w.s.app());
+        if !state.error.is_empty() {
+            break;
+        }
+        kept = served().await;
+    }
     assert_eq!(state.error, "challenge", "{}", state.problem);
     assert!(state.failing_since.is_some());
-    assert_eq!(served().await, second);
+    assert_eq!(served().await, kept);
 }

@@ -80,10 +80,10 @@ pub async fn serve(app: Arc<App>) -> Result<Running, StartError> {
         tokio::spawn(accept(Listener::new(&app, first, false)?, stopped.clone())),
     ];
     // On the appliance only: the root helper beside the server.
-    if let Some(socket) = std::env::var_os("SV_SYSD_SOCKET").filter(|s| !s.is_empty()) {
+    if let Some(socket) = crate::appliance::helper() {
         tasks.push(tokio::spawn(crate::appliance::run(
             Arc::clone(&app),
-            socket.into(),
+            socket,
             stopped.clone(),
         )));
     }

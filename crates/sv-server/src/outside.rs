@@ -1,9 +1,11 @@
 //! Copies outside the machine (docs/outside-copies.md): the daily backups and one signed file of
 //! audit records a month go to the SFTP server of the customer. The vault only adds files there.
+use crate::config_changes::{Change, Step, Write};
 use crate::error::Fail;
 use crate::state::App;
 use crate::{backup, outbound, settings};
 use aws_lc_rs::digest::{Context as Sha, SHA256};
+use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek};
@@ -144,8 +146,14 @@ fn check(s: &OutsideSettings) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Saves the target. `host_key` is what a person confirmed; without it nothing is sent.
-pub fn save(app: &App, ctx: &Context, new: &OutsidePut) -> Result<(), Fail> {
+/// Saves the target. `host_key` is what a person confirmed; without it nothing is sent. `asked` gives the record of the
+/// change, or the answer when a second person has to approve it first.
+pub fn save(
+    app: &App,
+    ctx: &Context,
+    new: &OutsidePut,
+    asked: impl FnOnce(Change<'_, OutsidePut>) -> Result<Step, Fail>,
+) -> Result<Option<Response>, Fail> {
     let s = &new.settings;
     check(s)?;
     if s.enabled && s.host_key.is_empty() {
@@ -156,6 +164,10 @@ pub fn save(app: &App, ctx: &Context, new: &OutsidePut) -> Result<(), Fail> {
     let _one = app.changes();
     let old = stored(app)?;
     let mut h = hidden(app)?;
+    let before = OutsidePut {
+        settings: old.clone(),
+        password: Some(h.password.clone()),
+    };
     let same = (&old.host, old.port, &old.user) == (&s.host, s.port, &s.user);
     match &new.password {
         Some(p) if p.len() > 512 => return Err(Fail::invalid()),
@@ -173,6 +185,21 @@ pub fn save(app: &App, ctx: &Context, new: &OutsidePut) -> Result<(), Fail> {
     if s.enabled && !s.by_key && h.password.is_empty() {
         return Err(Fail::invalid_because("Type the password of the account."));
     }
+    let after = OutsidePut {
+        settings: s.clone(),
+        password: Some(h.password.clone()),
+    };
+    let write: Write = match asked(Change {
+        what: SETTINGS,
+        old: &before,
+        new: &after,
+        secrets: &["password"],
+        refs: &[],
+        file: None,
+    })? {
+        Step::Held(answer) => return Ok(Some(answer)),
+        Step::Write(write) => write,
+    };
     let event = AuditEvent::new("settings.outside", Outcome::Success)
         .detail("enabled", s.enabled)
         .detail("host", &s.host)
@@ -194,9 +221,11 @@ pub fn save(app: &App, ctx: &Context, new: &OutsidePut) -> Result<(), Fail> {
         state.archived = Some((y, m, last_before(app, ctx, start)?));
     }
     ops.push(settings::op(STATE, &state)?);
+    let event = write.mark(event);
+    ops.extend(write.ops);
     app.vault.kv_write(ctx, ops, vec![event])?;
     outbound::refresh(app);
-    Ok(())
+    Ok(None)
 }
 
 /// A new key of the vault; the old one is gone then. Gives the public line.

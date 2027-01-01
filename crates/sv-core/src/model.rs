@@ -574,6 +574,8 @@ pub struct BackupInfo {
 pub struct Stats {
     pub secrets: u64,
     pub deleted: u64,
+    /// Of the secrets that are not deleted.
+    pub versions: u64,
     pub expiring_30d: u64,
     pub grants: u64,
     pub approvals_waiting: u64,

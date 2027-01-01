@@ -24,7 +24,14 @@ pub struct Store {
     pub approvals: Vec<Approval>,
     pub grants: Vec<Grant>,
     pub reviews: Vec<Review>,
+    pub notices: Vec<sv_types::watch::Notice>,
+    pub metrics: sv_types::watch::MetricsSettings,
     pub review_days: u32,
+    pub access_requests: Vec<AccessRequest>,
+    pub ticket_required: bool,
+    pub changes: Vec<ConfigChange>,
+    pub waiting_changes: Vec<ConfigChange>,
+    pub second_person: bool,
     pub accounts: Vec<LocalAccount>,
     pub audit: Vec<AuditRecord>,
     pub backups: Vec<BackupInfo>,
@@ -284,7 +291,34 @@ impl Store {
             },
             approvals: if empty { vec![] } else { approvals(now) },
             reviews: vec![],
+            metrics: sv_types::watch::MetricsSettings {
+                enabled: false,
+                networks: Vec::new(),
+                has_token: false,
+            },
+            notices: if empty {
+                vec![]
+            } else {
+                super::watch::notices(now)
+            },
             review_days: 90,
+            access_requests: if empty {
+                vec![]
+            } else {
+                super::change::requests(now)
+            },
+            ticket_required: false,
+            changes: if empty {
+                vec![]
+            } else {
+                super::change::changes(now)
+            },
+            waiting_changes: if empty {
+                vec![]
+            } else {
+                super::change::waiting(now)
+            },
+            second_person: false,
             grants: if empty { vec![] } else { grants(now) },
             accounts: if empty { vec![] } else { accounts(now) },
             audit: if empty { vec![] } else { audit(now) },

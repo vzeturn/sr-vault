@@ -34,7 +34,12 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,
 }; }
 
 /// `BackupInfo` is not exported here: the core has a type of the same name.
+pub mod access_request;
 pub mod admin;
+pub mod config_change;
+pub mod control;
+pub mod dashboard;
+pub mod expression;
 pub mod microsoft;
 pub mod outside;
 pub mod password;
@@ -43,7 +48,9 @@ pub mod recovery;
 pub mod review;
 pub mod rotation;
 pub mod services;
+pub mod watch;
 mod wipe;
+pub use access_request::*;
 pub use admin::{
     AppSecret, ApprovalDecision, ApprovalInput, AutoUnsealChange, Brand, BrandAsset, BrandColours,
     BrandFonts, BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest,
@@ -55,11 +62,15 @@ pub use admin::{
     SsoSettings, StepUpRequest, TestResult, TlsImport, TotpEnrolRequest, TotpEnrolment,
     UnlinkInput, UnsealRequest, UpdateInfo, Weakening,
 };
+pub use config_change::*;
+pub use control::*;
+pub use dashboard::*;
 pub use microsoft::*;
 pub use readiness::*;
 pub use review::*;
 pub use rotation::*;
 pub use services::*;
+pub use watch::*;
 
 tags!(SecretKind {
     Login,
@@ -339,6 +350,29 @@ dto!(
         last_success: Option<TimeMs>,
         next_run: Option<TimeMs>,
         last_error: Option<String>,
+        /// When it changes, as an AWS client reads it.
+        #[serde(default)]
+        rules: Option<RotationRules>,
+        /// An AWS client switched the automatic change off; "change now" goes on working.
+        #[serde(default)]
+        paused: bool,
+    }
+);
+dto!(
+    /// One of `days` and `expression`.
+    pub struct RotationRules {
+        days: Option<u16>,
+        expression: Option<String>,
+        /// The length of the window, if one was asked for.
+        hours: Option<u8>,
+    }
+);
+dto!(
+    /// rate() or cron() as AWS writes it, in UTC; see `expression`.
+    pub struct RotationSchedule {
+        expression: String,
+        /// None: the usual length for this expression.
+        hours: Option<u8>,
     }
 );
 dto!(
@@ -351,8 +385,33 @@ dto!(
         window: Option<(u8, u8)>,
         password_length: u16,
         after_reveal: bool,
+        /// In place of `interval_days` and `window`. A server before this field leaves it out and goes by
+        /// `interval_days`, so that is always kept near it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schedule: Option<RotationSchedule>,
+        /// No change by the timer.
+        #[serde(default)]
+        paused: bool,
     }
 );
+
+impl RotationConfig {
+    /// What an AWS client and the lists read.
+    pub fn rules(&self) -> RotationRules {
+        match &self.schedule {
+            Some(s) => RotationRules {
+                days: None,
+                expression: Some(s.expression.clone()),
+                hours: s.hours,
+            },
+            None => RotationRules {
+                days: Some(self.interval_days),
+                expression: None,
+                hours: self.window.map(|w| w.1),
+            },
+        }
+    }
+}
 dto!(
     pub struct RotationTarget {
         id: Id,
@@ -724,22 +783,5 @@ dto!(
         severity: Severity,
         code: String,
         message: String,
-    }
-);
-dto!(
-    /// GET /dashboard. None: not known, or not for the caller. The page must say that and never show 0 instead.
-    pub struct Dashboard {
-        /// For a person without a role: those that they may list. The same for `expiring` and `approvals_waiting`.
-        secrets: u64,
-        machines: Option<u64>,
-        reveals_24h: Option<u64>,
-        denied_24h: Option<u64>,
-        rotations_due: Option<u64>,
-        rotations_failed: Option<u64>,
-        /// Within 30 days.
-        expiring: u64,
-        approvals_waiting: u64,
-        warnings: Vec<Warning>,
-        recent: Vec<AuditRecord>,
     }
 );

@@ -3,6 +3,7 @@ use super::auth::redirect;
 use super::settings::READERS;
 use super::{Access, Route, SMALL};
 use crate::back::HOME;
+use crate::config_changes::{self, Change, Step};
 use crate::dispatch::{self, Req, ok, set_cookie};
 use crate::error::Fail;
 use crate::limits::Pool;
@@ -74,7 +75,22 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .target(SIGN_IN, None)
         .detail("before", text(&old.rules)?)
         .detail("after", text(&saved.rules)?);
-    stored::put(&app.vault, &req.ctx, SIGN_IN, &saved, event)?;
+    let change = Change {
+        what: "sign_in",
+        old: &old.rules,
+        new: &saved.rules,
+        secrets: &[],
+        refs: &[],
+        file: None,
+    };
+    let write = match config_changes::prepare(app, req, change)? {
+        Step::Held(held) => return Ok(held),
+        Step::Write(write) => write,
+    };
+    let event = write.mark(event);
+    let mut ops = vec![stored::op(SIGN_IN, &saved)?];
+    ops.extend(write.ops);
+    app.vault.kv_write(&req.ctx, ops, vec![event])?;
     // The session that switches it on stays, also when it began with a password.
     // The rules apply also where this fails: then that session ends with the others.
     let kept = match switching {

@@ -53,12 +53,10 @@ impl Files {
     }
 }
 
-fn target(host: &str, directory: &str) -> Value {
+pub fn target(host: &str, directory: &str) -> Value {
     json!({
-        "settings": {
-            "enabled": true, "host": host, "port": 22, "user": "vault", "directory": directory,
-            "by_key": false, "host_key": "ssh-ed25519 SHA256:madeUpForATest",
-        },
+        "enabled": true, "host": host, "port": 22, "user": "vault", "directory": directory,
+        "by_key": false, "host_key": "ssh-ed25519 SHA256:madeUpForATest",
         "password": "made up sftp password",
     })
 }
@@ -92,7 +90,7 @@ async fn the_owner_sets_the_target_and_no_secret_comes_back() {
     let mut other = target("other.example.test", "in/vault");
     other["password"] = Value::Null;
     assert_eq!(set(&s, &owner, &other).await, 400);
-    other["settings"]["enabled"] = json!(false);
+    other["enabled"] = json!(false);
     assert_eq!(set(&s, &owner, &other).await, 200);
     assert!(!view(s.app()).unwrap().has_password);
 }
@@ -249,7 +247,7 @@ async fn another_target_or_switching_off_ends_a_run_without_a_note() {
     let first = target("files.example.test", "in");
     let second = target("other.example.test", "in");
     let mut off = first.clone();
-    off["settings"]["enabled"] = json!(false);
+    off["enabled"] = json!(false);
     assert_eq!(set(&s, &owner, &first).await, 200);
     let app = s.app();
     for (to, refuse) in [(&off, false), (&second, true), (&second, false)] {
@@ -338,8 +336,8 @@ async fn sign_in_with_the_key_and_no_key_is_an_error_and_not_the_password() {
     let s = Server::start().await;
     let owner = s.owner().await;
     let mut body = target("files.example.test", "in");
-    body["settings"]["by_key"] = json!(true);
-    body["settings"]["enabled"] = json!(false);
+    body["by_key"] = json!(true);
+    body["enabled"] = json!(false);
     assert_eq!(set(&s, &owner, &body).await, 200);
     owner.step_up(&s).await;
     let r = owner.post("/api/v1/outside/test", &json!({})).await.is(200);

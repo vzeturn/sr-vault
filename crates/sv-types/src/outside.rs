@@ -21,6 +21,8 @@ pub struct OutsideSettings {
 /// PUT /outside.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OutsidePut {
+    /// Beside the password, not below it: the record of a change shows each field by itself.
+    #[serde(flatten)]
     pub settings: OutsideSettings,
     /// None keeps the stored one, as long as host, port and user stay.
     #[serde(default)]

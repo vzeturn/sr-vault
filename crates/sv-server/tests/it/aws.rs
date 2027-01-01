@@ -10,13 +10,13 @@ use sv_server::aws::{OPERATIONS, WRITE_AHEAD_MS};
 use sv_server::services::{LINK, link::Link, put, read};
 use sv_types::{Capability, RotationDriver, RotationState, RotationSummary, SubjectKind};
 
-async fn call(w: &World, key: &Key, op: &str, body: &Value) -> Reply {
+pub async fn call(w: &World, key: &Key, op: &str, body: &Value) -> Reply {
     let (body, target) = (body.to_string(), format!("secretsmanager.{op}"));
     let c = sign(&w.s.client(), key, w.s.now(), &target, &body);
     c.send(Method::POST, "/", body).await
 }
 /// The answer of a call that has to succeed.
-async fn done(w: &World, key: &Key, op: &str, body: &Value) -> Value {
+pub async fn done(w: &World, key: &Key, op: &str, body: &Value) -> Value {
     let r = call(w, key, op, body).await;
     assert_eq!(r.status, 200, "{op} {body}: {}", r.text());
     r.json()
@@ -39,7 +39,7 @@ fn machine_input(name: &str) -> Value {
 pub struct App {
     pub id: String,
     pub key: Key,
-    token: Client,
+    pub token: Client,
 }
 pub async fn machine(w: &World, name: &str, may: &[Capability]) -> App {
     let made = w.owner.post("/api/v1/machines", &machine_input(name)).await;
@@ -60,7 +60,7 @@ pub async fn machine(w: &World, name: &str, may: &[Capability]) -> App {
 
 const SECRET: &str = "made up value for the tests";
 /// "ops" may do everything in erp and made erp/db; "app" may read there.
-async fn world() -> (World, App, App) {
+pub async fn world() -> (World, App, App) {
     use Capability::{List, Manage, Reveal, Rotate, Use, Write};
     let w = World::new().await;
     let ops = machine(&w, "ops", &[List, Reveal, Use, Write, Rotate, Manage]).await;
@@ -231,6 +231,8 @@ async fn ap1_every_operation_and_parameter_answers_and_names_its_errors() {
         last_success: None,
         next_run: None,
         last_error: None,
+        rules: None,
+        paused: false,
     };
     let ctx = Context::system("test");
     let found = done(

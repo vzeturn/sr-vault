@@ -3,6 +3,8 @@
 mod answer;
 mod auth;
 mod certificate;
+mod change;
+mod controls;
 mod data;
 mod extra;
 mod machines;
@@ -14,6 +16,7 @@ mod rotation;
 mod second;
 mod setup;
 mod uses;
+mod watch;
 
 use crate::api::{Answer, Fail, Verb};
 use data::Store;

@@ -3,7 +3,7 @@ use super::{Access, Route};
 use crate::dispatch::{Req, ok};
 use crate::error::Fail;
 use crate::state::App;
-use crate::{directory_check, setup};
+use crate::{config_changes, directory_check, setup};
 use axum::response::Response;
 use std::sync::Arc;
 use sv_types::SystemRole;
@@ -36,7 +36,10 @@ pub static ROUTES: &[Route] = &[
 
 fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new: GroupSettings = req.json()?;
-    directory_check::save(app, &req.ctx, new)?;
+    let held = directory_check::save(app, &req.ctx, new, |c| config_changes::prepare(app, req, c))?;
+    if let Some(held) = held {
+        return Ok(held);
+    }
     ok(&directory_check::status(app)?)
 }
 

@@ -10,6 +10,7 @@ use std::time::Duration;
 use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::{AuthError, Principal, Refusal, Secret};
 use sv_core::{AuditFilter, Context};
+use sv_server::config_changes::{Change, Step, Write};
 use sv_server::directory_check::{check, due, save};
 use sv_types::outside::{GroupSettings, GroupStatus};
 use sv_types::{AuthMethod, Capability, SubjectKind, SystemRole};
@@ -268,7 +269,8 @@ async fn the_hours_are_checked_and_set_by_the_owner_with_step_up() {
     let w = World::new().await;
     let app = w.server.app();
     let ctx = Context::system("test");
-    assert!(save(app, &ctx, GroupSettings { hours: 25 }).is_err());
+    let asked = |_: Change<'_, GroupSettings>| Ok(Step::Write(Write::default()));
+    assert!(save(app, &ctx, GroupSettings { hours: 25 }, asked).is_err());
     let off = json!({ "hours": 0 });
     let ann = w.member("ann").await;
     let refused = ann

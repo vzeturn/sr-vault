@@ -1,9 +1,11 @@
 //! The groups of the directory, kept fresh (docs/outside-copies.md): who left the directory or a group
 //! loses the rights without a new sign-in. In doubt nothing is changed.
+use crate::config_changes::{Change, Step};
 use crate::error::Fail;
 use crate::people::{self, Known};
 use crate::state::{App, Auth};
 use crate::{identity, settings};
+use axum::response::Response;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -34,16 +36,37 @@ pub fn settings_of(app: &App) -> Result<GroupSettings, Fail> {
     Ok(settings::get(&app.vault, SETTINGS)?.unwrap_or_default())
 }
 
-pub fn save(app: &App, ctx: &Context, new: GroupSettings) -> Result<(), Fail> {
+/// `asked`: as in [`crate::outside::save`].
+pub fn save(
+    app: &App,
+    ctx: &Context,
+    new: GroupSettings,
+    asked: impl FnOnce(Change<'_, GroupSettings>) -> Result<Step, Fail>,
+) -> Result<Option<Response>, Fail> {
     if new.hours > 24 {
         return Err(Fail::invalid_because(
             "The hours are 1 to 24, or 0 for off.",
         ));
     }
     let _one = app.changes();
+    let write = match asked(Change {
+        what: SETTINGS,
+        old: &settings_of(app)?,
+        new: &new,
+        secrets: &[],
+        refs: &[],
+        file: None,
+    })? {
+        Step::Held(answer) => return Ok(Some(answer)),
+        Step::Write(write) => write,
+    };
     let event = AuditEvent::new("settings.directory_check", Outcome::Success)
         .detail("hours", u64::from(new.hours));
-    settings::put(&app.vault, ctx, SETTINGS, &new, event)
+    let event = write.mark(event);
+    let mut ops = vec![settings::op(SETTINGS, &new)?];
+    ops.extend(write.ops);
+    app.vault.kv_write(ctx, ops, vec![event])?;
+    Ok(None)
 }
 
 pub fn status(app: &App) -> Result<GroupStatus, Fail> {

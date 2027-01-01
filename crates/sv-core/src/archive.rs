@@ -54,6 +54,28 @@ fn message(sha: &str) -> Vec<u8> {
 }
 
 impl Vault {
+    /// Signs the SHA-256 of a list of files, for the evidence file. As for an export, nothing is
+    /// signed while the chain has a fault. Returns the public key and the signature, as hex.
+    pub fn audit_sign_list(&self, ctx: &Context, sha256: &str) -> Result<(String, String)> {
+        self.shared.guarded(|| {
+            self.authorize(
+                ctx,
+                &[SystemRole::Owner, SystemRole::Auditor],
+                "audit.evidence",
+            )?;
+            if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(Error::Invalid("not a SHA-256"));
+            }
+            let long = self.shared.long_job();
+            let snapshot = self.audit_snapshot()?;
+            self.sound(ctx, "audit.evidence", &snapshot, &long)?;
+            let signer = snapshot.epochs.last().ok_or(Error::Integrity)?;
+            let message = [b"sv/v1/audit/evidence", sha256.as_bytes()].concat();
+            let signature = hex(signer.signer()?.try_sign(&message)?.as_ref());
+            Ok((signer.public_key()?, signature))
+        })
+    }
+
     /// A signature or a removal must not cover up a fault, so the whole chain is checked first.
     fn sound(
         &self,

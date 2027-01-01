@@ -70,6 +70,11 @@ main > section { margin-bottom: var(--s6); }
 .filters .search { position: relative; flex: 1 1 220px; }
 .filters .search .icon { position: absolute; top: 10px; left: 10px; color: var(--text-3); }
 .filters .search input { padding-left: 36px; }
+.filters > .btn { align-self: end; }
+/* A part of a page with a heading of its own, in the open page without a frame. */
+.part { margin: var(--s5) 0; }
+.part > h2, .part > .hint, .part > .btn, .part > form { margin-bottom: var(--s3); }
+.part .stacked { max-width: 360px; }
 .inline-select { flex: 0 1 200px; }
 .folder-select { display: none; }
 .stacked { display: grid; gap: 2px; flex: 1 1 140px; }
