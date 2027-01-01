@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use sv_types::{Outcome, RotationEvent, RotationState};
 use sv_ui::i18n::{EN, VI};
 use sv_ui::logic::{
-    Watch, asked_and_not_ended, change_now, hour_offset, rotation_again, rotation_reason, shift_hour, watch,
+    Watch, asked_and_not_ended, change_now, hour_offset, rotation_again, rotation_reason,
+    shift_hour, watch,
 };
 use sv_ui::parts::{Part, released};
 
