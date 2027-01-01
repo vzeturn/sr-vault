@@ -407,7 +407,7 @@ pub enum Grant {
         global: bool,
         /// On the schema that holds the accounts.
         system_schema: bool,
-        /// On that schema or something in it.
+        /// On that schema, a pattern of names that takes it in, or something in it.
         system_table: bool,
         grant_option: bool,
     },
@@ -452,9 +452,30 @@ pub fn grant(line: &str) -> Result<Grant, DriverError> {
             .collect(),
         global: object.starts_with("*.* "),
         system_schema: object.starts_with("`mysql`.* "),
-        system_table: object.starts_with("`mysql`."),
+        system_table: object.starts_with("`mysql`.")
+            || quoted(object).is_some_and(|(schema, rest)| {
+                rest.starts_with(".* ") && matches_pattern(schema.as_bytes(), b"mysql")
+            }),
         grant_option: line.ends_with(" WITH GRANT OPTION") || line.contains(" WITH GRANT OPTION "),
     })
+}
+
+/// The pattern of a schema name in a grant: `%` is any text, `_` any character, `\` takes the next
+/// one as it is.
+fn matches_pattern(pattern: &[u8], name: &[u8]) -> bool {
+    match pattern {
+        [] => name.is_empty(),
+        [b'%', rest @ ..] => {
+            // Many in a row say no more than one, and would cost much time.
+            let same = rest.iter().take_while(|c| **c == b'%').count();
+            (0..=name.len()).any(|from| matches_pattern(&rest[same..], &name[from..]))
+        }
+        [b'_', rest @ ..] => !name.is_empty() && matches_pattern(rest, &name[1..]),
+        [b'\\', next, rest @ ..] | [next, rest @ ..] => {
+            name.first().is_some_and(|c| c.eq_ignore_ascii_case(next))
+                && matches_pattern(rest, &name[1..])
+        }
+    }
 }
 
 /// SUPER, SYSTEM_USER, everything, the right to hand rights on or to act as another, and every right
@@ -470,12 +491,26 @@ pub fn is_high(grant: &Grant) -> bool {
     else {
         return *grant == Grant::Proxy;
     };
-    let any = |names: &[&str]| rights.iter().any(|r| names.contains(&r.as_str()));
+    // A right on columns reads "UPDATE (`a`": the word before the bracket counts.
+    let any = |names: &[&str]| {
+        rights
+            .iter()
+            .any(|r| names.contains(&r.split(" (").next().unwrap_or(r)))
+    };
     let writes = any(&["ALL PRIVILEGES", "INSERT", "UPDATE", "DELETE"]);
     *global && (*grant_option || writes || any(&HIGH_RIGHTS)) || *system_table && writes
 }
 
-const HIGH_RIGHTS: [&str; 4] = ["SUPER", "SYSTEM_USER", "CREATE USER", "ROLE_ADMIN"];
+const HIGH_RIGHTS: [&str; 7] = [
+    "SUPER",
+    "SYSTEM_USER",
+    "CREATE USER",
+    "ROLE_ADMIN",
+    // To act as any other account: MariaDB, then MySQL before and after 8.2.
+    "SET USER",
+    "SET_USER_ID",
+    "SET_ANY_DEFINER",
+];
 
 /// May this account change passwords of others? CREATE USER is the smaller right; UPDATE on the
 /// schema `mysql` also does it and lets its holder give itself everything.

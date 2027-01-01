@@ -33,6 +33,7 @@ sv-core, sv-auth and sv-rotate do not depend on each other's internals. sv-auth 
 
 ## 3. Cryptography
 - Provider: aws-lc-rs. AES-256-GCM, HKDF-SHA-256, HMAC-SHA-256, Ed25519, SHA-256. Argon2id (m=64 MiB, t=3, p=1) for local passwords.
+- One exception, ADR 0010: the SSH client that changes passwords of Linux servers uses the Rust crates of russh for key exchange, host keys and hashes.
 - Root key (32 random bytes) is held only in memory (zeroize; process has mlockall, no core dumps, no swap). At rest it is wrapped by the unseal key (Shamir) and, if enabled, by a TPM-sealed key.
 - Subkeys by HKDF with fixed labels: `sv/v1/kek`, `sv/v1/meta`, `sv/v1/audit`, `sv/v1/session`, `sv/v1/backup`, `sv/v1/state`.
 - Each secret version has its own random DEK, used once; DEK wrapped by the KEK. AAD = table | record id | version | schema version, so records cannot be swapped.
