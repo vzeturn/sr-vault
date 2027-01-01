@@ -19,6 +19,7 @@ pub mod again;
 pub mod check;
 pub mod deny;
 pub mod link;
+pub mod rotation_state;
 pub mod work;
 
 pub const SERVICE: &str = "service";

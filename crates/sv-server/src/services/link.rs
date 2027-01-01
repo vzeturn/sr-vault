@@ -14,6 +14,7 @@ use sv_core::{AuditEvent, AuditFilter, Context, STAGE_CURRENT, SecretRef};
 use sv_rotate::driver::DenyList;
 use sv_rotate::secret::{ALTERNATE_USERNAME, Login, Secret};
 use sv_rotate::store::{RotationStore, StoreError};
+use sv_types::expression::Rule;
 use sv_types::*;
 use tokio::runtime::Handle;
 
@@ -431,7 +432,17 @@ pub fn switch_on(
         .is_none_or(|(at, len)| at < 24 && (1..=24).contains(&len));
     let length = usize::from(config.password_length);
     let two = config.strategy == RotationStrategy::AlternatingUsers;
-    if !(1..=730).contains(&config.interval_days)
+    let now = app.now();
+    let mut fits = true;
+    if let Some(s) = &config.schedule {
+        match Rule::with_window(s) {
+            Ok((rule, _)) => config.interval_days = rule.days_between(now),
+            Err(_) => fits = false,
+        }
+        config.window = None;
+    }
+    if !(1..=1000).contains(&config.interval_days)
+        || !fits
         || !window
         || length < 16
         || length > usize::from(rules.max_length.min(128))
@@ -450,9 +461,12 @@ pub fn switch_on(
     }
     config.driver = row.driver;
     config.target_id = row.id.clone();
-    let now = app.now();
     // The right to rotate is checked by the core here, before anything is written.
-    if link.config.is_none() {
+    if link
+        .config
+        .as_ref()
+        .is_none_or(|old| old.paused || old.schedule != config.schedule)
+    {
         link.managed_since = now;
     }
     link.config = Some(config.clone());
@@ -463,16 +477,53 @@ pub fn switch_on(
         last_success: run.record.last_success,
         next_run: accounts::next_run(&meta.id, &link, &run, run.open(), now),
         last_error: None,
+        rules: Some(config.rules()),
+        paused: config.paused,
     };
     if !run.open() {
         app.vault.set_rotation(ctx, &meta.id, Some(summary))?;
     }
-    let event = AuditEvent::new("rotation.on", Outcome::Success)
-        .target(&meta.id, Some(&meta.name))
-        .detail("days", config.interval_days.to_string());
+    let event = AuditEvent::new("rotation.on", Outcome::Success).target(&meta.id, Some(&meta.name));
+    let event = match &config.schedule {
+        Some(s) => event.detail("schedule", s.expression.clone()),
+        None => event.detail("days", config.interval_days.to_string()),
+    };
     let op = put(LINK, &meta.id, &link, Some(revision))?;
     app.vault.kv_write(ctx, vec![op], vec![event])?;
     Ok(config)
+}
+/// No more changes by the timer. Everything else stays as it is, a change that runs too: it ends by itself, so this
+/// does not wait for it. `false`: there is nothing to switch off.
+pub fn pause(app: &App, ctx: &Context, meta: &SecretMeta) -> Result<bool, Fail> {
+    match of(app, &meta.id)? {
+        Some(read) => pause_read(app, ctx, meta, read),
+        None => Ok(false),
+    }
+}
+/// As [`pause`], with the link as it was read. The link is written first: when somebody else wrote it meanwhile,
+/// nothing changes, and the list of secrets never says "off" while the timer runs.
+pub fn pause_read(
+    app: &App,
+    ctx: &Context,
+    meta: &SecretMeta,
+    (mut link, revision): (Link, u64),
+) -> Result<bool, Fail> {
+    let Some(config) = &mut link.config else {
+        return Ok(false);
+    };
+    config.paused = true;
+    let run = run_of(app, &meta.id)?;
+    let event =
+        AuditEvent::new("rotation.pause", Outcome::Success).target(&meta.id, Some(&meta.name));
+    let op = put(LINK, &meta.id, &link, Some(revision))?;
+    app.vault.kv_write(ctx, vec![op], vec![event])?;
+    if !run.open()
+        && let Some(mut shown) = meta.rotation.clone()
+    {
+        (shown.paused, shown.next_run) = (true, None);
+        app.vault.set_rotation(ctx, &meta.id, Some(shown))?;
+    }
+    Ok(true)
 }
 pub fn switch_off(app: &App, ctx: &Context, meta: &SecretMeta) -> Result<(), Fail> {
     let _run = app

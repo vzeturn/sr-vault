@@ -22,7 +22,7 @@ Parameters: 61 met, 14 different, 20 missing (95).
 | [DeleteSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DeleteSecret.html) | Different | `delete-secret`: window 30 and 7; window 6, window with force (InvalidParameterException); delete again (InvalidRequestException); force; no manage right (AccessDeniedException) | force delete is off unless the server setting aws_force_delete is on; force on an unknown secret answers ResourceNotFoundException |
 | [RestoreSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RestoreSecret.html) | Met | `restore-secret`: restore; unknown secret; a live secret answers InvalidRequestException (the AWS page does not say what it answers) | - |
 | [RotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RotateSecret.html) | Different | `rotate-secret`: store rate() and cron() rules with RotateImmediately false; both rule kinds, rate(2 hours), Lambda ARN (InvalidParameterException); rotate now with nothing set up (InvalidRequestException) | no Lambda; rotation itself is the engine of the vault; rotate-now with a set-up engine: 3 changes with one account and 4 with two (docs/rotation.md); the answer has no VersionId |
-| [CancelRotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_CancelRotateSecret.html) | Different | `cancel-rotate-secret`: forget stored rules; unknown secret | forgets the rules only; a rotation set up in the vault is changed there (InvalidRequestException, run) |
+| [CancelRotateSecret](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_CancelRotateSecret.html) | Different | `cancel-rotate-secret`: forget stored rules; unknown secret | pauses a rotation set up in the vault (automated test); without one it forgets the stored rules (run) |
 | [UpdateSecretVersionStage](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UpdateSecretVersionStage.html) | Met | `update-secret-version-stage`: move, add, remove a label; AWSCURRENT without RemoveFromVersionId and removing AWSCURRENT (InvalidParameterException); unknown version or secret | - |
 | [TagResource](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_TagResource.html) | Met | `tag-resource`: add, replace; prefix aws: (InvalidParameterException); unknown secret; use-only caller (AccessDeniedException) | - |
 | [UntagResource](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UntagResource.html) | Met | `untag-resource`: remove, then DescribeSecret shows none; unknown secret | - |
@@ -101,8 +101,8 @@ The page of each parameter is the page of its operation above. A "Met" or "Diffe
 | RestoreSecret | SecretId | Met | - |
 | RotateSecret | SecretId | Met | - |
 | RotateSecret | ClientRequestToken | Different | accepted with stored rules |
-| RotateSecret | RotationRules | Different | rules are stored; the engine of the vault rotates |
-| RotateSecret | RotateImmediately | Different | rules are stored; the engine of the vault rotates |
+| RotateSecret | RotationRules | Met | the engine of the vault follows them; without a service they are stored only |
+| RotateSecret | RotateImmediately | Different | rotates now when a service is set up, else InvalidRequestException |
 | RotateSecret | RotationLambdaARN | Missing | refused: InvalidParameterException (run) |
 | RotateSecret | ExternalSecretRotationMetadata | Missing | refused as unknown field (not run) |
 | RotateSecret | ExternalSecretRotationRoleArn | Missing | refused as unknown field (not run) |
@@ -168,14 +168,14 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 
 | Item | State | Proof or equivalent |
 |---|---|---|
-| Schedule (rate, cron) and time window | done another way | period in days and allowed hours are set at the secret and the engine keeps them (SQL Server, docs/rotation.md); rules by CLI `rotate-secret` are stored and shown, the engine does not follow them |
+| Schedule (rate, cron) and time window | done another way | `rate()`, `cron()` and the window of `rotate-secret` are followed by the engine of the vault, and can be set on the page too (automated tests, `docs/rotation.md`); a run by an expression against a real server was not made |
 | Rotate now | met | CLI `rotate-secret` against SQL Server 2022: the new password signs in, the old one is refused |
-| Cancel | done another way | switched off at the secret in the vault; CLI `cancel-rotate-secret` forgets stored rules only and says so |
+| Cancel | done another way | `cancel-rotate-secret` pauses the timer, `rotate-secret` starts it again (automated test); the service and the schedule stay at the secret |
 | Single account | met | SQL Server 2022, AWS CLI loop: 3 changes, 466 sign-ins, 1 refused for each change, back after at most 1.8 s |
 | Two alternating accounts | met | SQL Server 2022, AWS CLI loop, clock moved on by 12 h: 4 changes, 2237 sign-ins, none refused |
 | Ready for databases | met | SQL Server 2022; PostgreSQL 14, 17, 18; MySQL 8.0, 8.4; MariaDB 10.11, 11.4, each against a real server in a container ([rotation.md](rotation.md)). MySQL and MariaDB through the driver and the engine, not through the API. No Oracle, no Db2, no Redshift, no MongoDB |
 | Template for other kinds | done another way | Active Directory accounts over LDAPS: run against Samba 4.22, not against Windows Server. No script of the customer runs in the vault |
-| Find secrets that are not rotated | met | state and filter in the list (automatic, by hand, overdue, last change failed), the same four numbers on the first page (server tests `it::watch`) |
+| Find secrets that are not rotated | done another way | the list of secrets has the filter all, automatic, by hand only, overdue, last change failed, and the dashboard has the four numbers with links, only over what the person may list (automated tests `it::watch`, `docs/tests/watch.md`). AWS finds them with a rule of AWS Config; `ListSecrets` of the endpoint has no such filter, as with AWS |
 | Rotate keys of outside services (28 partners) | project owner: not wanted | the vault has no way out to the internet |
 
 ### D. How applications read ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets.html))
@@ -218,11 +218,11 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Item | State | Proof or equivalent |
 |---|---|---|
 | Log | done another way | audit records of the vault (core and server tests); not CloudTrail |
-| Metrics | met | `/metrics` in the Prometheus text form, off by default, with a token and allowed networks; no name of a secret, person or machine in it (server tests `it::watch`) |
+| Metrics | done another way | `GET /api/v1/metrics` in the text form of Prometheus: off until an owner names who may read, with a token; no name of a secret, folder, person or machine (automated test `it::watch`). The token cannot be removed, only replaced, or the numbers switched off as a whole; behind a reverse proxy the address rule sees only the proxy. No run with a real Prometheus; not CloudWatch |
 | Events on a secret change | done another way | audit records forwarded by syslog over TLS (not run here); each month as one signed file to an SFTP server (docs/outside-copies.md; run against OpenSSH). No write-once store: the server there has to keep the files |
-| Alert when a secret to be deleted is still used | met | record and notice when a secret that waits for deletion is asked for (server tests `it::watch`) |
+| Alert when a secret to be deleted is still used | done another way | a read of a deleted secret stays refused, and makes the audit record `secret.deleted_read` and a notice on the dashboard (automated tests `it::watch`); no mail and no CloudWatch alarm |
 | Compliance check | missing | not built |
-| Anomaly detection | done another way | fixed rules after 7 days of learning: an address not seen for 30 days, many more secrets in an hour than usual; it reports and blocks nothing (core tests `it::watch`) |
+| Anomaly detection | done another way | a read from an address not seen for 30 days, or unusually many different secrets in one hour, makes the audit record `secret.unusual_read` and a notice; two fixed rules after 7 days of learning, nothing is blocked (automated tests in `sv-core` and `it::watch`). Not Amazon GuardDuty |
 | Cost | done another way | no cost per secret or call on an own appliance |
 
 ### H. Security ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security.html))

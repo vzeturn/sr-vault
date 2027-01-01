@@ -63,3 +63,27 @@ fn restore_into_an_empty_directory() {
     assert_eq!(rig.log("backup.finished")[0].details["sha256"], info.sha256);
     assert!(!data.windows(5).any(|w| w == b"a/big"));
 }
+
+#[test]
+fn a_restored_copy_proves_every_record() {
+    let rig = Rig::with(|o| o.checkpoint_records = 5);
+    let first = rig.secret("a/one", "x").meta.id;
+    rig.secret("a/two", "y");
+    let (data, _) = made(&rig);
+    let (_dir, file) = target();
+    let s = texts(&rig.shares);
+    restore_backup(&mut data.as_slice(), &s[2..], &file).unwrap();
+    let v = Vault::open(&file, rig.options.clone()).unwrap();
+    assert!(v.prove_contents(&sys(), &|| false).is_err(), "sealed");
+    unseal(&v, &rig.shares);
+    assert!(
+        v.prove_contents(&user("owner"), &|| false).is_err(),
+        "the system only"
+    );
+    let proven = v.prove_contents(&sys(), &|| false).unwrap();
+    assert_eq!((proven.secrets, proven.versions), (2, 2));
+    assert!(proven.grants > 0 && proven.audit_records > 0);
+    // Nothing of the counting is a reveal.
+    assert!(log_of(&v, "secret.reveal").is_empty());
+    assert!(v.reveal(&user("ann"), &first, &ask(None)).is_ok());
+}

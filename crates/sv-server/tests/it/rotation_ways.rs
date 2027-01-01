@@ -63,6 +63,23 @@ async fn the_firewall_opens_for_exactly_the_servers_of_the_services() {
     owner.put(&path, &moved).await.is(200);
     assert!(open(&machine, "192.0.2.21:1433"));
     assert!(!open(&machine, first) && !open(&machine, second));
+
+    // CC3: the change of the service is kept and can be put back, also the servers it opens.
+    let kept = owner.get("/api/v1/config-changes").await.is(200).json();
+    let newest = &kept["items"][0];
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(newest["what"], format!("service:{id}"));
+    let back = format!(
+        "/api/v1/config-changes/{}/restore",
+        newest["id"].as_str().unwrap()
+    );
+    owner.post(&back, &json!({})).await.is(200);
+    assert!(open(&machine, first) && open(&machine, second));
+    assert!(!open(&machine, "192.0.2.21:1433"));
+    owner.put(&path, &moved).await.is(409);
+    let now = owner.get(&path).await.is(200).json();
+    let moved = input(json!([one("192.0.2.21", 1433)]), &now["revision"]);
+    owner.put(&path, &moved).await.is(200);
     owner.delete(&path).await.is(204);
     assert!(!open(&machine, "192.0.2.21:1433"));
 

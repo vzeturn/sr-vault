@@ -128,11 +128,14 @@ impl Entry {
         let aws = app.vault.aws_meta(&call.ctx, &s.id)?;
         Ok(Self {
             last_accessed_date: aws.last_accessed.map(seconds),
-            rotation_rules: aws.rotation.map(lifecycle::Rules::from),
+            rotation_rules: r
+                .and_then(|r| r.rules.clone())
+                .map(lifecycle::Rules::from)
+                .or(aws.rotation.map(lifecycle::Rules::from)),
             arn: arn(call, &s.name, &s.id),
             name: s.name.clone(),
             description: s.description.clone(),
-            rotation_enabled: r.is_some(),
+            rotation_enabled: r.is_some_and(|r| !r.paused),
             last_rotated_date: r.and_then(|r| r.last_success).map(seconds),
             next_rotation_date: r.and_then(|r| r.next_run).map(seconds),
             last_changed_date: seconds(s.updated_at),

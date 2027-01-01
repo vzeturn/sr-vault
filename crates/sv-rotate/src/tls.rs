@@ -200,6 +200,21 @@ fn parse_roots(pem: &str) -> Result<RootCertStore, DriverError> {
     Ok(roots)
 }
 
+/// Who the CA certificates of a PEM file say they are, for the person who decides about the file. Every certificate
+/// of it is named or at least counted: each one is trusted.
+pub fn ca_subjects(pem: &str) -> Option<String> {
+    const SHOWN: usize = 5;
+    let all: Vec<String> = CertificateDer::pem_slice_iter(pem.as_bytes())
+        .map(|c| certificate_info(&c.ok()?).map(|i| i.subject))
+        .collect::<Option<_>>()?;
+    let more = all.len().saturating_sub(SHOWN);
+    let mut out = all.get(..SHOWN).unwrap_or(&all).join("; ");
+    if more > 0 {
+        out.push_str(&format!("; +{more}"));
+    }
+    (!all.is_empty()).then_some(out)
+}
+
 /// With several instances the certificate of one must not be good for another one. One fingerprint
 /// without a name is the same certificate everywhere.
 pub fn check_pins(instances: &[Target]) -> Result<(), DriverError> {
@@ -497,6 +512,23 @@ mod tests {
         assert_eq!(seen.valid_until - seen.valid_from, 86_400_000);
         assert!(seen.self_signed);
         assert!(certificate_info(b"no certificate").is_none());
+    }
+
+    /// A second certificate in the file is trusted too, so it may not go unseen.
+    #[test]
+    fn attack_every_ca_of_a_file_is_named_or_counted() {
+        let one = |name: &str| {
+            let key = rcgen::KeyPair::generate().unwrap();
+            let mut p = rcgen::CertificateParams::new(Vec::new()).unwrap();
+            p.distinguished_name = rcgen::DistinguishedName::new();
+            p.distinguished_name.push(rcgen::DnType::CommonName, name);
+            p.self_signed(&key).unwrap().pem()
+        };
+        let two = one("Good CA") + &one("Other CA");
+        assert_eq!(ca_subjects(&two).unwrap(), "CN=Good CA; CN=Other CA");
+        let many: String = (0..7).map(|n| one(&format!("CA {n}"))).collect();
+        assert!(ca_subjects(&many).unwrap().ends_with("CN=CA 4; +2"));
+        assert!(ca_subjects("no certificate").is_none());
     }
 
     /// A name says nothing about where it leads: the address counts, and only a test may connect to itself.

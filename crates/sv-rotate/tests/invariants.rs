@@ -225,6 +225,8 @@ fn timer(s: &StoredRotation, now: TimeMs) -> Option<bool> {
         window: None,
         password_length: 32,
         after_reveal: false,
+        schedule: None,
+        paused: false,
     };
     // As `RunRow::open` of the server.
     let open = s.pending.is_some() || !s.retained.is_empty();

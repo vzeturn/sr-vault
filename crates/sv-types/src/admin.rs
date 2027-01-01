@@ -28,6 +28,8 @@ secret_dto! {
     LocalAccountMade { id: Id, username: String, enrol_code: String, expires_at: TimeMs }
     /// POST /unseal, one share per call. The answer is `Status`.
     UnsealRequest { share: String }
+    /// POST /restore/shares. `drill` says what the share is meant for; without it, the restore.
+    RestoreShareRequest { share: String, #[serde(default)] drill: bool }
     /// POST /auth/totp/enrol. `enrol_code` is the one-time code from an admin. Not needed with an active SAML session that
     /// was confirmed for it: `step_up_required` asks for POST /auth/saml/step-up with the purpose `Enrol`.
     TotpEnrolRequest { ticket: String, enrol_code: Option<String> }
@@ -382,6 +384,9 @@ dto!(
         given: u8,
         /// The server starts again with the restored vault.
         done: bool,
+        /// What waits is a drill: it replaces nothing.
+        #[serde(default)]
+        drill: bool,
     }
 );
 dto!(

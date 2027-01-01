@@ -44,6 +44,19 @@ struct State {
     running: HashSet<(Kind, String)>,
 }
 
+/// See [`Temp::hold`].
+pub struct HeldSpace {
+    of: Arc<Temp>,
+    bytes: u64,
+}
+
+impl Drop for HeldSpace {
+    fn drop(&mut self) {
+        let mut s = self.of.state();
+        s.bytes = s.bytes.saturating_sub(self.bytes);
+    }
+}
+
 pub struct Temp {
     dir: PathBuf,
     max: u64,
@@ -96,6 +109,17 @@ impl Temp {
     #[must_use]
     pub fn used(&self) -> u64 {
         self.state().bytes
+    }
+
+    /// Room for working files that are not made through [`Self::begin`]. Given back when it is dropped.
+    pub fn hold(self: &Arc<Self>, bytes: u64) -> Result<HeldSpace, Fail> {
+        let mut s = self.state();
+        let all = s.bytes.checked_add(bytes).filter(|n| *n <= self.max);
+        s.bytes = all.ok_or_else(Fail::overloaded)?;
+        Ok(HeldSpace {
+            of: Arc::clone(self),
+            bytes,
+        })
     }
 
     /// One of the few places. It is given back when it is dropped.

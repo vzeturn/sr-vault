@@ -93,7 +93,10 @@ fn decided(
         }
         if approve {
             if a.requester_id != req.ctx.actor.id {
-                different_people(app, req, a)?;
+                let denied = AuditEvent::new(DECIDE, Outcome::Denied)
+                    .target(&a.secret_id, Some(&a.secret_name))
+                    .detail("approval", &a.id);
+                different_people(app, req, &a.requester_id, denied)?;
             }
             if let Some(s) = secret_of(app, req, a)?
                 && (change || s.sensitivity == Sensitivity::Critical)
@@ -131,21 +134,22 @@ fn decided(
 
 /// The core compares identities. One person can have two: the sign-in part knows the links, and refuses when nobody
 /// can prove that these are two people.
-fn different_people(app: &App, req: &Req, a: &ApprovalRecord) -> Result<(), Fail> {
+pub(super) fn different_people(
+    app: &App,
+    req: &Req,
+    requester: &str,
+    denied: AuditEvent,
+) -> Result<(), Fail> {
     let auth = app.auth()?;
     let people = auth.sign_in.people();
     let Some(refusal) = people
-        .same_or_unlinked_person(&a.requester_id, &req.ctx.actor.id)?
+        .same_or_unlinked_person(requester, &req.ctx.actor.id)?
         .refusal()
     else {
         return Ok(());
     };
     let e = sv_auth::AuthError::Refused(refusal);
-    let event = AuditEvent::new(DECIDE, Outcome::Denied)
-        .target(&a.secret_id, Some(&a.secret_name))
-        .detail("approval", &a.id)
-        .detail("why", e.audit_reason());
-    app.refused(&req.ctx, event);
+    app.refused(&req.ctx, denied.detail("why", e.audit_reason()));
     Err(e.into())
 }
 
