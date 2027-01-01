@@ -20,12 +20,26 @@ The vault refuses its own address as a target.
 - After a month ends, the audit records of that month, named `sr-vault-audit-<year>-<month>-<first 12 signs>.jsonl`.
   Months that the server missed are sent later, oldest first. A month without records gets no file.
 
+Backups leave encrypted. **The month files leave readable:** they are signed, not encrypted, and hold names, addresses and
+targets. Whoever runs the outside server can read who did what.
+
 A file is written as `.part`, renamed without overwrite, and then its size and content are read back. Where the account may
 not read, only the size is compared, and the list says so. A `.part` file that was left by a broken connection stays; it can
 be removed on the server.
 
 A failure never touches the local backup. The vault tries again after 1, 2, 4, ... minutes, at most a day apart. After two
 failures in a row the overview shows a warning; every failure is in the audit.
+
+A backup that cannot be sent is noted in the audit and the others go on; the failure is counted once for the run, and the
+count ends with the first run without a failure. A month file that cannot be sent holds back the later months.
+
+Another host, port, user or directory, or switching the copies off, ends a run before its next file. A new target gets all
+files again.
+
+## Sites that need a validated module
+
+The sign-in with the key of the vault and the SSH connection itself lie outside a validated module
+(docs/fips.md, ADR 0011). A site that needs a validated module keeps outside copies off.
 
 ## "Nobody can delete it"
 
@@ -49,6 +63,8 @@ directory about each linked account that has a session or a grant through a grou
 - Fewer or other groups: the rights change at once, and the sessions end.
 - Nothing is changed, with one warning, when the directory cannot be asked, answers about another account, gives no group
   for anybody, or more than half of the accounts (at least two) would be gone at once.
+- After such a check the vault asks again after 5, 10, 20, ... minutes, at most the set hours apart. The page keeps the
+  time of the last good check.
 - The last owner is never marked.
 - A locked account or an ended password is left as it is.
 

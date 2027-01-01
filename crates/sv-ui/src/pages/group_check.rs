@@ -41,15 +41,17 @@ fn view(x: GroupStatus, reload: Callback<()>) -> impl IntoView {
             said(app().lang.get(), &why).unwrap_or_else(|| why.clone())
         })
     });
+    // While the check is blocked the counts are not those of the time shown.
+    let good = x.blocked.is_none();
     let last = x.last_at.map(|at| {
         let counts = [x.asked, x.gone, x.changed].map(|n| n.to_string());
         view! {
             <p class="hint">
                 {t!(out.last)}" "{when(at)}". "
-                {move || {
+                {good.then(|| move || {
                     let [asked, gone, changed] = &counts;
                     fill(tx().out.result, &[("asked", asked), ("gone", gone), ("changed", changed)])
-                }}
+                })}
             </p>
         }
     });

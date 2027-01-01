@@ -4,6 +4,7 @@ catalogue! {
     title: "Bản sao ra ngoài máy" | "Copies outside the machine";
     lead: "Sau mỗi lần sao lưu hằng ngày, kho gửi tệp sang máy chủ SFTP của bạn. Đầu mỗi tháng, kho gửi nhật ký của tháng trước. Kho không bao giờ xóa hay ghi đè ở đó. Muốn không ai xóa được thì phải đặt ở chính máy chủ đó (thư mục chỉ ghi thêm, ảnh chụp, khóa đối tượng)." | "After each daily backup the vault sends the file to your SFTP server. On the first days of a month it sends the audit records of the month before. The vault never deletes or overwrites there. That nobody can delete a copy is a setting of that server (append-only directory, snapshots, object lock).";
     enabled: "Gửi bản sao ra ngoài" | "Send copies outside";
+    readable: "Bản sao lưu rời kho ở dạng đã mã hóa. Tệp nhật ký hằng tháng rời kho ở dạng đọc được (có chữ ký, không mã hóa): người quản lý máy chủ đó đọc được ai đã làm gì." | "Backups leave encrypted. The month files of the audit records leave readable (signed, not encrypted): whoever runs that server can read who did what.";
     host: "Máy chủ" | "Host";
     port: "Cổng" | "Port";
     user: "Tài khoản" | "User";

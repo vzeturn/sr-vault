@@ -78,6 +78,10 @@ pub const SENTENCES: &[(&str, &str)] = &[
     ),
     ("the file cannot be read", "không đọc được tệp"),
     (
+        "there is no key of the vault; make it first",
+        "kho chưa có khóa; hãy tạo khóa trước",
+    ),
+    (
         "the server gives more than was written",
         "máy chủ trả về nhiều hơn phần đã ghi",
     ),

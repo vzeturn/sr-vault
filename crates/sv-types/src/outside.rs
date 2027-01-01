@@ -1,6 +1,7 @@
 //! Copies outside the machine, and the check of the groups in the directory. The types that take a
 //! password have no `Debug`.
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize as _;
 
 /// The SFTP server of the customer.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +25,12 @@ pub struct OutsidePut {
     /// None keeps the stored one, as long as host, port and user stay.
     #[serde(default)]
     pub password: Option<String>,
+}
+
+impl Drop for OutsidePut {
+    fn drop(&mut self) {
+        self.password.zeroize();
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

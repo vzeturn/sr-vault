@@ -10,7 +10,7 @@ use std::time::Duration;
 use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::{AuthError, Principal, Refusal, Secret};
 use sv_core::{AuditFilter, Context};
-use sv_server::directory_check::{check, save};
+use sv_server::directory_check::{check, due, save};
 use sv_types::outside::{GroupSettings, GroupStatus};
 use sv_types::{AuthMethod, Capability, SubjectKind, SystemRole};
 
@@ -281,4 +281,48 @@ async fn the_hours_are_checked_and_set_by_the_owner_with_step_up() {
     w.owner.step_up(&w.server).await;
     let now = w.owner.post("/api/v1/directory-check", &json!({})).await;
     assert_eq!(now.is(200).json()["asked"], 1);
+}
+
+/// G9
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_check_is_tried_again_soon_and_keeps_the_time_of_the_good_one() {
+    const MINUTE: i64 = 60_000;
+    let w = World::new().await;
+    w.member("ann").await;
+    let app = w.server.app();
+    let good = w.check().await.last_at;
+    assert!(good.is_some() && !due(app).unwrap());
+    w.says("ann", Say::Down);
+    w.server.clock.advance(240 * MINUTE);
+    assert!(due(app).unwrap());
+    let mut wait = 5 * MINUTE;
+    for _ in 0..8 {
+        let done = w.check().await;
+        assert!(done.blocked.is_some());
+        assert_eq!(done.last_at, good);
+        w.server.clock.advance(wait - 1);
+        assert!(!due(app).unwrap(), "{wait}");
+        w.server.clock.advance(1);
+        assert!(due(app).unwrap(), "{wait}");
+        wait = (wait * 2).min(240 * MINUTE);
+    }
+    w.says("ann", Say::Groups(vec![group("ann")]));
+    let done = w.check().await;
+    assert_eq!(done.blocked, None);
+    assert!(done.last_at > good && !due(app).unwrap());
+}
+
+/// G10
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_taken_away_while_the_accounts_are_being_changed() {
+    let w = World::new().await;
+    w.member("ann").await;
+    w.says("ann", Say::Refuse(Refusal::AccountDisabled));
+    let turn = w.server.app().accounts();
+    let app = w.server.app().clone();
+    let job = tokio::spawn(async move { check(&app).await.map(|s| s.gone) });
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!job.is_finished());
+    drop(turn);
+    assert_eq!(job.await.unwrap().unwrap(), 1);
 }

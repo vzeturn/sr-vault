@@ -30,3 +30,18 @@ Listed before the code.
 - G6 case in a DN is no change
 - G7 a slow directory ends in time and blocks nothing; two checks at once: one
 - G8 hours 1 to 24 or off
+
+## Repairs after the reading
+
+Twice and half way: S7, O11. Two at once: S6, G10. No connection: S7, G9. Wrong permission: O11. Unknown or empty: S8.
+Old data and a wrong clock: S9.
+
+- O11 a server that lets nothing be read takes the same file a second time, unchecked; another size is still refused
+- S6 another target, or copies switched off, while a run is on: the run ends before its next file, with no note and no
+  failure; the new target then gets all files
+- S7 a file that cannot be sent is noted, the others go on, the failure counts once for a run and stays while it sticks
+- S8 sign-in with the key and no key stored: an error, never the password
+- S9 a clock that ran ahead and was set back: a try that waits is due, and the months go on
+- G9 after a check that changed nothing the directory is asked again after minutes, growing up to the interval; the time
+  of the last good check stays
+- G10 the check takes away only in the turn of the accounts

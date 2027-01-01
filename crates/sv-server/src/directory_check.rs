@@ -5,7 +5,7 @@ use crate::people::{self, Known};
 use crate::state::{App, Auth};
 use crate::{identity, settings};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use sv_auth::ldap::{PasswordDirectory, group_key};
 use sv_auth::{AuthError, Principal, Refusal};
@@ -20,10 +20,14 @@ const RUN: &str = "directory.check";
 const ONE_ANSWER: Duration = Duration::from_secs(10);
 const WHOLE: Duration = Duration::from_secs(600);
 const HOUR: i64 = 3_600_000;
+/// The wait after a check that changed nothing; it doubles up to the interval.
+const FIRST_RETRY: i64 = 5 * 60_000;
 
 #[derive(Default)]
 pub struct Checks {
     one: tokio::sync::Mutex<()>,
+    /// Checks in a row that changed nothing, and the time of the last of them.
+    blocked: Mutex<(u32, i64)>,
 }
 
 pub fn settings_of(app: &App) -> Result<GroupSettings, Fail> {
@@ -188,7 +192,9 @@ fn takes_last_owner(
 
 fn apply(app: &App, auth: &Auth, asked: Vec<Asked>, out: &mut GroupStatus) -> Result<(), Fail> {
     let ctx = Context::system("directory");
+    // Both turns, in this order: no grant and no account changes while the last owner is counted.
     let _one = app.changes();
+    let _accounts = app.accounts();
     let mut all: BTreeMap<String, Known> = people::all(&app.vault)?
         .into_iter()
         .map(|k| (k.id.clone(), k))
@@ -275,8 +281,20 @@ pub async fn check(app: &Arc<App>) -> Result<GroupStatus, Fail> {
     };
     out.asked = u32::try_from(asked.len()).unwrap_or(u32::MAX);
     match blocked.or_else(|| doubt(&asked)) {
-        Some(why) => out.blocked = Some(why.to_owned()),
+        Some(why) => {
+            out.blocked = Some(why.to_owned());
+            // The time shown stays that of the last good check.
+            out.last_at = status(app)?.last_at;
+        }
         None => apply(app, &auth, asked, &mut out)?,
+    }
+    {
+        let lock = &app.directory_checks.blocked;
+        let mut failed = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        *failed = match out.blocked {
+            Some(_) => (failed.0.saturating_add(1), app.now()),
+            None => (0, 0),
+        };
     }
     let outcome = match out.blocked {
         Some(_) => Outcome::Failure,
@@ -297,19 +315,27 @@ pub async fn check(app: &Arc<App>) -> Result<GroupStatus, Fail> {
     status(app)
 }
 
+/// Is it time to ask the directory by itself?
+pub fn due(app: &App) -> Result<bool, Fail> {
+    let status = status(app)?;
+    let every = i64::from(status.settings.hours) * HOUR;
+    let lock = &app.directory_checks.blocked;
+    let (failed, at) = *lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let (since, wait) = match failed {
+        0 => (status.last_at, every),
+        n => (Some(at), (FIRST_RETRY << (n - 1).min(10)).min(every)),
+    };
+    let now = app.now();
+    Ok(every > 0 && since.is_none_or(|t| now - t >= wait || t > now))
+}
+
 async fn turn(app: &Arc<App>) -> Result<(), Fail> {
     let vault = app.vault.status();
     if vault.sealed || vault.recovery.is_some() || !app.auth().is_ok_and(|a| a.directory.is_some())
     {
         return Ok(());
     }
-    let status = status(app)?;
-    let every = i64::from(status.settings.hours) * HOUR;
-    if every > 0
-        && status
-            .last_at
-            .is_none_or(|t| app.now() - t >= every || t > app.now())
-    {
+    if due(app)? {
         check(app).await?;
     }
     Ok(())

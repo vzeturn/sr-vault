@@ -79,7 +79,18 @@ fn hidden(app: &App) -> Result<Hidden, Fail> {
 
 /// A damaged note only means that files are sent again, which changes nothing there.
 fn state(app: &App) -> Result<State, Fail> {
-    Ok(settings::readable(&app.vault, STATE)?.unwrap_or_default())
+    let mut state: State = settings::readable(&app.vault, STATE)?.unwrap_or_default();
+    // Only a month that is over is closed: else the clock ran ahead. The records after the last
+    // one sent go with the next month, so none is lost.
+    let this = month_of(app.now());
+    if let Some((year, month, seq)) = state.archived
+        && (year, month) >= this
+    {
+        let sent = state.sent_month.filter(|sent| *sent < this);
+        let (year, month) = sent.unwrap_or_else(|| previous_month(this));
+        state.archived = Some((year, month, seq));
+    }
+    Ok(state)
 }
 
 fn save_state(app: &App, ctx: &Context, state: &State, event: AuditEvent) -> Result<(), Fail> {
@@ -148,7 +159,10 @@ pub fn save(app: &App, ctx: &Context, new: &OutsidePut) -> Result<(), Fail> {
     let same = (&old.host, old.port, &old.user) == (&s.host, s.port, &s.user);
     match &new.password {
         Some(p) if p.len() > 512 => return Err(Fail::invalid()),
-        Some(p) => h.password.clone_from(p),
+        Some(p) => {
+            h.password.zeroize();
+            h.password.clone_from(p);
+        }
         // A password goes only to the server for which it was typed.
         None if !same => h.password.zeroize(),
         None => {}
@@ -225,6 +239,18 @@ pub(crate) async fn reach(host: &str, port: u16) -> Result<String, Failed> {
 }
 
 async fn connect(s: &OutsideSettings, h: &Hidden) -> Result<Remote, Failed> {
+    // The key was chosen: without one the password does not go out in its place.
+    let how = if s.by_key {
+        let seed = h.seed.as_ref().ok_or_else(|| Failed {
+            step: "sign in",
+            why: "there is no key of the vault; make it first".to_owned(),
+        })?;
+        let mut copy = Zeroizing::new([0_u8; 32]);
+        copy.copy_from_slice(seed);
+        SignIn::Key(copy)
+    } else {
+        SignIn::Password(Secret::new(h.password.clone()))
+    };
     let place = Place {
         host: reach(&s.host, s.port).await?,
         port: s.port,
@@ -232,10 +258,6 @@ async fn connect(s: &OutsideSettings, h: &Hidden) -> Result<Remote, Failed> {
         directory: s.directory.clone(),
         host_key: s.host_key.clone(),
         local: false,
-    };
-    let how = match h.seed.filter(|_| s.by_key) {
-        Some(seed) => SignIn::Key(Zeroizing::new(seed)),
-        None => SignIn::Password(Secret::new(h.password.clone())),
     };
     Remote::connect(&place, how, STEP).await
 }
@@ -328,8 +350,9 @@ pub fn due(app: &App) -> Result<bool, Fail> {
     }
     let state = state(app)?;
     let now = app.now();
-    Ok(now >= state.next_at
-        && (month_due(&state, now).is_some() || !waiting(app, &state)?.is_empty()))
+    // A try that is further away than the longest wait was noted while the clock ran ahead.
+    let waits = now < state.next_at && state.next_at - now <= LONGEST_WAIT * MINUTE;
+    Ok(!waits && (month_due(&state, now).is_some() || !waiting(app, &state)?.is_empty()))
 }
 
 /// The number of the last record before this time; 0 if there is none.
@@ -396,30 +419,83 @@ fn internal(step: &'static str, f: &Fail) -> Failed {
     }
 }
 
-/// Sends what waits, the oldest first, and notes every file. Stops at the first failure.
+/// Is the run still for the target that is set, and are the copies still on?
+fn current(app: &App, run: &OutsideSettings) -> Result<bool, Fail> {
+    let s = stored(app)?;
+    Ok(s.enabled
+        && (&s.host, s.port, &s.user, &s.directory)
+            == (&run.host, run.port, &run.user, &run.directory))
+}
+
+/// Writes only for a run that is still current. False: it is not, and nothing was written.
+fn noted(
+    app: &App,
+    run: &OutsideSettings,
+    write: impl FnOnce() -> Result<(), Fail>,
+) -> Result<bool, Fail> {
+    let _one = app.changes();
+    if !current(app, run)? {
+        return Ok(false);
+    }
+    write()?;
+    Ok(true)
+}
+
+/// Sends what waits, the oldest first, and notes every file. A backup that cannot be sent is noted
+/// and the next one goes on; the first such failure is given back. Months close in order, so a month
+/// that cannot be sent holds back the later ones.
 pub async fn send<S: Sink>(app: &Arc<App>, sink: &S) -> Result<(), Failed> {
+    let run = stored(app).map_err(|f| internal("state", &f))?;
+    send_for(app, sink, &run).await
+}
+
+/// `run`: the settings that `sink` was made with. It ends without a word when they are not set any more.
+async fn send_for<S: Sink>(app: &Arc<App>, sink: &S, run: &OutsideSettings) -> Result<(), Failed> {
     let ctx = Context::system("outside");
-    let mut state = state(app).map_err(|f| internal("state", &f))?;
+    let of_state = |f: Fail| internal("state", &f);
+    let mut state = state(app).map_err(of_state)?;
     let all = backup::scheduled(app).map_err(|_| Failed {
         step: "backups",
         why: "the folder of the backups cannot be read".to_owned(),
     })?;
     state.copies.retain(|c| all.iter().any(|b| b.id == c.id));
+    let mut failed = None;
     for b in waiting(app, &state).map_err(|f| internal("backups", &f))? {
-        let file = backup::open(app, &b.id).map_err(|f| internal("backups", &f))?;
-        let mut data = tokio::fs::File::from_std(file);
+        if !current(app, run).map_err(of_state)? {
+            return Ok(());
+        }
         let name = name_of_backup(&b);
-        let checked = sink
-            .put(&name, app.now(), &mut data, b.bytes, &b.sha256)
-            .await?;
-        state.copies.push(OutsideCopy {
-            id: b.id.clone(),
-            at: app.now(),
-            checked,
-        });
-        done(app, &ctx, &mut state, &name, checked)?;
+        let put = match backup::open(app, &b.id) {
+            Ok(file) => {
+                let mut data = tokio::fs::File::from_std(file);
+                sink.put(&name, app.now(), &mut data, b.bytes, &b.sha256)
+                    .await
+            }
+            Err(f) => Err(internal("backups", &f)),
+        };
+        let go_on = match put {
+            Ok(checked) => {
+                state.copies.push(OutsideCopy {
+                    id: b.id.clone(),
+                    at: app.now(),
+                    checked,
+                });
+                done(app, &ctx, run, &state, &name, checked)
+            }
+            Err(why) => {
+                let go_on = not_sent(app, &ctx, run, &name, &why);
+                failed.get_or_insert(why);
+                go_on
+            }
+        };
+        if !go_on.map_err(of_state)? {
+            return Ok(());
+        }
     }
     while let Some((year, month)) = month_due(&state, app.now()) {
+        if !current(app, run).map_err(of_state)? {
+            return Ok(());
+        }
         let bounds = month_start((year, month)).zip(month_start(next_month((year, month))));
         let (start, end) = bounds.ok_or_else(|| internal("archive", &Fail::internal()))?;
         let (app2, ctx2) = (app.clone(), ctx.clone());
@@ -436,18 +512,44 @@ pub async fn send<S: Sink>(app: &Arc<App>, sink: &S) -> Result<(), Failed> {
             .await
             .map_err(|_| internal("archive", &Fail::internal()))?
             .map_err(|f| internal("archive", &f))?;
-        state.archived = Some((year, month, through));
         let Some((file, size, sha256)) = file else {
+            state.archived = Some((year, month, through));
             let event = AuditEvent::new(COPY, Outcome::Success).detail("no_records", true);
-            save_state(app, &ctx, &state, event).map_err(|f| internal("state", &f))?;
+            let write = || save_state(app, &ctx, &state, event);
+            if !noted(app, run, write).map_err(of_state)? {
+                return Ok(());
+            }
             continue;
         };
         let print: String = sha256.chars().take(12).collect();
         let name = format!("sr-vault-audit-{year:04}-{month:02}-{print}.jsonl");
         let mut data = tokio::fs::File::from_std(file);
-        let checked = sink.put(&name, app.now(), &mut data, size, &sha256).await?;
-        state.sent_month = Some((year, month));
-        done(app, &ctx, &mut state, &name, checked)?;
+        match sink.put(&name, app.now(), &mut data, size, &sha256).await {
+            Ok(checked) => {
+                state.archived = Some((year, month, through));
+                state.sent_month = Some((year, month));
+                if !done(app, &ctx, run, &state, &name, checked).map_err(of_state)? {
+                    return Ok(());
+                }
+            }
+            Err(why) => {
+                if !not_sent(app, &ctx, run, &name, &why).map_err(of_state)? {
+                    return Ok(());
+                }
+                failed.get_or_insert(why);
+                break;
+            }
+        }
+    }
+    if let Some(why) = failed {
+        return Err(why);
+    }
+    // Only a run without any failure ends the count: a file that sticks keeps the warning.
+    if state.failures > 0 || state.last_error.is_some() {
+        (state.failures, state.next_at, state.last_error) = (0, 0, None);
+        let event = AuditEvent::new(COPY, Outcome::Success).detail("all_sent", true);
+        let write = || save_state(app, &ctx, &state, event);
+        noted(app, run, write).map_err(of_state)?;
     }
     Ok(())
 }
@@ -455,29 +557,51 @@ pub async fn send<S: Sink>(app: &Arc<App>, sink: &S) -> Result<(), Failed> {
 fn done(
     app: &App,
     ctx: &Context,
-    state: &mut State,
+    run: &OutsideSettings,
+    state: &State,
     name: &str,
     checked: bool,
-) -> Result<(), Failed> {
-    (state.failures, state.next_at, state.last_error) = (0, 0, None);
+) -> Result<bool, Fail> {
     let event = AuditEvent::new(COPY, Outcome::Success)
         .detail("file", name)
         .detail("checked", checked);
-    save_state(app, ctx, state, event).map_err(|f| internal("state", &f))
+    noted(app, run, || save_state(app, ctx, state, event))
+}
+
+/// The record of one file that did not go; the count is for the run (`note_failure`).
+fn not_sent(
+    app: &App,
+    ctx: &Context,
+    run: &OutsideSettings,
+    name: &str,
+    why: &Failed,
+) -> Result<bool, Fail> {
+    let event = AuditEvent::new(COPY, Outcome::Failure)
+        .detail("file", name)
+        .detail("step", why.step)
+        .detail("why", &why.why);
+    noted(app, run, || Ok(app.vault.record(ctx, event).map(drop)?))
 }
 
 /// Notes a failure and waits longer each time: 1, 2, 4 minutes and so on, at most a day.
 pub fn note_failure(app: &App, why: &Failed) -> Result<(), Fail> {
+    note_failure_for(app, &stored(app)?, why)
+}
+
+fn note_failure_for(app: &App, run: &OutsideSettings, why: &Failed) -> Result<(), Fail> {
     let ctx = Context::system("outside");
-    let mut state = state(app)?;
-    state.failures = state.failures.saturating_add(1);
-    let wait = (1_i64 << (state.failures - 1).min(11)).min(LONGEST_WAIT);
-    state.next_at = app.now() + wait * MINUTE;
-    state.last_error = Some(why.to_string());
-    let event = AuditEvent::new(COPY, Outcome::Failure)
-        .detail("step", why.step)
-        .detail("why", &why.why);
-    save_state(app, &ctx, &state, event)
+    let write = || {
+        let mut state = state(app)?;
+        state.failures = state.failures.saturating_add(1);
+        let wait = (1_i64 << (state.failures - 1).min(11)).min(LONGEST_WAIT);
+        state.next_at = app.now() + wait * MINUTE;
+        state.last_error = Some(why.to_string());
+        let event = AuditEvent::new(COPY, Outcome::Failure)
+            .detail("step", why.step)
+            .detail("why", &why.why);
+        save_state(app, &ctx, &state, event)
+    };
+    noted(app, run, write).map(drop)
 }
 
 fn ready(app: &App) -> bool {
@@ -498,7 +622,7 @@ async fn turn(app: &Arc<App>) -> Result<(), Fail> {
     let (s, h) = (stored(app)?, hidden(app)?);
     let sent = match connect(&s, &h).await {
         Ok(remote) => {
-            let sent = send(app, &remote).await;
+            let sent = send_for(app, &remote, &s).await;
             remote.close().await;
             sent
         }
@@ -506,7 +630,7 @@ async fn turn(app: &Arc<App>) -> Result<(), Fail> {
     };
     if let Err(why) = sent {
         tracing::warn!(step = why.step, "the copy outside the machine failed");
-        note_failure(app, &why)?;
+        note_failure_for(app, &s, &why)?;
     }
     Ok(())
 }

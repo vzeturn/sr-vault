@@ -261,6 +261,9 @@ async fn a_server_that_lets_nothing_be_read_keeps_the_file_unchecked() {
     let files = Arc::default();
     let r = remote(Fault::NoRead, &files).await;
     assert_eq!(put(&r, "a", b"four").await, Ok(false));
+    // O11: its own file does not block it, another size still does.
+    assert_eq!(put(&r, "a", b"four").await, Ok(false));
+    assert_eq!(put(&r, "a", b"other").await.unwrap_err().step, "rename");
 }
 
 /// O8

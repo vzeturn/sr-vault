@@ -241,17 +241,18 @@ impl Remote {
         }
         let path = self.path(name);
         if let Some((found, regular)) = self.there(&path).await? {
-            let same = regular
-                && found == size
-                && self.hash_of(&path, size).await?.as_deref() == Some(sha256);
-            return if same {
-                Ok(true)
-            } else {
-                Err(failed(
-                    "rename",
-                    "a file of this name is there with another content; it stays",
-                ))
-            };
+            if regular && found == size {
+                // None: the account may not read. The size is all there is to compare, as after a write.
+                match self.hash_of(&path, size).await? {
+                    None => return Ok(false),
+                    Some(found) if found == sha256 => return Ok(true),
+                    Some(_) => {}
+                }
+            }
+            return Err(failed(
+                "rename",
+                "a file of this name is there with another content; it stays",
+            ));
         }
         let part = self.path(&format!("{name}.{stamp}.part"));
         let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;

@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use sv_core::Context;
 use sv_rotate::sftp::Failed;
-use sv_server::outside::{Sink, due, failing, note_failure, send, view};
+use sv_server::outside::{Sink, due, failing, note_failure, save, send, view};
+use sv_server::state::App;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncSeek, AsyncSeekExt as _};
 
 const DAY: i64 = 86_400_000;
@@ -202,4 +203,188 @@ async fn months_are_archived_in_order_and_once() {
     assert!(view(app).unwrap().archived.is_some());
     send(app, files.as_ref()).await.unwrap();
     assert_eq!(files.names().len(), there.len());
+}
+
+/// While a file is on its way, the owner saves other settings.
+struct Moves {
+    app: Arc<App>,
+    to: Value,
+    refuse: bool,
+    files: Files,
+}
+
+impl Sink for Moves {
+    async fn put<R>(
+        &self,
+        name: &str,
+        stamp: i64,
+        data: &mut R,
+        size: u64,
+        sha256: &str,
+    ) -> Result<bool, Failed>
+    where
+        R: AsyncRead + AsyncSeek + Unpin + Send,
+    {
+        let new = serde_json::from_value(self.to.clone()).unwrap();
+        save(&self.app, &Context::system("test"), &new).unwrap();
+        if self.refuse {
+            return Err(Failed {
+                step: "write",
+                why: "made up".to_owned(),
+            });
+        }
+        self.files.put(name, stamp, data, size, sha256).await
+    }
+}
+
+/// S6
+#[tokio::test(flavor = "multi_thread")]
+async fn another_target_or_switching_off_ends_a_run_without_a_note() {
+    let s = Server::start().await;
+    let owner = s.owner().await;
+    let first = target("files.example.test", "in");
+    let second = target("other.example.test", "in");
+    let mut off = first.clone();
+    off["settings"]["enabled"] = json!(false);
+    assert_eq!(set(&s, &owner, &first).await, 200);
+    let app = s.app();
+    backup(&s);
+    s.clock.advance(33 * DAY);
+    backup(&s);
+    for (to, refuse) in [(&off, false), (&second, true), (&second, false)] {
+        assert_eq!(set(&s, &owner, &first).await, 200);
+        let sink = Moves {
+            app: app.clone(),
+            to: to.clone(),
+            refuse,
+            files: Files::default(),
+        };
+        send(app, &sink).await.unwrap();
+        assert_eq!(sink.files.names().len(), usize::from(!refuse));
+        let seen = view(app).unwrap();
+        assert_eq!((seen.copies.len(), seen.failures), (0, 0));
+        assert_eq!(seen.archived, None);
+    }
+    let files = Arc::new(Files::default());
+    send(app, files.as_ref()).await.unwrap();
+    let names = files.names();
+    let months = names.iter().filter(|n| n.ends_with(".jsonl")).count();
+    assert_eq!((names.len(), months), (3, 1), "{names:?}");
+}
+
+/// A server that never takes the file of the first name that it sees, until it is repaired.
+#[derive(Default)]
+struct Stuck {
+    name: Mutex<Option<String>>,
+    repaired: Mutex<bool>,
+    files: Files,
+}
+
+impl Sink for Stuck {
+    async fn put<R>(
+        &self,
+        name: &str,
+        stamp: i64,
+        data: &mut R,
+        size: u64,
+        sha256: &str,
+    ) -> Result<bool, Failed>
+    where
+        R: AsyncRead + AsyncSeek + Unpin + Send,
+    {
+        let stuck = self
+            .name
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| name.to_owned())
+            == name;
+        if stuck && !*self.repaired.lock().unwrap() {
+            return Err(Failed {
+                step: "rename",
+                why: "made up".to_owned(),
+            });
+        }
+        self.files.put(name, stamp, data, size, sha256).await
+    }
+}
+
+/// S7
+#[tokio::test(flavor = "multi_thread")]
+async fn one_file_that_cannot_be_sent_holds_no_other_back() {
+    let s = Server::start().await;
+    let owner = s.owner().await;
+    let there = target("files.example.test", "in");
+    assert_eq!(set(&s, &owner, &there).await, 200);
+    let (app, sink) = (s.app(), Arc::new(Stuck::default()));
+    backup(&s);
+    for run in 1..=2 {
+        s.clock.advance(DAY);
+        backup(&s);
+        let why = send(app, sink.as_ref()).await.unwrap_err();
+        note_failure(app, &why).unwrap();
+        assert_eq!(sink.files.names().len(), run);
+        assert_eq!(view(app).unwrap().failures as usize, run);
+    }
+    *sink.repaired.lock().unwrap() = true;
+    send(app, sink.as_ref()).await.unwrap();
+    assert_eq!(sink.files.names().len(), 3);
+    assert_eq!(view(app).unwrap().failures, 0);
+}
+
+/// S8
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_in_with_the_key_and_no_key_is_an_error_and_not_the_password() {
+    let s = Server::start().await;
+    let owner = s.owner().await;
+    let mut body = target("files.example.test", "in");
+    body["settings"]["by_key"] = json!(true);
+    body["settings"]["enabled"] = json!(false);
+    assert_eq!(set(&s, &owner, &body).await, 200);
+    owner.step_up(&s).await;
+    let r = owner.post("/api/v1/outside/test", &json!({})).await.is(200);
+    let why = r.json()["message"].as_str().unwrap().to_owned();
+    assert!(why.contains("no key of the vault"), "{why}");
+}
+
+/// S9, a try that waits
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_noted_while_the_clock_ran_ahead_holds_nothing_back() {
+    let s = Server::start().await;
+    let owner = s.owner().await;
+    let there = target("files.example.test", "in");
+    assert_eq!(set(&s, &owner, &there).await, 200);
+    let app = s.app();
+    backup(&s);
+    s.clock.advance(365 * DAY);
+    let why = Failed {
+        step: "write",
+        why: "made up".to_owned(),
+    };
+    note_failure(app, &why).unwrap();
+    assert!(!due(app).unwrap());
+    s.clock.advance(-365 * DAY);
+    assert!(due(app).unwrap());
+}
+
+/// S9, the months
+#[tokio::test(flavor = "multi_thread")]
+async fn the_months_go_on_after_a_clock_that_ran_ahead() {
+    let s = Server::start().await;
+    let owner = s.owner().await;
+    let there = target("files.example.test", "in");
+    assert_eq!(set(&s, &owner, &there).await, 200);
+    let (app, files) = (s.app(), Arc::new(Files::default()));
+    s.clock.advance(365 * DAY);
+    backup(&s);
+    send(app, files.as_ref()).await.unwrap();
+    s.clock.advance(-365 * DAY);
+    backup(&s);
+    s.clock.advance(62 * DAY);
+    let months = || {
+        let names = files.names();
+        names.iter().filter(|n| n.ends_with(".jsonl")).count()
+    };
+    let before = months();
+    send(app, files.as_ref()).await.unwrap();
+    assert!(months() > before, "{:?}", files.names());
 }
