@@ -146,7 +146,7 @@ pub fn write(plan: &Plan) -> Written {
             });
             let again = match plan.rotating {
                 true => {
-                    "  # Refused: the password was changed. Read it again, once.\n  run_sql 'SELECT 1' &>/dev/null || secret fresh || return\n"
+                    "  # Refused: the password was changed. The vault has the new one within two seconds. Read it again, once.\n  run_sql 'SELECT 1' &>/dev/null || { sleep 2 && secret fresh; } || return\n"
                 }
                 false => "",
             };

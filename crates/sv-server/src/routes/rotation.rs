@@ -78,6 +78,9 @@ fn now(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         app.refused(&req.ctx, event);
         return Err(Fail::forbidden());
     }
+    if repair {
+        req.need_step_up(app, "rotation.request", &on)?;
+    }
     work::start_as(app, &req.ctx, &on.id, repair)?;
     done()
 }

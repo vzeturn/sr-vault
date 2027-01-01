@@ -198,9 +198,7 @@ pub fn rotate(app: &Arc<App>, call: &Call) -> Done {
         app.vault.set_aws_rotation(&call.ctx, &s.id, rules)?;
     }
     if let Some(start) = start {
-        let event = AuditEvent::new("rotation.request", Outcome::Success);
-        app.vault
-            .record(&call.ctx, event.target(&s.id, Some(&s.name)))?;
+        // It records who asked.
         start(app, &call.ctx, &s.id)?;
     }
     ok(&Changed::new(call, &s))

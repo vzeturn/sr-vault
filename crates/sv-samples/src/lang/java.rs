@@ -118,7 +118,8 @@ const OPEN_ROTATING: &str = r#"
             if («OTHER») {
                 throw e;
             }
-            // The password was changed: read it again, once.
+            // The password was changed: the vault has the new one within two seconds. Read it again, once.
+            LockSupport.parkNanos(2_000_000_000L);
             return connect(secret(true));
         }
     }
@@ -211,6 +212,9 @@ pub fn write(plan: &Plan) -> Written {
         Shape::Account(engine) | Shape::ConnectionString(engine) => {
             let string = matches!(plan.shape, Shape::ConnectionString(_));
             p.import("import java.sql.Connection;\nimport java.sql.DriverManager;\nimport java.sql.SQLException;");
+            if plan.rotating {
+                p.import("import java.util.concurrent.locks.LockSupport;");
+            }
             if !string {
                 p.import("import java.util.Properties;");
             }

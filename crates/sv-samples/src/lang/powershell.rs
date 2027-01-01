@@ -83,7 +83,8 @@ function Invoke-Query([string] $Query) {
         Invoke-QueryWith (Get-VaultSecret) $Query
     } catch {
         if («OTHER») { throw }
-        # The password was changed: read it again, once.
+        # The password was changed: the vault has the new one within two seconds. Read it again, once.
+        Start-Sleep -Seconds 2
         Invoke-QueryWith (Get-VaultSecret -Fresh) $Query
     }
 }

@@ -330,6 +330,10 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Kho đang làm việc với dịch vụ này. Hãy thử lại sau ít phút.",
     ),
     (
+        "The last rotation of this secret did not fail.",
+        "Lần đổi mật khẩu gần nhất của bí mật này không bị lỗi.",
+    ),
+    (
         "Rotation is off for this secret.",
         "Bí mật này chưa bật tự động đổi mật khẩu.",
     ),

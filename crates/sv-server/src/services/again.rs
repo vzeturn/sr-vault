@@ -2,7 +2,7 @@
 //! person says that the servers are right again, and that costs tries, as a check of a typed password does.
 use super::accounts::RunRow;
 use super::check::{give_back, take, tried_key};
-use super::{ServiceRow, link, link::Link, work};
+use super::{ServiceRow, link, link::Link, refuse, work};
 use crate::error::Fail;
 use crate::state::App;
 use sv_core::Context;
@@ -52,7 +52,13 @@ impl Again {
         repair: bool,
     ) -> Result<Option<Self>, Fail> {
         if link::run_of(app, secret)?.record.last_error.is_none() {
-            return Ok(None);
+            return match repair {
+                true => Err(refuse(
+                    "nothing_to_repair",
+                    "The last rotation of this secret did not fail.",
+                )),
+                false => Ok(None),
+            };
         }
         let stored = app.services.store.load_secret(secret);
         let stored = stored.map_err(|_| Fail::internal())?;

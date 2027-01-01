@@ -151,10 +151,11 @@ pub fn start(app: &Arc<App>, ctx: &Context, secret: &str) -> Result<(), Fail> {
 /// The same for a run that stands still: the person says that the servers are right again. `repair`: an
 /// administrator has a new password set although the servers refuse the stored one.
 pub fn start_as(app: &Arc<App>, ctx: &Context, secret: &str, repair: bool) -> Result<(), Fail> {
-    begin(app, secret, |on| {
+    begin(app, secret, |on, name| {
         let again = Again::new(app, ctx, secret, on, repair)?;
         // Who asked; the run records its own end.
-        let mut event = AuditEvent::new("rotation.request", Outcome::Success).target(secret, None);
+        let event = AuditEvent::new("rotation.request", Outcome::Success);
+        let mut event = event.target(secret, Some(name));
         if let Some(again) = &again {
             event = event.detail("way", if again.repair { "repair" } else { "again" });
         }
@@ -169,7 +170,7 @@ pub fn start_as(app: &Arc<App>, ctx: &Context, secret: &str, repair: bool) -> Re
 fn begin(
     app: &Arc<App>,
     secret: &str,
-    asked: impl FnOnce((&Link, &ServiceRow)) -> Result<Option<Again>, Fail>,
+    asked: impl FnOnce((&Link, &ServiceRow), &str) -> Result<Option<Again>, Fail>,
 ) -> Result<(), Fail> {
     let hold = app
         .services
@@ -182,7 +183,7 @@ fn begin(
     let shared = app.services.shared(&row.id).ok_or_else(busy)?;
     // Before this run writes over it.
     say_cut(app, secret)?;
-    let again = asked((&link, &row))?;
+    let again = asked((&link, &row), &meta.name)?;
     let app = Arc::clone(app);
     Handle::current().spawn_blocking(move || {
         let (_hold, _shared) = (hold, shared);
@@ -600,7 +601,7 @@ pub fn look(app: &Arc<App>) -> Result<(), Fail> {
     }
     for (id, due) in due(app)? {
         if due && app.services.runs() < MOST_AT_ONCE {
-            match begin(app, &id, |_| Ok(None)) {
+            match begin(app, &id, |_, _| Ok(None)) {
                 Ok(()) => {}
                 Err(f) => tracing::info!(code = f.code, "a due rotation waits"),
             }

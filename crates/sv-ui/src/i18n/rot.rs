@@ -125,7 +125,7 @@ catalogue! {
     why_store: "Kho không ghi được dữ liệu của mình." | "The vault could not write its own data.";
     why_tls_not_offered: "Máy chủ không nhận kết nối mã hóa." | "The server offers no encrypted connection.";
     why_tls_not_trusted: "Chứng chỉ của máy chủ không đúng với chứng chỉ đã tin." | "The certificate of the server is not the trusted one.";
-    why_too_recent: "Vừa đổi xong, máy chủ chưa cho đổi tiếp." | "It was changed a moment ago; the server does not allow another change yet.";
+    why_too_recent: "Cách hai tài khoản luân phiên: hai lần đổi phải cách nhau ít nhất 12 giờ, để ứng dụng kịp chuyển sang tài khoản mới. Chưa có gì bị thay đổi." | "Two accounts in turn: 12 hours have to pass between two changes, so that applications can move to the new account. Nothing was changed.";
     why_unreachable: "Không kết nối được tới máy chủ." | "The server cannot be reached.";
     why_busy: "Đang có một việc khác trên bí mật hoặc dịch vụ này." | "Something else is running on this secret or service.";
     why_held: "Tài khoản này đã thuộc một bí mật khác nên không tự đổi ở đây." | "The account belongs to another secret, so it is not rotated here.";

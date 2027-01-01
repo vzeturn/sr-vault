@@ -416,7 +416,7 @@ mod tests {
     fn without_a_window_the_next_run_is_the_due_time() {
         // The timer runs a little early, never later than the interval.
         let next = after(None, NOW);
-        assert!(next <= NOW + DAY && next >= NOW + DAY - DAY / 10);
+        assert!((NOW + DAY - DAY / 10..=NOW + DAY).contains(&next));
     }
     #[test]
     fn a_due_time_inside_the_window_is_not_moved_to_another_day() {

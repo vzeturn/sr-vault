@@ -118,7 +118,8 @@ fn use_database(engine: Engine, string: bool, rotating: bool) -> Vec<String> {
         if ({other}) {{
             throw $e;
         }}
-        // The password was changed: read it again, once.
+        // The password was changed: the vault has the new one within two seconds. Read it again, once.
+        sleep(2);
         return connect(secret(fresh: true));
     }}
 }}"#

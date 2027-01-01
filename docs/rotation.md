@@ -22,6 +22,13 @@ The certificate of the server is always checked, against the trusted fingerprint
 
 `sa` and every name that starts with `smile` are fixed; nobody can remove them. Administrators can add names (`GET/PUT /api/v1/rotation/denied`). Names are compared without regard to case, spaces, brackets, quotes or a domain. The list is checked when a service or a secret is attached, when rotation is switched on and before every change. The admin login of a service is not held against the list: its password is used to sign in and is never changed.
 
+## What an application notices
+
+- **One account.** The server takes the new password a moment before the vault gives it out: the vault signs in with it first. In that moment a new sign-in with either value read from the vault is refused. Measured with the AWS CLI: 1 refused sign-in in each of 3 changes, signed in again after at most 1.8 s, 466 good sign-ins. So on a refused sign-in an application waits 2 seconds, reads the secret again and signs in once more; the code of the tab "Use in code" does that. Connections that are open stay open.
+- **Two accounts in turn.** The vault changes the account that is not in use and then gives that one out. The one before stays valid until the next change, at least 12 hours. Measured with the AWS CLI in a test machine whose clock was moved on by 12 h 5 min before each of 4 changes: 2237 sign-ins, none refused. The application has to read the secret again at least every 12 hours (the code of the tab keeps it for one minute), and the two accounts need the same rights. The secret needs the field `alternate_username`.
+
+A second change within 12 hours is refused with two accounts (`too_recent`), and nothing is changed. There is no switch for it.
+
 ## Faults
 
 A new password is stored as `AWSPENDING` before it is set at the server, and becomes `AWSCURRENT` only after it signed in. The old one stays as `AWSPREVIOUS`. A run that was stopped with the vault process is said on the page and in the audit (`rotation.run`, failure, `interrupted`) once the vault is open again, and is then finished by itself.
@@ -30,7 +37,7 @@ A run that failed while a server may have its new value stays open. The timer go
 
 Try again: once the cause is repaired, a person with the right to rotate the secret goes on with that run from its page, or with `RotateSecret` of the AWS API. No second run starts, and no value is dropped that a server may have. It counts against the limits of a check (below) for the account of the secret and for the admin login; over them it is refused (`check_limited`) and nothing is sent. Tries that were not needed are given back.
 
-Set a new password: when the server refuses the stored password, an administrator can have the vault set a new one with the admin login of the service (`{"repair": true}`), without typing one. Applications that use another password than the vault then lose their connection. It is in the audit as `rotation.request` with `way` = `repair`; an ordinary new try has `again`.
+Set a new password: when the server refuses the stored password, an administrator can have the vault set a new one with the admin login of the service (`{"repair": true}`), without typing one. It needs a fresh second factor and a last run that failed (else `nothing_to_repair`). Applications that use another password than the vault then lose their connection. It is in the audit as `rotation.request` with `way` = `repair`; an ordinary new try has `again`.
 
 Deletion by the page or by the AWS API switches rotation off; it stays off after a restore. When a new secret is created together with a service and the attaching fails, the secret exists without a service: attach it again on its page.
 

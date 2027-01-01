@@ -121,7 +121,8 @@ fn use_database(engine: Engine, string: bool, rotating: bool) -> Vec<String> {
     return await connect(await secret());
   }} catch (error) {{
     if ((error as {{ code?: string }}).code !== "{}") throw error;
-    // The password was changed: read it again, once.
+    // The password was changed: the vault has the new one within two seconds. Read it again, once.
+    await new Promise((done) => setTimeout(done, 2000));
     return connect(await secret(true));
   }}
 }}"#,

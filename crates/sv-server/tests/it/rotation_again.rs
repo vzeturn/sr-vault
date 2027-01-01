@@ -2,12 +2,13 @@
 //! administrator, tries used up, a server that still refuses, a server that is good again, a new password by force.
 //! The cases with `RESULT` need the containers of `docs/rotation.md`.
 use crate::rotation_open;
+use crate::signer::{Key, sign};
 use crate::sql_bench::*;
 use serde_json::{Value, json};
 use sv_rotate::signin::{Limit, Outcome, SignInStep};
 use sv_rotate::store::{RotationStore, StageChange};
 use sv_server::services::{COUNT, put, work};
-use sv_types::{Capability, SystemRole};
+use sv_types::{Capability, SubjectKind, SystemRole};
 
 const HOUR: i64 = 3_600_000;
 const MINUTE: i64 = 60_000;
@@ -98,11 +99,57 @@ async fn who_may_start_it_again() {
     ran(&b.s, 0).await;
     assert_eq!(count(&b).await, 0, "the server was not reached");
     b.s.give_role(&bob, SystemRole::Admin);
+    // It cuts off whoever signs in with another password: only with a fresh second factor.
+    b.s.clock.advance(10 * MINUTE);
+    let asked = bob.post(&path, &json!({"repair": true})).await;
+    asked.fails(403, "step_up_required");
+    assert_eq!(b.s.audit("rotation.run").len(), 1, "nothing has run");
+    bob.step_up(&b.s).await;
     bob.post(&path, &json!({"repair": true})).await.is(204);
     let run = ran(&b.s, 1).await;
     assert!(!run.success, "{}", run.line);
     let kept = b.load(&id).await;
     assert!(kept.pending.is_some() || !kept.retained.is_empty());
+}
+
+/// The last run was good, or there was none: nothing is there to repair.
+#[tokio::test]
+async fn nothing_to_repair() {
+    let b = rotation_open::Bench::new().await;
+    b.ready();
+    let id = b.bound("app_one", 30);
+    let path = format!("/api/v1/secrets/{id}/rotate");
+    let asked = b.owner.post(&path, &json!({"repair": true})).await;
+    asked.fails(409, "nothing_to_repair");
+    assert_eq!(b.s.audit("rotation.run").len(), 0, "nothing has run");
+    assert_eq!(b.s.audit("rotation.request").len(), 0);
+}
+
+/// An application asks with its AWS key: that is in the audit once, with the name of the secret.
+#[tokio::test]
+async fn a_request_by_an_aws_key_is_recorded_once() {
+    let b = rotation_open::Bench::new().await;
+    b.ready();
+    let id = b.bound("app_one", 30);
+    stopped(&b, &id, "sign_in_limit").await;
+    let machine = json!({ "name": "ops", "allowed_cidrs": ["127.0.0.0/8"], "cert_fingerprints": [],
+        "token_ttl_secs": 3600, "enabled": true });
+    let made = b.owner.post("/api/v1/machines", &machine).await;
+    let made = made.is(200).json();
+    let who = made["machine"]["id"].as_str().unwrap();
+    let may = [Capability::List, Capability::Rotate];
+    b.s.put_grant((SubjectKind::Machine, who), "sql", &may, None);
+    b.s.clock.advance(MINUTE);
+    let body = json!({ "SecretId": "sql/app_one" }).to_string();
+    let key = Key::of(&made["credentials"]);
+    let target = "secretsmanager.RotateSecret";
+    let c = sign(&b.s.client(), &key, b.s.now(), target, &body);
+    let r = c.send(hyper::Method::POST, "/", body).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    ran(&b.s, 0).await;
+    let asked = b.s.audit("rotation.request");
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].target_name.as_deref(), Some("sql/app_one"));
 }
 
 /// Two at once: the second is refused. Tries that this person has used up: nothing starts, nothing is cleared.

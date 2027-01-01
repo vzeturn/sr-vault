@@ -222,7 +222,8 @@ func (connector) Connect(ctx context.Context) (driver.Conn, error) {{
 	if !errors.As(err, &refused) || {test} {{
 		return conn, err
 	}}
-	// The password was changed: read it again, once.
+	// The password was changed: the vault has the new one within two seconds. Read it again, once.
+	time.Sleep(2 * time.Second)
 	if values, err = secret(ctx, true); err != nil {{
 		return nil, err
 	}}
