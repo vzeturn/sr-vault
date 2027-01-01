@@ -20,7 +20,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use sv_types::*;
 
 /// Name in the address, title, and the part it belongs to.
-pub const TABS: [(&str, L, Option<Part>); 12] = [
+pub const TABS: [(&str, L, Option<Part>); 13] = [
     ("microsoft", |x| x.ms.tab, Some(Part::Microsoft)),
     ("saml", |x| x.set_saml, None),
     ("ldap", |x| x.set_ldap, None),
