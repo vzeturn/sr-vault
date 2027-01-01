@@ -4,7 +4,7 @@ use crate::common::*;
 #[test]
 fn sealing_saves_what_changed_and_then_empties_the_memory() {
     let rig = Rig::new();
-    let id = rig.secret("erp/a", "made up").secret.meta.id;
+    let id = rig.secret("erp/a", "made up").meta.id;
     rig.v().delete_secret(&user("ann"), &id, None).unwrap();
     rig.v().watch_load();
     assert!(rig.v().reveal(&user("ann"), &id, &ask(None)).is_err());

@@ -228,12 +228,8 @@ pub fn render(app: &App) -> String {
     let mut text = Text(String::new());
     let status = app.vault.status();
     let sealed = status.sealed || !status.initialised;
-    text.gauge(
-        "sv_sealed",
-        "1 while the vault is sealed.",
-        u8::from(sealed),
-    );
-    text.family("sv_build_info", "gauge", "The version of the server.");
+    text.gauge("sv_sealed", "1 while the vault is sealed", u8::from(sealed));
+    text.family("sv_build_info", "gauge", "The version of the server");
     let version = format!("{{version=\"{}\"}}", env!("CARGO_PKG_VERSION"));
     text.value("sv_build_info", &version, 1);
     if !sealed {
@@ -244,7 +240,7 @@ pub fn render(app: &App) -> String {
 
 fn open(app: &App, text: &mut Text) {
     let counters = &app.metrics;
-    text.family("sv_requests_total", "counter", "Requests since the start.");
+    text.family("sv_requests_total", "counter", "Requests since the start");
     for (kind, row) in KINDS.iter().zip(&counters.requests) {
         for (result, n) in RESULTS.iter().zip(row) {
             let labels = format!("{{kind=\"{kind}\",result=\"{result}\"}}");
@@ -254,23 +250,23 @@ fn open(app: &App, text: &mut Text) {
     text.family(
         "sv_sign_ins_refused_total",
         "counter",
-        "Sign-ins that were refused.",
+        "Sign-ins that were refused",
     );
     let refused = counters.sign_ins_refused.load(Relaxed);
     text.value("sv_sign_ins_refused_total", "", refused);
     text.family(
         "sv_reads_total",
         "counter",
-        "Values given to people and machines.",
+        "Values given to people and machines",
     );
     text.value("sv_reads_total", "", app.vault.watch_reads());
 
     let now = app.now();
     if let Ok(stats) = app.vault.stats() {
-        text.gauge("sv_secrets", "Secrets.", stats.secrets);
+        text.gauge("sv_secrets", "Secrets", stats.secrets);
         text.gauge(
             "sv_secret_versions",
-            "Versions of all secrets.",
+            "Versions of all secrets",
             stats.versions,
         );
     }
@@ -279,7 +275,7 @@ fn open(app: &App, text: &mut Text) {
             text.family(
                 "sv_secrets_by_rotation",
                 "gauge",
-                "Secrets by how they are changed.",
+                "Secrets by how they are changed",
             );
             let by = [
                 ("automatic", c.automatic),
@@ -293,7 +289,7 @@ fn open(app: &App, text: &mut Text) {
             }
             text.gauge(
                 "sv_rotations_failed",
-                "Secrets whose last change failed.",
+                "Secrets whose last change failed",
                 c.failed,
             );
         }
@@ -303,7 +299,7 @@ fn open(app: &App, text: &mut Text) {
         let days = (info.not_after - now).div_euclid(86_400_000);
         text.gauge(
             "sv_certificate_days_left",
-            "Days until the certificate ends.",
+            "Days until the certificate ends",
             days,
         );
     }
@@ -311,20 +307,20 @@ fn open(app: &App, text: &mut Text) {
     if good > 0 && !app.chain_damaged.load(Relaxed) {
         text.gauge(
             "sv_audit_chain_checked_timestamp_seconds",
-            "Last good check of the audit chain.",
+            "Last good check of the audit chain",
             good / 1000,
         );
     }
     if let Ok(Some(at)) = crate::backup::newest_scheduled(app, now) {
         text.gauge(
             "sv_backup_last_success_timestamp_seconds",
-            "Last good backup of the timer.",
+            "Last good backup of the timer",
             at / 1000,
         );
     }
     if let Ok(s) = rustix::fs::statvfs(&app.config.data_dir) {
         let free = s.f_bavail.saturating_mul(s.f_frsize);
-        text.gauge("sv_disk_free_bytes", "Free space where the data is.", free);
+        text.gauge("sv_disk_free_bytes", "Free space where the data is", free);
     }
 }
 

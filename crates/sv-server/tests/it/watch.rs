@@ -1,12 +1,13 @@
 //! The watch over secrets (docs/tests/watch.md): not rotated (NR), deleted secrets (DR) and unusual reading
 //! (UR). No server is reached.
 use crate::aws::{call, done, world};
+use crate::people::Person;
 use crate::rotation::login;
 use crate::rotation_open::Bench;
-use crate::support::{OWNER, Reply};
+use crate::support::{OWNER, PASSWORD, Reply};
 use serde_json::{Value, json};
 use sv_core::Context;
-use sv_types::{Capability, SystemRole};
+use sv_types::{AuditRecord, Capability, Outcome, SystemRole};
 
 const DAY: i64 = 86_400_000;
 
@@ -50,7 +51,11 @@ async fn not_rotated_is_filtered_and_counted_over_what_one_may_list() {
 
     // A month and a day of grace later.
     b.s.clock.advance(32 * DAY);
-    let owner = b.s.owner().await;
+    let again =
+        b.s.sign_in("local", OWNER, PASSWORD, &b.owner)
+            .await
+            .is(200);
+    let owner = Person::from(&b.s.client(), &again, b.owner.totp.clone());
     let late = owner.get(&list("overdue")).await.is(200).json();
     assert_eq!(names(&late), ["sql/app_month"]);
     let seen = owner.get("/api/v1/dashboard").await.is(200).json();
@@ -175,9 +180,14 @@ async fn a_notice_is_marked_by_those_who_may() {
     auditor.post(&mark, &long).await.is(400);
     let none = "/api/v1/notices/none/seen";
     auditor.post(none, &note).await.is(404);
-    assert!(w.s.audit("notice.seen").is_empty());
+    let marked = || {
+        let records = w.s.audit("notice.seen");
+        let good = |r: &&AuditRecord| r.outcome == Outcome::Success;
+        records.iter().filter(good).count()
+    };
+    assert_eq!(marked(), 0, "refusals are recorded, but nothing is marked");
     auditor.post(&mark, &note).await.is(204);
-    assert_eq!(w.s.audit("notice.seen").len(), 1);
+    assert_eq!(marked(), 1);
     let after = auditor.get("/api/v1/notices").await.is(200).json();
     assert_eq!(after[0]["note"], note["note"], "{after}");
 }
@@ -198,6 +208,8 @@ async fn the_numbers_are_off_until_an_owner_lets_them_out() {
     let auditor = w.s.person("viewer").await;
     w.s.give_role(&auditor, SystemRole::Auditor);
     auditor.put(METRICS_SETTINGS, &on).await.is(403);
+    // The sign-in counts as a confirmation for five minutes.
+    w.s.clock.advance(6 * 60_000);
     w.owner.put(METRICS_SETTINGS, &on).await.is(403);
     let token_of = "/api/v1/settings/metrics/token";
     w.owner.post(token_of, &json!({})).await.is(403);
