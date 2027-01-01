@@ -1,6 +1,6 @@
 //! Name, colours, logos and fonts of the organisation that runs this server.
 use crate::api::{self, Verb};
-use crate::brand::{Finding, Rgb, check, derive, usable};
+use crate::brand::{DARK_TEXT, Finding, Rgb, check, derive, look, usable};
 use crate::forms::field;
 use crate::i18n::{L, fill, t, tx};
 use crate::icons::{Icon, icon};
@@ -16,10 +16,16 @@ pub fn page() -> impl IntoView {
     let old = app().brand.get_untracked();
     let name = RwSignal::new(old.product_name);
     let organisation = RwSignal::new(old.organisation);
+    // A vault that stored the former default has no colours of its own: the form shows those of today.
+    let stored = if old.colours.is_default() {
+        Brand::default().colours
+    } else {
+        old.colours
+    };
     let (accent, ink, action) = (
-        RwSignal::new(old.colours.accent),
-        RwSignal::new(old.colours.ink),
-        RwSignal::new(old.colours.action),
+        RwSignal::new(stored.accent),
+        RwSignal::new(stored.ink),
+        RwSignal::new(stored.action),
     );
     let colours = Memo::new(move |_| {
         let c = |s: RwSignal<String>| s.with(|s| s.trim().to_lowercase());
@@ -142,7 +148,16 @@ fn preview(
 ) -> impl IntoView {
     let one = move |dark: bool| {
         move || {
-            let made = colours.with(|c| if usable(c) { derive(c, dark) } else { None })?;
+            // A vault without its own colours shows the style sheet, so the preview does too.
+            let made = colours.with(|c| {
+                if c.is_default() {
+                    Some(look(dark))
+                } else if usable(c) {
+                    derive(c, dark)
+                } else {
+                    None
+                }
+            })?;
             let get = move |n: &str| {
                 made.iter()
                     .find(|(x, _)| *x == n)
@@ -154,12 +169,8 @@ fn preview(
             } else {
                 crate::brand::LIGHT
             };
-            let text = if dark {
-                "#f2f5f6".to_owned()
-            } else {
-                get("--text")
-            };
-            let line = |y: i32, w: i32, c: &str| view! { <rect x="112" y=y width=w height="6" rx="1" fill=c.to_owned() fill-opacity="0.45" /> };
+            let text = if dark { DARK_TEXT.hex() } else { get("--text") };
+            let line = |y: i32, w: i32, c: &str| view! { <rect x="112" y=y width=w height="6" fill=c.to_owned() fill-opacity="0.45" /> };
             Some(view! {
                 <svg viewBox="0 0 320 170" role="img" aria-label=t(if dark { k!(look_dark) } else { k!(look_light) })>
                     <rect width="320" height="170" fill=ground[0].1.hex() />
@@ -170,7 +181,7 @@ fn preview(
                     <text x="12" y="63" font-size="8" fill=get("--nav-on-text")>{t!(nav_secrets)}</text>
                     <text x="12" y="85" font-size="8" fill=get("--nav-text")>{t!(nav_audit)}</text>
                     <text x="112" y="26" font-size="13" font-weight="700" fill=text.clone()>{t!(nav_secrets)}</text>
-                    <rect x="236" y="12" width="70" height="20" rx="2" fill=get("--primary") />
+                    <rect x="236" y="12" width="70" height="20" fill=get("--primary") />
                     <text x="271" y="25" font-size="8" font-weight="600" text-anchor="middle" fill=get("--on-primary")>{t!(save)}</text>
                     <rect x="104" y="44" width="202" height="112" fill=ground[1].1.hex() />
                     <text x="112" y="62" font-size="9" fill=get("--link")>"erp/prod/sql-app"</text>
