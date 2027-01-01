@@ -38,6 +38,7 @@ pub mod admin;
 pub mod microsoft;
 pub mod readiness;
 pub mod recovery;
+pub mod review;
 pub mod rotation;
 pub mod services;
 mod wipe;
@@ -54,6 +55,7 @@ pub use admin::{
 };
 pub use microsoft::*;
 pub use readiness::*;
+pub use review::*;
 pub use rotation::*;
 pub use services::*;
 
@@ -127,7 +129,7 @@ tags!(RotationDriver {
 impl RotationDriver {
     /// This kind has run against a real server (docs/rotation.md). The others are neither shown nor accepted.
     pub fn proven(self) -> bool {
-        matches!(self, Self::Mssql)
+        matches!(self, Self::Mssql | Self::Postgres | Self::ActiveDirectory)
     }
 }
 tags!(RotationStrategy {

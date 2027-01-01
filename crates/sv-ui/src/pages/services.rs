@@ -1,4 +1,4 @@
-//! The SQL Servers that passwords can be changed on: registration, trust, check and trial run.
+//! The database servers that passwords can be changed on: registration, trust, check and trial run.
 use crate::api::{self, Verb};
 use crate::forms::{dialog_end, field, problem};
 use crate::i18n::{L, t};
@@ -8,7 +8,8 @@ use crate::live::{Place, refresh, watching};
 use crate::logic::{host_ok, rotation_reason};
 use crate::state::app;
 use crate::ui::{
-    Fetch, Job, blank, confirm, dialog, fetch, icon_text, notice, show, table, tag, when,
+    Fetch, Job, blank, code_block, confirm, dialog, fetch, icon_text, notice, show, table, tag,
+    when,
 };
 use crate::util::enc;
 use crate::{k, t};
@@ -112,17 +113,55 @@ pub fn list() -> impl IntoView {
     }
 }
 
+/// The kinds that ran against a real server, with their usual port and newest tested version.
+const KINDS: [(RotationDriver, &str, &str, &str); 3] = [
+    (RotationDriver::Mssql, "mssql", "1433", "2022"),
+    (RotationDriver::Postgres, "postgres", "5432", "17"),
+    // Samba 4.22 is what ran; Windows Server did not.
+    (RotationDriver::ActiveDirectory, "ad", "636", "4.22"),
+];
+
+/// The rotation account of PostgreSQL. No password is written here: psql asks for it.
+const PG_SCRIPT: &str = "CREATE ROLE sr_rotate WITH LOGIN CREATEROLE;\n\\password sr_rotate\n\
+    CREATE ROLE sr_trial WITH LOGIN;\n\\password sr_trial\n\
+    -- PostgreSQL 16+:\nGRANT sr_trial, app_login TO sr_rotate WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;";
+
+/// The rotation account of Active Directory: "Reset password" on the users of one unit, nothing else.
+/// PowerShell asks for the passwords. Names and domain are examples.
+const AD_SCRIPT: &str = "New-ADUser sr_rotate -Enabled $true -AccountPassword (Read-Host -AsSecureString)\n\
+    New-ADUser sr_trial -Path \"OU=Apps,DC=example,DC=test\" -Enabled $true \
+    -AccountPassword (Read-Host -AsSecureString)\n\
+    dsacls \"OU=Apps,DC=example,DC=test\" /I:S /G \"EXAMPLE\\sr_rotate:CA;Reset Password;user\"";
+
 fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) -> impl IntoView {
     let first = old.as_ref().and_then(|s| s.instances.first().cloned());
     let meta = StoredValue::new(old.as_ref().map(|s| (s.id.clone(), s.revision)));
     let text = |v: Option<String>, or: &str| RwSignal::new(v.unwrap_or_else(|| or.to_owned()));
     let name = text(old.as_ref().map(|s| s.name.clone()), "");
     let host = text(first.as_ref().map(|i| i.host.clone()), "");
+    let kind = RwSignal::new(old.as_ref().map_or(RotationDriver::Mssql, |s| s.driver));
+    let usual = KINDS.into_iter().find(|k| k.0 == kind.get_untracked());
+    let (_, _, port_of, version_of) = usual.unwrap_or(KINDS[0]);
     let port = text(
         first.as_ref().and_then(|i| i.port).map(|p| p.to_string()),
-        "1433",
+        port_of,
     );
-    let version = text(old.as_ref().map(|s| s.version.clone()), "2022");
+    let version = text(old.as_ref().map(|s| s.version.clone()), version_of);
+    let choose = move |value: String| {
+        let Some(new) = KINDS.iter().find(|k| k.1 == value) else {
+            return;
+        };
+        // A port or version that somebody typed stays.
+        for old in KINDS {
+            if port.get_untracked() == old.2 {
+                port.set(new.2.to_owned());
+            }
+            if version.get_untracked() == old.3 {
+                version.set(new.3.to_owned());
+            }
+        }
+        kind.set(new.0);
+    };
     let admin = text(old.as_ref().map(|s| s.admin_secret.clone()), "");
     let trial = text(old.as_ref().map(|s| s.trial_secret.clone()), "");
     let secrets = fetch::<Page<SecretMeta>>(|| "/secrets?limit=200".into());
@@ -141,7 +180,7 @@ fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) ->
         let at = meta.get_value();
         let body = Arc::new(ServiceInput {
             name: name.get_untracked().trim().to_owned(),
-            driver: RotationDriver::Mssql,
+            driver: kind.get_untracked(),
             version: version.get_untracked().trim().to_owned(),
             way: PasswordWay::RotationAccount,
             instances: vec![ServiceInstance {
@@ -199,7 +238,16 @@ fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) ->
         close,
         view! {
             <form on:submit=send>
-                {notice("info", t!(rot.only_mssql))}
+                {notice("info", t!(rot.kinds_ran))}
+                <div class="field">
+                    <label for="t-kind">{t!(rot.kind)}</label>
+                    <select id="t-kind" on:change=move |e| choose(event_target_value(&e))>
+                        {KINDS.map(|k| {
+                            let here = kind.get_untracked() == k.0;
+                            view! { <option value=k.1 selected=here>{t(labels::driver(k.0))}</option> }
+                        }).collect_view()}
+                    </select>
+                </div>
                 {field("t-name", k!(col_name), name).required().focus().view()}
                 <div class="row">
                     {field("t-host", k!(host), host).mono().required().view()}
@@ -208,6 +256,14 @@ fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) ->
                 {field("t-version", k!(rot.version), version).required().view()}
                 {pick("t-admin", k!(rot.admin_secret), k!(rot.admin_hint), admin)}
                 {pick("t-trial", k!(rot.trial_secret), k!(rot.trial_hint), trial)}
+                {move || (kind.get() == RotationDriver::Postgres).then(|| view! {
+                    <p class="hint">{t!(rot.pg_guide)}</p>
+                    {code_block(Signal::derive(|| PG_SCRIPT.to_owned()), false)}
+                })}
+                {move || (kind.get() == RotationDriver::ActiveDirectory).then(|| view! {
+                    <p class="hint">{t!(rot.ad_guide)}</p>
+                    {code_block(Signal::derive(|| AD_SCRIPT.to_owned()), false)}
+                })}
                 {problem(move || (tried.get() && !good()).then_some(k!(host_bad)))}
                 {problem(move || {
                     let same = admin.with(|a| a.is_empty() || trial.with(|b| a == b || b.is_empty()));

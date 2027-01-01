@@ -22,6 +22,7 @@ pub mod recovery;
 pub mod require_sso;
 pub mod restore;
 pub mod reveal;
+pub mod reviews;
 pub mod rotation;
 pub mod rotation_edit;
 pub mod saml;

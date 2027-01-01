@@ -3,6 +3,8 @@
 ## 1. Services
 A service is a system whose passwords the vault may change: SQL Server, PostgreSQL, MySQL, Active Directory, Linux over SSH, own service (webhook). Only administrators register one. Everybody else picks from the registered ones, so nobody can make the vault connect to an address of their choice.
 
+What runs today: SQL Server, PostgreSQL and Active Directory, each changed by a separate admin account (versions and proof in `docs/rotation.md`; Active Directory ran against Samba only, not against Windows Server). The other kinds, and an account that changes its own password, have not run against a real server and cannot be chosen. For PostgreSQL the form shows the statements for the rotation and the trial account; the vault sends a SCRAM verifier, never the password. For Active Directory it shows PowerShell and `dsacls` commands that make the two accounts and delegate "Reset password" on one organizational unit (no undo script); LDAPS on port 636, and the vault never changes its own rotation account there.
+
 States: `draft` -> `reachable` -> `prepared` -> `ready`; `needs_check` after a change. The server holds and enforces the state, not only the UI. **Rotation can be switched on only for a service that is `ready`.**
 
 | Step | What happens | Leads to |

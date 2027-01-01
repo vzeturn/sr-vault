@@ -701,3 +701,14 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - SR7 (A) A damaged or lost row, and one that a recovery left unconfirmed, holds both rules, so nothing is looser than what may have been set.
 - SR8 Twice the same change: no session more ends, the time of the switch stays.
 - SR9 A value for `acr` that is empty, too long, has control characters, or more than ten values: refused.
+
+## Periodic review of the access rights (tests/it/reviews.rs)
+
+| Id | Case |
+|---|---|
+| RV1 | A review holds every grant; only an owner starts, decides, finishes and sets the interval; a second open one is refused |
+| RV2 | "Remove" takes the right away at once; the last way in stays (same function as the page of the grants) |
+| RV3 | Attack: an owner decides about a right of their own, direct or through a group, while there is another owner. Refused. Alone it works and is marked |
+| RV4 | A right that changed since the review began is asked again, also after "keep"; the same old request twice is refused twice. Attack: taken away and given again, wider: the new one is asked too |
+| RV5 | Not finished while a line is open; finished is final; the dashboard says when the next one is due |
+| RV6 | Attack: a formula in a note or name. The table for a spreadsheet holds it as text |

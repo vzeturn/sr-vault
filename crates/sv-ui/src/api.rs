@@ -180,6 +180,11 @@ pub async fn upload_with_code<T: DeserializeOwned>(
     decode(&exchange(Verb::Post, path, payload).await?)
 }
 
+/// For files: the raw answer.
+pub async fn get_raw(path: &str) -> Result<Zeroizing<Vec<u8>>, Fail> {
+    exchange(Verb::Get, path, Payload::None).await
+}
+
 /// For exports: the raw answer.
 pub async fn post_raw<B: Serialize>(path: &str, body: &B) -> Result<Zeroizing<Vec<u8>>, Fail> {
     let json = serde_json::to_string(body).map_err(|_| Fail::new("bad_answer"))?;

@@ -32,3 +32,47 @@ Cases 1 to 5 are in `crates/sv-server/tests/it/rotation.rs`, cases 6 to 9 in `ro
 | 26 | The admin login is refused, other secrets stand still; right again, two presses at once are one run and both secrets end well | `rotation_again.rs`: `again_after_the_rotation_account` (SQL Server) |
 | 27 | An administrator sets a new password where the stored one is refused | `rotation_again.rs`: `an_administrator_sets_a_new_password` (SQL Server) |
 | 28 | Which buttons the page shows after a failed run | unit test `a_run_that_stands_still_can_be_started_again` in `sv-ui` |
+
+## PostgreSQL
+
+Written before the driver. Unit tests are in `crates/sv-rotate/src/drivers/postgres*.rs`; the cases against a real server are in `crates/sv-server/tests/it/rotation_pg.rs` (ignored by default, see `docs/rotation.md`).
+
+| # | Case | Test |
+|---|------|------|
+| 29 | A name reaches a statement only quoted: quotes are doubled, unicode stays; empty, NUL and more than 63 bytes are refused (the server would cut the name and change another account) | unit `attack_a_name_cannot_leave_its_quotes`; real `a_strange_name` |
+| 30 | The statement holds the SCRAM-SHA-256 verifier, never the password; no password in the server log with `log_statement=all`, in an error or an answer | unit `the_statement_holds_a_verifier`; real `no_password_in_the_server_log` |
+| 31 | A server that asks for md5, a clear text password or no password at all is refused and gets no password; a server without TLS gets no sign-in message | unit `attack_a_server_asks_for_a_weaker_sign_in`, `attack_a_server_without_tls` |
+| 32 | A wrong certificate ends before any sign-in message; nothing changes | real `wrong_certificate` |
+| 33 | Never changed: superusers and their members, `pg_*` roles, the deny list, the rotation account through itself | unit `attack_accounts_that_are_never_changed`; real `right_missing_and_protected_accounts` |
+| 34 | The rotation account has no right for the role (no CREATEROLE, from 16 on no ADMIN option): said by the check, refused by the change, the password stays | unit `who_may_change`; real `right_missing_and_protected_accounts` |
+| 35 | Not known is unsafe: an account that does not exist, cannot sign in or is past VALID UNTIL blocks | unit `who_may_change` |
+| 36 | Check and trial, then rotate now: the old password is refused, the new one accepted; done twice, the second ends the same | real `check_trial_and_rotate` |
+| 37 | Two accounts in turn: the one that was handed out before keeps working until the next turn; two presses at once are one run | real `two_accounts_in_turn` |
+| 38 | The connection is lost after the statement was sent, or the server ends the session: unknown, both values are kept, and the run ends with the right one | unit `only_an_error_of_the_server_proves_no_change`; real `network_lost` |
+| 39 | No connection before the statement: nothing is changed, the problem is "unreachable" | real `network_lost` (first part) |
+| 40 | Old data: services and links of SQL Server stay as they are; no stored record changes its form | the tests of cases 1 to 28 |
+
+## Active Directory
+
+Unit tests are in `crates/sv-rotate/src/drivers/ad_tests.rs`; the cases marked "real run" are lines of `crates/sv-rotate/examples/real_ad.rs` against a Samba AD DC in a container (`docs/rotation.md`).
+
+| # | Case | Status |
+|---|------|--------|
+| A1 | An account name with star, brackets, backslash, NUL or unicode changes nothing in the search filter | unit `attack_a_name_cannot_change_the_search_filter` |
+| A2 | An empty name, a name with control characters, a name with a domain before a backslash: refused, no search | unit `empty_and_unreadable_names_are_refused` |
+| A3 | The filter finds by sAMAccountName and by userPrincipalName; two entries are refused | unit `the_filter_and_the_bind_name`; real run "strange names" |
+| A4 | A userPrincipalName whose first part is not the sAMAccountName is refused (one account, one owner) | unit `attack_a_second_spelling_of_an_account_is_refused` |
+| A4b | `app`, `APP` and `app@domain` have one key, `a b` and `ab` two: a second secret, or two users in turn, for one account is refused | unit `attack_every_spelling_of_an_account_has_one_key` |
+| A4c | All steps before the modify and the modify end before the engine stops waiting for a late change | unit `the_steps_before_the_change_end_before_the_engine_stops_waiting` |
+| A5 | unicodePwd is the quoted password in UTF-16LE | unit `the_password_value_is_quoted_utf16` |
+| A6 | krbtgt, RID 500, 501, 502, computers, managed service accounts, adminCount, each protected group by SID (direct, nested, primary group), the rotation account, the deny list: never changed | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" |
+| A7 | What cannot be read (no account flags, no state, no group list, a bad SID) is refused | unit `what_cannot_be_read_is_refused` |
+| A8 | Disabled, locked, expired, smart card required, may not change its password: refused | unit `an_account_that_cannot_be_used_is_refused` |
+| A9 | Only "data 52e" says that a password is wrong; an unknown answer of a bind decides nothing; an empty password is never sent | unit `only_one_answer_says_the_password_is_wrong` |
+| A10 | A definite refusal of the change is "not applied", every other answer and a lost connection are "unknown" | unit `an_answer_that_proves_nothing_is_unknown`; real run "connection cut after the modify" |
+| A11 | Wrong certificate: ends before any bind | real run "wrong certificate" |
+| A12 | The rotation account has no right to reset: `missing_right`, the old password stays | real run "right missing" |
+| A13 | Twice and two at once: as for the other kinds, the engine holds one run per secret (case 7) | engine, unchanged |
+| A14 | Old data: a stored service of another kind is not touched; Active Directory rows did not exist before | no migration |
+| A15 | No connection: nothing is sent, `unreachable` | real run "no connection" |
+| A16 | Check, trial, rotate now, one account and two in turn with the engine of the vault; the former password is accepted or refused afterwards (say which) | real run |

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use sv_types::SystemRole;
 use sv_ui::i18n::Lang;
 use sv_ui::route::Route;
-use sv_ui::said::{SENTENCES, said};
+use sv_ui::said::{list, said};
 use sv_ui::util::{host_of, names_cover};
 
 /// Sentences with a code of their own, for programs, or of parts that the page never shows.
@@ -97,7 +97,7 @@ fn every_reason_of_the_server_is_translated() {
     let mut files = vec![];
     let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sv-server/src");
     sources(&server, &mut files);
-    let known: Vec<String> = SENTENCES.iter().map(|(en, _)| without_names(en)).collect();
+    let known: Vec<String> = list().map(|(en, _)| without_names(en)).collect();
     let all: Vec<String> = files
         .iter()
         .flat_map(|f| sentences(&std::fs::read_to_string(f).unwrap()))

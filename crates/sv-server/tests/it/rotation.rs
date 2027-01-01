@@ -77,7 +77,7 @@ async fn rights_and_refusals() {
 
     owner.step_up(&s).await;
     // `.test` never resolves: no step below can reach any server.
-    let mut service = json!({"name": "made-up", "driver": "postgres", "version": "2022",
+    let mut service = json!({"name": "made-up", "driver": "mysql", "version": "2022",
         "way": "rotation_account", "instances": [{"host": "db.example.test", "port": 1433,
         "named_instance": null}], "options": {}, "admin_secret": id, "trial_secret": trial,
         "revision": 0});
@@ -105,6 +105,13 @@ async fn rights_and_refusals() {
 
     let made: Value = owner.post(all, &service).await.is(200).json();
     let one = format!("{all}/{}", made["id"].as_str().unwrap());
+    // Active Directory is a kind that can be chosen; nothing is trusted there either.
+    let mut directory = service.clone();
+    directory["name"] = json!("made-up directory");
+    directory["driver"] = json!("active_directory");
+    directory["instances"] =
+        json!([{"host": "dc.example.test", "port": 636, "named_instance": null}]);
+    owner.post(all, &directory).await.is(200);
     // Nothing is trusted yet: a probe only reports, no step signs in.
     owner
         .post(&format!("{one}/probe"), &json!({}))
