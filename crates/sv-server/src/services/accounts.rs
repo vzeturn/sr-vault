@@ -9,6 +9,7 @@ use sv_core::{
     Context, Error, KvOp, RotationRow, RotationStep, STAGE_CURRENT, STAGE_PENDING, STAGE_PREVIOUS,
     SecretBytes, SecretValues, Vault,
 };
+use sv_rotate::schedule::{Decision, Input, decide};
 use sv_rotate::secret::{Secret, SecretFields};
 use sv_rotate::signin::{Answer, SignInStep, SignIns};
 use sv_rotate::store::{
@@ -17,7 +18,6 @@ use sv_rotate::store::{
 use sv_types::*;
 
 const TRIES: usize = 5;
-const DAY: TimeMs = 86_400_000;
 type Fields = BTreeMap<String, String>;
 
 /// The run of a secret. Values are in the versions of the secret, here are only their numbers.
@@ -179,6 +179,7 @@ impl VaultStore {
             .row(LINK, id)?
             .ok_or_else(|| StoreError::Unavailable("no_service".into()))?;
         let mut run: RunRow = self.row(RUN, id)?.map(|r| r.0).unwrap_or_default();
+        let was_open = run.open();
         run.record = record.clone();
         let mut kept = None;
         let mut promoted = false;
@@ -199,7 +200,10 @@ impl VaultStore {
                 RotationStep::EndPending
             }
         };
-        let summary = summary(&link, &run, kept.is_some());
+        // For `open` below; the row gets its final value with the number of the version that waited.
+        let failed = run.record.state == RotationState::Failed;
+        run.live = Some(failed && (put || (waits && was_open)));
+        let summary = summary(id, &link, &run, kept.is_some(), self.vault.now());
         let row = RotationRow {
             collection: RUN.into(),
             key: id.into(),
@@ -224,7 +228,13 @@ impl VaultStore {
 
 /// What the lists show of a run. While a server may still have another value it is never "idle": the vault keeps
 /// all versions of a secret whose rotation is open.
-fn summary(link: &Link, run: &RunRow, keeps: bool) -> Option<RotationSummary> {
+fn summary(
+    id: &str,
+    link: &Link,
+    run: &RunRow,
+    keeps: bool,
+    now: TimeMs,
+) -> Option<RotationSummary> {
     let config = link.config.as_ref()?;
     let open = keeps || !run.retained.is_empty();
     let state = match run.record.state {
@@ -236,9 +246,38 @@ fn summary(link: &Link, run: &RunRow, keeps: bool) -> Option<RotationSummary> {
         driver: config.driver,
         state,
         last_success: last,
-        next_run: last.map(|t| t + i64::from(config.interval_days) * DAY),
+        next_run: next_run(id, link, run, keeps || run.open(), now),
         last_error: run.record.last_error.clone(),
     })
+}
+
+/// Whether the timer starts this credential now, or when.
+pub(super) fn schedule(
+    id: &str,
+    link: &Link,
+    run: &RunRow,
+    open: bool,
+    now: TimeMs,
+) -> Option<Decision> {
+    let config = link.config.as_ref()?;
+    let mut input = Input::new(now, config, id, link.managed_since, &run.record, open);
+    input.last_reveal = link.last_reveal;
+    Some(decide(&input))
+}
+
+/// The next run as the lists show it. A value to show only: the timer decides by itself when a run starts.
+pub(super) fn next_run(
+    id: &str,
+    link: &Link,
+    run: &RunRow,
+    open: bool,
+    now: TimeMs,
+) -> Option<TimeMs> {
+    match schedule(id, link, run, open, now)? {
+        Decision::NotDue { next } => Some(next),
+        Decision::Due(_) => Some(now),
+        Decision::Never | Decision::InvalidWindow => None,
+    }
 }
 
 fn values_out(v: &SecretValues) -> SecretFields {
@@ -320,4 +359,78 @@ pub fn claim_key(account: &str) -> String {
 }
 fn count_key(account: &str) -> String {
     hash(&[b"sign-ins", account.as_bytes()])
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    const HOUR: i64 = 3_600_000;
+    const DAY: i64 = 86_400_000;
+    /// Midnight UTC.
+    const NOW: i64 = 20_000 * DAY;
+
+    fn link(window: Option<(u8, u8)>) -> Link {
+        serde_json::from_value(serde_json::json!({"service": "s", "account": "a", "database": null,
+            "checked_at": 1, "checked_version": 1, "epoch": 0, "denied": false, "held": false,
+            "config": {"driver": "mssql", "strategy": "single_user", "target_id": "s", "interval_days": 1,
+                "window": window, "password_length": 32, "after_reveal": false},
+            "managed_since": NOW - 400 * DAY, "last_reveal": null}))
+        .unwrap()
+    }
+    /// The next run after a success at `last`, asked right then. It is the moment at which the timer starts it.
+    fn after(window: Option<(u8, u8)>, last: i64) -> i64 {
+        let (link, mut run) = (link(window), RunRow::default());
+        run.record.last_success = Some(last);
+        let next = next_run("secret-1", &link, &run, false, last).unwrap();
+        let at = |now| schedule("secret-1", &link, &run, false, now);
+        assert!(
+            matches!(at(next), Some(Decision::Due(_))),
+            "not due at {next}"
+        );
+        assert!(
+            matches!(at(next - 1), Some(Decision::NotDue { .. })),
+            "due before {next}"
+        );
+        next
+    }
+    fn hour_of_day(t: i64) -> i64 {
+        t.rem_euclid(DAY) / HOUR
+    }
+
+    #[test]
+    fn the_next_run_is_inside_the_window() {
+        // Changed at 06:40, allowed from 02:00 to 05:00: not 06:40 of the next day.
+        let last = NOW + 6 * HOUR + 40 * 60_000;
+        let next = after(Some((2, 3)), last);
+        assert!((2..5).contains(&hour_of_day(next)), "{next}");
+        assert!(next > last + DAY - 3 * HOUR && next < last + 2 * DAY);
+    }
+    #[test]
+    fn a_window_over_midnight() {
+        let next = after(Some((22, 4)), NOW + 12 * HOUR);
+        assert!(!(2..22).contains(&hour_of_day(next)), "{next}");
+    }
+    #[test]
+    fn without_a_window_the_next_run_is_the_due_time() {
+        // The timer runs a little early, never later than the interval.
+        let next = after(None, NOW);
+        assert!(next <= NOW + DAY && next >= NOW + DAY - DAY / 10);
+    }
+    #[test]
+    fn a_due_time_inside_the_window_is_not_moved_to_another_day() {
+        // Due about 04:00 of the next day, the window is 02:00 to 08:00.
+        let next = after(Some((2, 6)), NOW + 5 * HOUR);
+        assert!((2..8).contains(&hour_of_day(next)));
+        assert!(next < NOW + DAY + 6 * HOUR, "{next}");
+    }
+    #[test]
+    fn overdue_is_now_and_rotation_off_has_no_next_run() {
+        let (mut on, mut run) = (link(None), RunRow::default());
+        run.record.last_success = Some(NOW - 9 * DAY);
+        assert_eq!(next_run("secret-1", &on, &run, false, NOW), Some(NOW));
+        on.config = None;
+        assert_eq!(next_run("secret-1", &on, &run, false, NOW), None);
+    }
 }

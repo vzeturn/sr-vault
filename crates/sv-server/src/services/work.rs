@@ -1,5 +1,5 @@
 //! Runs trials and rotations beside the requests, and looks every minute for what is due.
-use super::accounts::VaultStore;
+use super::accounts::{self, VaultStore};
 use super::again::Again;
 use super::check::{ReportRow, Tickets, report_key};
 use super::link::{self, Link};
@@ -14,7 +14,7 @@ use std::time::Duration;
 use sv_auth::Clock;
 use sv_core::{AuditEvent, Context, SecretRef, Vault};
 use sv_rotate::engine::{Engine, Job, RotateError};
-use sv_rotate::schedule::{Decision, Input, decide};
+use sv_rotate::schedule::Decision;
 use sv_rotate::service as real;
 use sv_rotate::store::{StageChange, StoreError};
 use sv_rotate::trial::{TrialReport, TrialStepKind, TrialStore, trial};
@@ -644,18 +644,12 @@ fn due(app: &App) -> Result<Vec<(Id, bool)>, Fail> {
     let links: Vec<(String, Link, u64)> = all(app, LINK)?;
     let mut out = Vec::new();
     for (id, link, _) in links {
-        let Some(config) = &link.config else { continue };
+        if link.config.is_none() {
+            continue;
+        }
         let run = link::run_of(app, &id)?;
-        let mut input = Input::new(
-            app.now(),
-            config,
-            &id,
-            link.managed_since,
-            &run.record,
-            run.open(),
-        );
-        input.last_reveal = link.last_reveal;
-        let due = matches!(decide(&input), Decision::Due(_));
+        let next = accounts::schedule(&id, &link, &run, run.open(), app.now());
+        let due = matches!(next, Some(Decision::Due(_)));
         out.push((id, due));
     }
     Ok(out)

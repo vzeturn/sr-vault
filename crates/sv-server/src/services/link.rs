@@ -17,7 +17,6 @@ use sv_rotate::store::{RotationStore, StoreError};
 use sv_types::*;
 use tokio::runtime::Handle;
 
-const DAY: TimeMs = 86_400_000;
 /// The only answer that says that a value is not the one in force.
 const REFUSED: &str = "password_rejected";
 
@@ -453,21 +452,21 @@ pub fn switch_on(
     config.target_id = row.id.clone();
     let now = app.now();
     // The right to rotate is checked by the core here, before anything is written.
-    let last = run_of(app, &meta.id)?.record.last_success;
-    let summary = RotationSummary {
-        driver: row.driver,
-        state: RotationState::Idle,
-        last_success: last,
-        next_run: Some(last.unwrap_or(now) + i64::from(config.interval_days) * DAY),
-        last_error: None,
-    };
-    if !run_of(app, &meta.id)?.open() {
-        app.vault.set_rotation(ctx, &meta.id, Some(summary))?;
-    }
     if link.config.is_none() {
         link.managed_since = now;
     }
     link.config = Some(config.clone());
+    let run = run_of(app, &meta.id)?;
+    let summary = RotationSummary {
+        driver: row.driver,
+        state: RotationState::Idle,
+        last_success: run.record.last_success,
+        next_run: accounts::next_run(&meta.id, &link, &run, run.open(), now),
+        last_error: None,
+    };
+    if !run.open() {
+        app.vault.set_rotation(ctx, &meta.id, Some(summary))?;
+    }
     let event = AuditEvent::new("rotation.on", Outcome::Success)
         .target(&meta.id, Some(&meta.name))
         .detail("days", config.interval_days.to_string());
