@@ -36,11 +36,7 @@ impl Vault {
             check_live(&old, expected)?;
             let mut rec = old.as_ref().clone();
             let found = rec.versions.iter().find(|v| v.version == version);
-            let has = found
-                .ok_or(Error::NotFound)?
-                .stages
-                .iter()
-                .any(|s| *s == stage);
+            let has = found.ok_or(Error::NotFound)?.stages.contains(&stage);
             if !on && !has {
                 return Err(Error::Conflict("The version does not have this label."));
             }

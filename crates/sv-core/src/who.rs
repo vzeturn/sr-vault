@@ -7,7 +7,7 @@ use crate::{
     policy::Rights,
     vault::Vault,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 use sv_types::*;
 
 /// An account or a machine as a request of it would look, with what only the server knows about it.
