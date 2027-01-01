@@ -212,7 +212,7 @@ async fn ru6_a_text_that_does_not_pass_is_not_stored() {
     assert_eq!(held["policy"], Value::Null);
 
     // A secret that waits for its deletion takes no rule.
-    w.owner.delete(&format!("{ALL}/{id}")).await.is(200);
+    w.owner.delete(&format!("{ALL}/{id}")).await.is(204);
     let input = on(&only_from("192.0.2.0/24"), now);
     let r = w.owner.put(&path, &input).await;
     assert_ne!(r.status, 200);
