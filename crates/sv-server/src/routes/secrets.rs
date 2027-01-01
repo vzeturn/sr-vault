@@ -3,6 +3,7 @@
 use super::{Access, Route};
 use crate::dispatch::{Req, done, ok};
 use crate::error::Fail;
+use crate::people;
 use crate::services::link;
 use crate::state::App;
 use axum::http::{HeaderValue, header};
@@ -219,9 +220,17 @@ fn restore(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     answer(&app.vault.restore_secret(&req.ctx, &old.id)?)
 }
 
+/// The author by name, where the vault knows the person; else the id as it is stored.
+fn named(app: &App, mut v: VersionInfo) -> VersionInfo {
+    if let Ok(Some(k)) = people::get(&app.vault, &v.created_by) {
+        v.created_by = k.display;
+    }
+    v
+}
+
 fn versions(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let all = app.vault.versions(&req.ctx, req.param("id"))?;
-    let all: Vec<VersionInfo> = all.iter().rev().map(sv_core::VersionRecord::info).collect();
+    let all: Vec<VersionInfo> = all.iter().rev().map(|v| named(app, v.info())).collect();
     ok(&all)
 }
 
