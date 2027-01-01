@@ -28,6 +28,13 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/people` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `POST /api/v1/people/link` | owner, administrator | yes | `people::guard` asks for an owner when one of the two accounts belongs to one. An own account is refused. | `an_owner_by_group_is_an_owner_for_codes_and_links` |
 | `POST /api/v1/people/unlink` | owner, administrator | yes | Only closes: it ends sessions, and two accounts without a link are never proved to be two persons. The account of an owner is guarded. | `an_owner_by_group_is_an_owner_for_codes_and_links` |
+| `GET /api/v1/reviews` | owner, administrator, auditor | no | Reads only. | `a_review_of_every_right` |
+| `POST /api/v1/reviews` | owner | yes | Closed. | `a_review_of_every_right` |
+| `GET /api/v1/reviews/{id}` | owner, administrator, auditor | no | Reads only. | `a_review_of_every_right` |
+| `GET /api/v1/reviews/{id}/file` | owner, administrator, auditor | no | Reads only. | `a_review_of_every_right` |
+| `POST /api/v1/reviews/{id}/decide` | owner | yes | Closed. An owner decides about a right of their own, also one through a group of any linked account, only while no other owner without an end date can: an owner in the same group, or whose groups nobody can tell (SAML, a silent directory), is no other one. Such an answer is marked. What the page showed must still be true. For an owner the last way in stays. | `nobody_reviews_a_right_of_their_own` |
+| `POST /api/v1/reviews/{id}/finish` | owner | yes | Closed. | `a_review_of_every_right` |
+| `PUT /api/v1/settings/reviews` | owner | yes | Closed. | `a_review_of_every_right` |
 | `POST /api/v1/auth/enrol-codes` | owner, administrator | yes | `people::guard`: the code for an owner needs an owner, also when the directory is silent. Otherwise a new second factor would open the account of the owner. | `an_owner_by_group_is_an_owner_for_codes_and_links` |
 
 ## Which key, issuer and server is trusted

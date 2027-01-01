@@ -11,8 +11,9 @@ use std::collections::BTreeSet;
 use sv_auth::Principal;
 use sv_auth::crypto::sha256_hex;
 use sv_auth::local::LocalAccount;
+use sv_core::policy::names_actor;
 use sv_core::{Actor, Context, KvOp, SecretBytes, Vault};
-use sv_types::{AuthMethod, SubjectKind, SystemRole};
+use sv_types::{AuthMethod, Grant, SubjectKind, SystemRole};
 
 pub(crate) const COLLECTION: &str = "people";
 /// Each sign-in begins it again. The list changes all day, so with a lasting row every change would be a record of the
@@ -160,16 +161,37 @@ fn now_in_directory(auth: &Auth, id: &str, stored: Option<Vec<String>>) -> Optio
 /// decides, as it does for a request.
 pub fn roles(app: &App, id: &str) -> Result<BTreeSet<SystemRole>, Fail> {
     let auth = app.auth()?;
-    let links = auth.sign_in.people();
-    let person = links.person_of(id)?;
-    let mut accounts = BTreeSet::from([id.to_owned(), person.clone()]);
-    let linked = links.list()?.into_iter().filter(|l| l.linked_to == person);
-    accounts.extend(linked.map(|l| l.identity));
     let mut out = BTreeSet::new();
-    for account in accounts {
+    for account in accounts(&auth, id)? {
         out.extend(app.vault.roles(&actor(app, &auth, &account)?)?);
     }
     Ok(out)
+}
+
+/// Does a grant to a group reach the person behind an account, through any of the linked accounts? Groups nobody can
+/// tell count as held. `here`: the account of the request itself, whose groups are known.
+pub fn reached_by(app: &App, id: &str, here: Option<&Actor>, g: &Grant) -> Result<bool, Fail> {
+    let auth = app.auth()?;
+    for account in accounts(&auth, id)? {
+        let held = match here.filter(|a| a.id == account) {
+            Some(a) => names_actor(g, a),
+            None => names_actor(g, &actor(app, &auth, &account)?),
+        };
+        if held {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The account itself and all that are linked to the same person.
+fn accounts(auth: &Auth, id: &str) -> Result<BTreeSet<String>, Fail> {
+    let links = auth.sign_in.people();
+    let person = links.person_of(id)?;
+    let linked = links.list()?.into_iter().filter(|l| l.linked_to == person);
+    let mut all: BTreeSet<String> = linked.map(|l| l.identity).collect();
+    all.extend([id.to_owned(), person]);
+    Ok(all)
 }
 
 /// For every change of what somebody proves their identity with: the second factor, and the links that share it. With a

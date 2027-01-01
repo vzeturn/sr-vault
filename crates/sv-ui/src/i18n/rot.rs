@@ -30,10 +30,11 @@ catalogue! {
 
     add: "Thêm dịch vụ" | "Add service";
     edit: "Sửa dịch vụ" | "Edit service";
-    kinds_ran: "SQL Server và PostgreSQL đã chạy thật. Các hệ khác chưa chạy thật nên chưa chọn được." | "SQL Server and PostgreSQL have run against real servers. Other kinds have not and cannot be chosen.";
+    kinds_ran: "SQL Server, PostgreSQL và Active Directory đã chạy thật (Active Directory: trên Samba, chưa chạy trên Windows Server). Các hệ khác chưa chạy thật nên chưa chọn được." | "SQL Server, PostgreSQL and Active Directory have run against real servers (Active Directory: on Samba, not on Windows Server). Other kinds have not and cannot be chosen.";
     kind: "Loại máy chủ" | "Kind of server";
     version: "Phiên bản máy chủ" | "Server version";
     pg_guide: "Tạo tài khoản quản trị bằng psql, đăng nhập bằng superuser; lệnh \\password hỏi mật khẩu và không ghi nó vào nhật ký. Từ PostgreSQL 16, cấp thêm quyền ADMIN cho từng tài khoản mà kho sẽ đổi mật khẩu; bản 14 và 15 bỏ dòng GRANT. Máy chủ phải cho đăng nhập bằng hostssl với scram-sha-256." | "Make the rotation account with psql, signed in as a superuser; \\password asks for the password and keeps it out of the logs. From PostgreSQL 16 on, grant the ADMIN option for every role whose password the vault will change; on 14 and 15 leave the GRANT out. The server must allow the sign-in with hostssl and scram-sha-256.";
+    ad_guide: "Tạo tài khoản quản trị trong miền, không thuộc nhóm quản trị nào, rồi chỉ ủy quyền \"Reset password\" cho nó trên người dùng của một OU chứa các tài khoản mà kho sẽ đổi mật khẩu (cả tài khoản thử). Mỗi miền chỉ tạo một dịch vụ, ghi tên của một máy chủ miền. Kho chỉ kết nối bằng LDAPS (cổng 636). Các lệnh dưới đây chưa được chạy trên Windows Server." | "Make the rotation account in the domain, a member of no administrator group, and delegate to it only \"Reset password\" on the users of one organizational unit that holds the accounts the vault will change (the trial account too). Make one service per domain, with the name of one domain controller. The vault connects with LDAPS only (port 636). The commands below have not been run on Windows Server.";
     admin_secret: "Tài khoản quản trị" | "Administrator account";
     admin_hint: "Một bí mật có tên đăng nhập và mật khẩu, được quyền đổi mật khẩu của tài khoản khác." | "A secret with username and password that may change the passwords of other logins.";
     trial_secret: "Tài khoản để đổi thử" | "Account for the trial";

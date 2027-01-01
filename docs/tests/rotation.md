@@ -51,3 +51,28 @@ Written before the driver. Unit tests are in `crates/sv-rotate/src/drivers/postg
 | 38 | The connection is lost after the statement was sent, or the server ends the session: unknown, both values are kept, and the run ends with the right one | unit `only_an_error_of_the_server_proves_no_change`; real `network_lost` |
 | 39 | No connection before the statement: nothing is changed, the problem is "unreachable" | real `network_lost` (first part) |
 | 40 | Old data: services and links of SQL Server stay as they are; no stored record changes its form | the tests of cases 1 to 28 |
+
+## Active Directory
+
+Unit tests are in `crates/sv-rotate/src/drivers/ad_tests.rs`; the cases marked "real run" are lines of `crates/sv-rotate/examples/real_ad.rs` against a Samba AD DC in a container (`docs/rotation.md`).
+
+| # | Case | Status |
+|---|------|--------|
+| A1 | An account name with star, brackets, backslash, NUL or unicode changes nothing in the search filter | unit `attack_a_name_cannot_change_the_search_filter` |
+| A2 | An empty name, a name with control characters, a name with a domain before a backslash: refused, no search | unit `empty_and_unreadable_names_are_refused` |
+| A3 | The filter finds by sAMAccountName and by userPrincipalName; two entries are refused | unit `the_filter_and_the_bind_name`; real run "strange names" |
+| A4 | A userPrincipalName whose first part is not the sAMAccountName is refused (one account, one owner) | unit `attack_a_second_spelling_of_an_account_is_refused` |
+| A4b | `app`, `APP` and `app@domain` have one key, `a b` and `ab` two: a second secret, or two users in turn, for one account is refused | unit `attack_every_spelling_of_an_account_has_one_key` |
+| A4c | All steps before the modify and the modify end before the engine stops waiting for a late change | unit `the_steps_before_the_change_end_before_the_engine_stops_waiting` |
+| A5 | unicodePwd is the quoted password in UTF-16LE | unit `the_password_value_is_quoted_utf16` |
+| A6 | krbtgt, RID 500, 501, 502, computers, managed service accounts, adminCount, each protected group by SID (direct, nested, primary group), the rotation account, the deny list: never changed | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" |
+| A7 | What cannot be read (no account flags, no state, no group list, a bad SID) is refused | unit `what_cannot_be_read_is_refused` |
+| A8 | Disabled, locked, expired, smart card required, may not change its password: refused | unit `an_account_that_cannot_be_used_is_refused` |
+| A9 | Only "data 52e" says that a password is wrong; an unknown answer of a bind decides nothing; an empty password is never sent | unit `only_one_answer_says_the_password_is_wrong` |
+| A10 | A definite refusal of the change is "not applied", every other answer and a lost connection are "unknown" | unit `an_answer_that_proves_nothing_is_unknown`; real run "connection cut after the modify" |
+| A11 | Wrong certificate: ends before any bind | real run "wrong certificate" |
+| A12 | The rotation account has no right to reset: `missing_right`, the old password stays | real run "right missing" |
+| A13 | Twice and two at once: as for the other kinds, the engine holds one run per secret (case 7) | engine, unchanged |
+| A14 | Old data: a stored service of another kind is not touched; Active Directory rows did not exist before | no migration |
+| A15 | No connection: nothing is sent, `unreachable` | real run "no connection" |
+| A16 | Check, trial, rotate now, one account and two in turn with the engine of the vault; the former password is accepted or refused afterwards (say which) | real run |

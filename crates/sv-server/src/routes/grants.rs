@@ -9,6 +9,7 @@ use crate::withdrawals::{settle, taking};
 use crate::{identity, people};
 use axum::response::Response;
 use std::sync::Arc;
+use sv_core::Context;
 use sv_types::{Grant, GrantInput, SubjectKind, SystemRole};
 
 const MANAGERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
@@ -113,19 +114,23 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let _turn = app.accounts();
+    remove(app, &req.ctx, req.param("id"))?;
+    done()
+}
+
+/// Call it with the turn of the accounts (`App::accounts`) in hand.
+pub(super) fn remove(app: &App, ctx: &Context, id: &str) -> Result<(), Fail> {
     settle(app)?;
-    let id = req.param("id");
-    let old = app.vault.list_grants(&req.ctx)?;
+    let old = app.vault.list_grants(ctx)?;
     let old = old.into_iter().find(|g| g.id == id);
     if let Some(old) = &old {
-        keep_with_grant(app, &req.ctx, old, None, "grant.delete")?;
+        keep_with_grant(app, ctx, old, None, "grant.delete")?;
     }
     match old.filter(|g| g.system_role.is_some()) {
         Some(old) => taking(app, old.subject_kind, &[&old.subject], || {
-            app.vault.delete_grant(&req.ctx, id)?;
+            app.vault.delete_grant(ctx, id)?;
             people::role_taken(app, old.subject_kind, &old.subject)
-        })?,
-        None => app.vault.delete_grant(&req.ctx, id)?,
+        }),
+        None => Ok(app.vault.delete_grant(ctx, id)?),
     }
-    done()
 }

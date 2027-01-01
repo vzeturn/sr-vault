@@ -23,6 +23,8 @@ pub struct Store {
     pub machines: Vec<Machine>,
     pub approvals: Vec<Approval>,
     pub grants: Vec<Grant>,
+    pub reviews: Vec<Review>,
+    pub review_days: u32,
     pub accounts: Vec<LocalAccount>,
     pub audit: Vec<AuditRecord>,
     pub backups: Vec<BackupInfo>,
@@ -281,6 +283,8 @@ impl Store {
                 super::machines::machines(now)
             },
             approvals: if empty { vec![] } else { approvals(now) },
+            reviews: vec![],
+            review_days: 90,
             grants: if empty { vec![] } else { grants(now) },
             accounts: if empty { vec![] } else { accounts(now) },
             audit: if empty { vec![] } else { audit(now) },
