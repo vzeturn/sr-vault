@@ -308,8 +308,8 @@ pub(crate) fn ask_person(
         };
         if !password_fits(name.trim(), &first) {
             wrong = l.t(
-                "! Mật khẩu quá ngắn hoặc chứa tên đăng nhập. ",
-                "! The password is too short or holds the sign-in name. ",
+                "! Mật khẩu quá ngắn, dễ đoán hoặc chứa tên đăng nhập. ",
+                "! The password is too short, easy to guess or holds the sign-in name. ",
             );
             continue;
         }
@@ -332,7 +332,7 @@ fn password_fits(name: &str, password: &str) -> bool {
         let lower = Zeroizing::new(password.to_lowercase());
         lower.contains(&name.to_ascii_lowercase())
     };
-    password.chars().count() >= 14 && !holds
+    password.chars().count() >= 14 && !holds && !sv_types::password::easy_to_guess(password)
 }
 
 /// A step that needs the shares, a name and a new password, and what is its own in it.
