@@ -85,7 +85,7 @@ Unit tests are in `crates/sv-rotate/src/drivers/mysql_tests.rs` and `mysql_wire_
 |---|------|--------|
 | M1 | A name or password with quotes, backslash (with and without NO_BACKSLASH_ESCAPES), NUL or unicode cannot leave its quotes; NUL is refused | unit `attack_a_value_cannot_leave_its_quotes` |
 | M2 | An account is `user@host` or `'user'@'host'`; empty user or host, control signs, text after the quotes: refused; one user with two hosts has one owner | unit `an_account_is_user_and_host` |
-| M3 | root, the accounts of the server, anonymous accounts, SUPER, SYSTEM_USER, ALL, grant option on `*.*`, PROXY, also through roles, the rotation account, the deny list, plugins that are no password plugin: never changed | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" |
+| M3 | root, the accounts of the server, anonymous accounts, SUPER, SYSTEM_USER, CREATE USER, ROLE_ADMIN, ALL, grant option or writing on `*.*`, writing in `mysql`, PROXY, also through roles, the rotation account, the deny list, plugins that are no password plugin: never changed | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" |
 | M4 | What cannot be read (grant line, plugin, lock state) is refused | unit `what_cannot_be_read_is_refused` |
 | M5 | A server without TLS: refused, not one byte of the client is sent | unit `attack_no_tls_means_nothing_is_sent`; real run "no TLS on the server refused" |
 | M6 | A wrong certificate: the sign-in (user name, password or hash) is not sent | unit `attack_a_wrong_certificate_gets_no_sign_in`; real run "wrong certificate" |
@@ -101,3 +101,6 @@ Unit tests are in `crates/sv-rotate/src/drivers/mysql_tests.rs` and `mysql_wire_
 | M16 | No connection: nothing is sent, `unreachable` | real run "no connection" |
 | M17 | Check, trial, change, new accepted, old refused, two accounts in turn, strange names | real run |
 | M18 | Password rules of the server that the password of the vault may not meet are told by the check; a server that would force the clear password into a log is refused | unit `password_rules_are_told` (no server with a password check plugin was run) |
+| M19 | An answer comes after its time limit: the connection is broken, the late answer is not taken for the one of the next question, the ALTER is not sent on it | unit `attack_a_late_answer_is_not_taken_for_the_next_one` |
+| M20 | The account holds a second password: refused, because the old one would stay valid | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" (MySQL) |
+| M21 | The questions before the change take over 20 s together: "not applied", nothing was sent | no test: read in the code only |

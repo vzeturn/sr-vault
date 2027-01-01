@@ -457,6 +457,8 @@ async fn protected(run: &Run, mariadb: bool) {
         cases.push(("sock", "denied_account"));
     } else {
         cases.push(("mysql.sys@localhost", "denied_account"));
+        cases.push(("sysuser", "privileged_account"));
+        cases.push(("second", "denied_account"));
     }
     let mut good = true;
     for (account, code) in cases {
@@ -469,7 +471,7 @@ async fn protected(run: &Run, mariadb: bool) {
     run.out.result(
         "protected account refused",
         good,
-        "built-in, high rights (also through a role), the rotation account, deny list, locked",
+        "built-in, high rights (also through a role), the rotation account, deny list, locked, a second password",
     );
 }
 

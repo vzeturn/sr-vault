@@ -238,3 +238,39 @@ fn what_the_two_plugins_compute() {
     assert_eq!(scramble(CACHING_SHA2, MADE_UP, b"n").unwrap().len(), 32);
     assert!(scramble("mysql_clear_password", MADE_UP, b"n").is_none());
 }
+
+/// A server that answers the first statement with `first`. Gives what the client sent in all.
+async fn after(first: &[u8], limit: Duration) -> (Result<Vec<Row>, QueryError>, usize, usize) {
+    let (ours, mut theirs) = tokio::io::duplex(256 * 1024);
+    let mut conn = Conn::new(ours, String::new());
+    theirs.write_all(first).await.unwrap();
+    tokio::time::timeout(limit, conn.query("SHOW REPLICA STATUS"))
+        .await
+        .ok();
+    // The late answer comes now.
+    theirs
+        .write_all(&packet(1, b"\xff\xcb\x04#42000no right"))
+        .await
+        .unwrap();
+    let second = conn.query("ALTER USER x").await;
+    drop(conn);
+    let mut sent = Vec::new();
+    theirs.read_to_end(&mut sent).await.unwrap();
+    let alters = sent.windows(5).filter(|w| w == b"ALTER").count();
+    (second, alters, sent.len())
+}
+
+#[tokio::test]
+async fn attack_a_late_answer_is_not_taken_for_the_next_one() {
+    // No answer in time; a first packet that breaks off; a column count without columns.
+    for first in [&[][..], &[9, 0, 0, 1][..], &packet(1, &[1])[..]] {
+        let (second, alters, sent) = after(first, Duration::from_millis(50)).await;
+        assert!(matches!(second, Err(QueryError::Lost(_))), "{first:?}");
+        assert!(alters == 0 && sent > 0, "{first:?}");
+    }
+    // An error that came whole leaves the connection as it was.
+    let whole = packet(1, b"\xff\xcb\x04#42000no right");
+    let (second, alters, _) = after(&whole, Duration::from_secs(5)).await;
+    assert!(matches!(second, Err(QueryError::Server { code: 1227, .. })));
+    assert_eq!(alters, 1);
+}

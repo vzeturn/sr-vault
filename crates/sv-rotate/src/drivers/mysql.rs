@@ -13,10 +13,15 @@ use crate::secret::Login;
 use crate::tls;
 use async_trait::async_trait;
 use std::collections::BTreeSet;
+use std::time::Duration;
 use sv_types::{DiscoveredAccount, RotationPrecheck, TimeMs};
+use zeroize::Zeroizing;
 
 /// More roles behind one account than any set-up has.
 const MAX_ROLES: usize = 64;
+/// For all reading before the change. With the sign-in and the change itself it stays below the time
+/// that the engine waits for a late change.
+const BEFORE_CHANGE: Duration = Duration::from_secs(20);
 
 pub struct MysqlDriver {
     deny: DenyList,
@@ -31,6 +36,7 @@ struct Found {
     locked: bool,
     expired: bool,
     several_ways: bool,
+    second_password: bool,
     high: bool,
 }
 
@@ -188,6 +194,7 @@ impl MysqlDriver {
             plugin => plugin,
         };
         let (locked, expired, several_ways) = (flag(1)?, flag(2)?, flag(3)?);
+        let second_password = flag(4)?;
         let high = self.high(conn, server, &meant.user, &host).await?;
         Ok(Some(Found {
             user: meant.user.clone(),
@@ -196,6 +203,7 @@ impl MysqlDriver {
             locked,
             expired,
             several_ways,
+            second_password,
             high,
         }))
     }
@@ -206,16 +214,18 @@ impl MysqlDriver {
     }
 
     /// A replica, where the rotation account is allowed to see that. Without that right only
-    /// read_only tells.
-    async fn replica(&self, conn: &mut Conn, server: &Server) -> bool {
+    /// read_only tells. No answer at all is an error: nothing is changed then.
+    async fn replica(&self, conn: &mut Conn, server: &Server) -> Result<bool, DriverError> {
         let statement = if server.mariadb {
             sql::REPLICA
         } else {
             sql::REPLICA_MYSQL
         };
-        self.rows(conn, statement)
-            .await
-            .is_ok_and(|rows| !rows.is_empty())
+        match self.rows(conn, statement).await {
+            Ok(rows) => Ok(!rows.is_empty()),
+            Err(e) if e.code == "missing_right" => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// May the rotation account change this one? The first reason against it.
@@ -241,7 +251,8 @@ impl MysqlDriver {
                 "the rotation account changes its own password only in its own rotation",
             ));
         }
-        if found.plugin != NATIVE && found.plugin != CACHING_SHA2 {
+        // MariaDB gets the hash of mysql_native_password, which would change the plugin of others.
+        if found.plugin != NATIVE && (server.mariadb || found.plugin != CACHING_SHA2) {
             return Err(denied(
                 "this account does not sign in with caching_sha2_password or \
                  mysql_native_password",
@@ -253,11 +264,18 @@ impl MysqlDriver {
                  others",
             ));
         }
+        if found.second_password {
+            return Err(denied(
+                "this account still has a second password (RETAIN CURRENT PASSWORD), which a new one \
+                 would not end: run ALTER USER ... DISCARD OLD PASSWORD first",
+            ));
+        }
         if found.high {
             return Err(DriverError::refused(
                 "privileged_account",
-                "accounts with SUPER, SYSTEM_USER, every right or the right to hand rights on, \
-                 themselves or through a role, are never changed",
+                "accounts with SUPER, SYSTEM_USER, every right, the right to make accounts, to hand \
+                 rights on or to write in every schema or in the schema mysql, themselves or \
+                 through a role, are never changed",
             ));
         }
         if !right {
@@ -303,7 +321,7 @@ impl MysqlDriver {
                 ));
             }
         }
-        let replica = self.replica(conn, &server).await;
+        let replica = self.replica(conn, &server).await?;
         if let Err(e) = self.allow(&server, right, replica, found) {
             out.right_present = (e.code == "missing_right").then_some(false);
             return Err(e);
@@ -341,21 +359,35 @@ impl MysqlDriver {
         seen
     }
 
+    /// The statement of the change. Everything is read again just before it: what the check saw may
+    /// be old.
+    async fn prepare(
+        &self,
+        conn: &mut Conn,
+        meant: &Account,
+        change: &Change<'_>,
+    ) -> Result<Zeroizing<String>, DriverError> {
+        let server = self.server(conn).await?;
+        let variables = sql::variables(&self.rows(conn, sql::VARIABLES).await?)?;
+        let right = self.may_change(conn).await?;
+        let found = self.find(conn, &server, meant).await?;
+        let replica = self.replica(conn, &server).await?;
+        let found = self.allow(&server, right, replica, found)?;
+        let form: Form = sql::form(server.mariadb, &variables)?;
+        server.alter(&found.user, &found.host, &found.plugin, form, change.new)
+    }
+
     async fn change(
         &self,
         conn: &mut Conn,
         meant: &Account,
         change: &Change<'_>,
     ) -> Result<(), DriverError> {
-        // Read again just before the change: what the check saw may be old.
-        let server = self.server(conn).await?;
-        let variables = sql::variables(&self.rows(conn, sql::VARIABLES).await?)?;
-        let right = self.may_change(conn).await?;
-        let found = self.find(conn, &server, meant).await?;
-        let replica = self.replica(conn, &server).await;
-        let found = self.allow(&server, right, replica, found)?;
-        let form: Form = sql::form(server.mariadb, &variables)?;
-        let statement = server.alter(&found.user, &found.host, &found.plugin, form, change.new)?;
+        let statement = tokio::time::timeout(BEFORE_CHANGE, self.prepare(conn, meant, change))
+            .await
+            .map_err(|_| {
+                DriverError::unreachable("the server is too slow: nothing was changed")
+            })??;
         // From here on only an answer of the server proves that nothing was changed. The text of
         // the server is dropped: it can repeat a piece of the statement.
         match tokio::time::timeout(self.timeouts.command, conn.query(&statement)).await {
@@ -380,10 +412,6 @@ impl MysqlDriver {
     ) -> Result<Vec<DiscoveredAccount>, DriverError> {
         let server = self.server(conn).await?;
         let high = self.rows(conn, sql::HIGH).await?;
-        let high = high
-            .iter()
-            .map(|r| sql::account(cell(r, 0)?))
-            .collect::<Result<Vec<_>, _>>()?;
         let all = if server.mariadb {
             sql::ALL_MARIADB
         } else {
@@ -397,9 +425,9 @@ impl MysqlDriver {
                 continue;
             }
             let plugin = row.get(3).cloned().flatten().unwrap_or_default();
-            let privileged = high
-                .iter()
-                .any(|a| a.user == user && a.host.as_deref() == Some(host));
+            // The server writes the name between quotes as it is, without marking a quote inside.
+            let grantee = format!("'{user}'@'{host}'");
+            let privileged = high.iter().any(|r| cell(r, 0).is_ok_and(|g| g == grantee));
             out.push(DiscoveredAccount {
                 instance: target.instance.clone(),
                 name: format!("{user}@{host}"),

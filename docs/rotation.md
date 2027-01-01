@@ -235,20 +235,21 @@ rm -rf "$dir"
 
 ## MySQL and MariaDB
 
-MySQL 8.0 and later and MariaDB 10.4 and later are accepted. A separate rotation account changes the passwords; an account that changes its own password is not offered. The guide on the service form shows the statements.
+MySQL 8.0.22 and later and MariaDB 10.4 and later are accepted (older 8.0 servers do not know `SHOW REPLICA STATUS`). A separate rotation account changes the passwords; an account that changes its own password is not offered. The guide on the service form shows the statements.
 
 **Why an own protocol client.** `mysql_async` 0.37 builds its own TLS configuration: it takes no `rustls` configuration or verifier of ours, no fingerprint to hold the certificate against, and no stream on which TLS is already done. Using it would have meant a second, weaker way of trusting a server. So `drivers/mysql_wire.rs` speaks the small part of the protocol that is needed: greeting, request for TLS, `mysql_native_password` and `caching_sha2_password` (the full exchange only inside TLS), and `COM_QUERY` with OK, ERR and text rows. Packets, columns, rows and the whole answer are bounded. The digests come from `aws-lc-rs`.
 
 - **TLS only, checked.** A server that does not offer TLS gets not one byte. The certificate is held against the trusted fingerprint or CA before any sign-in data is sent.
 - **One statement, one account.** `ALTER USER 'user'@'host'`. An account is written as `user` or `user@host` (split at the last `@`). A name that exists with several hosts must be given with its host. The session sets its own character set and `sql_mode` before it quotes anything.
 - **Least right of the rotation account:** `CREATE USER ON *.*` plus `SELECT ON mysql.*`. `CREATE USER` is the smaller of the two ways; `UPDATE` on `mysql.*` would also allow to write the grant tables. `CREATE USER` is still much: it can change, create and drop accounts. The driver refuses to touch high accounts, the server itself does not everywhere. `SELECT` on `mysql.*` shows the password hashes of all accounts.
-- **Never changed:** `root` at any host, the accounts the server ships with, anonymous accounts, the deny list, the rotation account itself, accounts with `SUPER`, `SYSTEM_USER` or all rights with grant option on `*.*` (also through roles), locked accounts, and accounts whose sign-in is not `mysql_native_password` or `caching_sha2_password` (socket, LDAP, PAM, `ed25519`, a second way of signing in).
+- **Never changed:** `root` at any host, the accounts the server ships with, anonymous accounts, the deny list, the rotation account itself, accounts with high rights (`SUPER`, `SYSTEM_USER`, `CREATE USER`, `ROLE_ADMIN`, grant option or writing on `*.*`, writing in the `mysql` database; also through roles), locked accounts, accounts that hold a second password (MySQL `RETAIN CURRENT PASSWORD`: the old one would stay valid after a rotation), and accounts whose sign-in is not `mysql_native_password` or `caching_sha2_password` (socket, LDAP, PAM, `ed25519`, a second way of signing in).
 - **One owner per user name.** The vault holds `user@host1` and `user@host2` as one account, so two secrets cannot own them.
 - **The password in the logs of the server.**
   - MariaDB writes a statement as it came, so the vault sends the hash only (`IDENTIFIED BY PASSWORD '*...'`). With a password check plugin and `strict_password_validation=ON` MariaDB takes no hash: the clear password is sent only if `general_log`, `slow_query_log` and `log_bin` are all off, else the change is refused (`password_policy`).
   - MySQL takes the password in the statement and removes it from the general log and the binary log itself. With `log_raw=ON` and the general log on it would not, and the change is refused.
   - A statement kept elsewhere (an audit plugin, a proxy between the vault and the server) is outside of what the vault can see.
 - **Replica and read-only.** A server with `read_only` on is refused, and one that names a source in `SHOW REPLICA STATUS` if the rotation account may ask that. Without that right a replica that is not read-only is not recognised.
+- **Time.** Everything before the `ALTER` has 20 s in all; over it nothing was sent and the rotation is "not applied". A connection whose answer was late or lost is never used again, so a late answer is not taken for the next one.
 - **A lost answer.** After the `ALTER` was sent, a lost connection or a time-out means unknown: both passwords are kept. MariaDB is told to give up after 25 s. MySQL has no such limit for `ALTER USER`; only the wait for a lock is limited (20 s).
 
 ### Proof against real servers

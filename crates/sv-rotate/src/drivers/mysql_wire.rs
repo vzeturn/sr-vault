@@ -277,15 +277,39 @@ pub fn scramble(plugin: &str, password: &str, nonce: &[u8]) -> Option<Zeroizing<
 }
 
 /// One signed-in connection.
-pub struct Conn {
-    stream: TlsStream<TcpStream>,
+pub struct Conn<S = TlsStream<TcpStream>> {
+    stream: S,
     /// Protocol and cipher.
     pub encryption: String,
+    /// An answer was not read to its end: what comes next could be taken for the answer to another
+    /// statement. Nothing more is sent.
+    broken: bool,
 }
 
-impl Conn {
-    /// Sends one statement and reads its whole answer. The caller puts a time limit around it.
+impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
+    fn new(stream: S, encryption: String) -> Self {
+        Self {
+            stream,
+            encryption,
+            broken: false,
+        }
+    }
+
+    /// Sends one statement and reads its whole answer. The caller puts a time limit around it; when
+    /// that ends the reading half way, the connection stays broken.
     pub async fn query(&mut self, statement: &str) -> Result<Vec<Row>, QueryError> {
+        if self.broken {
+            return Err(QueryError::Lost(
+                "an earlier answer was not read to its end; nothing was sent".into(),
+            ));
+        }
+        self.broken = true;
+        let answer = self.ask(statement).await;
+        self.broken = matches!(answer, Err(QueryError::Lost(_)));
+        answer
+    }
+
+    async fn ask(&mut self, statement: &str) -> Result<Vec<Row>, QueryError> {
         let lost = |e: DriverError| QueryError::Lost(e.message);
         let mut command = Zeroizing::new(Vec::with_capacity(statement.len() + 1));
         command.push(0x03);
@@ -366,7 +390,7 @@ pub async fn connect(
         let encryption = tls::session_text(&stream);
         authenticate(&mut stream, &greeting, user, password, &scrub).await?;
         mark::accepted();
-        Ok(Conn { stream, encryption })
+        Ok(Conn::new(stream, encryption))
     };
     tokio::time::timeout(limit, sign_in)
         .await

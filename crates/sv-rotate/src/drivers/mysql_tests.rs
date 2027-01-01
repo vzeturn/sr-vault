@@ -29,6 +29,7 @@ fn found(user: &str) -> Found {
         locked: false,
         expired: false,
         several_ways: false,
+        second_password: false,
         high: false,
     }
 }
@@ -160,7 +161,13 @@ fn attack_protected_accounts_are_never_changed() {
 
     for high in [
         "GRANT SUPER ON *.* TO `a`@`%`",
-        "GRANT SELECT, SYSTEM_USER ON *.* TO `a`@`%`",
+        // The line as MySQL sends it: no blank between dynamic rights.
+        "GRANT CONNECTION_ADMIN,SYSTEM_USER ON *.* TO `a`@`%`",
+        "GRANT ROLE_ADMIN ON *.* TO `a`@`%`",
+        "GRANT SELECT, CREATE USER ON *.* TO `a`@`%`",
+        "GRANT SELECT, INSERT, UPDATE ON *.* TO `a`@`%`",
+        "GRANT UPDATE ON `mysql`.* TO `a`@`%`",
+        "GRANT INSERT ON `mysql`.`global_priv` TO `a`@`%`",
         "GRANT ALL PRIVILEGES ON *.* TO `a`@`%` WITH GRANT OPTION",
         "GRANT SELECT ON *.* TO `a`@`%` WITH GRANT OPTION",
         "GRANT PROXY ON ''@'' TO `a`@`%` WITH GRANT OPTION",
@@ -169,7 +176,9 @@ fn attack_protected_accounts_are_never_changed() {
     }
     for low in [
         "GRANT USAGE ON *.* TO `a`@`%` IDENTIFIED BY PASSWORD '*0000'",
-        "GRANT SELECT, CREATE USER ON *.* TO `a`@`%`",
+        "GRANT SELECT, PROCESS ON *.* TO `a`@`%`",
+        "GRANT SELECT ON `mysql`.* TO `a`@`%`",
+        "GRANT CONNECTION_ADMIN,BACKUP_ADMIN ON *.* TO `a`@`%`",
         "GRANT ALL PRIVILEGES ON `shop`.* TO `a`@`%` WITH GRANT OPTION",
         "SET DEFAULT ROLE `r` FOR `a`@`%`",
     ] {
@@ -226,6 +235,7 @@ fn attack_protected_accounts_are_never_changed() {
         (with(|f| f.plugin = "ed25519".into()), "denied_account"),
         (with(|f| f.plugin = String::new()), "denied_account"),
         (with(|f| f.several_ways = true), "denied_account"),
+        (with(|f| f.second_password = true), "denied_account"),
         (with(|f| f.high = true), "privileged_account"),
         (with(|f| f.locked = true), "account_disabled"),
     ] {
@@ -240,9 +250,14 @@ fn attack_protected_accounts_are_never_changed() {
         Some("read_only")
     );
     let mut read_only = server(true);
-    read_only.read_only = true;
+    // The change would move this account to another plugin there.
     assert_eq!(
         refused(&read_only, true, false, Some(found("app"))),
+        Some("denied_account")
+    );
+    read_only.read_only = true;
+    assert_eq!(
+        refused(&read_only, true, false, with(|f| f.plugin = NATIVE.into())),
         Some("read_only")
     );
 }

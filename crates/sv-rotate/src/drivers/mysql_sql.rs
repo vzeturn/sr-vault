@@ -37,7 +37,8 @@ pub const ALL_MARIADB: &str = "SELECT User, Host, \
      FROM mysql.global_priv WHERE COALESCE(JSON_VALUE(Priv, '$.is_role'), 0) = 0 \
      ORDER BY User, Host LIMIT 10000";
 pub const HIGH: &str = "SELECT DISTINCT GRANTEE FROM information_schema.USER_PRIVILEGES \
-     WHERE PRIVILEGE_TYPE IN ('SUPER', 'SYSTEM_USER') OR IS_GRANTABLE = 'YES'";
+     WHERE PRIVILEGE_TYPE IN ('SUPER', 'SYSTEM_USER', 'CREATE USER', 'ROLE_ADMIN', 'INSERT', \
+     'UPDATE', 'DELETE') OR IS_GRANTABLE = 'YES'";
 
 /// A string literal. The session says whether a backslash escapes (the default) or is an ordinary
 /// sign (NO_BACKSLASH_ESCAPES).
@@ -214,7 +215,8 @@ impl Server {
         })
     }
 
-    /// plugin, locked (Y/N), password expired (Y/N), more than one way to sign in (Y/N).
+    /// plugin, locked, password expired, more than one way to sign in, a second password that MySQL
+    /// keeps (RETAIN CURRENT PASSWORD); Y or N each.
     pub fn detail(&self, user: &str, host: &str) -> Result<String, DriverError> {
         let (user, host) = (self.literal(user)?, self.literal(host)?);
         let (user, host) = (user.as_str(), host.as_str());
@@ -223,12 +225,14 @@ impl Server {
                 "SELECT COALESCE(JSON_VALUE(Priv, '$.plugin'), ''), \
                  IF(JSON_VALUE(Priv, '$.account_locked'), 'Y', 'N'), \
                  IF(JSON_VALUE(Priv, '$.password_last_changed') = 0, 'Y', 'N'), \
-                 IF(JSON_EXISTS(Priv, '$.auth_or'), 'Y', 'N') \
+                 IF(JSON_EXISTS(Priv, '$.auth_or'), 'Y', 'N'), 'N' \
                  FROM mysql.global_priv WHERE User = {user} AND Host = {host}"
             )
         } else {
             format!(
-                "SELECT plugin, account_locked, password_expired, 'N' FROM mysql.user \
+                "SELECT plugin, account_locked, password_expired, 'N', \
+                 IF(JSON_EXTRACT(User_attributes, '$.additional_password') IS NULL, 'N', 'Y') \
+                 FROM mysql.user \
                  WHERE User = {user} AND Host = {host}"
             )
         })
@@ -403,6 +407,8 @@ pub enum Grant {
         global: bool,
         /// On the schema that holds the accounts.
         system_schema: bool,
+        /// On that schema or something in it.
+        system_table: bool,
         grant_option: bool,
     },
     Proxy,
@@ -439,31 +445,37 @@ pub fn grant(line: &str) -> Result<Grant, DriverError> {
     }
     let (rights, object) = rest.split_once(" ON ").ok_or_else(unreadable)?;
     Ok(Grant::Rights {
-        rights: rights.split(", ").map(str::to_ascii_uppercase).collect(),
+        // MySQL puts no blank between its dynamic rights: "CONNECTION_ADMIN,SYSTEM_USER".
+        rights: rights
+            .split(',')
+            .map(|r| r.trim().to_ascii_uppercase())
+            .collect(),
         global: object.starts_with("*.* "),
         system_schema: object.starts_with("`mysql`.* "),
+        system_table: object.starts_with("`mysql`."),
         grant_option: line.ends_with(" WITH GRANT OPTION") || line.contains(" WITH GRANT OPTION "),
     })
 }
 
-/// SUPER, SYSTEM_USER, everything, the right to hand rights on, or the right to act as another.
+/// SUPER, SYSTEM_USER, everything, the right to hand rights on or to act as another, and every right
+/// that leads there: to make accounts or roles, or to write where the accounts stand.
 pub fn is_high(grant: &Grant) -> bool {
-    match grant {
-        Grant::Proxy => true,
-        Grant::Rights {
-            rights,
-            global: true,
-            grant_option,
-            ..
-        } => {
-            *grant_option
-                || rights
-                    .iter()
-                    .any(|r| matches!(r.as_str(), "SUPER" | "SYSTEM_USER" | "ALL PRIVILEGES"))
-        }
-        _ => false,
-    }
+    let Grant::Rights {
+        rights,
+        global,
+        system_table,
+        grant_option,
+        ..
+    } = grant
+    else {
+        return *grant == Grant::Proxy;
+    };
+    let any = |names: &[&str]| rights.iter().any(|r| names.contains(&r.as_str()));
+    let writes = any(&["ALL PRIVILEGES", "INSERT", "UPDATE", "DELETE"]);
+    *global && (*grant_option || writes || any(&HIGH_RIGHTS)) || *system_table && writes
 }
+
+const HIGH_RIGHTS: [&str; 4] = ["SUPER", "SYSTEM_USER", "CREATE USER", "ROLE_ADMIN"];
 
 /// May this account change passwords of others? CREATE USER is the smaller right; UPDATE on the
 /// schema `mysql` also does it and lets its holder give itself everything.
