@@ -18,7 +18,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use sv_core::{AuditEvent, Context, SecretRef};
-use sv_rotate::tls::{OPT_CA, TlsTrust, VERSIONS};
+use sv_rotate::tls::{OPT_CA, TlsTrust, VERSIONS, ca_subjects};
 use sv_types::*;
 
 const MANAGERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
@@ -378,7 +378,8 @@ fn trust(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         instance: input.instance.clone(),
         kind: row.driver.trust_kind(),
         fingerprint,
-        ca_subject: if ca_pem.is_some() { seen.issuer } else { None },
+        // Of the file, not of the server: this is what the second person decides about.
+        ca_subject: ca_pem.as_deref().and_then(ca_subjects),
         not_after: seen.not_after,
         confirmed_by: req.ctx.actor.display.clone(),
         confirmed_at: app.now(),

@@ -18,7 +18,7 @@ catalogue! {
     done: "Đã áp dụng thay đổi." | "The change is applied.";
     dropped: "Đã bỏ thay đổi đang chờ." | "The waiting change is dropped.";
     second_person: "Thay đổi cài đặt cần người thứ hai phê duyệt" | "Changes of settings need a second person";
-    second_hint: "Cần có một chủ sở hữu và thêm một chủ sở hữu hoặc quản trị viên là người khác. Tắt mục này cũng cần người thứ hai." | "An owner and one more owner or administrator, who are two people, are needed. Switching it off needs a second person too.";
+    second_hint: "Cần có một chủ sở hữu và thêm một chủ sở hữu hoặc quản trị viên là người khác. Tắt mục này cũng cần người thứ hai. Không áp dụng cho địa chỉ và chứng chỉ của kho, tự động mở kho, khôi phục bản sao lưu và xác nhận sau khôi phục: một người là đủ." | "An owner and one more owner or administrator, who are two people, are needed. Switching it off needs a second person too. Not covered: the address and certificate of the vault, automatic unseal, restoring a backup and what is confirmed after a recovery. One person is enough there.";
     sign_in: "Quy tắc đăng nhập" | "Sign-in rules";
     saml: "SAML" | "SAML";
     sso: "Đăng nhập một lần" | "Single sign-on";

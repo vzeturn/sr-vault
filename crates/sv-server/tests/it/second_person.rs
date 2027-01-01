@@ -114,6 +114,9 @@ async fn a_new_service_waits_with_its_trust() {
         .await
         .is(202)
         .json();
+    // The second person sees whose certificate the file is, not what the server shows.
+    let shown = held.to_string();
+    assert!(shown.contains("CN=rcgen self signed cert"), "{shown}");
     assert_eq!(eve.get(&one).await.is(200).json()["trust"], json!([]));
     w.admin.post(&decide(&held), &yes()).await.is(200);
     let now = eve.get(&one).await.is(200).json();

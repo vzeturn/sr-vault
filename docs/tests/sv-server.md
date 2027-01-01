@@ -756,4 +756,4 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - SP11 A put back that only waits is not recorded as done.
 - SP12 (A) A new address of a service needs a new check unless the person who asked is an owner; who approves does not count.
 
-Not covered by the switch: to delete a service, to probe or check one, the links and keys of Microsoft sign-in, rights and accounts (they have rules of their own).
+Not covered by the switch, one person is enough: the address and the certificate of the vault (ACME, CSR, import), automatic unseal, to restore a backup, to confirm or remove what a recovery switched off, to delete a service, to probe or check one, the links and keys of Microsoft sign-in, rights and accounts (they have rules of their own).

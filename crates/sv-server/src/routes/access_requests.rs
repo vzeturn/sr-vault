@@ -65,19 +65,21 @@ struct Kept {
 fn all(app: &App) -> Result<Vec<Kept>, Fail> {
     let now = app.now();
     let rows = app.vault.kv_list(COLLECTION, None, KEPT)?;
-    rows.iter()
-        .map(|row| {
-            let mut request: AccessRequest =
-                serde_json::from_slice(row.value.expose()).map_err(|_| Fail::internal())?;
-            if request.state == AccessState::Open && now >= request.requested_at + OPEN_FOR {
-                request.state = AccessState::Expired;
-            }
-            Ok(Kept {
-                request,
-                revision: row.revision,
-            })
+    let found = rows.iter().filter_map(|row| {
+        // One that this version cannot read does not hide the others.
+        let Ok(mut request) = serde_json::from_slice::<AccessRequest>(row.value.expose()) else {
+            tracing::error!(key = row.key, "a request for access cannot be read");
+            return None;
+        };
+        if request.state == AccessState::Open && now >= request.requested_at + OPEN_FOR {
+            request.state = AccessState::Expired;
+        }
+        Some(Kept {
+            request,
+            revision: row.revision,
         })
-        .collect()
+    });
+    Ok(found.collect())
 }
 
 fn find(app: &App, id: &str) -> Result<Kept, Fail> {
