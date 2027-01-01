@@ -33,7 +33,7 @@ fn ways() -> impl IntoView {
     view! {
         <section class="sheet">
             <h2>{t!(dev.ways)}</h2>
-            <ol>
+            <ol class="stack">
                 {way(k!(dev.way_token), k!(dev.way_token_when))}
                 {way(k!(dev.way_aws), k!(dev.way_aws_when))}
                 {way(k!(dev.way_secret), k!(dev.way_secret_when))}
@@ -68,6 +68,15 @@ fn made(lang: Lang, way: Way, origin: &str) -> Option<SecretSample> {
     })
 }
 
+/// The address in the code. The mock is served without TLS, which no sample takes.
+fn origin() -> String {
+    if cfg!(feature = "mock") {
+        "https://vault.corp.example".into()
+    } else {
+        browser::origin()
+    }
+}
+
 fn code() -> impl IntoView {
     let lang = RwSignal::new(Lang::CSharp);
     let way = RwSignal::new(Way::Rest);
@@ -96,7 +105,7 @@ fn code() -> impl IntoView {
             {segmented(k!(code.way), way, vec![(Way::Rest, k!(code.way_rest)), (Way::Aws, k!(code.way_aws))])}
             {move || {
                 let lang = lang.get();
-                made(lang, way.get(), &browser::origin())
+                made(lang, way.get(), &origin())
                     .map(|s| crate::pages::use_in_code::sample(lang, s))
             }}
             <h3>{t!(dev.cache)}</h3>
