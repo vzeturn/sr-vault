@@ -108,6 +108,7 @@ impl Req {
         Req {
             ctx: self.ctx.clone(),
             ip: self.ip,
+            peer: self.peer,
             who: self.who.clone(),
             method,
             uri: self.uri.clone(),
