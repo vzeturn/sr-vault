@@ -124,12 +124,22 @@ async fn main() {
         .trim_start_matches("ssh-");
     let own = inside(&format!(
         "ssh-keygen -lf /etc/ssh/ssh_host_{}_key.pub",
-        if kind.starts_with("ecdsa") { "ecdsa" } else { kind }
+        if kind.starts_with("ecdsa") {
+            "ecdsa"
+        } else {
+            kind
+        }
     ));
     let print = shown.fingerprint.split(' ').nth(1).unwrap();
-    check("the host key shown is the one of the server", own.contains(print));
+    check(
+        "the host key shown is the one of the server",
+        own.contains(print),
+    );
 
-    place.host_key = format!("{} SHA256:anotherServer", shown.fingerprint.split(' ').next().unwrap());
+    place.host_key = format!(
+        "{} SHA256:anotherServer",
+        shown.fingerprint.split(' ').next().unwrap()
+    );
     let refused = Remote::connect(&place, secret(), LIMIT).await.is_err();
     let tried = inside("grep -cE 'password|publickey' /var/log/sshd.log || true");
     check(
@@ -138,16 +148,29 @@ async fn main() {
     );
     place.host_key = shown.fingerprint.clone();
 
-    let remote = Remote::connect(&place, secret(), LIMIT).await.expect("sign in");
-    check("test file written and read back", remote.test(1).await == Ok(true));
-    check("new file", put(&remote, "a.bin", b"first").await == Ok(true));
-    check("the same again", put(&remote, "a.bin", b"first").await == Ok(true));
+    let remote = Remote::connect(&place, secret(), LIMIT)
+        .await
+        .expect("sign in");
+    check(
+        "test file written and read back",
+        remote.test(1).await == Ok(true),
+    );
+    check(
+        "new file",
+        put(&remote, "a.bin", b"first").await == Ok(true),
+    );
+    check(
+        "the same again",
+        put(&remote, "a.bin", b"first").await == Ok(true),
+    );
     let other = put(&remote, "a.bin", b"second").await;
     check(
         "never over a file with another content",
         other.is_err() && inside("cat /srv/sftp/in/a.bin") == "first",
     );
-    inside("echo kept > /srv/sftp/kept && ln -s /kept /srv/sftp/in/link.bin && chown -h sv-out /srv/sftp/in/link.bin");
+    inside(
+        "echo kept > /srv/sftp/kept && ln -s /kept /srv/sftp/in/link.bin && chown -h sv-out /srv/sftp/in/link.bin",
+    );
     let linked = put(&remote, "link.bin", b"evil").await;
     check(
         "a symlink at the target is not followed",
@@ -157,7 +180,9 @@ async fn main() {
     remote.close().await;
 
     place.directory = "full".into();
-    let remote = Remote::connect(&place, secret(), LIMIT).await.expect("sign in");
+    let remote = Remote::connect(&place, secret(), LIMIT)
+        .await
+        .expect("sign in");
     let full = put(&remote, "big.bin", &vec![7; 1 << 20]).await;
     println!("     {full:?}");
     check("a full disk is told", full.is_err());
@@ -165,13 +190,25 @@ async fn main() {
 
     let (seed, line) = sftp::new_key().expect("key");
     let (set, _) = docker(
-        &["exec", "-i", NAME, "sh", "-c", "cd ~sv-out && mkdir -p .ssh && cat > .ssh/authorized_keys && chown -R sv-out .ssh"],
+        &[
+            "exec",
+            "-i",
+            NAME,
+            "sh",
+            "-c",
+            "cd ~sv-out && mkdir -p .ssh && cat > .ssh/authorized_keys && chown -R sv-out .ssh",
+        ],
         Some(&format!("{line}\n")),
     );
     assert!(set, "the key was not set");
     place.directory = "in".into();
-    let remote = Remote::connect(&place, SignIn::Key(seed), LIMIT).await.expect("key sign in");
-    check("sign in with the key of the vault", remote.test(2).await == Ok(true));
+    let remote = Remote::connect(&place, SignIn::Key(seed), LIMIT)
+        .await
+        .expect("key sign in");
+    check(
+        "sign in with the key of the vault",
+        remote.test(2).await == Ok(true),
+    );
     remote.close().await;
     let files = inside("ls /srv/sftp/in");
     check(
