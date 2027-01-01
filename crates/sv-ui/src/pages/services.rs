@@ -114,13 +114,15 @@ pub fn list() -> impl IntoView {
 }
 
 /// The kinds that ran against a real server, with their usual port and newest tested version.
-const KINDS: [(RotationDriver, &str, &str, &str); 4] = [
+const KINDS: [(RotationDriver, &str, &str, &str); 5] = [
     (RotationDriver::Mssql, "mssql", "1433", "2022"),
     (RotationDriver::Postgres, "postgres", "5432", "17"),
     // MariaDB 11.4 ran too.
     (RotationDriver::Mysql, "mysql", "3306", "8.4"),
     // Samba 4.22 is what ran; Windows Server did not.
     (RotationDriver::ActiveDirectory, "ad", "636", "4.22"),
+    // Debian 13 and AlmaLinux 9 ran.
+    (RotationDriver::Linux, "linux", "22", "13"),
 ];
 
 /// The rotation account of PostgreSQL. No password is written here: psql asks for it.
@@ -141,6 +143,18 @@ const AD_SCRIPT: &str = "New-ADUser sr_rotate -Enabled $true -AccountPassword (R
     New-ADUser sr_trial -Path \"OU=Apps,DC=example,DC=test\" -Enabled $true \
     -AccountPassword (Read-Host -AsSecureString)\n\
     dsacls \"OU=Apps,DC=example,DC=test\" /I:S /G \"EXAMPLE\\sr_rotate:CA;Reset Password;user\"";
+
+/// The rotation account of a Linux server, as root on that server. `passwd` asks for the passwords; the
+/// names are examples. The last line shows the fingerprint to compare.
+const LINUX_SCRIPT: &str = r#"useradd -m -s /bin/sh sr_rotate && passwd sr_rotate
+useradd -m -s /bin/sh sr_trial && passwd sr_trial
+cat > /etc/sudoers.d/sr-rotate <<'END'
+Defaults!/usr/sbin/chpasswd !log_input
+sr_rotate ALL=(root) NOPASSWD: /usr/sbin/chpasswd "", /usr/bin/passwd -S *, \
+    /usr/bin/chage -i -l *, /usr/bin/sudo -n -l -U *
+END
+chmod 440 /etc/sudoers.d/sr-rotate && visudo -c
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"#;
 
 fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) -> impl IntoView {
     let first = old.as_ref().and_then(|s| s.instances.first().cloned());
@@ -277,6 +291,10 @@ fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) ->
                     <p class="hint">{t!(rot.ad_guide)}</p>
                     {code_block(Signal::derive(|| AD_SCRIPT.to_owned()), false)}
                 })}
+                {move || (kind.get() == RotationDriver::Linux).then(|| view! {
+                    <p class="hint">{t!(rot.linux_guide)}</p>
+                    {code_block(Signal::derive(|| LINUX_SCRIPT.to_owned()), false)}
+                })}
                 {problem(move || (tried.get() && !good()).then_some(k!(host_bad)))}
                 {problem(move || {
                     let same = admin.with(|a| a.is_empty() || trial.with(|b| a == b || b.is_empty()));
@@ -373,6 +391,8 @@ fn detail(
         seen.get().into_iter().map(|p| {
             let (instance, print) = (p.instance.clone(), p.fingerprint.clone());
             let other = instance.clone();
+            // A host key is confirmed by its fingerprint only; there is no CA to paste.
+            let by_key = p.kind == Some(TrustKind::HostKey);
             view! {
                 <dl class="facts">
                     <dt>{t!(host)}</dt><dd class="mono">{p.instance}</dd>
@@ -383,16 +403,20 @@ fn detail(
                 </dl>
                 {(!p.reachable).then(|| notice("bad", rotation_reason("unreachable")(crate::i18n::tx())))}
                 {p.reachable.then(|| view! {
-                    <p class="hint">{t!(rot.compare)}</p>
+                    <p class="hint">{if by_key { t!(rot.compare_key) } else { t!(rot.compare) }}</p>
                     <button type="button" class="btn dark" disabled=move || trusting.busy.get()
-                        on:click=move |_| confirm_trust(instance.clone(), print.clone())>{t!(rot.trust)}</button>
+                        on:click=move |_| confirm_trust(instance.clone(), print.clone())>
+                        {if by_key { t!(rot.trust_key) } else { t!(rot.trust) }}
+                    </button>
                 })}
-                <details class="more">
-                    <summary>{t!(rot.trust_ca)}</summary>
-                    {field("t-ca", k!(rot.ca_pem), ca).area(4).mono().view()}
-                    <button type="button" class="btn" disabled=move || trusting.busy.get() || ca.with(|c| c.trim().is_empty())
-                        on:click=move |_| confirm_trust(other.clone(), None)>{t!(rot.trust_ca)}</button>
-                </details>
+                {(!by_key).then(|| view! {
+                    <details class="more">
+                        <summary>{t!(rot.trust_ca)}</summary>
+                        {field("t-ca", k!(rot.ca_pem), ca).area(4).mono().view()}
+                        <button type="button" class="btn" disabled=move || trusting.busy.get() || ca.with(|c| c.trim().is_empty())
+                            on:click=move |_| confirm_trust(other.clone(), None)>{t!(rot.trust_ca)}</button>
+                    </details>
+                })}
             }
         }).collect_view()
     };
@@ -405,15 +429,18 @@ fn detail(
                 let edit = s.clone();
                 let trusted = !s.trust.is_empty();
                 let checked = s.last_check.is_some() && matches!(s.state, ServiceState::Prepared | ServiceState::Ready);
+                let by_key = s.driver.trust_kind() == TrustKind::HostKey;
                 view! {
                     <p><strong>{s.name}</strong>" "{state_tag(s.state)}</p>
                     <p class="mono">{s.instances.iter().map(address).collect::<Vec<_>>().join(", ")}</p>
                     {s.trust.into_iter().map(|x| view! {
                         <p class="hint">{t!(rot.trusted)}": "<span class="mono">{x.fingerprint.or(x.ca_subject).unwrap_or_default()}</span></p>
                     }).collect_view()}
-                    <p class="hint">{t!(rot.steps)}</p>
+                    <p class="hint">{if by_key { t!(rot.steps_key) } else { t!(rot.steps) }}</p>
                     <div class="actions">
-                        <button type="button" class="btn" disabled=move || probing.busy.get() on:click=move |_| probe()>{t!(rot.certificate)}</button>
+                        <button type="button" class="btn" disabled=move || probing.busy.get() on:click=move |_| probe()>
+                            {if by_key { t!(rot.host_key) } else { t!(rot.certificate) }}
+                        </button>
                         <button type="button" class="btn" disabled=move || !trusted || checking.busy.get() on:click=move |_| run("check")>{t!(rot.check)}</button>
                         <button type="button" class="btn" disabled=move || !checked || checking.busy.get() on:click=move |_| run("trial")>{t!(rot.trial)}</button>
                         {icon_text("btn", Icon::Edit, k!(rot.edit), move || {
