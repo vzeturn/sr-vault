@@ -73,6 +73,13 @@ tags!(
     }
 );
 dto!(
+    /// PUT /settings/auto-unseal: the TPM opens the vault after a restart, or only the shares do.
+    pub struct AutoUnsealChange {
+        on: bool,
+    }
+);
+
+dto!(
     /// GET /setup/progress, without a sign-in. After POST /setup/finish `open` is false and the rest is empty.
     pub struct SetupProgress {
         open: bool,

@@ -113,6 +113,14 @@ pub enum Request {
     Events {
         after: u64,
     },
+    /// Seals the root key of the vault with the TPM, see docs/adr/0009. Vault only. 64 hexadecimal digits.
+    SealRoot {
+        key: SecretText,
+    },
+    /// The way back. Vault only.
+    OpenRoot {
+        sealed: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +144,8 @@ pub enum Response {
     Free(bool),
     Bans(Vec<(IpAddr, u32)>),
     SetupCode(Option<SecretText>),
+    SealedRoot(String),
+    Root(SecretText),
     Events(Vec<Event>),
     Error {
         code: ErrorCode,
@@ -258,7 +268,14 @@ impl Request {
             (_, R::Status | R::Interfaces) => Verdict::Yes,
             // The code is shown to whoever sees the console; it works only until the first setup.
             (Role::Console, R::SetupCode | R::Login { .. } | R::UnlockData { .. }) => Verdict::Yes,
-            (Role::Console, R::Ban { .. } | R::Outbound { .. } | R::Events { .. }) => Verdict::No,
+            (
+                Role::Console,
+                R::Ban { .. }
+                | R::Outbound { .. }
+                | R::Events { .. }
+                | R::SealRoot { .. }
+                | R::OpenRoot { .. },
+            ) => Verdict::No,
             (Role::Console, _) if login => Verdict::Yes,
             (Role::Console, _) => Verdict::Login,
             (
@@ -287,6 +304,8 @@ impl Request {
                 | R::Restart
                 | R::SetClock { .. }
                 | R::PowerOff
+                | R::SealRoot { .. }
+                | R::OpenRoot { .. }
                 | R::Events { .. },
             ) => Verdict::Yes,
             (Role::Vault, _) => Verdict::No,

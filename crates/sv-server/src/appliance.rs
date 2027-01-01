@@ -18,7 +18,8 @@ use std::time::Duration;
 use sv_appliance::client::{Client, ClientError};
 use sv_appliance::config::Outbound;
 use sv_appliance::proto::{ErrorCode, Event, Request, Response};
-use sv_core::{AuditEvent, Context, KvOp, SecretBytes};
+use sv_appliance::secret::SecretText;
+use sv_core::{AuditEvent, AutoUnseal, AutoUnsealError, Context, KvOp, SecretBytes};
 use sv_types::{Outcome, Severity, Warning};
 use tokio::sync::watch;
 
@@ -34,6 +35,8 @@ const PAGE: usize = 500;
 const PAGES: usize = 40;
 const NAME_CHARS: usize = 64;
 const DETAIL_CHARS: usize = 256;
+/// Questions at the start whether the machine has a TPM, one second apart.
+const STATUS_TRIES: u32 = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Place {
@@ -94,6 +97,70 @@ impl Machine for Helper {
         let list = list.ok_or(MachineError::Refused)?;
         self.ask(&Request::Outbound { list })
     }
+}
+
+/// The root key of the vault, sealed by the TPM of the appliance (docs/adr/0009). The root helper does it: this process cannot use the TPM
+/// under a policy, and a seal made here would hold no register.
+pub struct TpmSeal {
+    socket: PathBuf,
+}
+
+impl TpmSeal {
+    /// None: the machine has no TPM, or its data partition opens with a key file.
+    #[must_use]
+    pub fn of(socket: PathBuf) -> Option<Self> {
+        // The helper can be starting again at the same moment. Without an answer the vault stays closed until the shares come.
+        for _ in 0..STATUS_TRIES {
+            match Client::connect(&socket).and_then(|mut c| c.call(&Request::Status)) {
+                Ok(Response::Status(s)) => return (s.data_key == "tpm").then_some(Self { socket }),
+                Ok(_) | Err(ClientError::Refused { .. } | ClientError::Protocol) => break,
+                Err(ClientError::Io(_)) => std::thread::sleep(Duration::from_secs(1)),
+            }
+        }
+        tracing::error!("the helper of the machine did not say whether there is a TPM");
+        None
+    }
+
+    fn ask(&self, request: &Request) -> Result<Response, AutoUnsealError> {
+        Client::connect(&self.socket)
+            .and_then(|mut c| c.call(request))
+            .map_err(|e| {
+                tracing::error!(error = %e, "the TPM did not seal or open the root key");
+                AutoUnsealError
+            })
+    }
+}
+
+impl AutoUnseal for TpmSeal {
+    fn seal(&self, root_key: &[u8]) -> Result<Vec<u8>, AutoUnsealError> {
+        let key = SecretText::new(sv_appliance::secret::hex(root_key));
+        match self.ask(&Request::SealRoot { key })? {
+            Response::SealedRoot(s) => Ok(s.into_bytes()),
+            _ => Err(AutoUnsealError),
+        }
+    }
+
+    fn unseal(&self, blob: &[u8]) -> Result<SecretBytes, AutoUnsealError> {
+        let sealed = String::from_utf8(blob.to_vec()).map_err(|_| AutoUnsealError)?;
+        match self.ask(&Request::OpenRoot { sealed })? {
+            Response::Root(key) => from_hex(key.expose()).ok_or(AutoUnsealError),
+            _ => Err(AutoUnsealError),
+        }
+    }
+}
+
+fn from_hex(text: &str) -> Option<SecretBytes> {
+    let digit = |b: &u8| {
+        char::from(*b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    };
+    let mut out = Vec::with_capacity(text.len() / 2);
+    for pair in text.as_bytes().chunks(2) {
+        let [high, low] = pair else { return None };
+        out.push((digit(high)? << 4) | digit(low)?);
+    }
+    Some(SecretBytes::new(out))
 }
 
 /// Why events were not taken over. It holds nothing of what the helper said.

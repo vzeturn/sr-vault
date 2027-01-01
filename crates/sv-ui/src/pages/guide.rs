@@ -230,6 +230,11 @@ pub fn setup() -> impl IntoView {
 fn setup_form(guide: Guide, out: RwSignal<Option<Vec<String>>>) -> impl IntoView {
     let counts = Counts::new();
     let auto = RwSignal::new(false);
+    let possible = Memo::new(move |_| {
+        app()
+            .status
+            .with(|s| s.as_ref().is_some_and(|s| s.auto_unseal_possible))
+    });
     let user = RwSignal::new("owner".to_owned());
     let (pass, again) = (RwSignal::new(String::new()), RwSignal::new(String::new()));
     let tried = RwSignal::new(false);
@@ -276,7 +281,7 @@ fn setup_form(guide: Guide, out: RwSignal<Option<Vec<String>>>) -> impl IntoView
                 <p class="lead">{t!(setup_text)}</p>
                 {step_code(guide, "setup-code", true)}
                 {counts.fields()}
-                {check("auto-unseal", k!(setup_auto), auto, Some(k!(setup_auto_hint)))}
+                {move || possible.get().then(|| check("auto-unseal", k!(setup_auto), auto, Some(k!(setup_auto_hint))))}
                 <h2>{t!(setup_owner)}</h2>
                 <p class="hint">{t!(setup_owner_hint)}</p>
                 {field("owner", k!(username), user).auto("username").required().view()}

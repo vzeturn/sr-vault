@@ -20,6 +20,8 @@ use sv_core::{AuditEvent, Context, Options, ShareOptions, Vault};
 use sv_types::{Grant, InitRequest, InitResult, Outcome, SubjectKind, SystemRole};
 use zeroize::Zeroizing;
 
+pub(crate) const NO_TPM: &str = "This machine has no TPM, so it cannot open the vault by itself.";
+
 pub fn vault_file(dir: &Path) -> PathBuf {
     dir.join("vault.redb")
 }
@@ -273,9 +275,7 @@ pub fn init(app: &App, ctx: &Context, ip: IpAddr, input: &InitRequest) -> Result
         ));
     }
     if input.auto_unseal && app.hooks.auto_unseal.is_none() {
-        return Err(Fail::invalid_because(
-            "This machine has no TPM, so it cannot open the vault by itself.",
-        ));
+        return Err(Fail::invalid_because(NO_TPM));
     }
     let password = Secret::new(input.owner_password.clone());
     try_owner(&app.hooks, &input.owner_username, password)?;

@@ -184,6 +184,9 @@ impl From<sv_core::Error> for Fail {
             E::Recovery => Self::recovery(),
             E::Limited => Self::rate_limited(std::time::Duration::from_secs(60)),
             E::Storage => Self::audit_unavailable(),
+            E::AutoUnseal => Self::conflict_because(
+                "The TPM of this machine did not do it. The shares still open the vault.",
+            ),
             // Never read as "there is none". The core says which one under /api/v1/recovery/unproven.
             E::Integrity => {
                 tracing::error!("a stored record is damaged or gone");

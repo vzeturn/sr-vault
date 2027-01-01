@@ -25,7 +25,7 @@ use zeroize::Zeroize;
 pub fn page() -> impl IntoView {
     view! {
         {page_head(k!(nav_system), k!(system_lead), ())}
-        {admin_only(|| view! { <div class="system">{on(Part::Update).then(update)}{on(Part::Backup).then(backup)}{on(Part::Restore).then(restore)}{on(Part::Rekey).then(rekey)}{seal()}</div> })}
+        {admin_only(|| view! { <div class="system">{on(Part::Update).then(update)}{on(Part::Backup).then(backup)}{on(Part::Restore).then(restore)}{on(Part::Rekey).then(rekey)}{auto_unseal()}{seal()}</div> })}
     }
 }
 
@@ -96,6 +96,66 @@ fn rekey_dialog(close: Callback<()>) -> impl IntoView {
             </div>
         },
     )
+}
+
+/// The TPM opens the vault after a restart, or the shares do. The owner decides, the others see it.
+fn auto_unseal() -> impl IntoView {
+    let asking = RwSignal::new(false);
+    let job = Job::new();
+    let state = Memo::new(move |_| {
+        app().status.with(|s| {
+            s.as_ref()
+                .map_or((false, false), |s| (s.auto_unseal, s.auto_unseal_possible))
+        })
+    });
+    let owner = app().has_role(&[SystemRole::Owner]);
+    let act = Callback::new(move |()| {
+        let on = !state.get_untracked().0;
+        job.run(
+            move || async move {
+                api::send::<_, Status>(Verb::Put, "/settings/auto-unseal", &AutoUnsealChange { on })
+                    .await
+            },
+            move |s| {
+                asking.set(false);
+                app().say(
+                    true,
+                    if s.auto_unseal {
+                        k!(live.auto_is_on)
+                    } else {
+                        k!(live.auto_is_off)
+                    },
+                );
+                app().learned(s);
+            },
+        );
+    });
+    view! {
+        <section class="sheet">
+            <h2>{t!(live.auto_head)}</h2>
+            <p>{move || match state.get() {
+                (true, _) => tx().live.auto_on,
+                (false, true) => tx().live.auto_off,
+                (false, false) => tx().live.auto_none,
+            }}</p>
+            {move || {
+                let (on, possible) = state.get();
+                let label = if on { k!(live.auto_stop) } else { k!(live.auto_start) };
+                (owner && (on || possible)).then(|| view! {
+                    <footer>{icon_text("btn", Icon::Key, label, move || asking.set(true))}</footer>
+                })
+            }}
+        </section>
+        {move || asking.get().then(|| {
+            let on = state.get_untracked().0;
+            let (title, text, yes) = if on {
+                (k!(live.auto_stop), k!(live.auto_stop_ask), k!(live.auto_stop))
+            } else {
+                (k!(live.auto_start), k!(live.auto_start_ask), k!(live.auto_start))
+            };
+            confirm(title, text, yes, job, Callback::new(move |()| asking.set(false)), act)
+        })}
+    }
 }
 
 fn seal() -> impl IntoView {

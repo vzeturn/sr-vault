@@ -101,7 +101,7 @@ catalogue! {
     unseal_text: "Cần {n} mảnh khóa. Đã nhận {given}, còn thiếu {rest}." | "{n} key shares are needed. {given} received, {rest} to go.";
     unseal_side_title: "Kho đang bị niêm phong" | "The vault is sealed";
     unseal_side_text: "Dữ liệu vẫn an toàn và chưa ai đọc được, kể cả ứng dụng. Kho mở lại khi đủ mảnh khóa. Những người giữ khóa có thể nhập từ các máy khác nhau." | "The data is safe and nobody can read it, not even applications. The vault opens when enough key shares are entered. Key holders can use different computers.";
-    unseal_auto_failed: "Máy chủ chưa tự mở được bằng TPM. Có thể phần cứng ảo hoặc phần khởi động đã thay đổi." | "The server could not open itself with the TPM. The virtual hardware or the boot files may have changed.";
+    unseal_auto_failed: "Kho được đặt tự mở bằng TPM nhưng đang khóa: có người đã niêm phong bằng tay, hoặc TPM không mở được vì phần cứng ảo đã thay đổi." | "The vault opens by itself with the TPM, but it is sealed now: somebody sealed it by hand, or the TPM could not open it because the virtual hardware has changed.";
     unseal_send: "Gửi mảnh khóa" | "Send share";
     unseal_share_ok: "Đã nhận mảnh khóa." | "Share received.";
     share: "Mảnh khóa" | "Key share";

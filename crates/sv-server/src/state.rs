@@ -352,6 +352,7 @@ impl App {
         crate::brand::load(&app);
         if let Some(auto) = &app.hooks.auto_unseal
             && app.vault.status().auto_unseal
+            && !crate::temp::sealed_by_hand(&app.config).exists()
             && let Err(e) = app
                 .vault
                 .unseal_auto(&Context::system("start"), auto.as_ref())

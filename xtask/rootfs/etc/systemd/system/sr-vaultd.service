@@ -15,12 +15,13 @@ Restart=always
 RestartSec=5
 User=sv-vault
 Group=sv-vault
-SupplementaryGroups=tss
 WorkingDirectory=/data/vault
 # Exports and uploads on their way (temp_dir): in memory, never on the disk of the vault. The server refuses a folder that
 # others can open.
 RuntimeDirectory=sr-vault
 RuntimeDirectoryMode=0700
+# Holds also the note that somebody sealed the vault by hand: only a restart of the machine ends that.
+RuntimeDirectoryPreserve=restart
 Environment=SV_SYSD_SOCKET=/run/sv/sysd.sock
 UMask=0077
 LimitCORE=0
@@ -38,7 +39,6 @@ InaccessiblePaths=-/data/sysd
 ProtectHome=yes
 PrivateTmp=yes
 DevicePolicy=closed
-DeviceAllow=/dev/tpmrm0 rw
 ProtectClock=yes
 ProtectHostname=yes
 ProtectKernelTunables=yes

@@ -676,3 +676,14 @@ ALPN "acme-tls/1" and issues from a CA of the test. acme_real.rs does the same a
 - AC14 Failing for 3 days, or 7 days before the end: a warning on the dashboard and one record "tls.acme.alert". A short-lived
   certificate that ACME renews in time gives no warning that it ends soon.
 - AC15 The firewall of the appliance lets out to the host and port of the directory, only while ACME is on.
+
+## The TPM opens the vault (docs/adr/0009)
+Tests: crates/sv-server/tests/it/auto_unseal.rs with a made-up TPM; crates/sv-appliance/src/sysd/root_key.rs. The real TPM: by hand on a virtual machine with a vTPM.
+- AU1 Switched on by the owner: after a restart the vault is open without shares.
+- AU2 (A) Without a fresh second factor nothing is switched.
+- AU3 (A) Another machine, or a TPM that refuses: the vault stays sealed.
+- AU4 (A) A machine without a TPM opens nothing and says that it cannot.
+- AU5 Chosen in the setup: on with a TPM, refused with a reason without one.
+- AU7 (A) The helper: after the recovery key opened the data partition, it does not open the root key until the next start.
+- AU8 (A) Sealed by hand, then the server alone starts again: it stays sealed. After a restart of the machine it opens.
+- AU6 (A) The helper: the key is never on a command line, the console cannot ask for it, a machine with a key file is refused, a strange answer gives no key.
