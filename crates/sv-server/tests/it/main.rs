@@ -27,6 +27,7 @@ mod rotation_sql;
 mod rotation_ways;
 mod samples;
 mod secret_labels;
+mod secret_rules;
 mod setting_up;
 mod sign_in_rules;
 mod signer;

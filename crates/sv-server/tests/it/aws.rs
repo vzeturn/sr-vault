@@ -39,7 +39,7 @@ fn machine_input(name: &str) -> Value {
 pub struct App {
     pub id: String,
     pub key: Key,
-    token: Client,
+    pub token: Client,
 }
 pub async fn machine(w: &World, name: &str, may: &[Capability]) -> App {
     let made = w.owner.post("/api/v1/machines", &machine_input(name)).await;
