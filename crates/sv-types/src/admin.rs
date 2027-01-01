@@ -124,16 +124,33 @@ dto!(
         revision: u64,
     }
 );
+/// Accent, ink and action of the product.
+const OWN_COLOURS: [&str; 3] = ["#ffb91d", "#000000", "#000000"];
+/// The former ones. A vault may still have them stored, and that is no brand of its own either.
+const FORMER_COLOURS: [&str; 3] = ["#fdb913", "#152b39", "#0082c4"];
+impl BrandColours {
+    /// Whether these are the colours of the product, the current or the former ones.
+    pub fn is_default(&self) -> bool {
+        [OWN_COLOURS, FORMER_COLOURS]
+            .iter()
+            .any(|[accent, ink, action]| {
+                self.accent.eq_ignore_ascii_case(accent)
+                    && self.ink.eq_ignore_ascii_case(ink)
+                    && self.action.eq_ignore_ascii_case(action)
+            })
+    }
+}
 impl Default for Brand {
     /// The neutral look of the product, without any trademark.
     fn default() -> Self {
+        let [accent, ink, action] = OWN_COLOURS.map(String::from);
         Brand {
             product_name: "SR Vault".into(),
             organisation: String::new(),
             colours: BrandColours {
-                accent: "#fdb913".into(),
-                ink: "#152b39".into(),
-                action: "#0082c4".into(),
+                accent,
+                ink,
+                action,
             },
             has_logo_light: false,
             has_logo_dark: false,

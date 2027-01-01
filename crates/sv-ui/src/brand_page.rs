@@ -44,7 +44,7 @@ fn root_style() -> Option<web_sys::CssStyleDeclaration> {
 fn tokens(b: &Brand, dark: bool) {
     let Some(style) = root_style() else { return };
     // The default colours are the ones in the style sheet.
-    let custom = b.colours != Brand::default().colours && usable(&b.colours);
+    let custom = !b.colours.is_default() && usable(&b.colours);
     let Some(made) = derive(&b.colours, dark).or_else(|| derive(&Brand::default().colours, dark))
     else {
         return;
