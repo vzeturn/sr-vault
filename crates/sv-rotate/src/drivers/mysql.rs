@@ -439,7 +439,12 @@ impl Driver for MysqlDriver {
             discovery: true,
             multi_instance: true,
             rules: PasswordRules::MYSQL,
-            tested: &["MySQL 8.4.", "MariaDB 11.4."],
+            tested: &[
+                "MySQL 8.0.",
+                "MySQL 8.4.",
+                "MariaDB 10.11.",
+                "MariaDB 11.4.",
+            ],
             describe_signs_in: false,
             old_password_lingers: false,
         }

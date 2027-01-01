@@ -177,7 +177,10 @@ impl Server {
         let name = if mariadb { "MariaDB" } else { "MySQL" };
         Ok(Self {
             mariadb,
-            version: format!("{name} {}", crate::tls::plain(version)),
+            version: format!(
+                "{name} {}",
+                crate::tls::plain(version.split('-').next().unwrap_or(version))
+            ),
             me: cell(row, 1)?.to_owned(),
             read_only: !matches!(cell(row, 2)?, "0" | "OFF"),
             backslash_escapes: !cell(row, 3)?.contains("NO_BACKSLASH_ESCAPES"),

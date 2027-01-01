@@ -114,9 +114,11 @@ pub fn list() -> impl IntoView {
 }
 
 /// The kinds that ran against a real server, with their usual port and newest tested version.
-const KINDS: [(RotationDriver, &str, &str, &str); 3] = [
+const KINDS: [(RotationDriver, &str, &str, &str); 4] = [
     (RotationDriver::Mssql, "mssql", "1433", "2022"),
     (RotationDriver::Postgres, "postgres", "5432", "17"),
+    // MariaDB 11.4 ran too.
+    (RotationDriver::Mysql, "mysql", "3306", "8.4"),
     // Samba 4.22 is what ran; Windows Server did not.
     (RotationDriver::ActiveDirectory, "ad", "636", "4.22"),
 ];
@@ -125,6 +127,13 @@ const KINDS: [(RotationDriver, &str, &str, &str); 3] = [
 const PG_SCRIPT: &str = "CREATE ROLE sr_rotate WITH LOGIN CREATEROLE;\n\\password sr_rotate\n\
     CREATE ROLE sr_trial WITH LOGIN;\n\\password sr_trial\n\
     -- PostgreSQL 16+:\nGRANT sr_trial, app_login TO sr_rotate WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;";
+
+/// The rotation account of MySQL and MariaDB. The passwords are typed at the prompt, not kept in a
+/// file; the address of the vault is an example.
+const MYSQL_SCRIPT: &str = "CREATE USER 'sr_rotate'@'192.0.2.10' IDENTIFIED BY '...' REQUIRE SSL;\n\
+    GRANT CREATE USER ON *.* TO 'sr_rotate'@'192.0.2.10';\n\
+    GRANT SELECT ON mysql.* TO 'sr_rotate'@'192.0.2.10';\n\
+    CREATE USER 'sr_trial'@'192.0.2.10' IDENTIFIED BY '...' REQUIRE SSL;";
 
 /// The rotation account of Active Directory: "Reset password" on the users of one unit, nothing else.
 /// PowerShell asks for the passwords. Names and domain are examples.
@@ -259,6 +268,10 @@ fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) ->
                 {move || (kind.get() == RotationDriver::Postgres).then(|| view! {
                     <p class="hint">{t!(rot.pg_guide)}</p>
                     {code_block(Signal::derive(|| PG_SCRIPT.to_owned()), false)}
+                })}
+                {move || (kind.get() == RotationDriver::Mysql).then(|| view! {
+                    <p class="hint">{t!(rot.mysql_guide)}</p>
+                    {code_block(Signal::derive(|| MYSQL_SCRIPT.to_owned()), false)}
                 })}
                 {move || (kind.get() == RotationDriver::ActiveDirectory).then(|| view! {
                     <p class="hint">{t!(rot.ad_guide)}</p>
