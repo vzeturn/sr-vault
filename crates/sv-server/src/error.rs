@@ -262,6 +262,11 @@ impl From<AuthError> for Fail {
                     "link_not_allowed",
                     "These two accounts cannot be linked by you.",
                 ),
+                Refusal::LinkWaits => Self::new(
+                    StatusCode::FORBIDDEN,
+                    "link_waits",
+                    "The link waits for an administrator. No session was opened: sign in with Microsoft once it is confirmed.",
+                ),
                 Refusal::ApproverIsRequester => Self::own_request(),
                 Refusal::PersonsNotLinked => Self::new(
                     StatusCode::FORBIDDEN,

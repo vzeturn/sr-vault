@@ -19,6 +19,11 @@ pub enum OidcOutcome {
         session: Box<NewSession>,
         return_path: String,
     },
+    /// The token did not show a second factor: the code of the vault's app comes first.
+    FactorNeeded {
+        first: Box<FirstFactor>,
+        return_path: String,
+    },
     /// First time: the person has to sign in once with the directory account, password and code, see
     /// [`SignIn::oidc_link`]. The ticket opens nothing else.
     LinkNeeded {
@@ -119,13 +124,21 @@ impl SignIn {
         }
     }
 
-    /// Closes the sessions of a Microsoft sign-in that is switched off, belongs to another app registration
+    /// Closes the sessions of a way in that the rules refuse now, and those of a Microsoft sign-in that is switched off, belongs to another app registration
     /// or rests on a key that is gone, and says how many. [`SignIn::new`] does it, so new settings close
     /// them at once. If an instance with the old settings was still answering then, call this once more
     /// when it is gone. While the record of the keys is damaged none of them rests on a key that is known.
     pub fn close_unbacked_sessions(&self) -> Result<usize, AuthError> {
         let sessions = &self.parts.sessions;
-        sessions.close_where(|who| {
+        let policy = &self.parts.policy;
+        // Sessions carry no mark of proof: what a provider confirmed, it confirms again.
+        if policy.proved.is_some() {
+            sessions.drop_provider_step_ups()?;
+        }
+        sessions.close_where(|who, kept| {
+            if !policy.admits(who) && kept != policy.since() {
+                return Ok(true);
+            }
             Ok(unless_lost(self.still_backed(who), "signing keys")? != Some(true))
         })
     }
@@ -178,6 +191,12 @@ impl SignIn {
         let (mut who, return_path) = (done.principal, done.return_path);
         let linked = self.take_rights(&mut who).await?;
         let mut holder = Holder::new(who.clone());
+        if linked && self.lacks_proof(&done.evidence) {
+            return Ok(OidcOutcome::FactorNeeded {
+                first: Box::new(self.first_factor(holder)?),
+                return_path,
+            });
+        }
         if linked {
             return Ok(OidcOutcome::SignedIn {
                 session: Box::new(self.open(holder, false, false)?),
@@ -253,7 +272,7 @@ impl SignIn {
     ) -> Result<FirstFactor, AuthError> {
         let tickets = &self.parts.tickets;
         tickets.attempt(ticket, Purpose::Link)?;
-        let checked = self.check_password(Realm::Directory, username, password, ip);
+        let checked = self.check_password(Realm::Directory, username, password, ip, false);
         let mut holder = match checked.await {
             Ok(holder) => holder,
             Err(e) => {
@@ -313,6 +332,23 @@ impl SignIn {
             return Err(Refusal::PersonConflict.into());
         }
         let ends_at = oidc.requests.put(microsoft, &account)?;
+        let raise = || {
+            self.parts.alerts.raise(Alert::LinkRequested {
+                identity: microsoft.id.clone(),
+                person: account.id.clone(),
+                ends_at,
+            });
+        };
+        // "Only the provider": a link that waits must not be a way in with the directory password. The
+        // request stays for the administrator, without a session.
+        if self.password_allowed(&account).is_err() {
+            if !self.still_valid(&holder, true)? {
+                oidc.requests.take(&microsoft.id, &account.id)?;
+                return Err(Refusal::TicketInvalid.into());
+            }
+            raise();
+            return Err(Refusal::LinkWaits.into());
+        }
         // After the request: what an administrator takes away in this moment ends one of the two, and then
         // the other goes as well.
         let opened = match self.open(holder, true, true) {
@@ -322,11 +358,7 @@ impl SignIn {
                 return Err(e);
             }
         };
-        self.parts.alerts.raise(Alert::LinkRequested {
-            identity: microsoft.id.clone(),
-            person: account.id,
-            ends_at,
-        });
+        raise();
         Ok(NewSession {
             link: Some(LinkResult::Waiting { ends_at }),
             ..opened

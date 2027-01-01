@@ -4,7 +4,7 @@
 //! The vault never talks to Microsoft. The browser does, and posts nothing here but the ID token.
 use super::auth::{Typed, describe, opened, redirect, refuse, refuse_known};
 use super::settings::{CHANGE, READERS, SETTERS, TEST, save};
-use super::{Access, Route, SMALL};
+use super::{Access, Route, SMALL, sign_in};
 use crate::authstore::{Change, audited_or};
 use crate::back::is_own_page;
 use crate::dispatch::{self, Req, ok, page, set_cookie};
@@ -14,6 +14,7 @@ use crate::microsoft::{self, Trial};
 use crate::people;
 use crate::settings::MICROSOFT;
 use crate::setup::wait;
+use crate::sign_in_rules;
 use crate::state::{App, Auth};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -28,7 +29,7 @@ use sv_types::{
     MicrosoftFinish, MicrosoftKeyDecision, MicrosoftKeyInfo, MicrosoftKeyState, MicrosoftLink,
     MicrosoftLinkDecision, MicrosoftLinkFactor, MicrosoftLinkInfo, MicrosoftLinkRequest,
     MicrosoftRedeem, MicrosoftRedeemRequest, MicrosoftSettings, MicrosoftSignIn, MicrosoftStart,
-    MicrosoftStatus, MicrosoftTestResult, Outcome,
+    MicrosoftStatus, MicrosoftTestResult, NextFactor, Outcome,
 };
 
 /// As much as `sv-auth` reads of a key list.
@@ -167,6 +168,13 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     // Whoever holds the registration can have tokens made for any account of its tenant, so it is chosen by an owner.
     if (&new.tenant_id, &new.client_id) != (&old.tenant_id, &old.client_id) {
         people::owner(app, &req.ctx, CHANGE)?;
+    }
+    if !new.enabled
+        && old.enabled
+        && !app.auth()?.methods.saml
+        && sign_in_rules::only_provider(app)?
+    {
+        return Err(Fail::conflict_because(sign_in_rules::LAST_PROVIDER));
     }
     microsoft::choose_address(app, &old, &mut new)?;
     if new.enabled {
@@ -390,7 +398,21 @@ fn finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
                     link_ticket: None,
                     return_to: return_path.clone(),
                     microsoft_name: None,
+                    factor: None,
                 })
+            })
+        }
+        OidcOutcome::FactorNeeded { first, return_path } => {
+            sign_in::note_first(app, req, &first, AuditEvent::new(FIRST, Outcome::Success))?;
+            ok(&MicrosoftSignIn {
+                me: None,
+                link_ticket: None,
+                return_to: return_path,
+                microsoft_name: None,
+                factor: Some(NextFactor {
+                    ticket: first.ticket.expose().to_owned(),
+                    enrolled: first.enrolled,
+                }),
             })
         }
         OidcOutcome::LinkNeeded {
@@ -410,6 +432,7 @@ fn finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
                 link_ticket: Some(ticket.expose().to_owned()),
                 return_to: return_path,
                 microsoft_name: Some(name),
+                factor: None,
             })?;
             set_cookie(&mut res, &cookie)?;
             Ok(res)

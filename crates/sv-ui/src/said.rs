@@ -2,6 +2,8 @@
 //! is not shown as a reason (`tests/said.rs` finds the missing ones). `{name}` stands for a part that differs.
 use crate::i18n::{Lang, fill};
 
+mod rights;
+
 /// Each line of an answer is one sentence. None: at least one of them is not known.
 pub fn said(lang: Lang, text: &str) -> Option<String> {
     let lines: Option<Vec<_>> = text.lines().map(|l| one(lang, l)).collect();
@@ -9,7 +11,7 @@ pub fn said(lang: Lang, text: &str) -> Option<String> {
 }
 
 fn one(lang: Lang, line: &str) -> Option<String> {
-    SENTENCES.iter().find_map(|(en, vi)| {
+    list().find_map(|(en, vi)| {
         let parts = parts(en, line)?;
         Some(match lang {
             Lang::En => line.to_owned(),
@@ -48,8 +50,12 @@ fn parts<'a>(pattern: &'a str, line: &'a str) -> Option<Vec<(&'a str, &'a str)>>
     (line == pattern).then_some(out)
 }
 
-/// English, Vietnamese.
-pub const SENTENCES: &[(&str, &str)] = &[
+/// English, Vietnamese: every sentence of the lists.
+pub fn list() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    SENTENCES.iter().chain(rights::SENTENCES)
+}
+
+const SENTENCES: &[(&str, &str)] = &[
     (
         "No code can be written for this secret.",
         "Bí mật này không viết được mã mẫu.",
@@ -637,6 +643,10 @@ pub const SENTENCES: &[(&str, &str)] = &[
     (
         "This account is linked to somebody else.",
         "Tài khoản này đã được liên kết với người khác.",
+    ),
+    (
+        "The link waits for an administrator. No session was opened: sign in with Microsoft once it is confirmed.",
+        "Việc liên kết đang chờ quản trị viên. Chưa mở phiên nào: hãy đăng nhập bằng Microsoft sau khi được xác nhận.",
     ),
     ("This name is taken.", "Tên này đã có người dùng."),
     (

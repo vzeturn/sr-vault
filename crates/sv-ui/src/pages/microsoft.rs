@@ -30,6 +30,7 @@ pub fn page() -> impl IntoView {
             {switch(x, saml, now, changed)}
         })}
         {auto_sheet()}
+        {crate::pages::require_sso::sheet()}
         {keys()}
     }
 }

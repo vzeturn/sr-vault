@@ -5,6 +5,7 @@ use crate::dispatch::{Req, ok};
 use crate::error::Fail;
 use crate::settings::{self as stored, LDAP, SAML, SESSION, SSO, SYSLOG};
 use crate::setup::wait;
+use crate::sign_in_rules;
 use crate::state::App;
 use crate::{microsoft, outbound, syslog};
 use axum::response::Response;
@@ -178,7 +179,12 @@ fn put_saml(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             "The sign-in at Microsoft is on. Only one of SAML and Microsoft can be on: switch Microsoft off first.",
         ));
     }
-    save(app, req, SAML, &saml(app)?, &new)?;
+    let old = saml(app)?;
+    if !new.enabled && old.enabled && !microsoft::is_on(app)? && sign_in_rules::only_provider(app)?
+    {
+        return Err(Fail::conflict_because(sign_in_rules::LAST_PROVIDER));
+    }
+    save(app, req, SAML, &old, &new)?;
     app.reload_auth()?;
     ok(&new)
 }

@@ -13,6 +13,7 @@ use crate::principal::Principal;
 pub use crate::redirect::REQUEST_TTL_MS;
 use crate::redirect::{Starts, browser_value};
 use crate::session::{SessionHandle, StepUpPurpose};
+use crate::signin::Evidence;
 use crate::store::{Store, Table, decode, load, save_new};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use samael::{
@@ -110,6 +111,8 @@ pub struct SamlSignIn {
     pub clock: SamlClock,
     /// SHA-256 of the identity provider certificate that signed, for the audit.
     pub signer: String,
+    /// What the signed assertion says about the second factor.
+    pub evidence: Evidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,6 +382,7 @@ impl SamlService {
             return Err(Refusal::SamlReplayed.into());
         }
         Ok(SamlSignIn {
+            evidence: rules::evidence(&verified),
             principal,
             directory_guid,
             fresh,

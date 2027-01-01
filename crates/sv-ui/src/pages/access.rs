@@ -4,7 +4,7 @@ use crate::forms::{check, choice, dialog_end, field, many, problem, segmented};
 use crate::i18n::t;
 use crate::icons::Icon;
 use crate::labels;
-use crate::pages::{accounts, people};
+use crate::pages::{accounts, people, reviews};
 use crate::parts::{Part, on};
 use crate::state::app;
 use crate::ui::{Job, blank, confirm, dialog, fetch, icon_text, page_head, show, table, tag, when};
@@ -18,11 +18,12 @@ pub fn page() -> impl IntoView {
     let tab = RwSignal::new(0u8);
     view! {
         {page_head(k!(nav_access), k!(access_lead),
-            segmented(k!(nav_access), tab, vec![(0, k!(grants)), (1, k!(people)), (2, k!(local_accounts))]))}
+            segmented(k!(nav_access), tab, vec![(0, k!(grants)), (1, k!(people)), (2, k!(local_accounts)), (3, k!(review.title))]))}
         {move || match tab.get() {
             0 => grants().into_any(),
             1 => people::list().into_any(),
-            _ => accounts::list().into_any(),
+            2 => accounts::list().into_any(),
+            _ => reviews::page().into_any(),
         }}
     }
 }

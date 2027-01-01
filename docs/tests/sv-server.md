@@ -687,3 +687,28 @@ Tests: crates/sv-server/tests/it/auto_unseal.rs with a made-up TPM; crates/sv-ap
 - AU7 (A) The helper: after the recovery key opened the data partition, it does not open the root key until the next start.
 - AU8 (A) Sealed by hand, then the server alone starts again: it stays sealed. After a restart of the machine it opens.
 - AU6 (A) The helper: the key is never on a command line, the console cannot ask for it, a machine with a key file is refused, a strange answer gives no key.
+
+## The setting "sign_in"
+
+Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
+
+- SR1 A vault without the row, as after an upgrade: both rules are off, the password sign-in works.
+- SR2 (A) Without the Owner role (also an Admin), or without a fresh code: refused, nothing changes.
+- SR3 Passwords only for emergency accounts cannot be switched on while neither Microsoft nor SAML is on, nor before an Admin or Owner has signed in through the provider that is on now; the answer says what is missing, and GET says it before.
+- SR4 Switched on: the switching session stays, other sessions of refused ways end, a directory person and a local account without the Owner role get the generic refusal, the audit record names the reason, the local owner gets in.
+- SR5 The last provider cannot be switched off while it is on; the refusal gives the reason.
+- SR6 Each change is on record as `settings.sign_in` with before and after.
+- SR7 (A) A damaged or lost row, and one that a recovery left unconfirmed, holds both rules, so nothing is looser than what may have been set.
+- SR8 Twice the same change: no session more ends, the time of the switch stays.
+- SR9 A value for `acr` that is empty, too long, has control characters, or more than ten values: refused.
+
+## Periodic review of the access rights (tests/it/reviews.rs)
+
+| Id | Case |
+|---|---|
+| RV1 | A review holds every grant; only an owner starts, decides, finishes and sets the interval; a second open one is refused |
+| RV2 | "Remove" takes the right away at once; the last way in stays (same function as the page of the grants) |
+| RV3 | Attack: an owner decides about a right of their own, direct or through a group, while there is another owner. Refused. Alone it works and is marked |
+| RV4 | A right that changed since the review began is asked again, also after "keep"; the same old request twice is refused twice. Attack: taken away and given again, wider: the new one is asked too |
+| RV5 | Not finished while a line is open; finished is final; the dashboard says when the next one is due |
+| RV6 | Attack: a formula in a note or name. The table for a spreadsheet holds it as text |
