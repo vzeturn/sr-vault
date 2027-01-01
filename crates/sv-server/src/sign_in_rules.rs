@@ -7,7 +7,7 @@ use crate::{microsoft, people};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use sv_auth::signin::{OnlyProvider, Proved, SignInPolicy};
-use sv_core::Vault;
+use sv_core::{Context, Vault};
 use sv_types::{AuthMethod, SecondFactorRule, SignInRules, SystemRole};
 
 const MAX_ACR_VALUES: usize = 10;
@@ -21,9 +21,15 @@ pub struct Stored {
     pub since: i64,
 }
 
-/// No record: nothing is switched on. A record that cannot be read: nobody knows what was set, so both rules hold.
+/// No record: nothing is switched on. A record that cannot be read, or that a recovery left unconfirmed: nobody
+/// knows what was set, so both rules hold.
 pub fn load(vault: &Vault) -> Result<Stored, Fail> {
-    if settings::is_damaged::<Stored>(vault, SIGN_IN)? {
+    let unproven = vault.unproven_collection(&Context::system("settings"))?;
+    let listed = unproven
+        .iter()
+        .any(|r| r.collection == settings::COLLECTION && r.item.key == SIGN_IN);
+    let unconfirmed = listed && vault.kv_get(settings::COLLECTION, SIGN_IN)?.is_none();
+    if settings::is_damaged::<Stored>(vault, SIGN_IN)? || unconfirmed {
         return Ok(Stored {
             rules: SignInRules {
                 only_provider: true,

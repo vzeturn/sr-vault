@@ -638,6 +638,10 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "This account is linked to somebody else.",
         "Tài khoản này đã được liên kết với người khác.",
     ),
+    (
+        "The link waits for an administrator. No session was opened: sign in with Microsoft once it is confirmed.",
+        "Việc liên kết đang chờ quản trị viên. Chưa mở phiên nào: hãy đăng nhập bằng Microsoft sau khi được xác nhận.",
+    ),
     ("This name is taken.", "Tên này đã có người dùng."),
     (
         "The password needs 14 or more characters and must not hold the user name.",

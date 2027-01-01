@@ -7,6 +7,7 @@ use crate::principal::Principal;
 use crate::store::{Store, Table, decode, save_new, update};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use sv_types::AuthMethod;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SessionPolicy {
@@ -398,6 +399,22 @@ impl Sessions {
             r.kept_since = Some(since);
             Ok::<_, AuthError>(())
         })?;
+        Ok(())
+    }
+
+    /// Takes away what a provider confirmed in open sessions: the time of a step-up or of a sign-in that did
+    /// not come with a code of the vault. A code of the vault is proof of its own and stays.
+    pub(crate) fn drop_provider_step_ups(&self) -> Result<(), AuthError> {
+        let now = self.clock.now_ms();
+        for (id, _) in self.store.list(Table::Session, now)? {
+            update(&*self.store, Table::Session, &id, now, |r: &mut Record| {
+                if r.principal.method == AuthMethod::Saml {
+                    r.fresh_at = r.fresh_at.filter(|at| r.totp_at == Some(*at));
+                    r.enrol_at = None;
+                }
+                Ok::<_, AuthError>(())
+            })?;
+        }
         Ok(())
     }
 

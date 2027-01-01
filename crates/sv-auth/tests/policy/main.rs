@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use sv_auth::ldap::{AccountGate, PasswordDirectory};
 use sv_auth::oidc::Administrators;
-use sv_auth::saml::SamlService;
+use sv_auth::saml::{SamlService, SamlStart};
+use sv_auth::session::{LinkResult, StepUpPurpose};
 use sv_auth::signin::{
     FirstFactor, OidcOutcome, OnlyProvider, Proved, Realm, SamlOutcome, SignInPolicy,
 };
@@ -139,6 +140,16 @@ impl Provider {
         spoil: impl FnOnce(String) -> String,
     ) -> Result<SamlOutcome, AuthError> {
         let start = world.s.saml_start(ip(1), None)?;
+        self.answer(world, start, change, spoil)
+    }
+
+    fn answer(
+        &self,
+        world: &World,
+        start: SamlStart,
+        change: impl FnOnce(&mut Answer),
+        spoil: impl FnOnce(String) -> String,
+    ) -> Result<SamlOutcome, AuthError> {
         let url = url::Url::parse(start.redirect_url.expose()).unwrap();
         let relay = url.query_pairs().find(|(k, _)| k == "RelayState");
         let relay = relay.unwrap().1.into_owned();
@@ -168,6 +179,20 @@ impl Provider {
             SamlOutcome::FactorNeeded { first, .. } => *first,
             other => panic!("no code was asked for: {other:?}"),
         }
+    }
+}
+
+impl Provider {
+    /// A step-up of the session behind `token`, answered after `change`.
+    fn step_up(
+        &self,
+        world: &World,
+        token: &Secret,
+        purpose: StepUpPurpose,
+        change: impl FnOnce(&mut Answer),
+    ) -> Result<SamlOutcome, AuthError> {
+        let start = world.s.saml_step_up(token.expose(), purpose, ip(1), None)?;
+        self.answer(world, start, change, |xml| xml)
     }
 }
 
@@ -471,4 +496,105 @@ fn merge(claims: &mut Value, extra: &Value) {
     for (k, v) in extra.as_object().unwrap() {
         claims[k.as_str()] = v.clone();
     }
+}
+
+/// How many sessions the records hold.
+fn sessions_in(world: &World) -> usize {
+    let all = world.store.list(Table::Session, world.clock.now_ms());
+    all.unwrap().len()
+}
+
+#[tokio::test]
+async fn sp15_a_link_that_waits_opens_no_session() {
+    let directory = Directory::new();
+    let shared: Arc<dyn PasswordDirectory> = directory.clone();
+    let world = World::new(Some(shared.clone()), saml::T0);
+    let owner = world.root("root").await;
+    let nodir = world.ruled(None, SignInPolicy::default(), None);
+    nodir.accept(&owner, &[&MAIN]);
+    let on = world.ruled(Some(shared), only(&world, 7), None);
+    let secret = &directory.password;
+
+    // Somebody at Microsoft with the name and the password of another person: first with an enrolment, then with
+    // the code of the app that stays.
+    for enrolled in [false, true] {
+        let before = sessions_in(&world);
+        let ticket = on.ticket(CARL).await;
+        let first = on.begin(&ticket, "bob", secret, 1).await.unwrap();
+        assert_eq!(first.enrolled, enrolled);
+        let done = on.second(&first);
+        assert_eq!(sessions_in(&world), before, "a session was opened");
+        assert_eq!(why(done), Some(Refusal::LinkWaits));
+        let waiting = on.s.oidc_link_requests(owner.token.expose()).unwrap();
+        assert_eq!(waiting.len(), 1);
+    }
+
+    // Names that agree make the link at once, and that opens the session.
+    let made = on.ask_link(BOB, "bob", secret).await;
+    assert_eq!(made.link, Some(LinkResult::Made));
+    let open = on.s.sessions().check(made.token.expose(), false);
+    open.unwrap();
+}
+
+#[tokio::test]
+async fn sp16_a_right_password_that_the_rules_refuse_counts_as_a_try() {
+    let directory = Directory::new();
+    let shared: Arc<dyn PasswordDirectory> = directory.clone();
+    let world = World::new(Some(shared.clone()), saml::T0);
+    let on = world.ruled(Some(shared), only(&world, 7), None);
+    let mut throttled = false;
+    for _ in 0..30 {
+        let secret = &directory.password;
+        let done = on.s.password(Realm::Directory, "bob", secret, ip(2));
+        if matches!(done.await, Err(AuthError::Throttled { .. })) {
+            throttled = true;
+            break;
+        }
+    }
+    assert!(throttled, "the right password was booked as a success");
+}
+
+#[test]
+fn sp17_a_step_up_by_the_provider_carries_proof() {
+    use StepUpPurpose::{Critical, Enrol};
+    let world = World::new(None, saml::T0);
+    let provider = Provider::new(&world);
+    let service = || Some(provider.service.clone());
+    let off = world.ruled(None, SignInPolicy::default(), service());
+    let Ok(SamlOutcome::SignedIn { session, .. }) = provider.come(&off, |_| {}) else {
+        panic!("no session before the switch")
+    };
+    let token = session.token;
+    // Before the switch a password at the provider is enough for both purposes.
+    for purpose in [Critical, Enrol] {
+        provider.step_up(&off, &token, purpose, |_| {}).unwrap();
+    }
+    let seen = |w: &World| w.s.sessions().check(token.expose(), false).unwrap();
+    assert!(seen(&off).enrol_until.is_some());
+
+    // The switch: the session stays, what was confirmed without proof does not.
+    let on = world.ruled(None, proved(&[]), service());
+    let old = seen(&on);
+    assert_eq!((old.step_up_until, old.enrol_until), (None, None));
+    let enrol = on.s.enrol_from_session(&old);
+    assert_eq!(why(enrol), Some(Refusal::StepUpRequired));
+    for purpose in [Critical, Enrol] {
+        let done = provider.step_up(&on, &token, purpose, |_| {});
+        assert_eq!(why(done), Some(Refusal::ProofMissing), "{purpose:?}");
+    }
+    let old = seen(&on);
+    assert_eq!((old.step_up_until, old.enrol_until), (None, None));
+
+    // With proof, made now, both work.
+    for purpose in [Critical, Enrol] {
+        provider.step_up(&on, &token, purpose, multiple).unwrap();
+    }
+    on.s.enrol_from_session(&seen(&on)).unwrap();
+
+    // A sign-in with the code of the app keeps its step-up over a reload of the rules.
+    let first = provider.ask(&on, |a| a.name_id = "other@example.test".into());
+    let coded = on.second(&first).unwrap();
+    let again = world.ruled(None, proved(&[]), service());
+    let coded = again.s.sessions().check(coded.token.expose(), false);
+    assert!(coded.unwrap().step_up_until.is_some());
 }

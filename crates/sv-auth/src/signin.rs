@@ -163,6 +163,7 @@ impl SignIn {
         username: &str,
         password: &Secret,
         ip: IpAddr,
+        signs_in: bool,
     ) -> Result<Holder, AuthError> {
         let p = &self.parts;
         let prefix = match realm {
@@ -200,6 +201,11 @@ impl SignIn {
         let asked = gate.asked.into_inner();
         let inner = asked.unwrap_or_else(PoisonError::into_inner);
         let attempts = inner.into_iter().filter_map(|(_, a)| a);
+        // Before it is booked: a password that the rules refuse must not clear the count of tries.
+        let result = result.and_then(|holder| match signs_in {
+            true => self.by_password(holder),
+            false => Ok(holder),
+        });
         self.settle(attempts.chain([attempt]), result)
     }
 
@@ -211,10 +217,8 @@ impl SignIn {
         password: &Secret,
         ip: IpAddr,
     ) -> Result<FirstFactor, AuthError> {
-        let mut holder = self.check_password(realm, username, password, ip).await?;
-        holder.principal.person = self.person_now(&holder.principal)?;
-        self.password_allowed(&holder.principal)?;
-        self.first_factor(holder)
+        let found = self.check_password(realm, username, password, ip, true);
+        self.first_factor(found.await?)
     }
 
     fn first_factor(&self, mut holder: Holder) -> Result<FirstFactor, AuthError> {
@@ -355,11 +359,10 @@ impl SignIn {
             })
         })?;
         let holder = p.tickets.redeem(ticket, Purpose::Totp)?;
+        // A link that waits opens no session: the count of wrong codes is then kept for the next one.
+        let new = self.complete(holder)?;
         let wrong_codes = p.totp.take_wrong_codes(who.factor_key())?;
-        Ok(NewSession {
-            wrong_codes,
-            ..self.complete(holder)?
-        })
+        Ok(NewSession { wrong_codes, ..new })
     }
 
     /// First enrolment after a password: needs the one-time code of an administrator, so a stolen
@@ -418,7 +421,9 @@ impl SignIn {
         });
         let key = holder.principal.factor_key().to_owned();
         let opened = self.complete(holder);
-        if let Err(AuthError::Refused(_)) = opened {
+        if let Err(AuthError::Refused(why)) = &opened
+            && *why != Refusal::LinkWaits
+        {
             // The account or its link was taken away in the meantime. The new factor must not stay.
             self.parts.totp.reset(&key)?;
         }
@@ -592,6 +597,9 @@ impl SignIn {
                 signer,
                 clock,
             }),
+            SamlPurpose::StepUp { .. } if self.lacks_proof(&done.evidence) => {
+                Err(Refusal::ProofMissing.into())
+            }
             SamlPurpose::StepUp { session, purpose } => Ok(SamlOutcome::SteppedUp {
                 session: Box::new(self.parts.sessions.step_up(&session, &who, purpose)?),
                 purpose,

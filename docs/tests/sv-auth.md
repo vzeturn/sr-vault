@@ -267,3 +267,6 @@ Tests: `tests/policy/`. The made-up providers sign real SAML responses and Micro
 | SP12 | (A) The ticket used a second time | refused |
 | SP13 | (A) Wrong codes on one ticket | the ticket ends after five; the throttle counts |
 | SP14 | (A) SAML switched off between the sign-in and the code | the ticket opens nothing |
+| SP15 | (A) Only the provider: names differ at the link, with an enrolment and with a code | the link waits, no session opens, the app stays; names that agree open one |
+| SP16 | (A) Only the provider: the right directory password, many times | throttled like a wrong one |
+| SP17 | (A) Proved: step-up by the provider without proof; a session from before the switch | both purposes refused; the old session keeps no provider step-up, one from an app code stays |

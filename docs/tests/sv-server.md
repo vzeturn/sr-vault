@@ -698,6 +698,6 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - SR4 Switched on: the switching session stays, other sessions of refused ways end, a directory person and a local account without the Owner role get the generic refusal, the audit record names the reason, the local owner gets in.
 - SR5 The last provider cannot be switched off while it is on; the refusal gives the reason.
 - SR6 Each change is on record as `settings.sign_in` with before and after.
-- SR7 (A) A damaged row holds both rules, so nothing is looser than what may have been set.
+- SR7 (A) A damaged or lost row, and one that a recovery left unconfirmed, holds both rules, so nothing is looser than what may have been set.
 - SR8 Twice the same change: no session more ends, the time of the switch stays.
 - SR9 A value for `acr` that is empty, too long, has control characters, or more than ten values: refused.

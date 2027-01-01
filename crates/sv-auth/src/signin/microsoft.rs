@@ -131,6 +131,10 @@ impl SignIn {
     pub fn close_unbacked_sessions(&self) -> Result<usize, AuthError> {
         let sessions = &self.parts.sessions;
         let policy = &self.parts.policy;
+        // Sessions carry no mark of proof: what a provider confirmed, it confirms again.
+        if policy.proved.is_some() {
+            sessions.drop_provider_step_ups()?;
+        }
         sessions.close_where(|who, kept| {
             if !policy.admits(who) && kept != policy.since() {
                 return Ok(true);
@@ -268,7 +272,7 @@ impl SignIn {
     ) -> Result<FirstFactor, AuthError> {
         let tickets = &self.parts.tickets;
         tickets.attempt(ticket, Purpose::Link)?;
-        let checked = self.check_password(Realm::Directory, username, password, ip);
+        let checked = self.check_password(Realm::Directory, username, password, ip, false);
         let mut holder = match checked.await {
             Ok(holder) => holder,
             Err(e) => {
@@ -328,6 +332,23 @@ impl SignIn {
             return Err(Refusal::PersonConflict.into());
         }
         let ends_at = oidc.requests.put(microsoft, &account)?;
+        let raise = || {
+            self.parts.alerts.raise(Alert::LinkRequested {
+                identity: microsoft.id.clone(),
+                person: account.id.clone(),
+                ends_at,
+            });
+        };
+        // "Only the provider": a link that waits must not be a way in with the directory password. The
+        // request stays for the administrator, without a session.
+        if self.password_allowed(&account).is_err() {
+            if !self.still_valid(&holder, true)? {
+                oidc.requests.take(&microsoft.id, &account.id)?;
+                return Err(Refusal::TicketInvalid.into());
+            }
+            raise();
+            return Err(Refusal::LinkWaits.into());
+        }
         // After the request: what an administrator takes away in this moment ends one of the two, and then
         // the other goes as well.
         let opened = match self.open(holder, true, true) {
@@ -337,11 +358,7 @@ impl SignIn {
                 return Err(e);
             }
         };
-        self.parts.alerts.raise(Alert::LinkRequested {
-            identity: microsoft.id.clone(),
-            person: account.id,
-            ends_at,
-        });
+        raise();
         Ok(NewSession {
             link: Some(LinkResult::Waiting { ends_at }),
             ..opened

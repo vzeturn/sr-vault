@@ -1,6 +1,6 @@
 //! The two rules that an owner can switch on: sign-in only through the identity provider, and a second
 //! factor that is seen in the signed answer of that provider.
-use super::SignIn;
+use super::{Holder, SignIn};
 use crate::error::{AuthError, Refusal};
 use crate::oidc::Administrators;
 use crate::principal::Principal;
@@ -82,6 +82,13 @@ impl SignIn {
             true => Ok(()),
             false => Err(Refusal::PasswordSignInOff.into()),
         }
+    }
+
+    /// The account behind a right password, if the rules let it sign in with one.
+    pub(super) fn by_password(&self, mut holder: Holder) -> Result<Holder, AuthError> {
+        holder.principal.person = self.person_now(&holder.principal)?;
+        self.password_allowed(&holder.principal)?;
+        Ok(holder)
     }
 
     /// True: a sign-in through the provider has to be followed by the code of the vault's own app.

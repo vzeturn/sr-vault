@@ -5,7 +5,7 @@ use crate::support::{Client, OWNER, PASSWORD, Reply, Server};
 use serde_json::{Value, json};
 use sv_auth::totp::code_for_tests;
 use sv_core::{AuditEvent, Context};
-use sv_types::{Outcome, SystemRole};
+use sv_types::{Grant, Outcome, SecondFactorRule, SubjectKind, SystemRole};
 
 const RULES: &str = "/api/v1/settings/sign-in";
 const SAML: &str = "/api/v1/settings/saml";
@@ -233,4 +233,36 @@ async fn a_lost_record_holds_both_rules() {
     let methods = s.client().get("/api/v1/auth/methods").await.is(200).json();
     assert_eq!(methods["only_provider"], true);
     s.password("local", OWNER, PASSWORD).await.is(200);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_record_holds_both_rules() {
+    let s = Server::with_directory().await;
+    let code = s.setup_code();
+    let shares = s.set_up().await;
+    let owner = s.enrol("local", OWNER, PASSWORD, &code).await;
+    owner.step_up(&s).await;
+    owner.put(RULES, &rules(false, "provider")).await.is(200);
+
+    // SR7: a recovery switches the record off until an owner has looked at it. It is there and it is not lost.
+    let grant = Grant {
+        id: String::new(),
+        subject_kind: SubjectKind::User,
+        subject: "local:recovered".into(),
+        subject_display: "recovered".into(),
+        folder: String::new(),
+        capabilities: Vec::new(),
+        system_role: Some(SystemRole::Owner),
+        expires_at: None,
+    };
+    let given: Vec<&str> = shares.iter().take(3).map(String::as_str).collect();
+    let vault = &s.app().vault;
+    let console = Context::system("console");
+    vault.accept_state(&console, &given, Some(&grant)).unwrap();
+    s.app().reload_auth().unwrap();
+    let methods = s.client().get("/api/v1/auth/methods").await.is(200).json();
+    assert_eq!(methods["only_provider"], true);
+    let stored = sv_server::sign_in_rules::load(vault).unwrap();
+    assert!(stored.rules.only_provider);
+    assert_eq!(stored.rules.second_factor, SecondFactorRule::Proved);
 }

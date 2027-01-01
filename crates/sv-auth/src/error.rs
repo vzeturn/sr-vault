@@ -33,6 +33,10 @@ refusals! {
     TicketInvalid => "ticket_invalid",
     SessionInvalid => "session_invalid",
     PasswordSignInOff => "password_sign_in_off",
+    /// "Only the provider" is on: the link is asked for, and no session is opened before an administrator decides.
+    LinkWaits => "link_waits",
+    /// A step-up at the identity provider without the proof that the rules ask for.
+    ProofMissing => "second_factor_not_proved",
     CsrfMismatch => "csrf_mismatch",
     StepUpMismatch => "step_up_mismatch",
     MachineDisabled => "machine_disabled",
@@ -184,6 +188,7 @@ impl AuthError {
                 | Refusal::VaultTotpRequired
                 | Refusal::PersonConflict
                 | Refusal::LinkNotAllowed
+                | Refusal::LinkWaits
                 | Refusal::LinkRequestUnknown
                 | Refusal::ApproverIsRequester
                 | Refusal::PersonsNotLinked
