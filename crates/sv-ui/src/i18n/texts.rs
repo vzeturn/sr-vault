@@ -391,7 +391,7 @@ catalogue! {
     host_bad: "Nhập tên máy hoặc địa chỉ IP, và cổng từ 1 đến 65535." | "Enter a host name or IP address, and a port from 1 to 65535.";
     drv_mssql: "SQL Server" | "SQL Server";
     drv_postgres: "PostgreSQL" | "PostgreSQL";
-    drv_mysql: "MySQL" | "MySQL";
+    drv_mysql: "MySQL / MariaDB" | "MySQL / MariaDB";
     drv_ad: "Active Directory" | "Active Directory";
     drv_linux: "Linux (SSH)" | "Linux (SSH)";
     drv_webhook: "Webhook" | "Webhook";

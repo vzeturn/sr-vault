@@ -10,7 +10,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use sv_core::{Context, KvOp, SecretBytes};
 use sv_rotate::driver::{Driver, Target};
-use sv_rotate::drivers::{ad, mssql, postgres};
+use sv_rotate::drivers::{ad, mssql, mysql, postgres};
 use sv_rotate::tls::{OPT_CA, OPT_FINGERPRINT, leads_back};
 use sv_types::*;
 
@@ -296,6 +296,7 @@ impl ServiceRow {
             RotationDriver::Postgres => {
                 Ok(Arc::new(postgres::PostgresDriver::new(deny::list(app)?)))
             }
+            RotationDriver::Mysql => Ok(Arc::new(mysql::MysqlDriver::new(deny::list(app)?))),
             RotationDriver::ActiveDirectory => {
                 Ok(Arc::new(ad::ActiveDirectoryDriver::new(deny::list(app)?)))
             }
