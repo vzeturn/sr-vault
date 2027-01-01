@@ -1,4 +1,5 @@
 //! Every action that the server can write into the audit log has words of its own, in both languages.
+#![allow(clippy::unwrap_used)]
 use std::collections::BTreeSet;
 use std::path::Path;
 use sv_ui::actions::words;
