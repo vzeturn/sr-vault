@@ -25,6 +25,7 @@ pub struct Store {
     pub grants: Vec<Grant>,
     pub reviews: Vec<Review>,
     pub notices: Vec<sv_types::watch::Notice>,
+    pub metrics: sv_types::watch::MetricsSettings,
     pub review_days: u32,
     pub accounts: Vec<LocalAccount>,
     pub audit: Vec<AuditRecord>,
@@ -285,6 +286,11 @@ impl Store {
             },
             approvals: if empty { vec![] } else { approvals(now) },
             reviews: vec![],
+            metrics: sv_types::watch::MetricsSettings {
+                enabled: false,
+                networks: Vec::new(),
+                has_token: false,
+            },
             notices: if empty {
                 vec![]
             } else {

@@ -13,6 +13,7 @@ pub mod guide_ways;
 pub mod handover;
 pub mod links;
 pub mod machines;
+pub mod metrics;
 pub mod microsoft;
 pub mod network;
 pub mod notices;

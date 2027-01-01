@@ -3,7 +3,7 @@
 use crate::aws::{call, done, world};
 use crate::rotation::login;
 use crate::rotation_open::Bench;
-use crate::support::Reply;
+use crate::support::{OWNER, Reply};
 use serde_json::{Value, json};
 use sv_core::Context;
 use sv_types::{Capability, SystemRole};
@@ -174,4 +174,96 @@ async fn a_notice_is_marked_by_those_who_may() {
     assert_eq!(w.s.audit("notice.seen").len(), 1);
     let after = auditor.get("/api/v1/notices").await.is(200).json();
     assert_eq!(after[0]["note"], note["note"], "{after}");
+}
+
+const METRICS: &str = "/api/v1/metrics";
+const METRICS_SETTINGS: &str = "/api/v1/settings/metrics";
+
+#[tokio::test]
+async fn the_numbers_are_off_until_an_owner_lets_them_out() {
+    let (w, _, _) = world().await;
+    let anyone = w.s.client();
+    let with = |token: &str| anyone.with("authorization", &format!("Bearer {token}"));
+    anyone.get(METRICS).await.is(404);
+    with("anything").get(METRICS).await.is(404);
+
+    // Settings and token: an owner who has just confirmed, and nobody else.
+    let on = json!({"enabled": true, "networks": ["127.0.0.1"]});
+    let auditor = w.s.person("viewer").await;
+    w.s.give_role(&auditor, SystemRole::Auditor);
+    auditor.put(METRICS_SETTINGS, &on).await.is(403);
+    w.owner.put(METRICS_SETTINGS, &on).await.is(403);
+    let token_of = "/api/v1/settings/metrics/token";
+    w.owner.post(token_of, &json!({})).await.is(403);
+    w.owner.step_up(&w.s).await;
+    let nine: Vec<String> = (1..10).map(|n| format!("192.0.2.{n}")).collect();
+    for networks in [json!(nine), json!(["not a network"]), json!([])] {
+        let wrong = json!({"enabled": true, "networks": networks});
+        w.owner.put(METRICS_SETTINGS, &wrong).await.is(400);
+    }
+    anyone.get(METRICS).await.is(404);
+    w.owner.put(METRICS_SETTINGS, &on).await.is(200);
+    anyone.get(METRICS).await.is(401);
+    let made = w.owner.post(token_of, &json!({})).await.is(200).json();
+    let old = made["token"].as_str().unwrap().to_owned();
+    assert_eq!(old.len(), 64);
+    let made = w.owner.post(token_of, &json!({})).await.is(200).json();
+    let token = made["token"].as_str().unwrap().to_owned();
+    assert_ne!(token, old);
+    let seen = auditor.get(METRICS_SETTINGS).await.is(200).json();
+    assert_eq!(seen["has_token"], true, "{seen}");
+    assert!(!seen.to_string().contains(&token), "{seen}");
+    let file = w.s.app().config.data_dir.join("metrics.json");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(!kept.contains(&token), "only the hash is stored");
+    let records = format!(
+        "{:?}{:?}",
+        w.s.audit("metrics.token"),
+        w.s.audit("metrics.settings")
+    );
+    assert!(!records.contains(&token) && !records.contains(&old));
+
+    // The header alone counts, and only the token in force.
+    anyone.get(METRICS).await.is(401);
+    with(&old).get(METRICS).await.is(401);
+    with("0000").get(METRICS).await.is(401);
+    let query = format!("{METRICS}?token={token}");
+    anyone.get(&query).await.is(401);
+    with(&token).get(&query).await.is(401);
+    let reply = with(&token).get(METRICS).await;
+    reply.is(200);
+    let kind = reply.headers["content-type"].to_str().unwrap();
+    assert!(kind.starts_with("text/plain; version=0.0.4"), "{kind}");
+    let text = String::from_utf8(reply.body.to_vec()).unwrap();
+    for part in [
+        "sv_sealed 0",
+        "sv_build_info{version=",
+        "sv_requests_total{",
+        "sv_secrets ",
+        "sv_secrets_by_rotation{",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    for name in ["erp", "bob", "ops", OWNER, &token] {
+        assert!(!text.contains(name), "{name}: {text}");
+    }
+
+    // The address is that of the connection, whatever a header says.
+    let far = json!({"enabled": true, "networks": ["192.0.2.0/24"]});
+    w.owner.put(METRICS_SETTINGS, &far).await.is(200);
+    let named = with(&token).with("x-forwarded-for", "192.0.2.5");
+    named.get(METRICS).await.is(404);
+    w.owner.put(METRICS_SETTINGS, &on).await.is(200);
+
+    w.owner.post("/api/v1/seal", &json!({})).await.is(200);
+    let reply = with(&token).get(METRICS).await;
+    reply.is(200);
+    let text = String::from_utf8(reply.body.to_vec()).unwrap();
+    let values: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(values.len(), 2, "{text}");
+    assert_eq!(values[0], "sv_sealed 1");
+    assert!(values[1].starts_with("sv_build_info{"), "{text}");
+
+    std::fs::write(&file, "{").unwrap();
+    with(&token).get(METRICS).await.is(404);
 }

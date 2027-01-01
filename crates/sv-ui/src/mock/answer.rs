@@ -206,6 +206,7 @@ impl Store {
                 self.review_days = s.every_days;
                 ok(&s)
             }
+            (_, ["settings", "metrics", rest @ ..]) => self.metrics_routes(verb, rest, json, now),
             (_, ["settings", rest @ ..]) => self.setting_routes(verb, rest, json, now),
             (Get, ["grants"]) => page(&self.grants),
             (Post | Put, ["grants", rest @ ..]) => {

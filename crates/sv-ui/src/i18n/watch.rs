@@ -17,4 +17,13 @@ catalogue! {
     col_seen: "Đã xem" | "Seen";
     note: "Ghi chú khi đã xem" | "Note on what you saw";
     mark_seen: "Đánh dấu đã xem" | "Mark as seen";
+    metrics_tab: "Số liệu giám sát" | "Monitoring";
+    metrics_lead: "Cho hệ thống giám sát đọc số liệu tại /api/v1/metrics, theo dạng của Prometheus. Không có tên bí mật, thư mục, người hay máy nào trong đó." | "Lets a monitoring system read numbers at /api/v1/metrics, in the text form of Prometheus. No name of a secret, folder, person or machine is in them.";
+    metrics_on: "Cho phép đọc số liệu" | "Numbers may be read";
+    metrics_networks: "Địa chỉ hoặc mạng được đọc" | "Addresses or networks that may read";
+    metrics_networks_hint: "Mỗi dòng một địa chỉ hoặc mạng, tối đa 8." | "One address or network per line, at most 8.";
+    token: "Mã truy cập" | "Token";
+    token_lead: "Hệ thống giám sát gửi mã trong tiêu đề Authorization. Tạo mã mới thì mã cũ hết hiệu lực." | "The monitoring system sends the token in the Authorization header. A new token ends the old one.";
+    token_once: "Mã chỉ hiện một lần. Hãy chép lại ngay." | "The token is shown only once. Copy it now.";
+    token_new: "Tạo mã mới" | "Make a new token";
 }

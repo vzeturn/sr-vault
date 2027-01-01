@@ -32,6 +32,7 @@ pub mod limits;
 pub mod logging;
 pub mod machine;
 pub mod machine_tries;
+pub mod metrics;
 pub mod microsoft;
 pub mod opened;
 pub mod outbound;
