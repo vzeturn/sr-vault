@@ -609,6 +609,10 @@ Attacks:
 - AP2 Version stages: a move without RemoveFromVersionId, a wrong one, AWSCURRENT removed, an unknown version: all refused.
 - AP3 (A) A resource policy with Deny is enforced over the AWS endpoint (also by ARN, partial ARN, batch) and the API for applications, also its "not modified" answer. The denied machine is refused after a rename, and so is a new machine with the old name. Reading and writing the policy needs `manage`. A `Deny` with a condition on a tag holds once the secret has the tag.
 - AP4 (A) A write signed in the first 30 s after the vault was opened is answered ThrottlingException, a read is answered. The TLS key exchange is X25519MLKEM768.
+- AP5 (real, ignored; tests/it/aws_clients) Every SDK of AWS in a container against this server with its own CA: create, get, by version and stage, describe, list with pages and filter, put, update stage, tags, delete with window, restore, batch get, a wrong right, not found, throttling answered by a retry of the SDK.
+- AP6 (real) The caching libraries of AWS: the second read makes no request to the server; a new version is seen within the time of the cache.
+- AP7 (real) Secrets Manager Agent, the JDBC wrapper with PostgreSQL, Terraform and External Secrets Operator in k3s, each with a changed value.
+- AP8 (A, real) The agent refuses a read without its token. A machine without the write right gets AccessDeniedException in every SDK.
 
 ## Address of the vault (address.rs)
 - AD1 The owner tells an address and further names: the certificate of the vault's own CA holds them at once, the SAML and Microsoft
