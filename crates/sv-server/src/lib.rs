@@ -27,6 +27,7 @@ pub mod denials;
 pub mod dispatch;
 pub mod drill;
 pub mod error;
+pub mod evidence;
 pub mod first_owner;
 pub mod identity;
 mod issuer_keys;

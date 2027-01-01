@@ -20,6 +20,8 @@ pub struct Controls {
     /// Also kept here: a damaged vault may not take the row.
     last: Mutex<Option<ChainCheck>>,
     tried: Mutex<Option<i64>>,
+    /// An evidence file is being made.
+    pub(crate) evidence: std::sync::atomic::AtomicBool,
 }
 
 /// The newer one of what this process saw and what the vault holds.

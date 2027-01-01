@@ -423,7 +423,7 @@ pub(crate) fn cell(text: &str) -> String {
 }
 
 /// Milliseconds as "2027-01-31T08:15:00Z".
-pub(super) fn utc(t: TimeMs) -> String {
+pub(crate) fn utc(t: TimeMs) -> String {
     OffsetDateTime::from_unix_timestamp(t.div_euclid(1000))
         .ok()
         .and_then(|t| t.format(&Rfc3339).ok())

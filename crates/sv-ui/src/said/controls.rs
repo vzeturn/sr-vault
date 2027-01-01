@@ -41,4 +41,19 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Không đọc được bản sao lưu hoặc không đủ chỗ trống.",
     ),
     ("The vault was sealed.", "Kho đã bị niêm phong."),
+    (
+        "The period ends before it begins.",
+        "Kỳ kết thúc trước khi bắt đầu.",
+    ),
+    ("The period lies in the future.", "Kỳ nằm trong tương lai."),
+    ("A period of at most 400 days.", "Một kỳ dài nhất 400 ngày."),
+    ("The period begins too early.", "Kỳ bắt đầu quá sớm."),
+    (
+        "Another evidence file is being made. Try again in a moment.",
+        "Đang tạo một tệp bằng chứng khác. Hãy thử lại sau giây lát.",
+    ),
+    (
+        "The evidence for this period is too large. Choose a shorter period.",
+        "Bằng chứng của kỳ này quá lớn. Hãy chọn kỳ ngắn hơn.",
+    ),
 ];

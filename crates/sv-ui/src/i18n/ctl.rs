@@ -43,4 +43,10 @@ catalogue! {
     rule_services_approver: "Quản lý dịch vụ đổi mật khẩu và cũng là người duyệt." | "Manages the services of rotation and also approves.";
     rule_own_requests: "Vừa được yêu cầu vừa được duyệt đối với bí mật cần phê duyệt. Kho vẫn từ chối tự duyệt." | "May both ask and decide for a secret that needs approval. The vault still refuses a self-approval.";
     rule_one_owner: "Chỉ có một chủ sở hữu: không ai thay được khi người này vắng mặt." | "Only one owner: nobody can take over when this person is away.";
+    act_evidence: "Tạo tệp bằng chứng của một kỳ" | "Made the evidence file of a period";
+    ev_title: "Bằng chứng cho một kỳ" | "Evidence for a period";
+    ev_lead: "Một tệp .tar cho thấy các biện pháp kiểm soát của kho đã hoạt động thế nào trong kỳ, dài nhất 400 ngày. Đây là bằng chứng cho kiểm toán viên, không phải giấy chứng nhận." | "One .tar file that shows how the controls of the vault worked in the period, at most 400 days. It is evidence for an auditor, not a certificate.";
+    ev_button: "Tạo tệp bằng chứng" | "Make the evidence file";
+    ev_made: "Đã tạo tệp bằng chứng." | "The evidence file was made.";
+    ev_need_days: "Hãy chọn ngày đầu và ngày cuối của kỳ." | "Choose the first and the last day of the period.";
 }

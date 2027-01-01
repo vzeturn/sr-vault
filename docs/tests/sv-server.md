@@ -728,5 +728,6 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - V9 Separation: each rule with its person; an administrator is refused; no line for a clean vault with two owners.
 - V10 Evidence: owner and auditor with step-up; administrator, person without a role and machine refused; period from the
   future, reversed or over 400 days refused; a name that is a formula is guarded in every table; the SHA-256 list and the
-  signature fit; no secret value in the file; an audit record.
+  signature fit; no secret value in the file; an audit record; a table without data says so; a second request while a
+  file is being made is refused; a file over the size limit is refused with a sentence.
 - V11 Retention: default 7 years, 400 days to 10 years; it removes no record; a disk that will not hold it is a warning.

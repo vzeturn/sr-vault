@@ -6,6 +6,7 @@ use redb::backends::InMemoryBackend;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use sv_core::{AuditEvent, Context, Options, Vault};
+use sv_server::config::Config;
 use sv_server::state::App;
 use sv_types::{Capability, Outcome, SystemRole};
 
@@ -30,9 +31,10 @@ pub fn ldap() -> Value {
         "user_filter": "(sAMAccountName={user})", "group_base_dn": "" })
 }
 
-async fn start() -> Server {
+async fn start(change: impl FnOnce(&mut Config)) -> Server {
     let dir = tempfile::tempdir().unwrap();
-    let (config, clock) = (config(&dir), clock());
+    let (mut config, clock) = (config(&dir), clock());
+    change(&mut config);
     let mut hooks = hooks(&clock);
     hooks.directory = Some(Arc::new(Directory));
     hooks.rotate = Some(Arc::new(|_, _, _| Ok(())));
@@ -59,7 +61,10 @@ async fn start() -> Server {
 
 impl World {
     pub async fn new() -> Self {
-        Self::on(start().await).await
+        Self::with(|_| {}).await
+    }
+    pub async fn with(change: impl FnOnce(&mut Config)) -> Self {
+        Self::on(start(change).await).await
     }
     /// Fills a new server. It needs the directory of these tests.
     pub async fn on(s: Server) -> Self {

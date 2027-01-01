@@ -73,3 +73,10 @@ dto!(
         lines: Vec<SeparationLine>,
     }
 );
+dto!(
+    /// POST /evidence. Both times belong to the period.
+    pub struct EvidenceRequest {
+        from: TimeMs,
+        to: TimeMs,
+    }
+);

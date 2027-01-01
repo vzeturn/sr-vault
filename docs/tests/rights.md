@@ -105,6 +105,7 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/recovery/unproven` | owner | no | Closed. | `no_route_opens_for_a_wrong_role` |
 | `GET /api/v1/drills` | owner, auditor | no | Reads only: numbers of the drills, never a value. | `only_an_owner_with_a_second_factor_starts_a_drill` |
 | `POST /api/v1/drills` | owner | yes | Closed. The drill takes the shares, which an administrator has not by their role. | `only_an_owner_with_a_second_factor_starts_a_drill` |
+| `POST /api/v1/evidence` | owner, auditor | yes | Closed. One evidence file at a time; an audit record of the period. | `only_owners_and_auditors_with_a_second_factor_make_the_evidence` |
 | `PUT /api/v1/settings/drill` | owner | yes | Closed. | `a_drill_is_asked_for_by_the_schedule` |
 | `POST /api/v1/recovery/confirm` | owner | yes | Closed: it makes old rights valid again. | `the_owner_confirms_or_removes_what_the_list_shows` |
 | `POST /api/v1/recovery/remove` | owner | yes | Closed. | `the_owner_confirms_or_removes_what_the_list_shows` |

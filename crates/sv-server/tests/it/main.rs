@@ -12,6 +12,7 @@ mod address;
 mod auto_unseal;
 mod aws;
 mod controls;
+mod evidence;
 mod idp;
 mod machine_identity;
 mod pages;

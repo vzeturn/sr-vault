@@ -196,6 +196,7 @@ impl Store {
             (Get, ["folders"]) => ok(&self.folders()),
             (_, ["secrets", rest @ ..]) => self.secret_routes(verb, rest, query, json, now),
             (_, ["approvals", rest @ ..]) => self.approval_routes(verb, rest, json, now),
+            (Post, ["evidence"]) => Ok("made-up evidence file".to_owned()),
             (Get, ["audit", "check"]) => ok(&ChainCheckState {
                 last: Some(self.chain_check()),
                 stale: false,

@@ -8,6 +8,7 @@ pub mod branding;
 pub mod changes;
 pub mod controls;
 pub mod dashboard;
+pub mod evidence;
 pub mod guide;
 pub mod guide_sign_in;
 pub mod guide_ways;
