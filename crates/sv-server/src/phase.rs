@@ -228,6 +228,8 @@ fn nothing_beyond(c: &Contents, owner: Option<&str>) -> bool {
                 COLLECTION => r.key == KEY || r.key == OWNER_CODE,
                 // Names of people without rights, the place in the list of the console, and notes of what is being taken.
                 people::COLLECTION | appliance::COLLECTION | withdrawals::COLLECTION => true,
+                // Written by the schedule, not by anybody.
+                c if c == crate::controls::CHAIN.0 => true,
                 // Sessions, tickets and codes end by themselves.
                 other => r.ends && !lasting.iter().any(|l| l == other),
             };

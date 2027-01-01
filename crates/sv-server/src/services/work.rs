@@ -655,21 +655,35 @@ fn due(app: &App) -> Result<Vec<(Id, bool)>, Fail> {
     }
     Ok(out)
 }
-/// For the first page: due or waiting, and failed.
-pub fn counts(app: &App) -> Result<(u64, u64), Fail> {
-    let (mut waiting, mut failed) = (0, 0);
+/// Every credential with rotation on whose secret is there, with whether it is its time.
+fn standing(app: &App) -> Result<Vec<(SecretMeta, bool)>, Fail> {
+    let mut out = Vec::new();
     for (id, due) in due(app)? {
         let meta = match app.vault.get_secret(&system(), &SecretRef::Id(id)) {
             Ok(s) => s.meta,
             Err(sv_core::Error::NotFound) => continue,
             Err(e) => return Err(e.into()),
         };
-        if meta.deleted_at.is_some() {
-            continue;
+        if meta.deleted_at.is_none() {
+            out.push((meta, due));
         }
+    }
+    Ok(out)
+}
+/// For the first page: due or waiting, and failed.
+pub fn counts(app: &App) -> Result<(u64, u64), Fail> {
+    let (mut waiting, mut failed) = (0, 0);
+    for (meta, due) in standing(app)? {
         waiting += u64::from(due);
         let s = meta.rotation;
         failed += u64::from(s.is_some_and(|s| s.last_error.is_some()));
     }
     Ok((waiting, failed))
+}
+/// For the evidence file: the names that are due or waiting now, with the last failure.
+pub fn overdue(app: &App) -> Result<Vec<(String, Option<String>)>, Fail> {
+    let due = standing(app)?.into_iter().filter(|(_, due)| *due);
+    Ok(due
+        .map(|(m, _)| (m.name, m.rotation.and_then(|r| r.last_error)))
+        .collect())
 }

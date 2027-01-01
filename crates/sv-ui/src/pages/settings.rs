@@ -33,6 +33,7 @@ pub const TABS: [(&str, L, Option<Part>); 12] = [
     ("branding", |x| x.set_branding, None),
     ("backup", |x| x.bak.tab, Some(Part::Backup)),
     ("rules", |x| x.req.rules_tab, None),
+    ("metrics", |x| x.watch.metrics_tab, None),
 ];
 
 pub fn page() -> impl IntoView {
@@ -68,7 +69,8 @@ pub fn page() -> impl IntoView {
                     "branding" => branding::page().into_any(),
                     "saml" => saml::page().into_any(),
                     "microsoft" if on(Part::Microsoft) => microsoft::page().into_any(),
-                    "backup" if on(Part::Backup) => backup::page().into_any(),
+                    "backup" if on(Part::Backup) => view! { {backup::page()}{crate::pages::controls::drills()} }.into_any(),
+                    "metrics" => crate::pages::metrics::page().into_any(),
                     _ => missing().into_any(),
                 })}
             </div>

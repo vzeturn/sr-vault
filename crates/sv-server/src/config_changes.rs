@@ -42,6 +42,9 @@ const KINDS: &[(&str, &str)] = &[
     ("brand", "/api/v1/settings/brand"),
     ("reviews", "/api/v1/settings/reviews"),
     ("access_requests", "/api/v1/settings/access-requests"),
+    ("drill", "/api/v1/settings/drill"),
+    ("retention", "/api/v1/settings/audit"),
+    ("metrics", "/api/v1/settings/metrics"),
     ("denied_accounts", "/api/v1/rotation/denied"),
     (SWITCH, "/api/v1/settings/second-person"),
 ];
@@ -543,6 +546,18 @@ pub const RESTORE_METHOD: Method = Method::PUT;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CC9
+    #[test]
+    fn every_setting_with_a_put_is_in_the_list() {
+        for route in crate::routes::all() {
+            let setting = route.path.starts_with("/api/v1/settings/");
+            if setting && route.method == Method::PUT && !route.path.ends_with("/assets/{slot}") {
+                let known = KINDS.iter().any(|(_, path)| *path == route.path);
+                assert!(known, "{}", route.path);
+            }
+        }
+    }
 
     /// CC5
     #[test]

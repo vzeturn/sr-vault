@@ -8,11 +8,12 @@ use crate::logic::{
     hour_offset, lacks_second_account, rotation_again, rotation_reason, shift_hour,
 };
 use crate::state::app;
-use crate::ui::{Job, Load, confirm, dialog, fail_text, fetch, icon_text, notice, skeleton};
+use crate::ui::{Job, Load, confirm, dialog, fail_text, fetch, icon_text, notice, skeleton, when};
 use crate::util::{enc, local_parts, utc_parts};
 use crate::{k, t};
 use leptos::prelude::*;
 use std::sync::Arc;
+use sv_types::expression::Rule;
 use sv_types::*;
 
 /// The form. Hours are those of this computer; the vault keeps them in UTC.
@@ -27,6 +28,11 @@ struct Plan {
     from: RwSignal<String>,
     hours: RwSignal<String>,
     after: RwSignal<bool>,
+    /// By an expression of AWS in place of days and a window.
+    by_rule: RwSignal<bool>,
+    rule: RwSignal<String>,
+    /// Empty: the usual length.
+    rule_hours: RwSignal<String>,
     offset: i64,
 }
 
@@ -41,6 +47,7 @@ impl Plan {
         let now = untrack(|| app().now());
         let offset = hour_offset(local_parts(now), utc_parts(now));
         let window = old.and_then(|c| c.window);
+        let schedule = old.and_then(|c| c.schedule.as_ref());
         let (from, hours) = window.map_or((2, 3), |(at, len)| (shift_hour(at, offset), len));
         Plan {
             on: RwSignal::new(old.is_some()),
@@ -52,13 +59,35 @@ impl Plan {
             from: RwSignal::new(from.to_string()),
             hours: RwSignal::new(hours.to_string()),
             after: RwSignal::new(old.is_some_and(|c| c.after_reveal)),
+            by_rule: RwSignal::new(schedule.is_some()),
+            rule: RwSignal::new(schedule.map_or(String::new(), |s| s.expression.clone())),
+            rule_hours: RwSignal::new(
+                schedule
+                    .and_then(|s| s.hours)
+                    .map_or(String::new(), |h| h.to_string()),
+            ),
             offset,
         }
     }
 
+    fn schedule(self) -> Option<RotationSchedule> {
+        let hours = match self.rule_hours.with(|h| h.trim().is_empty()) {
+            true => None,
+            false => Some(u8::try_from(number(self.rule_hours, 1..=24)?).ok()?),
+        };
+        Some(RotationSchedule {
+            expression: self.rule.with(|r| r.trim().to_owned()),
+            hours,
+        })
+    }
+
     /// None: something in the form is not right.
     fn config(self) -> Option<RotationConfig> {
-        let window = if self.window.get() {
+        let schedule = match self.by_rule.get() {
+            true => Some(self.schedule().filter(|s| Rule::with_window(s).is_ok())?),
+            false => None,
+        };
+        let window = if schedule.is_none() && self.window.get() {
             let hour = |s, r| number(s, r).and_then(|n| u8::try_from(n).ok());
             let at = shift_hour(hour(self.from, 0..=23)?, -self.offset);
             Some((at, hour(self.hours, 1..=24)?))
@@ -69,10 +98,16 @@ impl Plan {
             driver: RotationDriver::Mssql,
             strategy: self.strategy.get(),
             target_id: self.service.get(),
-            interval_days: number(self.days, 1..=730)?,
+            // The vault sets the days of an expression itself.
+            interval_days: match schedule {
+                Some(_) => 1,
+                None => number(self.days, 1..=1000)?,
+            },
             window,
             password_length: number(self.length, 16..=128)?,
             after_reveal: self.after.get(),
+            schedule,
+            paused: false,
         })
     }
 
@@ -92,10 +127,42 @@ impl Plan {
             {choice("r-strategy", k!(rotation_strategy), self.strategy, labels::options(labels::strategy))}
             <p class="hint">{move || if two() { tx().strat_two_hint } else { tx().strat_single_hint }}</p>
             {problem(move || fields.with_value(|f| lacks_second_account(self.strategy.get(), f)).then_some(k!(rot.no_second)))}
+            {field("r-length", k!(password_length), self.length).number().required().view()}
+            {check("r-by-rule", k!(plan.by_rule), self.by_rule, Some(k!(plan.by_rule_hint)))}
+            {move || if self.by_rule.get() { self.rule_view().into_any() } else { self.days_view().into_any() }}
+            {check("r-after", k!(rotation_after), self.after, Some(k!(rotation_after_hint)))}
+            {problem(move || self.config().is_none().then(|| match self.by_rule.get() && self.schedule().is_none_or(|s| Rule::with_window(&s).is_err()) {
+                true => k!(plan.rule_bad),
+                false => k!(rotation_bad),
+            }))}
+        }
+    }
+
+    fn rule_view(self) -> impl IntoView {
+        // What is wrong, or the next three times of this computer.
+        let next = Memo::new(move |_| {
+            let (rule, _) = Rule::with_window(&self.schedule()?).ok()?;
+            Some(rule.preview(untrack(|| app().now()), 3))
+        });
+        view! {
             <div class="row">
-                {field("r-days", k!(rotation_days), self.days).number().required().view()}
-                {field("r-length", k!(password_length), self.length).number().required().view()}
+                {field("r-rule", k!(plan.rule), self.rule).required().view()}
+                {field("r-rule-hours", k!(plan.rule_hours), self.rule_hours).number().view()}
             </div>
+            <p class="hint">{t!(plan.rule_hint)}</p>
+            {move || match next.get() {
+                Some(all) => view! {
+                    <p class="hint">{t!(plan.next)}</p>
+                    <ul class="hint">{all.into_iter().map(|at| view! { <li>{when(at)}</li> }).collect_view()}</ul>
+                }.into_any(),
+                None => ().into_any(),
+            }}
+        }
+    }
+
+    fn days_view(self) -> impl IntoView {
+        view! {
+            {field("r-days", k!(rotation_days), self.days).number().required().view()}
             {check("r-window", k!(rotation_window), self.window, None)}
             {move || self.window.get().then(|| view! {
                 <div class="row">
@@ -107,8 +174,6 @@ impl Plan {
                     Some(fill(tx().window_text, &[("from", &format!("{f:02}:00")), ("to", &format!("{:02}:00", (f + h) % 24))]))
                 }}</p>
             })}
-            {check("r-after", k!(rotation_after), self.after, Some(k!(rotation_after_hint)))}
-            {problem(move || self.config().is_none().then_some(k!(rotation_bad)))}
         }
     }
 }

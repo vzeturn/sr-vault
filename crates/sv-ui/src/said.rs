@@ -3,7 +3,9 @@
 use crate::i18n::{Lang, fill};
 
 mod change;
+mod controls;
 mod rights;
+mod watch;
 
 /// Each line of an answer is one sentence. None: at least one of them is not known.
 pub fn said(lang: Lang, text: &str) -> Option<String> {
@@ -53,8 +55,12 @@ fn parts<'a>(pattern: &'a str, line: &'a str) -> Option<Vec<(&'a str, &'a str)>>
 
 /// English, Vietnamese: every sentence of the lists.
 pub fn list() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    let more = rights::SENTENCES.iter().chain(change::SENTENCES);
-    SENTENCES.iter().chain(more)
+    SENTENCES
+        .iter()
+        .chain(rights::SENTENCES)
+        .chain(change::SENTENCES)
+        .chain(controls::SENTENCES)
+        .chain(watch::SENTENCES)
 }
 
 const SENTENCES: &[(&str, &str)] = &[

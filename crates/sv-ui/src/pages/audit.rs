@@ -111,6 +111,8 @@ pub fn page() -> impl IntoView {
             {date(k!(from_day), from)}
             {date(k!(to_day), to)}
         </div>
+        {crate::pages::controls::chain_panel()}
+        {crate::pages::evidence::panel()}
         {show(list, move |p: Page<AuditRecord>| {
             if p.items.is_empty() {
                 return blank(Icon::List, k!(audit_none), k!(audit_none_text), button("btn", k!(filter_clear), clear)).into_any();

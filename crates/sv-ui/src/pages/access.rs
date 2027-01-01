@@ -20,12 +20,13 @@ pub fn page() -> impl IntoView {
     let tab = RwSignal::new(0u8);
     view! {
         {page_head(k!(nav_access), k!(access_lead),
-            segmented(k!(nav_access), tab, vec![(0, k!(grants)), (1, k!(people)), (2, k!(local_accounts)), (3, k!(review.title))]))}
+            segmented(k!(nav_access), tab, vec![(0, k!(grants)), (1, k!(people)), (2, k!(local_accounts)), (3, k!(review.title)), (4, k!(ctl.sep_tab))]))}
         {move || match tab.get() {
             0 => grants().into_any(),
             1 => people::list().into_any(),
             2 => accounts::list().into_any(),
-            _ => reviews::page().into_any(),
+            3 => reviews::page().into_any(),
+            _ => crate::pages::controls::separation().into_any(),
         }}
     }
 }

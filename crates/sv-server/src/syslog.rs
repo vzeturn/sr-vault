@@ -383,6 +383,7 @@ fn compare(app: &App) -> Result<(), sv_core::Error> {
         None => false,
     };
     if same {
+        app.metrics.chain_good(app.now());
         return Ok(());
     }
     tracing::error!("the audit chain is not the one that was forwarded");

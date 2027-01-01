@@ -223,6 +223,51 @@ async fn a_second_person_approves_a_change() {
     assert!(items(&eve, WAITING).await.is_empty());
 }
 
+/// CC9: the restore drill, the time the audit is kept and the numbers for a monitoring system.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_setting_goes_past_the_second_person() {
+    let w = World::new().await;
+    w.owner.step_up(&w.s).await;
+    let eve = w.s.person("eve").await;
+    w.s.give_role(&eve, SystemRole::Owner);
+    w.owner
+        .put(SECOND, &json!({ "required": true }))
+        .await
+        .is(200);
+    eve.step_up(&w.s).await;
+    w.admin.step_up(&w.s).await;
+    for (what, path, body) in [
+        (
+            "drill",
+            "/api/v1/settings/drill",
+            json!({ "every_days": 180 }),
+        ),
+        (
+            "retention",
+            "/api/v1/settings/audit",
+            json!({ "days": 900 }),
+        ),
+        (
+            "metrics",
+            "/api/v1/settings/metrics",
+            json!({ "enabled": true, "networks": ["192.0.2.0/24"] }),
+        ),
+    ] {
+        let field = body.as_object().unwrap().keys().next().unwrap().clone();
+        let held = eve.put(path, &body).await.is(202).json();
+        assert!(items(&eve, CHANGES).await.iter().all(|c| c["what"] != what));
+        w.admin
+            .post(&decide(&held), &json!({ "approve": true }))
+            .await
+            .is(200);
+        let all = items(&eve, CHANGES).await;
+        assert_eq!(all[0]["what"], what);
+        let (before, after) = (&all[0]["before"][&field], &all[0]["after"][&field]);
+        assert_ne!(before, after, "{what}");
+        assert_eq!(after.as_str().unwrap(), body[&field].to_string(), "{what}");
+    }
+}
+
 /// SP5, AR7: when nobody can read what was set, the strict choice counts.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_damaged_switch_counts_as_on() {

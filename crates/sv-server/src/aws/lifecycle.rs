@@ -7,7 +7,8 @@ use crate::state::App;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use sv_core::{AuditEvent, AwsRotation};
-use sv_types::{Capability, Outcome, SecretMeta};
+use sv_types::expression::Rule;
+use sv_types::{Capability, Outcome, RotationConfig, RotationRules, RotationSchedule, SecretMeta};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -85,6 +86,15 @@ impl From<AwsRotation> for Rules {
         }
     }
 }
+impl From<RotationRules> for Rules {
+    fn from(r: RotationRules) -> Self {
+        Self {
+            automatically_after_days: r.days.map(u32::from),
+            duration: r.hours.map(|h| format!("{h}h")),
+            schedule_expression: r.expression,
+        }
+    }
+}
 impl Rules {
     fn checked(self) -> Result<AwsRotation, AwsFail> {
         let wrong = |why| Err(AwsFail::parameter(why));
@@ -95,20 +105,15 @@ impl Rules {
         if days.is_some_and(|d| !(1..=1000).contains(&d)) {
             return wrong("AutomaticallyAfterDays must be 1 to 1000.");
         }
-        let hours = |d: &String| {
-            d.len() <= 3
-                && d.strip_suffix('h')
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        let hours = match &self.duration {
+            Some(d) => Some(hours(d).ok_or(AwsFail::parameter(
+                "Duration is a number of hours from 1h to 24h, for example 3h.",
+            ))?),
+            None => None,
         };
-        if self.duration.as_ref().is_some_and(|d| !hours(d)) {
-            return wrong("Duration is a number of hours, for example 3h.");
-        }
-        if self
-            .schedule_expression
-            .as_ref()
-            .is_some_and(|s| !schedule(s))
-        {
-            return wrong("ScheduleExpression is not a rate() or cron() that AWS accepts.");
+        if let Some(expression) = self.schedule_expression.clone() {
+            Rule::with_window(&RotationSchedule { expression, hours })
+                .map_err(|e| AwsFail::parameter(e.text()))?;
         }
         Ok(AwsRotation {
             automatically_after_days: days,
@@ -118,40 +123,36 @@ impl Rules {
     }
 }
 
-/// `rate(N hours|days)` or `cron(0 hours day-of-month month day-of-week *)`, at most every four hours.
-fn schedule(text: &str) -> bool {
-    let inside = |head: &str| text.strip_prefix(head)?.strip_suffix(')');
-    if text.len() > 256 {
-        return false;
-    }
-    if let Some(rate) = inside("rate(") {
-        let Some((n, unit)) = rate.split_once(' ') else {
-            return false;
-        };
-        let n = n.parse::<u32>().unwrap_or(0);
-        return match unit {
-            "hour" | "hours" => (4..=24_000).contains(&n),
-            "day" | "days" => (1..=1000).contains(&n),
-            _ => false,
-        };
-    }
-    let Some(cron) = inside("cron(") else {
-        return false;
+/// "3h". The same as AWS: 1 to 24 hours.
+fn hours(text: &str) -> Option<u8> {
+    let digits = text
+        .strip_suffix('h')
+        .filter(|n| (1..=2).contains(&n.len()))?;
+    let plain = digits.bytes().all(|b| b.is_ascii_digit());
+    let n = digits.parse().ok().filter(|_| plain)?;
+    (1..=24).contains(&n).then_some(n)
+}
+
+/// The settings of people with the rules of the client in them: who signs in and how long the password is stays.
+fn with(mut config: RotationConfig, rules: Option<AwsRotation>) -> RotationConfig {
+    config.paused = false;
+    let Some(rules) = rules else {
+        return config;
     };
-    let plain = |f: &str| {
-        !f.is_empty()
-            && f.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b",-*/?#".contains(&b))
-    };
-    match cron.split(' ').collect::<Vec<_>>()[..] {
-        [minutes, hours, day, month, weekday, year] => {
-            minutes == "0"
-                && year == "*"
-                && [hours, day, month, weekday].into_iter().all(plain)
-                && (day == "?") != (weekday == "?")
+    let hours = rules.duration.as_deref().and_then(hours);
+    if let Some(expression) = rules.schedule_expression {
+        config.schedule = Some(RotationSchedule { expression, hours });
+    } else if let Some(days) = rules.automatically_after_days {
+        config.schedule = None;
+        config.interval_days = u16::try_from(days).unwrap_or(u16::MAX);
+        config.window = hours.map(|h| (0, h));
+    } else if let Some(hours) = hours {
+        match &mut config.schedule {
+            Some(s) => s.hours = Some(hours),
+            None => config.window = Some((config.window.map_or(0, |w| w.0), hours)),
         }
-        _ => false,
     }
+    config
 }
 
 #[derive(Deserialize)]
@@ -175,8 +176,8 @@ fn need_rotate(app: &App, call: &Call, s: &SecretMeta) -> Result<(), AwsFail> {
     Err(AwsFail::new("AccessDeniedException", "Not allowed."))
 }
 
-/// Keeps the rules and starts the rotation that people have set up. How a password is changed is not set here, so
-/// RotationEnabled says only what people have set up.
+/// Sets when a rotation that people have set up runs, switches it on again after CancelRotateSecret, and starts it.
+/// How a password is changed is not set here: without that the rules are only kept, and RotationEnabled is false.
 pub fn rotate(app: &Arc<App>, call: &Call) -> Done {
     let i: Rotate = input(call)?;
     model::version_id(i.client_request_token.as_deref())?;
@@ -194,8 +195,15 @@ pub fn rotate(app: &Arc<App>, call: &Call) -> Done {
         true => Some(start.ok_or(AwsFail::request("No rotation is set up for this secret."))?),
         false => None,
     };
-    if rules.is_some() {
-        app.vault.set_aws_rotation(&call.ctx, &s.id, rules)?;
+    let set = link::of(app, &s.id)?.and_then(|(l, _)| l.config);
+    match set.filter(|_| s.rotation.is_some()) {
+        Some(config) if rules.is_some() || config.paused => {
+            link::switch_on(app, &call.ctx, &s, with(config, rules))?;
+        }
+        None if rules.is_some() => {
+            app.vault.set_aws_rotation(&call.ctx, &s.id, rules)?;
+        }
+        _ => {}
     }
     if let Some(start) = start {
         // It records who asked.
@@ -204,18 +212,19 @@ pub fn rotate(app: &Arc<App>, call: &Call) -> Done {
     ok(&Changed::new(call, &s))
 }
 
-/// Forgets the rules. A rotation that people have set up is switched off where it was set up: saying here that it
-/// is off would not be true.
+/// Switches the changes by the timer off. What people have set up stays, and RotateSecret switches it on again.
+/// Without such a set-up it forgets the rules.
 pub fn cancel(app: &Arc<App>, call: &Call) -> Done {
     let i: OnlyId = input(call)?;
     let s = find(app, call, &i.secret_id)?.meta;
     need_rotate(app, call, &s)?;
-    if s.rotation.is_some() {
+    if s.rotation.is_none() {
+        app.vault.set_aws_rotation(&call.ctx, &s.id, None)?;
+    } else if !link::pause(app, &call.ctx, &s)? {
         return Err(AwsFail::request(
             "The rotation of this secret is set up in the vault: switch it off there.",
         ));
     }
-    app.vault.set_aws_rotation(&call.ctx, &s.id, None)?;
     let all = app.vault.versions(&call.ctx, &s.id)?;
     let pending = all
         .iter()

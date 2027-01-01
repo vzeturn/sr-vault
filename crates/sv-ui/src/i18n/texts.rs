@@ -1,7 +1,7 @@
 //! All texts. One line per key: Vietnamese | English. "{name}" marks are filled in by `fill`.
 
 catalogue! {
-    [review rot acme bak code help live machine ms place ready rec req setup start chg]
+    [review rot acme bak chg code ctl help live machine ms place plan ready rec req setup start watch]
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";
@@ -370,7 +370,7 @@ catalogue! {
     window_text: "Từ {from} đến {to}, theo giờ của máy này." | "From {from} to {to}, in the time of this computer.";
     rotation_after: "Đổi sau khi có người xem" | "Change after someone has viewed it";
     rotation_after_hint: "Mật khẩu người đã thấy sẽ hết tác dụng." | "A password a person has seen stops working.";
-    rotation_bad: "Ngày: 1 đến 730. Độ dài: 16 đến 128. Giờ bắt đầu: 0 đến 23. Kéo dài: 1 đến 24 giờ." | "Days: 1 to 730. Length: 16 to 128. Start: 0 to 23. Window: 1 to 24 hours.";
+    rotation_bad: "Ngày: 1 đến 1000. Độ dài: 16 đến 128. Giờ bắt đầu: 0 đến 23. Kéo dài: 1 đến 24 giờ." | "Days: 1 to 1000. Length: 16 to 128. Start: 0 to 23. Window: 1 to 24 hours.";
     rotate_now: "Đổi ngay" | "Change now";
     rotate_now_text: "Đổi mật khẩu này ngay bây giờ, ngoài lịch." | "Change this password now, outside the plan.";
     rotation_started: "Đã bắt đầu đổi mật khẩu." | "The change has started.";

@@ -84,6 +84,8 @@ fn put_in_place(dir: &Path) -> std::io::Result<()> {
         }
     }
     remove(&waiting_file(dir))?;
+    // A drill that a stop cut off.
+    crate::drill::clear(dir)?;
     remove(&fresh_file(dir))?;
     // The name under which the core writes it.
     remove(&dir.join("vault.redb.new.restoring"))?;

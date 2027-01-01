@@ -139,6 +139,7 @@ impl Store {
             waiting: self.restore.is_some(),
             given: self.restore.unwrap_or(0),
             done: self.second.away > 0,
+            drill: false,
         }
     }
 
@@ -168,6 +169,7 @@ impl Store {
                 self.issue(r.shares, r.threshold)
             }
             (_, ["changes", rest @ ..]) => self.change_routes(verb, rest, query, json, now),
+            (_, ["notices", rest @ ..]) => self.notice_routes(verb, rest, json, now),
             (_, ["people", rest @ ..]) => {
                 if verb != Get {
                     self.stepped_up(now)?;
@@ -195,6 +197,13 @@ impl Store {
             (Get, ["folders"]) => ok(&self.folders()),
             (_, ["secrets", rest @ ..]) => self.secret_routes(verb, rest, query, json, now),
             (_, ["approvals", rest @ ..]) => self.approval_routes(verb, rest, json, now),
+            (Post, ["evidence"]) => Ok("made-up evidence file".to_owned()),
+            (Get, ["audit", "check"]) => ok(&ChainCheckState {
+                last: Some(self.chain_check()),
+                stale: false,
+            }),
+            (Put, ["settings", "drill"]) => ok(&DrillSettings { every_days: 90 }),
+            (Get | Put, ["settings", "audit"]) => ok(&Retention { days: 2555 }),
             (_, ["audit", rest @ ..]) => self.audit_routes(verb, rest, query, now),
             (_, ["machines", rest @ ..]) => self.machine_routes(verb, rest, json, now),
             (_, ["services", rest @ ..]) => self.service_routes(verb, rest, json, now),
@@ -225,6 +234,7 @@ impl Store {
                 self.review_days = s.every_days;
                 ok(&s)
             }
+            (_, ["settings", "metrics", rest @ ..]) => self.metrics_routes(verb, rest, json, now),
             (_, ["settings", rest @ ..]) => self.setting_routes(verb, rest, json, now),
             (Get, ["grants"]) => page(&self.grants),
             (Post | Put, ["grants", rest @ ..]) => {
@@ -306,6 +316,12 @@ impl Store {
             }
             (Post, ["tls", "import"]) => self.imported(now),
             (_, ["tls", "acme"]) => self.acme(verb, json, now),
+            (Get, ["separation"]) => ok(&self.separation()),
+            (Get, ["drills"]) => ok(&self.drills()),
+            (Post, ["drills"]) => {
+                self.restore = Some(0);
+                ok(&self.restore_state())
+            }
             (Get, ["backups"]) => ok(&self.backups),
             (Post, ["backup"]) => {
                 let id = format!("b-{}", self.number() % 100_000);
@@ -385,6 +401,13 @@ impl Store {
                 ]
             },
             recent: self.audit.iter().take(8).cloned().collect(),
+            chain_check: (!empty).then(|| self.chain_check()),
+            rotation: RotationCounts {
+                automatic: count(&|s| rotated(s, "auto")),
+                manual: count(&|s| rotated(s, "manual")),
+                overdue: count(&|s| rotated(s, "overdue")),
+                failed: count(&|s| rotated(s, "failed")),
+            },
         }
     }
 
@@ -433,6 +456,7 @@ impl Store {
                     })
                     .filter(|s| q("kind").is_empty() || json!(s.kind) == json!(q("kind")))
                     .filter(|s| q("rotating").is_empty() || s.rotation.is_some())
+                    .filter(|s| q("rotation").is_empty() || rotated(s, q("rotation")))
                     .collect();
                 page(&found)
             }
@@ -744,5 +768,18 @@ pub fn change(s: &mut SecretMeta, r: SecretInput, now: i64) {
     if let Some(v) = r.values {
         s.fields = v.into_keys().collect();
         s.current_version += 1;
+    }
+}
+
+/// The four classes of the watch. The sample data has no dates of changes, so a failed change counts as overdue.
+fn rotated(s: &SecretMeta, class: &str) -> bool {
+    let failed = s
+        .rotation
+        .as_ref()
+        .is_some_and(|r| r.state == RotationState::Failed);
+    match class {
+        "auto" => s.rotation.is_some(),
+        "manual" => s.rotation.is_none(),
+        _ => failed,
     }
 }

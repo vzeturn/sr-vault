@@ -160,6 +160,7 @@ impl Vault {
         let done = self.writer.alone_within(SEAL_WAIT, move |e| {
             let event = AuditEvent::new("vault.seal", sv_types::Outcome::Success);
             let logged = e.last_record(ctx, event);
+            e.watch_last();
             e.wipe();
             logged
         });

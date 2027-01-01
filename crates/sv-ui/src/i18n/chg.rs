@@ -29,6 +29,9 @@ catalogue! {
     backup: "Sao lưu hằng ngày" | "Daily backup";
     brand: "Thương hiệu" | "Brand";
     reviews: "Rà soát quyền" | "Reviews of rights";
+    drill: "Lịch diễn tập khôi phục" | "Schedule of the restore drill";
+    retention: "Thời gian lưu nhật ký trực tuyến" | "How long audit records are kept online";
+    metrics: "Số đo cho hệ thống giám sát" | "Numbers for a monitoring system";
     access_requests: "Yêu cầu quyền truy cập" | "Requests for access";
     service: "Dịch vụ đổi mật khẩu" | "Rotation service";
     service_new: "Dịch vụ đổi mật khẩu mới" | "New rotation service";

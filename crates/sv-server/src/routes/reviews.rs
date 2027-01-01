@@ -70,12 +70,19 @@ fn load(app: &App, id: &str) -> Result<Review, Fail> {
 }
 
 /// The newest first.
-fn all(app: &App) -> Result<Vec<Review>, Fail> {
-    let rows = app.vault.kv_list(COLLECTION, None, KEPT)?;
-    let mut out = rows
-        .iter()
-        .map(|r| read(&r.value))
-        .collect::<Result<Vec<_>, _>>()?;
+pub(crate) fn all(app: &App) -> Result<Vec<Review>, Fail> {
+    // A page at a time, by rising id: the newest come last.
+    let (mut out, mut after) = (Vec::new(), None::<String>);
+    loop {
+        let rows = app.vault.kv_list(COLLECTION, after.as_deref(), KEPT)?;
+        for row in &rows {
+            out.push(read(&row.value)?);
+        }
+        match rows.last() {
+            Some(row) if rows.len() >= KEPT => after = Some(row.key.clone()),
+            _ => break,
+        }
+    }
     out.sort_by_key(|r| std::cmp::Reverse(r.started_at));
     Ok(out)
 }
@@ -407,7 +414,7 @@ fn put_settings(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 /// One field of the table for a spreadsheet: quoted, and never read as a formula, also by one that splits at ";".
-pub(super) fn cell(text: &str) -> String {
+pub(crate) fn cell(text: &str) -> String {
     let mut out = String::from("\"");
     let mut first = true;
     for c in text.chars() {
@@ -425,7 +432,7 @@ pub(super) fn cell(text: &str) -> String {
 }
 
 /// Milliseconds as "2027-01-31T08:15:00Z".
-pub(super) fn utc(t: TimeMs) -> String {
+pub(crate) fn utc(t: TimeMs) -> String {
     OffsetDateTime::from_unix_timestamp(t.div_euclid(1000))
         .ok()
         .and_then(|t| t.format(&Rfc3339).ok())

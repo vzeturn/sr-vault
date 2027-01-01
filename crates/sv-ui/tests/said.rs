@@ -16,6 +16,8 @@ const NOT_SHOWN: &[&str] = &[
     "denials.rs",
     "error.rs",
     "tls.rs",
+    // The texts of the evidence file, each written there in both languages.
+    "words.rs",
 ];
 
 fn sources(folder: &Path, out: &mut Vec<PathBuf>) {

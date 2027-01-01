@@ -78,6 +78,8 @@ pub enum Who {
 pub struct Req {
     pub ctx: Context,
     pub ip: IpAddr,
+    /// The address of the connection itself, whatever a header says.
+    pub peer: IpAddr,
     pub who: Who,
     pub method: Method,
     pub uri: Uri,
@@ -345,6 +347,7 @@ pub async fn entry(app: &Arc<App>, router: Router, peer: Peer, mut req: Request)
     let id: Arc<str> = uuid::Uuid::now_v7().to_string().into();
     let ip = client(app, peer.ip, req.headers());
     let method = req.method().clone();
+    let path = req.uri().path().to_owned();
     let mut res = match app.limiter.take(&app.limiter.requests, ip, started) {
         Ok(()) => {
             let call = Call {
@@ -370,6 +373,8 @@ pub async fn entry(app: &Arc<App>, router: Router, peer: Peer, mut req: Request)
         }
     };
     let status = res.status().as_u16();
+    let aws_call = method == Method::POST && path == "/";
+    app.metrics.answered(&path, aws_call, status);
     tracing::debug!(id = %id, %method, status, ms = started.elapsed().as_millis(), "request");
     finish(res.headers_mut(), &id);
     res
@@ -510,6 +515,7 @@ async fn serve(
     let mut out = Req {
         ctx: identity::context(identity::nobody(), call.ip, None, &call.id),
         ip: call.ip,
+        peer: call.peer.ip,
         who: Who::Nobody,
         method: parts.method,
         uri: parts.uri,
