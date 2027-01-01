@@ -16,6 +16,7 @@ pub struct Store {
     pub initialised: bool,
     pub sealed: bool,
     pub shares_given: u8,
+    pub auto_unseal: bool,
     pub me: Option<Me>,
     pub secrets: Vec<SecretMeta>,
     pub rot: Rot,
@@ -262,6 +263,7 @@ impl Store {
             initialised: !matches!(scene, "setup" | "restoringnew"),
             sealed: matches!(scene, "sealed" | "setup" | "restoringnew"),
             shares_given: u8::from(scene == "sealed"),
+            auto_unseal: false,
             me: None,
             secrets: if empty {
                 vec![]

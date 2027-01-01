@@ -75,7 +75,8 @@ pub struct Core<R: Runner> {
     pub(super) step: fn(i64) -> nix::Result<()>,
     pub(super) commit: Option<Commit>,
     data: DataState,
-    data_key: &'static str,
+    /// "tpm" or "key_file".
+    pub(super) data_key: &'static str,
     pub(super) slot: Slot,
     other_usable: bool,
     update: UpdateState,
@@ -585,6 +586,8 @@ impl<R: Runner> Core<R> {
                 self.set_update(UpdateState::None);
                 Ok((Response::Done, After::Power("reboot")))
             }
+            Request::SealRoot { key } => self.seal_root(&key),
+            Request::OpenRoot { sealed } => self.open_root(&sealed),
             Request::Restart => self.power(by, "reboot"),
             Request::SetClock { time } => self.set_clock(by, time),
             Request::PowerOff => self.power(by, "poweroff"),

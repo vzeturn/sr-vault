@@ -15,7 +15,6 @@ Restart=always
 RestartSec=5
 User=sv-vault
 Group=sv-vault
-SupplementaryGroups=tss
 WorkingDirectory=/data/vault
 # Exports and uploads on their way (temp_dir): in memory, never on the disk of the vault. The server refuses a folder that
 # others can open.
@@ -38,7 +37,6 @@ InaccessiblePaths=-/data/sysd
 ProtectHome=yes
 PrivateTmp=yes
 DevicePolicy=closed
-DeviceAllow=/dev/tpmrm0 rw
 ProtectClock=yes
 ProtectHostname=yes
 ProtectKernelTunables=yes

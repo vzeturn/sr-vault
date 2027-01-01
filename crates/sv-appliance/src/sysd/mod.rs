@@ -4,6 +4,7 @@ mod core;
 mod events;
 mod host;
 mod outbound;
+mod root_key;
 pub(crate) mod unlock;
 mod update;
 

@@ -117,7 +117,8 @@ impl Store {
             version: self.update.current_version.clone(),
             shares_needed: 3,
             shares_given: self.shares_given,
-            auto_unseal: false,
+            auto_unseal: self.auto_unseal,
+            auto_unseal_possible: true,
             time: now + self.second.setup.skew,
             recovery: None,
             setup_open: self.second.setup.open,
@@ -650,6 +651,11 @@ impl Store {
                     self.network.current = p.settings;
                 }
                 NONE
+            }
+            (Put, ["auto-unseal"]) => {
+                self.stepped_up(now)?;
+                self.auto_unseal = body::<AutoUnsealChange>(json)?.on;
+                ok(&self.status(now))
             }
             (_, ["microsoft", rest @ ..]) => self.microsoft_settings(verb, rest, json, now),
             (Put, ["brand"]) => {

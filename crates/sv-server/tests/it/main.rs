@@ -9,6 +9,7 @@ mod acme;
 mod acme_ca;
 mod acme_real;
 mod address;
+mod auto_unseal;
 mod aws;
 mod idp;
 mod machine_identity;

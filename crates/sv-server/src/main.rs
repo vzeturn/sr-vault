@@ -94,6 +94,8 @@ async fn run(config: Config) -> ExitCode {
     // On the appliance the helper beside the server restarts the machine and sets its clock.
     let mut hooks = Hooks::default();
     if let Some(socket) = std::env::var_os("SV_SYSD_SOCKET").filter(|s| !s.is_empty()) {
+        hooks.auto_unseal = sv_server::appliance::TpmSeal::of(socket.clone().into())
+            .map(|t| Arc::new(t) as Arc<dyn sv_core::AutoUnseal>);
         hooks.machine = Some(Arc::new(sv_server::appliance::Helper::new(socket.into())));
     }
     let server = match start(config, hooks).await {

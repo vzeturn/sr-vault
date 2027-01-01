@@ -98,6 +98,7 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/recovery/remove` | owner | yes | Closed. | `the_owner_confirms_or_removes_what_the_list_shows` |
 | `POST /api/v1/unseal` | everybody | no | Takes the shares. An administrator has none of them by their role. | `after_a_restart_the_shares_open_the_vault` |
 | `POST /api/v1/seal` | owner, administrator | no | Only closes, for an emergency. The shares open it again. | `sealing_does_not_wait_for_a_second_factor` |
+| `PUT /api/v1/settings/auto-unseal` | owner | yes | Weighed. It takes the shares out of a restart, so the owner only, with a fresh second factor and on record. It opens nothing for a person: whoever reads still needs a sign-in and a right. | `the_owner_switches_it_and_a_restart_shows_it` |
 | `POST /api/v1/init` | everybody | no | Before the setup only, with the code of the setup. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |
 | `GET /api/v1/init/confirm` | everybody | no | During the setup only. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |
 | `POST /api/v1/init/confirm` | everybody | no | During the setup only, with the new shares. | `setup_needs_the_code_and_ends_with_the_confirmed_shares` |

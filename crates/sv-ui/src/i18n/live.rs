@@ -70,6 +70,16 @@ catalogue! {
     act_damaged: "Dữ liệu bị hỏng" | "Damaged data";
     act_space: "Dung lượng ổ đĩa" | "Space on the disk";
     act_accept: "Chấp nhận trạng thái đã lưu" | "Accepted the stored state";
+    auto_head: "Tự mở kho khi máy khởi động lại" | "Open by itself after a restart";
+    auto_on: "Đang bật. Chip TPM của máy này mở kho sau mỗi lần khởi động lại. Mảnh khóa vẫn dùng được." | "On. The TPM of this machine opens the vault after every restart. The key shares still work.";
+    auto_off: "Đang tắt. Sau mỗi lần khởi động lại phải nhập đủ mảnh khóa." | "Off. After every restart the key shares are needed.";
+    auto_none: "Máy này không có chip TPM nên sau mỗi lần khởi động lại phải nhập đủ mảnh khóa." | "This machine has no TPM, so the key shares are needed after every restart.";
+    auto_start: "Bật tự mở" | "Switch it on";
+    auto_stop: "Tắt tự mở" | "Switch it off";
+    auto_start_ask: "Kho sẽ tự mở sau khi máy khởi động lại, kể cả khi trước đó đã niêm phong bằng tay. Ai lấy được cả máy ảo lẫn TPM của nó thì mở được kho." | "The vault opens by itself after a restart, also when somebody sealed it by hand before. Whoever takes the virtual machine and its TPM can open the vault.";
+    auto_stop_ask: "Lần khởi động sau, kho chỉ mở khi nhập đủ mảnh khóa. Hãy chắc rằng người giữ mảnh có mặt được." | "After the next restart only the key shares open the vault. Make sure that their holders can be there.";
+    auto_is_on: "Đã bật tự mở kho." | "The vault opens by itself now.";
+    auto_is_off: "Đã tắt tự mở kho." | "Only the key shares open the vault now.";
     act_auto: "Đổi cách tự mở niêm phong" | "Changed automatic unsealing";
     act_share: "Nhập lại mảnh khôi phục" | "Gave back a recovery share";
     act_unseal_share: "Nhập mảnh để mở niêm phong" | "Entered a share to unseal";

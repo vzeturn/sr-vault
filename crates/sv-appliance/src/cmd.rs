@@ -76,7 +76,9 @@ impl Runner for System {
         }
         let errors = errors.join().unwrap_or_default();
         if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+            // Without a second copy in memory: the answer can be a key.
+            return Ok(String::from_utf8(out.stdout)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()));
         }
         let text = String::from_utf8_lossy(&errors);
         let short: String = text.trim().chars().take(400).collect();
