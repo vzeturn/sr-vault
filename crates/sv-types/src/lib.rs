@@ -38,6 +38,7 @@ pub mod access_request;
 pub mod admin;
 pub mod config_change;
 pub mod microsoft;
+pub mod password;
 pub mod readiness;
 pub mod recovery;
 pub mod review;

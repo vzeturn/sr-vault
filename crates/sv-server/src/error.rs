@@ -315,6 +315,10 @@ pub fn admin_fail(e: AuthError) -> Fail {
             tracing::debug!(%text, "input refused");
             if text.contains("exists") {
                 Fail::conflict_because("This name is taken.")
+            } else if text.contains("easy to guess") {
+                Fail::invalid_because(
+                    "The password is easy to guess: common words, rows of keys and repeated parts do not count.",
+                )
             } else if text.contains("password") {
                 Fail::invalid_because(
                     "The password needs 14 or more characters and must not hold the user name.",
