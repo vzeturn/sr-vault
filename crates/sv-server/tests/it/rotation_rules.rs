@@ -200,13 +200,13 @@ async fn a_pause_on_a_stale_link_leaves_the_list_as_it_is() {
         all.unwrap().items.into_iter().find(|s| s.id == id)
     };
     let meta = list().unwrap();
-    let (read, revision) = link::of(&app, &id).ok().flatten().unwrap();
+    let (read, revision) = link::of(app, &id).ok().flatten().unwrap();
 
     // Somebody else wrote the link after it was read.
-    assert!(link::pause_read(&app, &ctx, &meta, (read.clone(), revision + 1)).is_err());
+    assert!(link::pause_read(app, &ctx, &meta, (read.clone(), revision + 1)).is_err());
     assert!(!list().unwrap().rotation.unwrap().paused);
     assert!(b.s.audit("rotation.pause").is_empty());
 
-    assert!(link::pause_read(&app, &ctx, &meta, (read, revision)).is_ok());
+    assert!(link::pause_read(app, &ctx, &meta, (read, revision)).is_ok());
     assert!(list().unwrap().rotation.unwrap().paused);
 }
