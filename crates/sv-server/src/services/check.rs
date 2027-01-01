@@ -34,6 +34,8 @@ pub fn report_key(service: &str, report: &str) -> String {
 
 pub fn probe(app: &App, row: &ServiceRow) -> Result<Vec<ServiceProbe>, Fail> {
     let driver = row.driver(app)?;
+    // A name may have got its address only now.
+    crate::outbound::refresh(app);
     let mut out = Vec::new();
     let mut bare = row.clone();
     bare.trust.clear();

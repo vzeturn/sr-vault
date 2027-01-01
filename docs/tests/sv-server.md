@@ -252,6 +252,10 @@ Races and stops
 - OUT4 A name that points to the machine itself, or to very many addresses, opens nothing more (A).
 - OUT5 A machine that does not do it: the settings are saved, and it is asked again a minute later. A sealed vault changes nothing.
 - OUT6 After a restore the servers of the restored settings are told, not the ones of before.
+- OUT7 Every instance of a service for rotation is told with exactly its port, before the vault connects to it for the first time.
+- OUT8 Another address of a service takes the place of the old one; after the service is deleted nothing stays open.
+- OUT9 A refused service, such as one at the address of the vault itself, opens nothing (A).
+- OUT10 A service of a type that this version does not know is still let out; a damaged row shuts out only itself and is told in the log.
 
 ## Forwarding of the audit (syslog.rs)
 - Y1 RFC 5424 over TLS, framed as in RFC 5425; every record once and in order, with its number and hash.
@@ -632,6 +636,7 @@ Attacks:
 - MI6: the audit has the claim rules as `name=value`, and the SHA-256 of all rules, of the pasted keys and of the CA. Long rules are cut in the text; the hash still changes with the last one.
 - MI7: a second new secret while the old one works is 409 and changes nothing; with overlap 0 it ends every old one.
 - MI8: the first page names the machines in use whose secret ends within 30 days; not disabled ones, not those without an end, and after the end not those that sign in with tokens.
+- MI9 (tests/it/token_real.rs, `.github/workflows/real-tokens.yml`, started by hand): a token that the real GitHub gave to a job, and one that a real Kubernetes gave to a pod: `200` with the right rules; `401 bad_credentials` with another issuer or audience, one wrong rule of several, a changed signature, a day later; the audit does not hold the token.
 - K1 (src/issuer_keys/tests.rs): the list at an address is read over TLS with the pasted CA and kept; no second reading within the hour.
 - K2: an unknown key id reads again, at most once a minute.
 - K3: another CA, plain HTTP, a redirect, more than 256 KiB and a body that is no key list are refused.

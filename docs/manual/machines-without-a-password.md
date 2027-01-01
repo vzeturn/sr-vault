@@ -2,7 +2,7 @@
 
 A CI job or a pod gets a short signed token from its own platform and changes it for a session of the vault. It stores no secret id.
 
-**What was run:** none of the three examples below was run against a real Kubernetes, GitHub or GitLab. The check of the tokens is tested with keys and tokens made by the tests. Try each with one machine that may read a test secret only.
+**What was run:** on 2027-01-01 a job of github.com (three claim rules, as below) and a pod of a real Kubernetes 1.37 each signed in with their own token and pasted keys. The same token was refused for another issuer, audience, repository, branch, event or service account, with a changed signature, and a day later. The vault ran inside the test, on the same machine as the job. **Not run:** GitLab, and a vault that reads the keys from an address of a real issuer. Try these with one machine that may read a test secret only.
 
 **No way back to the previous version.** The first new machine (its secret id has an end after 90 days), the first signed token that a machine trusts, or the first sign-in with one changes the vault file to schema 3. From then on the previous version of the vault refuses this file and its backups. Make a backup before the update if you may want to go back, and create no machine until you are sure. What was written after that backup is not in it.
 

@@ -6,11 +6,9 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **Repaired: the window with the keys of a new application** was built again twice a second. The button that waits for the connection did nothing, and the tick "I have stored these values" went away again.
-- **Repaired: an enrolment code goes to the account that was chosen.** The administrator picks the account from a list. Before, a typed name could mean another account with the same name. The text for a person with a company account names the right way to sign in.
-- The addresses of a new application are marked as needed, as the vault asks for them.
-- **More of the AWS interface.** Tags, version labels, policies of one secret, deletion with a time to restore, filters and batch reads answer to the AWS command line and SDKs. The list of what is met, different and missing is in docs/aws-parity.md.
-- **Way back.** A vault file in which a policy of one secret was stored cannot be opened by a version before this one. Until the first such policy the older version opens it.
+- **Rotation of passwords for SQL Server.** An administrator registers the server once (address, certificate, check, trial). On a secret, a person with the right to rotate switches on a schedule, or changes the password at once. The new password is stored first, signs in at the server, and only then takes the place of the old one. When something fails, the password in use stays, the page says the reason, and "Try again" goes on with the same run. Tried with SQL Server 2022 only; see docs/rotation.md.
+- **What an application notices.** With one account, sign-ins can be refused for up to two seconds at a change: read the secret again, wait two seconds, sign in again, as the samples in "Use in code" do. With two accounts in turn there was no refusal in 2237 sign-ins over four changes; the second account is named in the field `alternate_username`, and two changes are at least 12 hours apart.
+- **Way back.** Before you go back, open each secret whose rotation has failed or waits and finish it. The older version does not finish it; the password in force may then be the version with the label AWSPENDING.
 
 ## Files
 | File | Purpose |
@@ -50,11 +48,11 @@ Not tested by this run: Hyper-V, VMware, Proxmox, real hardware, BIOS.
 
 ## Not in this version
 These parts are in work and switched off. The interface does not show them, and the server refuses their calls.
-- Password rotation, and the guided set-up of the systems whose passwords are rotated
 - The check of the environment (readiness)
 - Updates and network settings in the browser: both are done at the console of the machine
 
 ## Known limits
+- Passwords are rotated on SQL Server only. The list of accounts that are never rotated has no page yet, only the API.
 - One signed export of the audit log holds at most 256 MiB. Forward the log to another machine if you expect more.
 - When an owner links a Microsoft account whose name differs, another owner with a directory account has to confirm it.
 

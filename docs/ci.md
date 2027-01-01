@@ -12,6 +12,8 @@ They run for every pull request, for main, again on the commit of a release tag,
 | containers | tests marked `#[ignore = "needs Docker"]` | the commands stand in the workflow |
 | all | green when all others are; the one check to demand for main | |
 
+`real-tokens.yml` is started by hand before a release that touches the sign-in of machines without a password: a job of GitHub and a pod of a real Kubernetes sign in with their own tokens.
+
 ### The part that a change touches
 `sv-ci check <commit>` compares with the commit: main for a pull request, the last published release for main and for a tag, because that one had green checks. Files that are not committed yet count too. It takes the crates with a changed file, the crates that build on them, the crates whose sources read a changed file or folder, and `sv-samples`, whose tests search the whole repository for drivers. A shared file (libraries, toolchain, this workflow, the selection itself), an unknown file or an unknown commit means the whole workspace. A new version number alone does not. The night run always takes everything and holds up no merge and no release.
 

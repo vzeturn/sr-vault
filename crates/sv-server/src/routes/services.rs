@@ -156,6 +156,7 @@ fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let made = app
         .vault
         .kv_write(&req.ctx, ops, vec![event("service.create", &row)])?;
+    crate::outbound::refresh(app);
     show(app, &row, made.first().copied().unwrap_or(1))
 }
 fn read(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -232,6 +233,7 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let made = app
         .vault
         .kv_write(&req.ctx, ops, vec![event("service.update", &row)])?;
+    crate::outbound::refresh(app);
     show(app, &row, made.first().copied().unwrap_or(revision + 1))
 }
 fn remove(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -262,6 +264,7 @@ fn remove(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     ops.extend(mine.map(|(k, _, _)| delete(REPORT, k)));
     app.vault
         .kv_write(&req.ctx, ops, vec![event("service.delete", &row)])?;
+    crate::outbound::refresh(app);
     done()
 }
 
