@@ -109,7 +109,13 @@ async fn only_owners_and_auditors_with_a_second_factor_make_the_evidence() {
         .json();
     let bearer = format!("Bearer {}", token["token"].as_str().unwrap());
     let client = w.s.client().with("authorization", &bearer);
-    client.post(EVIDENCE, &asked).await.fails(403, "forbidden");
+    // The token is a live one for a program, and is no session of a person.
+    let read = client.get("/api/v1/app/secrets/erp/db").await;
+    assert_ne!(read.status, 401);
+    client
+        .post(EVIDENCE, &asked)
+        .await
+        .fails(401, "unauthenticated");
 
     w.s.give_role(&w.bob, SystemRole::Auditor);
     w.bob.step_up(&w.s).await;
