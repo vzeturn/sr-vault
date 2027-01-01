@@ -65,7 +65,14 @@ pub fn look(dark: bool) -> Vec<(&'static str, Rgb)> {
     let yellow = Rgb(0xff, 0xb9, 0x1d);
     let mut out = vec![
         ("--primary", yellow),
-        ("--primary-hover", Rgb(0xe6, 0xa1, 0x00)),
+        (
+            "--primary-hover",
+            if dark {
+                Rgb(0xff, 0xca, 0x52)
+            } else {
+                Rgb(0xe6, 0xa1, 0x00)
+            },
+        ),
         ("--on-primary", BLACK),
         ("--link", if dark { WHITE } else { BLACK }),
         ("--focus", if dark { yellow } else { BLACK }),
