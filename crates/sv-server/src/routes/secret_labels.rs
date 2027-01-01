@@ -1,6 +1,6 @@
 //! Labels on the versions of a secret, and the filter of the list by tag and by description.
 use super::secrets::{demand, meta, tagged};
-use super::{Access, Route};
+use super::{Access, Route, secret_rules};
 use crate::dispatch::{Req, ok};
 use crate::error::Fail;
 use crate::state::App;

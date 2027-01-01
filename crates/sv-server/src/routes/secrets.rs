@@ -1,6 +1,6 @@
 //! Secrets, their versions and folders. Who may do what is decided and recorded in `sv-core`; this layer adds the
 //! fresh second factor for critical secrets and for less protection.
-use super::{Access, Route, secret_labels};
+use super::{Access, Route, secret_labels, secret_rules};
 use crate::dispatch::{Req, done, ok};
 use crate::error::Fail;
 use crate::people;
