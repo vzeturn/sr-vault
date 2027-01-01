@@ -173,10 +173,10 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Cancel | done another way | switched off at the secret in the vault; CLI `cancel-rotate-secret` forgets stored rules only and says so |
 | Single account | met | SQL Server 2022, AWS CLI loop: 3 changes, 466 sign-ins, 1 refused for each change, back after at most 1.8 s |
 | Two alternating accounts | met | SQL Server 2022, AWS CLI loop, clock moved on by 12 h: 4 changes, 2237 sign-ins, none refused |
-| Ready for databases | in work | SQL Server 2022 runs; no other database |
-| Template for other kinds | in work | not run here |
+| Ready for databases | met | SQL Server 2022; PostgreSQL 14, 17, 18; MySQL 8.0, 8.4; MariaDB 10.11, 11.4, each against a real server in a container ([rotation.md](rotation.md)). MySQL and MariaDB through the driver and the engine, not through the API. No Oracle, no Db2, no Redshift, no MongoDB |
+| Template for other kinds | done another way | Active Directory accounts over LDAPS: run against Samba 4.22, not against Windows Server. No script of the customer runs in the vault |
 | Find secrets that are not rotated | missing | not built as a filter |
-| Rotate keys of outside services (28 partners) | missing | not built |
+| Rotate keys of outside services (28 partners) | project owner: not wanted | the vault has no way out to the internet |
 
 ### D. How applications read ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets.html))
 
@@ -236,6 +236,24 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | High availability | project owner: not needed now | not built |
 | Quotas | done another way | limits and rate limits of the vault; AWS numbers not compared |
 | Compliance documents | missing | none |
+
+### I. Beyond AWS: controls that an audit of access asks for
+
+Not part of AWS Secrets Manager. The list follows the questions of a SOX 404 audit of IT controls and NIST SP 800-53; [standards.md](standards.md) has the single controls. Whether a company fulfils them is the opinion of its auditor.
+
+| Item | State | Proof or what is missing |
+|---|---|---|
+| Certificate for HTTPS | met | own authority, upload, ACME (test server Pebble, no public authority tried), guided in the first setup |
+| Sign-in through a provider | met | OpenID Connect and SAML against Keycloak in a container; real Entra tenant not run |
+| Only the provider, second factor asked for | met | rules with a way back for owners (server tests, pressed in Chrome and seen in Firefox) |
+| Group sync or SCIM, passkey | missing | rights come from the groups of the directory at sign-in; no SCIM |
+| Review of rights by period | met | start, keep, revoke with a reason, end, CSV file (server tests, pressed in Chrome) |
+| Separation of duties, checks by the clock, evidence file, years of keeping | in work | on a branch |
+| Access for a time, with a request and a second person | partly | grants with an end: met. Request with a ticket number: in work |
+| Settings with before and after, approver, way back | partly | before and after for the sign-in rules only |
+| Forwarding of the audit to a collector | partly | syslog over TLS; no write-once store |
+| Restore drill by schedule with a record | missing | backup by schedule is there; the restore is tried by hand |
+| Opening by the TPM after a restart | met | virtual TPM on the test machine; no physical TPM tried |
 
 ## Differences to know before moving an application
 

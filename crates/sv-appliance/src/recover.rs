@@ -299,8 +299,8 @@ pub(crate) fn ask_person(
         let hint = format!(
             "{wrong}{}",
             l.t(
-                "Mật khẩu mới: ít nhất 14 ký tự, không chứa tên đăng nhập",
-                "New password: 14 or more characters, without the sign-in name",
+                "Mật khẩu mới: ít nhất 14 ký tự, không chứa tên đăng nhập, không chỉ gồm từ phổ biến",
+                "New password: 14 or more characters, without the sign-in name, not only common words",
             )
         );
         let Some(first) = filled(ui, title, &hint, true)? else {
