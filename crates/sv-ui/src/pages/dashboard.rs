@@ -36,6 +36,7 @@ fn content(d: Dashboard, data: Fetch<Dashboard>) -> impl IntoView {
     view! {
         <section class="attention" aria-labelledby="attention-title">
             <h2 id="attention-title">{t!(dash_attention)}</h2>
+            {d.chain_check.clone().map(|c| crate::pages::controls::chain_line(Some(c)))}
             {if d.warnings.is_empty() {
                 view! { <p class="all-good">{icon(Icon::Check)}{t!(dash_all_good)}</p> }.into_any()
             } else {
@@ -155,6 +156,9 @@ fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
         // The text has the name of the machine.
         "machine_secret_ending" => (None, "#/machines"),
         "chain_broken" => (Some(k!(warn_chain)), "#/audit"),
+        "chain_unchecked" => (Some(k!(ctl.warn_unchecked)), "#/audit"),
+        "drill_overdue" => (Some(k!(ctl.warn_drill)), "#/settings/backup"),
+        "retention_disk" => (Some(k!(ctl.warn_retention)), "#/audit"),
         _ => (None, "#/audit"),
     };
     let tone = match w.severity {

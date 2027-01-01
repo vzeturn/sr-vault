@@ -35,6 +35,8 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,
 
 /// `BackupInfo` is not exported here: the core has a type of the same name.
 pub mod admin;
+pub mod control;
+pub mod dashboard;
 pub mod expression;
 pub mod microsoft;
 pub mod password;
@@ -56,6 +58,8 @@ pub use admin::{
     SsoSettings, StepUpRequest, TestResult, TlsImport, TotpEnrolRequest, TotpEnrolment,
     UnlinkInput, UnsealRequest, UpdateInfo, Weakening,
 };
+pub use control::*;
+pub use dashboard::*;
 pub use microsoft::*;
 pub use readiness::*;
 pub use review::*;
@@ -774,25 +778,5 @@ dto!(
         severity: Severity,
         code: String,
         message: String,
-    }
-);
-dto!(
-    /// GET /dashboard. None: not known, or not for the caller. The page must say that and never show 0 instead.
-    pub struct Dashboard {
-        /// For a person without a role: those that they may list. The same for `expiring` and `approvals_waiting`.
-        secrets: u64,
-        machines: Option<u64>,
-        reveals_24h: Option<u64>,
-        denied_24h: Option<u64>,
-        rotations_due: Option<u64>,
-        rotations_failed: Option<u64>,
-        /// Within 30 days.
-        expiring: u64,
-        approvals_waiting: u64,
-        warnings: Vec<Warning>,
-        recent: Vec<AuditRecord>,
-        /// Over the secrets that the caller may list.
-        #[serde(default)]
-        rotation: RotationCounts,
     }
 );

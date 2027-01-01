@@ -2,6 +2,7 @@
 //! is not shown as a reason (`tests/said.rs` finds the missing ones). `{name}` stands for a part that differs.
 use crate::i18n::{Lang, fill};
 
+mod controls;
 mod rights;
 mod watch;
 
@@ -56,6 +57,7 @@ pub fn list() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     SENTENCES
         .iter()
         .chain(rights::SENTENCES)
+        .chain(controls::SENTENCES)
         .chain(watch::SENTENCES)
 }
 

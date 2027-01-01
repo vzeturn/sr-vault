@@ -61,7 +61,7 @@ pub fn page() -> impl IntoView {
                     "branding" => branding::page().into_any(),
                     "saml" => saml::page().into_any(),
                     "microsoft" if on(Part::Microsoft) => microsoft::page().into_any(),
-                    "backup" if on(Part::Backup) => backup::page().into_any(),
+                    "backup" if on(Part::Backup) => view! { {backup::page()}{crate::pages::controls::drills()} }.into_any(),
                     "metrics" => crate::pages::metrics::page().into_any(),
                     _ => missing().into_any(),
                 })}

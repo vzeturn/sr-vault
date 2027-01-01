@@ -44,6 +44,7 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             .filter(|a| a.state == ApprovalState::Waiting)
             .count() as u64,
         warnings: Vec::new(),
+        chain_check: None,
         recent: Vec::new(),
         rotation: Default::default(),
     };
@@ -80,6 +81,7 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         out.recent = app.vault.audit_query(ctx, &all, None, 10)?.items;
     }
     out.warnings = warnings(app, &counts)?;
+    out.chain_check = crate::controls::last_chain(app);
     // The names of machines are for those who may list them.
     if roles.iter().any(|r| *r != SystemRole::Operator) {
         let machines = machines.unwrap_or_default();
@@ -175,6 +177,9 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
         }
     }
     syslog::warnings(app, &mut out)?;
+    crate::controls::warnings(app, &mut out)?;
+    crate::drill::warnings(app, &mut out)?;
+    crate::retention::warnings(app, &mut out)?;
     crate::acme::warnings(app, &mut out);
     crate::backup::warnings(app, &mut out)?;
     crate::appliance::warnings(app, &mut out);

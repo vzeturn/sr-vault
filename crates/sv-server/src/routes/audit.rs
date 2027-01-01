@@ -13,7 +13,6 @@ use axum::response::{IntoResponse, Response};
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
 use sv_core::{AuditEvent, AuditFilter};
 use sv_types::{ChainReport, ChainState, Outcome, SystemRole};
 
@@ -77,10 +76,7 @@ fn verify(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         None => syslog::confirmed(app),
     };
     let s = app.vault.audit_verify(&req.ctx, known.as_ref())?;
-    app.chain_damaged.store(!s.ok, Relaxed);
-    if s.ok {
-        app.metrics.chain_good(app.now());
-    }
+    crate::controls::keep(app, &s);
     ok(&ChainReport {
         state: match (s.ok, s.compared) {
             (false, _) => ChainState::Damaged,
