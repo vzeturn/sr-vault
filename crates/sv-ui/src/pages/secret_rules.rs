@@ -166,7 +166,7 @@ fn shown(
         </div>
         {move || editing.get().then(|| view! {
             <form on:submit=move |e: leptos::ev::SubmitEvent| { e.prevent_default(); save(text.get_untracked()); }>
-                {field("rule-text", k!(rules.text), text).area(14).mono().view()}
+                {field("rule-text", k!(rules.text), text).area(14).mono().required().view()}
                 {move || found.get().map(checked)}
                 <div class="section-tools">
                     <button type="button" class="btn small" disabled=move || job.busy.get() on:click=move |_| check()>{t!(rules.check)}</button>

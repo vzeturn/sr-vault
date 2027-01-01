@@ -403,7 +403,7 @@ catalogue! {
     audit_none_text: "Không có hoạt động nào khớp với bộ lọc." | "No activity matches the filters.";
     audit_record: "Bản ghi" | "Audit record";
     export: "Xuất tệp" | "Export";
-    exported: "Đã xuất nhật ký." | "The log is exported.";
+    exported: "Đã tải tệp về." | "The file is downloaded.";
     from_day: "Từ ngày" | "From";
     to_day: "Đến ngày" | "To";
     chain_ok: "Chuỗi nhật ký còn nguyên. Đã kiểm tra {n} bản ghi." | "The audit chain is intact. {n} records checked.";
@@ -453,7 +453,7 @@ catalogue! {
     grant_add: "Cấp quyền" | "Give access";
     grant_edit: "Sửa quyền" | "Edit access";
     grant_subject: "Mã nhóm, tài khoản hoặc tên máy" | "Group id, account or machine name";
-    grant_subject_hint: "Người dùng: tên đăng nhập. Máy: tên máy. Nhóm SAML: mã nhóm hoặc vai trò. Nhóm LDAP: DN đầy đủ." | "User: the sign-in name. Machine: its name. SAML group: its id or role. LDAP group: the full DN.";
+    grant_subject_hint: "Người dùng: tên như trong mục Người dùng, tài khoản miền thường có dạng ten@mien. Máy: tên máy. Nhóm SAML: mã nhóm hoặc vai trò. Nhóm LDAP: DN đầy đủ." | "User: the name as the list of people shows it, a domain account often as name@domain. Machine: its name. SAML group: its id or role. LDAP group: the full DN.";
     grant_shown: "Tên dễ đọc" | "Readable name";
     grant_scope: "Phạm vi" | "Scope";
     grant_one: "Chỉ một bí mật có đúng tên này, không gồm bí mật nằm dưới" | "Only the one secret with this name, none below it";
@@ -764,7 +764,7 @@ catalogue! {
     unlink: "Bỏ nối" | "Unlink";
     unlink_title: "Bỏ nối tài khoản này?" | "Remove this link?";
     unlink_text: "Sau đó, người này không duyệt được yêu cầu của người đăng nhập theo cách khác cho đến khi được nối lại." | "Afterwards this person cannot decide on requests of people who sign in another way, until the link is made again.";
-    err_persons_not_linked: "Chưa duyệt được vì không chứng minh được hai người khác nhau: hai tài khoản đăng nhập theo hai cách và chưa được nối. Hãy nhờ quản trị viên nối tài khoản trong mục Quyền truy cập." | "This cannot be approved: the two accounts sign in in different ways and are not linked, so nobody can prove that they are two people. Ask an administrator to link the accounts under Access.";
+    err_persons_not_linked: "Chưa duyệt được vì kho chưa chắc hai tài khoản này là hai người khác nhau. Hai tài khoản nội bộ không bao giờ đủ làm bằng chứng. Cả hai hãy đăng nhập bằng tài khoản công ty (Microsoft, SAML hoặc miền); nếu hai người đăng nhập theo hai cách, quản trị viên nối từng tài khoản với tài khoản miền của chính người đó trong mục Quyền truy cập." | "This cannot be approved: the vault is not sure that these two accounts are two people. Two local accounts never prove it. Both of you sign in with a company account (Microsoft, SAML or directory); if you use two different ways, an administrator links each account to the directory account of the same person under Access.";
     err_person_conflict: "Một trong hai tài khoản đã được nối với người khác." | "One of the accounts is linked to somebody else already.";
     err_link_not_allowed: "Không nối được hai tài khoản này." | "These two accounts cannot be linked.";
     err_second_person: "Thay đổi này cần người thứ hai duyệt." | "This change needs the approval of a second person.";

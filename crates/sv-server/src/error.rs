@@ -271,8 +271,8 @@ impl From<AuthError> for Fail {
                 Refusal::PersonsNotLinked => Self::new(
                     StatusCode::FORBIDDEN,
                     "persons_not_linked",
-                    "The two of you signed in by different ways, so the vault cannot tell that you are two people. \
-                     Sign in the same way, or let an administrator link the accounts.",
+                    "The vault cannot tell that you are two people. Two local accounts never prove it; accounts of two \
+                     ways to sign in do only when each is linked. Both of you sign in with a company account.",
                 ),
                 Refusal::SamlGroupOverage => Self::new(
                     StatusCode::FORBIDDEN,

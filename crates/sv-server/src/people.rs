@@ -351,7 +351,7 @@ pub fn find(vault: &Vault, text: &str) -> Result<Known, Fail> {
         .filter(|k| k.login.eq_ignore_ascii_case(text));
     let one = found.next().ok_or_else(|| {
         Fail::invalid_because(
-            "Nobody with this name has signed in yet. The person has to try once, then the vault knows the account.",
+            "The vault knows no account of this name. Type it as the list of people shows it, a domain account often as name@domain. Somebody who is not in the list has to try to sign in once.",
         )
     })?;
     if found.next().is_some() {
