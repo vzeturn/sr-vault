@@ -188,6 +188,39 @@ pub fn roles(app: &App, id: &str) -> Result<BTreeSet<SystemRole>, Fail> {
     Ok(out)
 }
 
+/// The roles that are certain now, for a change that somebody asked for earlier. Unlike [`roles`], what nobody can tell
+/// gives nothing: a local account has to be there and enabled, the directory has to know the account now and its groups
+/// are those of now, and the groups of an identity provider, which nobody can ask, do not count.
+pub fn certain_roles(app: &App, id: &str) -> Result<BTreeSet<SystemRole>, Fail> {
+    let auth = app.auth()?;
+    let mut out = BTreeSet::new();
+    for account in accounts(&auth, id)? {
+        let mut a = identity::nobody();
+        a.method = get(&app.vault, &account)?.map(|k| k.method);
+        if account.starts_with(LOCAL) {
+            if !enabled(&auth, &account)? {
+                continue;
+            }
+        } else if account.starts_with("ldap:") {
+            match now_in_directory(&auth, &account, None) {
+                Some(groups) => a.ldap_groups = groups,
+                None => continue,
+            }
+        }
+        a.id = account;
+        out.extend(app.vault.roles(&a)?);
+    }
+    Ok(out)
+}
+
+/// A local account that is there and may sign in.
+pub fn enabled(auth: &Auth, id: &str) -> Result<bool, Fail> {
+    let all = auth.local.list()?;
+    Ok(all
+        .iter()
+        .any(|a| a.enabled && identity::local_id(&a.id) == id))
+}
+
 /// Does a grant to a group reach the person behind an account, through any of the linked accounts? Groups nobody can
 /// tell count as held. `here`: the account of the request itself, whose groups are known.
 pub fn reached_by(app: &App, id: &str, here: Option<&Actor>, g: &Grant) -> Result<bool, Fail> {

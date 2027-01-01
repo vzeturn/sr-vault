@@ -27,6 +27,7 @@ pub fn page() -> impl IntoView {
     let tag_text = RwSignal::new(String::new());
     let words = RwSignal::new(String::new());
     let removed = RwSignal::new(false);
+    let rotation = RwSignal::new(linked("rotation"));
     let cursors = RwSignal::new(Vec::<String>::new());
     Effect::new(move |_| {
         folder.track();
@@ -35,6 +36,7 @@ pub fn page() -> impl IntoView {
         tag_text.track();
         words.track();
         removed.track();
+        rotation.track();
         cursors.update_untracked(Vec::clear);
     });
     let list = fetch::<Page<SecretMeta>>(move || {
@@ -44,6 +46,7 @@ pub fn page() -> impl IntoView {
             ("folder", folder.get()),
             ("q", text.get().trim().to_owned()),
             ("kind", kind),
+            ("rotation", rotation.get()),
             ("cursor", cursor),
         ];
         let usual: Vec<(&str, &str)> = usual.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -58,7 +61,7 @@ pub fn page() -> impl IntoView {
     });
     let filtered = move || {
         kind.get().is_some()
-            || [text, tag_text, words]
+            || [text, tag_text, words, rotation]
                 .iter()
                 .any(|s| !s.with(String::is_empty))
     };
@@ -67,6 +70,7 @@ pub fn page() -> impl IntoView {
         kind.set(None);
         tag_text.set(String::new());
         words.set(String::new());
+        rotation.set(String::new());
     };
     view! {
         {page_head(k!(nav_secrets), k!(secrets_lead),
@@ -94,6 +98,7 @@ pub fn page() -> impl IntoView {
                     {extra_filter(tag_text, k!(life.filter_tag))}
                     {extra_filter(words, k!(life.filter_words))}
                     {check("f-removed", k!(life.removed_only), removed, None)}
+                    {on(Part::Rotation).then(|| rotation_select(rotation))}
                 </div>
                 {show(list, move |p: Page<SecretMeta>| {
                     if p.items.is_empty() {
@@ -131,6 +136,33 @@ fn extra_filter(value: RwSignal<String>, label: L) -> impl IntoView {
         <label class="stacked">
             <span class="sr-only">{t(label)}</span>
             <input type="search" placeholder=move || t(label)() autocomplete="off" spellcheck="false" bind:value=value />
+        </label>
+    }
+}
+
+/// A value that a link on another page put behind the address of this one.
+fn linked(name: &str) -> String {
+    let hash = browser::hash();
+    let (_, query) = hash.split_once('?').unwrap_or_default();
+    query
+        .split('&')
+        .filter_map(|p| p.split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_string())
+        .unwrap_or_default()
+}
+
+fn rotation_select(at: RwSignal<String>) -> impl IntoView {
+    view! {
+        <label class="inline-select">
+            <span class="sr-only">{t!(watch.rot_filter)}</span>
+            <select prop:value=move || at.get() on:change=move |e| at.set(event_target_value(&e))>
+                <option value="">{t!(watch.rot_all)}</option>
+                <option value="auto">{t!(watch.rot_auto)}</option>
+                <option value="manual">{t!(watch.rot_manual)}</option>
+                <option value="overdue">{t!(watch.rot_overdue)}</option>
+                <option value="failed">{t!(watch.rot_failed)}</option>
+            </select>
         </label>
     }
 }

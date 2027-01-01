@@ -234,7 +234,12 @@ fn rotation(
                         <dt>{t!(col_state)}</dt><dd>{tag(labels::rotation_tone(r.state), labels::rotation(r.state))}</dd>
                         <dt>{t!(last_success)}</dt><dd>{ago(r.last_success)}</dd>
                         <dt>{t!(next_run)}</dt><dd>{r.next_run.map(when)}</dd>
+                        {r.rules.map(|rules| view! { <dt>{t!(plan.row)}</dt><dd>{move || match (&rules.expression, rules.days) {
+                            (Some(e), _) => e.clone(),
+                            (None, days) => fill(tx().plan.row_days, &[("n", &days.unwrap_or(0).to_string())]),
+                        }}</dd> })}
                     </dl>
+                    {r.paused.then(|| notice("warn", t!(plan.paused)))}
                     {r.last_error.map(|e| notice("bad", t(rotation_reason(&e))))}
                 }.into_any(),
             }}

@@ -1,6 +1,7 @@
 //! Settings of the sign-in and of the forwarding. Whoever can change where people sign in can become anybody, so only
 //! owners do, with a fresh second factor.
 use super::{Access, NORMAL, Route};
+use crate::config_changes::{self, Change, Step};
 use crate::dispatch::{Req, ok};
 use crate::error::Fail;
 use crate::settings::{self as stored, LDAP, SAML, SESSION, SSO, SYSLOG};
@@ -27,7 +28,7 @@ use zeroize::Zeroize as _;
 
 pub(super) const READERS: Access =
     Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Auditor]);
-const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
+pub(super) const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
 pub(super) const SETTERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
 pub const CHANGE: &str = "settings.change";
 pub(super) const TEST: &str = "settings.test";
@@ -95,11 +96,32 @@ pub(super) fn save<T: Serialize>(
     name: &str,
     old: &T,
     new: &T,
-) -> Result<(), Fail> {
+) -> Result<Option<Response>, Fail> {
     let event = AuditEvent::new(CHANGE, Outcome::Success)
         .target(name, None)
         .detail("changed", changed(old, new)?);
-    stored::put(&app.vault, &req.ctx, name, new, event)
+    let secrets: &[&str] = if name == LDAP {
+        &["bind_password"]
+    } else {
+        &[]
+    };
+    let change = Change {
+        what: name,
+        old,
+        new,
+        secrets,
+        refs: &[],
+        file: None,
+    };
+    let write = match config_changes::prepare(app, req, change)? {
+        Step::Held(answer) => return Ok(Some(answer)),
+        Step::Write(write) => write,
+    };
+    let event = write.mark(event);
+    let mut ops = vec![stored::op(name, new)?];
+    ops.extend(write.ops);
+    app.vault.kv_write(&req.ctx, ops, vec![event])?;
+    Ok(None)
 }
 
 fn tested(app: &App, req: &Req, name: &str, result: TestResult) -> Result<Response, Fail> {
@@ -184,7 +206,9 @@ fn put_saml(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     {
         return Err(Fail::conflict_because(sign_in_rules::LAST_PROVIDER));
     }
-    save(app, req, SAML, &old, &new)?;
+    if let Some(held) = save(app, req, SAML, &old, &new)? {
+        return Ok(held);
+    }
     app.reload_auth()?;
     ok(&new)
 }
@@ -212,7 +236,9 @@ fn put_sso(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new: SsoSettings = req.json()?;
     let _one = app.changes();
     let old = stored::sso(&app.vault)?;
-    save(app, req, SSO, &old, &new)?;
+    if let Some(held) = save(app, req, SSO, &old, &new)? {
+        return Ok(held);
+    }
     app.reload_auth()?;
     ok(&new)
 }
@@ -266,7 +292,9 @@ fn put_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if new.0.mode != LdapMode::Off {
         directory(app, &new.0)?;
     }
-    save(app, req, LDAP, &old.0, &new.0)?;
+    if let Some(held) = save(app, req, LDAP, &old.0, &new.0)? {
+        return Ok(held);
+    }
     app.reload_auth()?;
     outbound::refresh(app);
     wipe(&mut new.0);
@@ -331,7 +359,9 @@ fn put_session(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         "Idle time 1 to 1440 minutes, session 1 to 24 hours, second factor 1 to 60 minutes.",
     )?;
     let _one = app.changes();
-    save(app, req, SESSION, &session(app)?, &new)?;
+    if let Some(held) = save(app, req, SESSION, &session(app)?, &new)? {
+        return Ok(held);
+    }
     app.reload_auth()?;
     ok(&new)
 }
@@ -342,7 +372,9 @@ fn put_syslog(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         syslog::check(&new).map_err(Fail::invalid_because)?;
     }
     let _one = app.changes();
-    save(app, req, SYSLOG, &syslog::settings_shown(app)?, &new)?;
+    if let Some(held) = save(app, req, SYSLOG, &syslog::settings_shown(app)?, &new)? {
+        return Ok(held);
+    }
     outbound::refresh(app);
     app.forwarder.changed();
     ok(&new)

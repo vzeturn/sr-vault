@@ -12,21 +12,27 @@ macro_rules! catalogue { ([$($m:ident)*] $($k:ident: $vi:literal | $en:literal;)
 
 mod acme;
 mod bak;
+mod chg;
 mod code;
+mod ctl;
+mod dev;
 mod help;
 mod life;
 mod live;
 mod machine;
 mod ms;
 mod place;
+mod plan;
 mod ready;
 mod rec;
+mod req;
 mod review;
 mod rot;
 mod rules;
 mod setup;
 mod start;
 mod texts;
+mod watch;
 pub use texts::{EN, Texts, VI};
 
 /// Key, Vietnamese, English of every text.
@@ -38,19 +44,25 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             acme::ALL,
             bak::ALL,
             code::ALL,
+            dev::ALL,
+            ctl::ALL,
             help::ALL,
             life::ALL,
             live::ALL,
             machine::ALL,
             ms::ALL,
             place::ALL,
+            plan::ALL,
             ready::ALL,
             rec::ALL,
+            req::ALL,
+            chg::ALL,
             review::ALL,
             rot::ALL,
             rules::ALL,
             setup::ALL,
             start::ALL,
+            watch::ALL,
         ]
         .concat()
     })

@@ -162,6 +162,7 @@ pub(crate) struct LongJob<'a> {
     shared: &'a Shared,
     session: u64,
     start: Instant,
+    stop: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 impl Shared {
     /// Take it before the keys.
@@ -170,6 +171,7 @@ impl Shared {
             shared: self,
             session: self.session.load(Ordering::Acquire),
             start: Instant::now(),
+            stop: None,
         }
     }
     /// True when this refusal gets its own record.
@@ -178,8 +180,17 @@ impl Shared {
         lock(&self.counters).refusal(ctx, event, now)
     }
 }
-impl LongJob<'_> {
+impl<'a> LongJob<'a> {
+    /// Also ends when `stop` says so: the work is on a copy, and another vault is sealed.
+    pub fn stopped_by(mut self, stop: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
     pub fn check(&self) -> Result<()> {
+        if self.stop.is_some_and(|stop| stop()) {
+            return Err(Error::Sealed);
+        }
         if self.shared.session.load(Ordering::Acquire) != self.session {
             return Err(Error::Sealed);
         }

@@ -55,7 +55,8 @@ fn bind(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     ok(&link::attach(app, &req.ctx, &on, &input, None)?)
 }
 fn on(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    let config: RotationConfig = req.json()?;
+    let mut config: RotationConfig = req.json()?;
+    config.paused = false;
     let on = meta(app, req)?;
     demand(app, req, &on, Capability::Rotate, "rotation.on")?;
     ok(&link::switch_on(app, &req.ctx, &on, config)?)

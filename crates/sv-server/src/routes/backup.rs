@@ -18,7 +18,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use sv_core::AuditEvent;
-use sv_types::{Outcome, SystemRole, UnsealRequest, admin::BackupSettings};
+use sv_types::{Outcome, SystemRole, admin::BackupSettings, admin::RestoreShareRequest};
 
 const MAKERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin, SystemRole::Operator]);
 const KEEPERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Admin]);
@@ -95,7 +95,9 @@ fn put_settings(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new: BackupSettings = req.json()?;
     schedule::check(&new)?;
     let _one = app.changes();
-    save(app, req, BACKUP, &schedule::settings(app)?, &new)?;
+    if let Some(held) = save(app, req, BACKUP, &schedule::settings(app)?, &new)? {
+        return Ok(held);
+    }
     // With other settings it is worth another try.
     app.backups.set_failed(None);
     ok(&new)
@@ -181,11 +183,12 @@ fn fresh(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 }
 
 fn share(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    let input: UnsealRequest = req.json()?;
+    let input: RestoreShareRequest = req.json()?;
     let (ctx, set) = share_set(req)?;
     let id = set_of(&ctx).to_owned();
     let source = app.limiter.caller(req.ip);
-    let given = restore::give(app, &ctx, source.address(), &id, &input.share);
+    let drill = input.drill;
+    let given = restore::give(app, &ctx, source.address(), &id, &input.share, drill);
     let given = given.inspect_err(|f| {
         if f.code == "bad_share" {
             app.denials.add(source, "backup.restore_share", "bad_share");

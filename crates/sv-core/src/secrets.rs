@@ -140,6 +140,7 @@ impl Tx<'_> {
             self.refused(ctx, e);
             return Err(Error::NotFound);
         };
+        self.watch_deleted(ctx, &rec, action);
         let have = self.rights(&ctx.actor).on(&rec.name);
         if any_of.iter().any(|c| have.contains(c)) {
             return Ok((id, rec));
@@ -558,6 +559,7 @@ impl Vault {
         Ok(Stats {
             secrets: count as u64,
             deleted: (view.secrets.len() - count) as u64,
+            versions: secrets.clone().map(|r| r.versions.len() as u64).sum(),
             expiring_30d: secrets
                 .filter(|r| r.expires_at.is_some_and(|t| t <= soon))
                 .count() as u64,

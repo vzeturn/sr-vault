@@ -20,7 +20,7 @@ use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 use sv_auth::local::LocalAccount;
 use sv_core::{AuditEvent, Context, Error, KvOp, SecretBytes, Vault, restore_backup};
-use sv_types::{Outcome, RestoreState, SystemRole};
+use sv_types::{Outcome, RestoreState, SystemRole, admin::BackupInfo};
 use zeroize::Zeroizing;
 
 /// A file that waits longer for its shares is removed.
@@ -57,6 +57,8 @@ pub enum Origin {
     Setup,
     /// An owner of the vault in use.
     Owner(Box<Context>),
+    /// An owner who only tries the backup: the same way, and nothing is replaced.
+    Drill(Box<Context>, Box<BackupInfo>),
 }
 
 /// The shares that one browser gave.
@@ -91,8 +93,8 @@ fn allowed(app: &App, origin: &Origin) -> Result<(), Fail> {
     match origin {
         Origin::Setup if status.shares_confirmed => Err(SET_UP),
         Origin::Setup => Ok(()),
-        Origin::Owner(_) if status.sealed => Err(Fail::sealed()),
-        Origin::Owner(ctx) => {
+        Origin::Owner(_) | Origin::Drill(..) if status.sealed => Err(Fail::sealed()),
+        Origin::Owner(ctx) | Origin::Drill(ctx, _) => {
             let accounts = app.auth()?.local.list()?;
             let mine = |a: &&LocalAccount| Known::local(a, "").id == ctx.actor.id;
             if accounts.iter().find(mine).is_some_and(|a| !a.enabled) {
@@ -105,7 +107,7 @@ fn allowed(app: &App, origin: &Origin) -> Result<(), Fail> {
 
 fn state(app: &App, step: &mut Step, set: &str) -> RestoreState {
     if matches!(step, Step::Waiting(w) if w.since + WAIT_MS < app.now()) {
-        drop_waiting(app, step);
+        drop_waiting(app, step, Some("No shares came within an hour."));
     }
     let given = match &*step {
         Step::Waiting(w) => w.sets.iter().find(|s| s.id == set),
@@ -115,14 +117,20 @@ fn state(app: &App, step: &mut Step, set: &str) -> RestoreState {
         waiting: matches!(step, Step::Waiting(_) | Step::Writing),
         given: given.map_or(0, |s| u8::try_from(s.shares.len()).unwrap_or(u8::MAX)),
         done: matches!(step, Step::Done),
+        drill: matches!(step, Step::Waiting(w) if matches!(w.origin, Origin::Drill(..))),
     }
 }
 
-fn drop_waiting(app: &App, step: &mut Step) {
+/// `why`: a drill that ends here without its check gets its record with this sentence.
+fn drop_waiting(app: &App, step: &mut Step, why: Option<&str>) {
     if let Err(e) = setup::remove(&setup::waiting_file(&app.config.data_dir)) {
         tracing::warn!(kind = %e.kind(), "the file of a restore cannot be removed");
     }
-    *step = Step::Nothing;
+    if let (Step::Waiting(w), Some(why)) = (std::mem::take(step), why)
+        && let Origin::Drill(who, backup) = &w.origin
+    {
+        crate::drill::failed(app, who, backup, why);
+    }
 }
 
 /// How far a restore is. `set` names the browser that gives shares.
@@ -194,6 +202,12 @@ pub fn take(
 ) -> Result<RestoreState, Fail> {
     let mut step = app.backups.step();
     may_begin(&step)?;
+    // A drill must not push out what somebody brought to restore, nor another drill.
+    if matches!(origin, Origin::Drill(..)) && matches!(*step, Step::Waiting(_)) {
+        return Err(Fail::conflict_because(
+            "A backup already waits for its shares.",
+        ));
+    }
     let fresh = setup::fresh_file(&app.config.data_dir);
     setup::remove(&fresh).map_err(disk)?;
     let mut input = BufReader::new(File::open(upload).map_err(disk)?);
@@ -208,14 +222,19 @@ pub fn take(
         Err(Error::Storage | Error::DiskFull) => return Err(Fail::disk_full()),
         _ => return Err(Fail::invalid_because("This file is not a backup.")),
     }
-    if matches!(origin, Origin::Owner(_)) {
+    if matches!(origin, Origin::Owner(_) | Origin::Drill(..)) {
         let mut input = BufReader::new(File::open(upload).map_err(disk)?);
         if !app.vault.backup_names_our_shares(&mut input)? {
             foreign(app, ctx)?;
         }
     }
-    let event = AuditEvent::new(RESTORE, Outcome::Success);
-    note(app, ctx, event.detail("step", "file"))?;
+    if !matches!(origin, Origin::Drill(..)) {
+        let event = AuditEvent::new(RESTORE, Outcome::Success);
+        note(app, ctx, event.detail("step", "file"))?;
+    }
+    if matches!(&*step, Step::Waiting(w) if matches!(w.origin, Origin::Drill(..))) {
+        drop_waiting(app, &mut step, Some("A restore took its place."));
+    }
     fs::rename(upload, setup::waiting_file(&app.config.data_dir)).map_err(disk)?;
     *step = Step::Waiting(Waiting {
         since: app.now(),
@@ -232,7 +251,7 @@ pub fn cancel(app: &App, ctx: &Context) -> Result<(), Fail> {
     }
     let event = AuditEvent::new("backup.restore_cancel", Outcome::Success);
     note(app, ctx, event)?;
-    drop_waiting(app, &mut step);
+    drop_waiting(app, &mut step, Some("The drill was cancelled."));
     Ok(())
 }
 
@@ -253,7 +272,11 @@ fn proven(dir: &Path, shares: &[Zeroizing<String>]) -> Result<(), Error> {
     }
 }
 
-fn write_vault(dir: &Path, shares: &[Zeroizing<String>], to: &Path) -> Result<(), Error> {
+pub(crate) fn write_vault(
+    dir: &Path,
+    shares: &[Zeroizing<String>],
+    to: &Path,
+) -> Result<(), Error> {
     let mut input = BufReader::new(File::open(setup::waiting_file(dir))?);
     let texts: Vec<&str> = shares.iter().map(|s| s.as_str()).collect();
     restore_backup(&mut input, &texts, to).map(|_| ())
@@ -280,6 +303,7 @@ pub fn give(
     source: IpAddr,
     set: &str,
     share: &str,
+    drill: bool,
 ) -> Result<RestoreState, Fail> {
     let dir = &app.config.data_dir;
     let mut step = app.backups.step();
@@ -289,9 +313,24 @@ pub fn give(
         return Err(NOTHING);
     };
     let origin = w.origin.clone();
+    // A share meant for a drill must never go into a restore, also when the one took the place of the other.
+    match (&origin, drill) {
+        (Origin::Drill(..), false) => {
+            return Err(Fail::conflict_because(
+                "What waits now is a drill. A share for a restore is not taken.",
+            ));
+        }
+        (Origin::Setup | Origin::Owner(_), true) => {
+            return Err(Fail::conflict_because(
+                "What waits now is a restore. A share for a drill is not taken.",
+            ));
+        }
+        _ => {}
+    }
     if let Err(f) = allowed(app, &origin) {
         if !f.status.is_server_error() {
-            drop_waiting(app, &mut step);
+            let why = "The drill was not allowed any more.";
+            drop_waiting(app, &mut step, Some(why));
         }
         return Err(f);
     }
@@ -302,7 +341,7 @@ pub fn give(
     match &proof {
         Ok(()) | Err(Error::TooFewShares) => {}
         Err(Error::Integrity | Error::Crypto) => {
-            drop_waiting(app, &mut step);
+            drop_waiting(app, &mut step, Some("The backup is damaged."));
             return Err(DAMAGED);
         }
         Err(e) => {
@@ -315,7 +354,7 @@ pub fn give(
     }
     if let Err(f) = also_ours(app, ctx, &origin, &mine, proof.is_ok()) {
         if !f.status.is_server_error() {
-            drop_waiting(app, &mut step);
+            drop_waiting(app, &mut step, Some(&f.message));
         }
         return Err(f);
     }
@@ -337,6 +376,15 @@ pub fn give(
     // This may take minutes, so nobody waits at the lock.
     let waiting = std::mem::replace(&mut *step, Step::Writing);
     drop(step);
+    if let Origin::Drill(who, backup) = &origin {
+        // The same way as a restore up to here. Nothing is replaced.
+        let done = crate::drill::run(app, who, backup, &mine);
+        let mut step = app.backups.step();
+        drop_waiting(app, &mut step, None);
+        drop(step);
+        done?;
+        return Ok(how_far(app, set));
+    }
     if let Err(f) = write_fresh(app, &mine).and_then(|()| commit(app, ctx, &origin, &mine)) {
         if let Err(e) = setup::remove(&setup::fresh_file(dir)) {
             tracing::warn!(kind = %e.kind(), "a restored vault that is not used stays");
@@ -345,7 +393,7 @@ pub fn give(
         // The last share can be given again, unless that cannot help.
         *step = waiting;
         if !f.status.is_server_error() {
-            drop_waiting(app, &mut step);
+            drop_waiting(app, &mut step, None);
         }
         return Err(f);
     }

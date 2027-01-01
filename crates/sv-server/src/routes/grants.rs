@@ -58,8 +58,13 @@ fn subject(app: &App, input: &GrantInput) -> Result<(String, String), Fail> {
     }
 }
 
-fn put(app: &App, req: &Req, old: Option<&Grant>) -> Result<Response, Fail> {
-    let input: GrantInput = req.json()?;
+/// The one way in which a right is given or changed. `old`: call it with the turn of the accounts in hand.
+pub(super) fn give(
+    app: &App,
+    req: &Req,
+    input: GrantInput,
+    old: Option<&Grant>,
+) -> Result<Grant, Fail> {
     let same = old.filter(|g| {
         g.subject_kind == input.subject_kind
             && (g.subject == input.subject || g.subject_display == input.subject)
@@ -84,24 +89,23 @@ fn put(app: &App, req: &Req, old: Option<&Grant>) -> Result<Response, Fail> {
     }
     let had_role = old.filter(|g| g.system_role.is_some());
     let Some(old) = had_role else {
-        return ok(&app.vault.put_grant(&req.ctx, grant)?);
+        return Ok(app.vault.put_grant(&req.ctx, grant)?);
     };
     let taken = (grant.system_role, grant.subject_kind, &grant.subject)
         != (old.system_role, old.subject_kind, &old.subject)
         || grant.expires_at.is_some_and(|at| at <= app.now());
     if !taken {
-        return ok(&app.vault.put_grant(&req.ctx, grant)?);
+        return Ok(app.vault.put_grant(&req.ctx, grant)?);
     }
-    let done = taking(app, old.subject_kind, &[&old.subject], || {
+    taking(app, old.subject_kind, &[&old.subject], || {
         let done = app.vault.put_grant(&req.ctx, grant)?;
         people::role_taken(app, old.subject_kind, &old.subject)?;
         Ok(done)
-    })?;
-    ok(&done)
+    })
 }
 
 fn create(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
-    put(app, req, None)
+    ok(&give(app, req, req.json()?, None)?)
 }
 
 fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -109,7 +113,8 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     settle(app)?;
     let all = app.vault.list_grants(&req.ctx)?;
     let old = all.iter().find(|g| g.id == req.param("id"));
-    put(app, req, Some(old.ok_or_else(Fail::not_found)?))
+    let old = old.ok_or_else(Fail::not_found)?;
+    ok(&give(app, req, req.json()?, Some(old))?)
 }
 
 fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {

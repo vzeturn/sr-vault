@@ -54,6 +54,10 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/settings/syslog` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `PUT /api/v1/settings/syslog` | owner | yes | Closed: the copy of the records would go elsewhere. | `no_route_opens_for_a_wrong_role` |
 | `POST /api/v1/settings/syslog/test` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/metrics` | everybody | no | Numbers only; off by default, for named addresses with a token. | `the_numbers_are_off_until_an_owner_lets_them_out` |
+| `GET /api/v1/settings/metrics` | owner, auditor | no | Reads only. | `the_numbers_are_off_until_an_owner_lets_them_out` |
+| `PUT /api/v1/settings/metrics` | owner | yes | Closed: it opens a way in without an account. | `the_numbers_are_off_until_an_owner_lets_them_out` |
+| `POST /api/v1/settings/metrics/token` | owner | yes | Closed. | `the_numbers_are_off_until_an_owner_lets_them_out` |
 | `GET /api/v1/settings/microsoft` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `PUT /api/v1/settings/microsoft` | owner, administrator | yes | An administrator changes the label and on and off. The tenant id and the client id decide whose signing keys count, so only an owner changes them, and the first key of a registration needs the typed code of an owner. What an administrator may change here opens nothing: it goes on only after a passed test and with a way back. What is left is an outage that everybody sees and that is on record. | `two_reports_never_bring_in_the_first_key_of_a_registration` |
 | `POST /api/v1/settings/microsoft/test/start` | owner, administrator | yes | The test opens no session and stores no key as accepted. | `the_test_proves_the_settings_and_opens_nothing` |
@@ -103,6 +107,12 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/restore/new` | everybody | no | Before the setup only, with the code of the setup. | `no_route_opens_without_the_right_session` |
 | `POST /api/v1/restore/shares` | everybody | no | Takes the shares. An administrator has none of them by their role. | `a_backup_with_other_shares_is_not_taken_over_a_vault_in_use` |
 | `GET /api/v1/recovery/unproven` | owner | no | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/drills` | owner, auditor | no | Reads only: numbers of the drills, never a value. | `only_an_owner_with_a_second_factor_starts_a_drill` |
+| `POST /api/v1/drills` | owner | yes | Closed. The drill takes the shares, which an administrator has not by their role. | `only_an_owner_with_a_second_factor_starts_a_drill` |
+| `POST /api/v1/evidence` | owner, auditor | yes | Closed. One evidence file at a time; an audit record of the period. | `only_owners_and_auditors_with_a_second_factor_make_the_evidence` |
+| `GET /api/v1/settings/audit` | owner, auditor | no | Reads only: a number of days. | `records_are_kept_seven_years_unless_an_owner_says_otherwise_and_none_is_removed` |
+| `PUT /api/v1/settings/audit` | owner | yes | Closed. Removes no record; 400 to 3650 days. | `records_are_kept_seven_years_unless_an_owner_says_otherwise_and_none_is_removed` |
+| `PUT /api/v1/settings/drill` | owner | yes | Closed. | `a_drill_is_asked_for_by_the_schedule` |
 | `POST /api/v1/recovery/confirm` | owner | yes | Closed: it makes old rights valid again. | `the_owner_confirms_or_removes_what_the_list_shows` |
 | `POST /api/v1/recovery/remove` | owner | yes | Closed. | `the_owner_confirms_or_removes_what_the_list_shows` |
 | `POST /api/v1/unseal` | everybody | no | Takes the shares. An administrator has none of them by their role. | `after_a_restart_the_shares_open_the_vault` |
@@ -149,6 +159,8 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | Action | Who | Fresh code | Why an administrator is no owner with it | Test |
 |---|---|---|---|---|
 | `GET /api/v1/dashboard` | every person | no | Reads only. | `the_dashboard_counts_and_says_what_it_does_not_know` |
+| `GET /api/v1/notices` | every person | no | Reads only; everybody gets the notices of what they may see. | `notices_are_for_those_who_may_see_them` |
+| `POST /api/v1/notices/{id}/seen` | owner, administrator, auditor | no | Closes nothing and opens nothing: a note on a notice, recorded. | `a_notice_is_marked_by_those_who_may` |
 | `GET /api/v1/secrets` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `POST /api/v1/secrets` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `GET /api/v1/secrets/{id}` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
@@ -185,6 +197,8 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /` | AWS key | no | The signature, then the grants of the machine. | `every_operation_is_checked_and_recorded` |
 | `GET /api/v1/audit` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
 | `GET /api/v1/audit/verify` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/audit/check` | owner, auditor | no | Reads only: the last check by the vault. | `the_chain_is_checked_once_a_day_and_an_old_check_is_a_warning` |
+| `GET /api/v1/separation` | owner, auditor | no | Reads only: who holds what. Nothing is changed. | `rights_that_should_not_be_in_one_hand_are_listed` |
 | `POST /api/v1/audit/export` | owner, auditor | no | Closed. | `no_route_opens_for_a_wrong_role` |
 
 ## The console of the machine and what happens by itself
@@ -206,6 +220,23 @@ machine itself, which no role of the vault gives. The test above checks only tha
 | The daily look at the certificate | the server | no | Renews only its own certificate, never an imported one. | `the_daily_look_does_not_undo_an_import` |
 | A link that waits ends | the server | no | Only closes. | `a_link_that_waits_can_be_refused_and_ends_by_itself` |
 | Records go to syslog | the server | no | Sends to the target that an owner set. | `every_record_arrives_once_and_in_order` |
+
+## Requests for access, and changes of the settings
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/access-requests` | every person | no | The own requests only; a system role reads all. | `a_request_is_checked_and_ends` |
+| `POST /api/v1/access-requests` | every person | no | Asks for a folder right for oneself; no system role, and nothing is given. | `a_request_is_checked_and_ends` |
+| `POST /api/v1/access-requests/{id}/decide` | owner, administrator | yes | Never the own request or one of a second identity; the right is made by the checks of `POST /api/v1/grants`. | `nobody_gives_a_right_to_themselves` |
+| `POST /api/v1/access-requests/{id}/withdraw` | every person | no | The own request only. | `a_request_is_checked_and_ends` |
+| `GET /api/v1/settings/access-requests` | every person | no | Says whether a ticket is needed. | `a_request_is_checked_and_ends` |
+| `PUT /api/v1/settings/access-requests` | owner | yes | Closed. | `a_request_is_checked_and_ends` |
+| `GET /api/v1/config-changes` | owner, administrator, auditor | no | Reads only; no secret is in a record. | `a_change_is_kept_and_put_back` |
+| `GET /api/v1/config-changes/waiting` | owner, administrator, auditor | no | Reads only; the body that waits is never shown. | `a_second_person_approves_a_change` |
+| `POST /api/v1/config-changes/waiting/{id}/decide` | owner, administrator | yes | Never the own change or one of a second identity; saved by the checks of the setting itself, and only while who asked may still make it. | `a_second_person_approves_a_change` |
+| `POST /api/v1/config-changes/{id}/restore` | owner, administrator | yes | Needs the role of the setting itself: what only an owner saves only an owner puts back. | `a_change_is_kept_and_put_back` |
+| `GET /api/v1/settings/second-person` | owner, administrator, auditor | no | Says whether changes wait. | `a_second_person_approves_a_change` |
+| `PUT /api/v1/settings/second-person` | owner | yes | Closed. | `a_second_person_approves_a_change` |
 
 ## Rotation and services
 

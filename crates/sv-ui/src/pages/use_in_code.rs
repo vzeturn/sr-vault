@@ -104,7 +104,7 @@ pub fn section(m: &SecretMeta) -> impl IntoView + use<> {
     }
 }
 
-fn sample(lang: Lang, s: SecretSample) -> impl IntoView {
+pub(crate) fn sample(lang: Lang, s: SecretSample) -> impl IntoView {
     let SecretSample {
         file,
         code,

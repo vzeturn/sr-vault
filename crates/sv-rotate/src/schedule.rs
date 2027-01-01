@@ -1,6 +1,7 @@
 //! Decides whether a rotation is due. A pure function: no clock, no storage, no random source.
 use crate::store::RunRecord;
-use sv_types::{RotationConfig, RotationState, TimeMs};
+use sv_types::expression::Rule;
+use sv_types::{RotationConfig, RotationSchedule, RotationState, TimeMs};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -107,6 +108,12 @@ pub fn decide(i: &Input<'_>) -> Decision {
             Decision::NotDue { next: retry_at }
         };
     }
+    if i.config.paused {
+        return Decision::Never;
+    }
+    if let Some(schedule) = &i.config.schedule {
+        return by_expression(i, schedule, retry_at);
+    }
     let window = match i.config.window {
         Some((start, hours)) if start < 24 && (1..=24).contains(&hours) => {
             Some((i64::from(start) * HOUR, i64::from(hours) * HOUR))
@@ -140,6 +147,31 @@ pub fn decide(i: &Input<'_>) -> Decision {
     };
     if i.now >= start {
         Decision::Due(reason)
+    } else {
+        Decision::NotDue { next: start }
+    }
+}
+
+/// The windows of the expression are the only times. A value that a person saw is changed in the next one, as
+/// every value is, so `after_reveal` adds nothing here.
+fn by_expression(i: &Input<'_>, schedule: &RotationSchedule, retry_at: TimeMs) -> Decision {
+    let Ok((rule, hours)) = Rule::with_window(schedule) else {
+        return Decision::InvalidWindow;
+    };
+    // A schedule that was set after the last change does not make up for the time before it.
+    let last = i
+        .last_success
+        .and_then(|t| past(i, t))
+        .max(past(i, i.managed_since))
+        .unwrap_or(i.now - i64::from(hours) * HOUR);
+    let from = i.now.max(retry_at);
+    let Some(w) = rule.window(last, from, hours) else {
+        return Decision::Never;
+    };
+    let delay = spread(i.secret_id, "window", (w.end - w.start) / 2);
+    let start = (w.start + delay).max(retry_at);
+    if i.now >= start {
+        Decision::Due(Reason::Interval)
     } else {
         Decision::NotDue { next: start }
     }
@@ -204,6 +236,8 @@ mod tests {
             window,
             password_length: 32,
             after_reveal: false,
+            schedule: None,
+            paused: false,
         }
     }
     fn input<'a>(config: &'a RotationConfig, now: i64, last: Option<i64>) -> Input<'a> {
@@ -349,5 +383,104 @@ mod tests {
         i.last_reveal = Some(NOW + 300 * DAY);
         i.reveal_grace_ms = HOUR;
         assert_eq!(decide(&i), Decision::Due(Reason::AfterReveal));
+    }
+
+    fn by(expression: &str, hours: Option<u8>) -> RotationConfig {
+        RotationConfig {
+            schedule: Some(RotationSchedule {
+                expression: expression.into(),
+                hours,
+            }),
+            ..config(30, None)
+        }
+    }
+    /// Every start of the timer over 20 days of minutes, each run good at once.
+    fn starts(c: &RotationConfig, off: std::ops::Range<i64>) -> Vec<i64> {
+        let (mut last, mut runs) = (Some(NOW - DAY), Vec::new());
+        for minute in 0..20 * 24 * 60 {
+            let now = NOW + minute * MINUTE;
+            let mut i = input(c, now, last);
+            i.managed_since = NOW - DAY;
+            if !off.contains(&now) && matches!(decide(&i), Decision::Due(_)) {
+                runs.push(now);
+                last = Some(now);
+            }
+        }
+        runs
+    }
+
+    #[test]
+    fn an_expression_runs_once_in_each_window() {
+        let c = by("cron(0 2 * * ? *)", Some(3));
+        let runs = starts(&c, 0..0);
+        assert_eq!(runs.len(), 20);
+        for t in &runs {
+            assert!((2..5).contains(&(t.rem_euclid(DAY) / HOUR)), "{t}");
+        }
+        // Off for four days and a half, back at noon: nothing until the next window, and there only one.
+        let runs = starts(&c, NOW + 5 * DAY..NOW + 9 * DAY + 12 * HOUR);
+        assert_eq!(runs.len(), 15);
+        assert!(runs.windows(2).all(|w| w[1] - w[0] > 20 * HOUR));
+        // Every four hours, the shortest.
+        let runs = starts(&by("rate(4 hours)", None), 0..0);
+        assert!((116..=120).contains(&runs.len()), "{}", runs.len());
+        assert!(runs.windows(2).all(|w| w[1] - w[0] >= 3 * HOUR));
+    }
+
+    #[test]
+    fn an_expression_tries_again_in_the_window_and_then_waits_for_the_next() {
+        let c = by("cron(0 2 * * ? *)", Some(3));
+        let mut i = input(&c, NOW + 4 * HOUR, Some(NOW - DAY));
+        i.failures = 1;
+        i.last_attempt = Some(i.now - 2 * MINUTE);
+        let Decision::NotDue { next } = decide(&i) else {
+            panic!("no pause after a failure")
+        };
+        assert!(next > i.now && next < i.now + 10 * MINUTE);
+        i.now = next;
+        assert_eq!(decide(&i), Decision::Due(Reason::Interval));
+        // The window is over.
+        i.now = NOW + 5 * HOUR;
+        i.last_attempt = Some(i.now - 2 * MINUTE);
+        let Decision::NotDue { next } = decide(&i) else {
+            panic!("outside the window")
+        };
+        assert!((NOW + DAY + 2 * HOUR..NOW + DAY + 5 * HOUR).contains(&next));
+    }
+
+    #[test]
+    fn a_new_expression_does_not_make_up_for_the_past() {
+        // Changed 100 days ago, the schedule is from now on.
+        let c = by("rate(10 days)", None);
+        let mut i = input(&c, NOW, Some(NOW - 100 * DAY));
+        i.managed_since = NOW;
+        let Decision::NotDue { next } = decide(&i) else {
+            panic!("due at once")
+        };
+        assert!((NOW + 10 * DAY..NOW + 11 * DAY).contains(&next));
+    }
+
+    #[test]
+    fn paused_finishes_only_what_was_started() {
+        for c in [config(1, None), by("rate(1 day)", None)] {
+            let c = RotationConfig { paused: true, ..c };
+            let mut i = input(&c, NOW, Some(NOW - 90 * DAY));
+            assert_eq!(decide(&i), Decision::Never);
+            i.unfinished = true;
+            assert_eq!(decide(&i), Decision::Due(Reason::Resume));
+            (i.unfinished, i.manual) = (false, true);
+            assert_eq!(decide(&i), Decision::Due(Reason::Manual));
+        }
+    }
+
+    #[test]
+    fn a_damaged_expression_never_starts() {
+        for c in [
+            by("rate(1 hour)", None),
+            by("x", None),
+            by("rate(1 day)", Some(25)),
+        ] {
+            assert_eq!(decide(&input(&c, NOW, None)), Decision::InvalidWindow);
+        }
     }
 }

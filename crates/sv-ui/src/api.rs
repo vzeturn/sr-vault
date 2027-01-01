@@ -109,6 +109,8 @@ pub enum Payload {
     Setup(web_sys::Blob, Zeroizing<String>),
 }
 
+const WAITING: &str = "A second person has to approve this change. Nothing is changed yet.";
+
 async fn exchange(verb: Verb, path: &str, payload: Payload) -> Result<Zeroizing<Vec<u8>>, Fail> {
     if !crate::calls::allowed(verb, path) {
         leptos::logging::error!("this call is not in the list of calls");
@@ -127,6 +129,14 @@ async fn exchange(verb: Verb, path: &str, payload: Payload) -> Result<Zeroizing<
     #[cfg(not(feature = "mock"))]
     let answer = transport(verb, path, payload, csrf.as_deref()).await;
     let (status, body) = answer?;
+    // A change of a setting that waits for a second person: nothing is changed yet.
+    if status == 202 && verb != Verb::Get {
+        return Err(Fail {
+            code: "waiting".to_owned(),
+            request_id: None,
+            said: Some(WAITING.to_owned()),
+        });
+    }
     if (200..300).contains(&status) {
         return Ok(body);
     }
