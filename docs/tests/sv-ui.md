@@ -160,3 +160,12 @@ How it can go wrong: run twice (double click, finish twice), two tabs at once, s
 | 147 | "Thiết lập ban đầu": each of the five steps says done or not from the settings of now; the line on the overview goes when all are done; only an owner has the page | browser, picture, `tests/said.rs` (menu) |
 | 148 | The certificate has not the address in the browser: a red line says so, the form is filled so that its button repairs it; a name with a star covers one part only | `tests/said.rs`, browser |
 | 149 | The vault has a new address, SAML was saved for the old one: the page says so and one button changes both values | browser |
+| 150 | "Cho lập trình viên": every language with both ways has code with the address of this vault in it, and the code of a changing password has the rotation sentence | `pages/developers.rs` |
+| 151 | The sample of that page is made in the page from `sv-samples` with an example name: it holds no secret value, only the names of the environment variables of the sign-in | `pages/developers.rs` |
+| 152 | "My reads" holds only events of the person signed in; another person, also with the same shown name, is not in it (attack) | `pages/developers.rs` |
+| 153 | "Reads of my machines" holds only applications that may read the chosen secret | `pages/developers.rs` |
+| 154 | Only secrets that the person manages are offered for the history: the server refuses the others (attack) | `pages/developers.rs` |
+| 155 | The errors table has 401, 403, 404, 409, 429 and 503 (sealed), each with a meaning and what the code does, in both languages | `pages/developers.rs` |
+| 156 | The seconds of refused sign-ins on the page are the ones of `docs/aws-parity.md` | `pages/developers.rs` |
+| 157 | Every role has the page in the menu; its address leads back to it | `pages/developers.rs`, `tests/said.rs` (menu) |
+| 158 | 1440 and 390 wide, light and dark, Vietnamese and English: readable, nothing wider than the window, no console error | browser, pictures |

@@ -7,6 +7,7 @@ pub mod backup;
 pub mod branding;
 pub mod changes;
 pub mod dashboard;
+pub mod developers;
 pub mod guide;
 pub mod guide_sign_in;
 pub mod guide_ways;

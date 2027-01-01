@@ -34,6 +34,7 @@ fn items() -> Vec<Item> {
             Icon::Key,
             k!(nav_secrets),
         ),
+        item(Route::Developers, Icon::List, k!(dev.title)),
         item(Route::Approvals, Icon::Check, k!(nav_approvals)),
         item(Route::Machines, Icon::Server, k!(nav_machines)),
         item(Route::Rotation, Icon::Rotate, k!(nav_rotation)),
@@ -196,7 +197,8 @@ fn open(screen: Memo<&'static str>) -> impl IntoView {
                     {move || match screen.get() {
                         "secrets" => pages::secrets::page().into_any(),
                         "approvals" => pages::approvals::page().into_any(),
-                        "machines" => pages::machines::page().into_any(),
+                        "developers" => pages::developers::page().into_any(),
+        "machines" => pages::machines::page().into_any(),
                         "rotation" if on(Part::Rotation) => pages::rotation::page().into_any(),
                         "audit" => pages::audit::page().into_any(),
                         "access" => pages::access::page().into_any(),
