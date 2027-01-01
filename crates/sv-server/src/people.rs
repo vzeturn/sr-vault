@@ -103,6 +103,26 @@ pub fn seen(app: &App, who: &Principal) -> Result<Option<KvOp>, Fail> {
     known.save(app.now()).map(Some)
 }
 
+/// Notes somebody who proved one factor and has no session yet: listed, so that an administrator can give the code for
+/// the authenticator app, but not as signed in. Who is known already stays as noted.
+pub fn met(app: &App, who: &Principal) -> Result<Option<KvOp>, Fail> {
+    match get(&app.vault, &who.id) {
+        Ok(None) => {}
+        Ok(Some(_)) => return Ok(None),
+        Err(e) if e.damaged() => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let known = Known {
+        id: who.id.clone(),
+        login: who.login.clone(),
+        display: who.display.clone(),
+        method: who.method,
+        last_seen: None,
+        groups: Some(who.groups.clone()),
+    };
+    known.save(app.now()).map(Some)
+}
+
 /// The account as a request of it could look now. Somebody can join a group after the last sign-in, so the stored
 /// groups are not enough:
 /// - The directory is asked. Its answer counts together with the stored groups, which an open session can still have.

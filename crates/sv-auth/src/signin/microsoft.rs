@@ -19,6 +19,11 @@ pub enum OidcOutcome {
         session: Box<NewSession>,
         return_path: String,
     },
+    /// The token did not show a second factor: the code of the vault's app comes first.
+    FactorNeeded {
+        first: Box<FirstFactor>,
+        return_path: String,
+    },
     /// First time: the person has to sign in once with the directory account, password and code, see
     /// [`SignIn::oidc_link`]. The ticket opens nothing else.
     LinkNeeded {
@@ -119,13 +124,17 @@ impl SignIn {
         }
     }
 
-    /// Closes the sessions of a Microsoft sign-in that is switched off, belongs to another app registration
+    /// Closes the sessions of a way in that the rules refuse now, and those of a Microsoft sign-in that is switched off, belongs to another app registration
     /// or rests on a key that is gone, and says how many. [`SignIn::new`] does it, so new settings close
     /// them at once. If an instance with the old settings was still answering then, call this once more
     /// when it is gone. While the record of the keys is damaged none of them rests on a key that is known.
     pub fn close_unbacked_sessions(&self) -> Result<usize, AuthError> {
         let sessions = &self.parts.sessions;
-        sessions.close_where(|who| {
+        let policy = &self.parts.policy;
+        sessions.close_where(|who, kept| {
+            if !policy.admits(who) && kept != policy.since() {
+                return Ok(true);
+            }
             Ok(unless_lost(self.still_backed(who), "signing keys")? != Some(true))
         })
     }
@@ -178,6 +187,12 @@ impl SignIn {
         let (mut who, return_path) = (done.principal, done.return_path);
         let linked = self.take_rights(&mut who).await?;
         let mut holder = Holder::new(who.clone());
+        if linked && self.lacks_proof(&done.evidence) {
+            return Ok(OidcOutcome::FactorNeeded {
+                first: Box::new(self.first_factor(holder)?),
+                return_path,
+            });
+        }
         if linked {
             return Ok(OidcOutcome::SignedIn {
                 session: Box::new(self.open(holder, false, false)?),

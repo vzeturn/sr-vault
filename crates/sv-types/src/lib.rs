@@ -385,6 +385,42 @@ dto!(
         /// Ways that a recovery has switched off: "saml", "ldap", "microsoft". They come back when an owner confirms their settings.
         #[serde(default)]
         off_after_recovery: Vec<String>,
+        /// Only the identity provider; the password form is for emergency accounts.
+        #[serde(default)]
+        only_provider: bool,
+    }
+);
+tags!(
+    /// Who proves the second factor of a sign-in through the identity provider.
+    #[derive(Default)]
+    SecondFactorRule {
+        /// The provider is trusted with it.
+        #[default]
+        Provider,
+        /// Its signed answer has to show it, or the code of the vault's own app is asked for.
+        Proved,
+    }
+);
+dto!(
+    /// PUT /settings/sign-in, and the rules in the answer of GET.
+    #[derive(Default)]
+    pub struct SignInRules {
+        /// Passwords only for local accounts with the Owner role.
+        #[serde(default)]
+        only_provider: bool,
+        #[serde(default)]
+        second_factor: SecondFactorRule,
+        /// Values of `acr` or `acrs` of a Microsoft token that count as a second factor.
+        #[serde(default)]
+        acr_values: Vec<String>,
+    }
+);
+dto!(
+    /// GET /settings/sign-in, and the answer of PUT.
+    pub struct SignInRulesState {
+        rules: SignInRules,
+        /// Why `only_provider` cannot be switched on now: "no_provider", "no_administrator".
+        missing: Vec<String>,
     }
 );
 secret_dto!(

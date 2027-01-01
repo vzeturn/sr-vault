@@ -150,6 +150,7 @@ impl Store {
             link_ticket: ticket,
             return_to: "/secrets".into(),
             microsoft_name: Some("minh.anh@corp.example".into()),
+            factor: None,
         };
         match (verb, parts) {
             (Post, ["redeem"]) => {
@@ -235,6 +236,7 @@ impl Store {
                 microsoft: matches!(self.scene.as_str(), "auto" | "onlysso"),
                 auto_sign_in: matches!(self.scene.as_str(), "auto" | "onlysso" | "autosaml"),
                 off_after_recovery: vec![],
+                only_provider: self.scene == "onlyprovider",
             }),
             (Get, ["me"]) => {
                 let me = self.me.as_mut().ok_or((401, "unauthenticated"))?;

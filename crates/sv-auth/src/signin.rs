@@ -19,9 +19,12 @@ use sv_types::AuthMethod;
 
 mod keys;
 mod microsoft;
+mod policy;
 mod requests;
 mod setup;
 pub use microsoft::{LinkPreview, OidcOutcome, OidcRefused};
+pub use policy::{Evidence, OnlyProvider, Proved, SignInPolicy};
+pub(crate) use policy::{REFEDS_MFA, SAML_METHODS_ATTRIBUTE, SAML_MULTIPLE, bounded};
 
 /// Which list of accounts the person chose. The answer never says that a name is on the other one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +59,12 @@ pub enum SamlOutcome {
         signer: String,
         clock: SamlClock,
     },
+    /// The provider did not show a second factor: the code of the vault's app comes first.
+    FactorNeeded {
+        first: Box<FirstFactor>,
+        signer: String,
+        clock: SamlClock,
+    },
     SteppedUp {
         session: Box<Session>,
         /// What the step-up was asked for.
@@ -82,6 +91,7 @@ pub struct SignInParts {
     pub totp: TotpService,
     pub sessions: Sessions,
     pub alerts: Arc<dyn AlertSink>,
+    pub policy: SignInPolicy,
 }
 
 pub struct SignIn {
@@ -201,7 +211,9 @@ impl SignIn {
         password: &Secret,
         ip: IpAddr,
     ) -> Result<FirstFactor, AuthError> {
-        let holder = self.check_password(realm, username, password, ip).await?;
+        let mut holder = self.check_password(realm, username, password, ip).await?;
+        holder.principal.person = self.person_now(&holder.principal)?;
+        self.password_allowed(&holder.principal)?;
         self.first_factor(holder)
     }
 
@@ -310,6 +322,7 @@ impl SignIn {
     ) -> Result<Holder, AuthError> {
         let tickets = &self.parts.tickets;
         let holder = tickets.peek(ticket, purpose)?;
+        self.ticket_still_allowed(&holder)?;
         self.guess(&holder.principal, ip, |key| {
             self.use_ticket(ticket, purpose, || check(key))
         })?;
@@ -329,9 +342,17 @@ impl SignIn {
     ) -> Result<NewSession, AuthError> {
         let p = &self.parts;
         let codes = codes.into();
-        let who = p.tickets.peek(ticket, Purpose::Totp)?.principal;
+        let holder = p.tickets.peek(ticket, Purpose::Totp)?;
+        self.ticket_still_allowed(&holder)?;
+        let who = holder.principal;
         self.guess_code(&who, codes, ip, |key| {
-            self.use_ticket(ticket, Purpose::Totp, || p.totp.verify(key, codes))
+            self.use_ticket(ticket, Purpose::Totp, || {
+                // A forged token of the shared app registration must not block the factor.
+                match who.microsoft.is_some() {
+                    true => p.totp.verify_through_microsoft(key, codes),
+                    false => p.totp.verify(key, codes),
+                }
+            })
         })?;
         let holder = p.tickets.redeem(ticket, Purpose::Totp)?;
         let wrong_codes = p.totp.take_wrong_codes(who.factor_key())?;
@@ -409,7 +430,9 @@ impl SignIn {
     fn still_valid(&self, holder: &Holder, needs_factor: bool) -> Result<bool, AuthError> {
         let (p, who) = (&self.parts, &holder.principal);
         Ok(
-            (who.method != AuthMethod::BreakGlass || p.local.is_current(holder)?)
+            // A linked account proves itself to Microsoft here, not to the vault alone.
+            (holder.link.is_some() || p.policy.admits(who))
+                && (who.method != AuthMethod::BreakGlass || p.local.is_current(holder)?)
                 && self.person_now(who)? == who.person
                 && self.still_backed(who)?
                 && holder
@@ -420,10 +443,29 @@ impl SignIn {
         )
     }
 
+    /// A ticket that was given before a rule or a setting changed opens nothing, and costs no code.
+    fn ticket_still_allowed(&self, holder: &Holder) -> Result<(), AuthError> {
+        if holder.link.is_none() {
+            self.password_allowed(&holder.principal)?;
+        }
+        let who = &holder.principal;
+        if who.method == AuthMethod::Saml && who.microsoft.is_none() && self.parts.saml.is_none() {
+            return Err(Refusal::TicketInvalid.into());
+        }
+        Ok(())
+    }
+
     /// Both factors were given just now: makes the link that was asked for, if any, and opens the session.
     fn complete(&self, holder: Holder) -> Result<NewSession, AuthError> {
         match holder.link.clone() {
-            Some(microsoft) => self.complete_link(holder, &microsoft),
+            Some(microsoft) => {
+                let new = self.complete_link(holder, &microsoft)?;
+                // It came through Microsoft, so it is a way of the provider, whatever the account is.
+                if let Some(since) = self.parts.policy.since() {
+                    self.parts.sessions.keep(new.token.expose(), since)?;
+                }
+                Ok(new)
+            }
             None => self.open(holder, true, true),
         }
     }
@@ -538,6 +580,13 @@ impl SignIn {
         }
         who.person = self.parts.people.person_of(&who.id)?;
         match done.purpose {
+            SamlPurpose::SignIn if self.lacks_proof(&done.evidence) => {
+                Ok(SamlOutcome::FactorNeeded {
+                    first: Box::new(self.first_factor(Holder::new(who))?),
+                    signer,
+                    clock,
+                })
+            }
             SamlPurpose::SignIn => Ok(SamlOutcome::SignedIn {
                 session: Box::new(self.open(Holder::new(who), false, done.fresh)?),
                 signer,

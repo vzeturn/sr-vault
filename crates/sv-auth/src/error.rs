@@ -32,6 +32,7 @@ refusals! {
     EnrolmentNotAllowed => "enrolment_not_allowed",
     TicketInvalid => "ticket_invalid",
     SessionInvalid => "session_invalid",
+    PasswordSignInOff => "password_sign_in_off",
     CsrfMismatch => "csrf_mismatch",
     StepUpMismatch => "step_up_mismatch",
     MachineDisabled => "machine_disabled",

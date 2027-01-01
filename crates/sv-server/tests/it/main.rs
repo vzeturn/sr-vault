@@ -23,6 +23,7 @@ mod rotation_sql;
 mod rotation_ways;
 mod samples;
 mod setting_up;
+mod sign_in_rules;
 mod signer;
 mod sql_bench;
 mod support;

@@ -2,9 +2,12 @@
 //! algorithm is fixed, and a key or address in the header is not looked at.
 use super::keys::is_key_id;
 use crate::error::Refusal;
+use crate::signin::Evidence;
+use crate::signin::bounded;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde_json::Value;
 use uuid::Uuid;
 
 /// Clock difference that is accepted.
@@ -96,6 +99,14 @@ pub(super) struct Claims {
     pub preferred_username: Option<String>,
     #[serde(default)]
     roles: Vec<String>,
+    // How the person signed in. Any shape is read, so that a wrong one is no proof and nothing else;
+    // a claim that comes twice fails the whole token.
+    #[serde(default)]
+    amr: Value,
+    #[serde(default)]
+    acr: Value,
+    #[serde(default)]
+    acrs: Value,
 }
 
 pub(super) struct Expected<'a> {
@@ -131,6 +142,20 @@ impl Claims {
             .ok()
             .filter(|id| !id.is_nil() && !id.is_max())
             .ok_or(Refusal::OidcMalformed)
+    }
+
+    /// To be asked only after the signature was verified, like everything here.
+    pub(super) fn evidence(&self) -> Evidence {
+        let list = |v: &Value| {
+            let values = v.as_array().into_iter().flatten();
+            bounded(values.map(Value::as_str))
+        };
+        let mut classes = list(&self.acrs);
+        classes.extend(bounded(self.acr.as_str().map(Some).into_iter()));
+        Evidence {
+            multi_factor: list(&self.amr).iter().any(|method| method == "mfa"),
+            classes,
+        }
     }
 
     pub(super) fn app_roles(&self) -> Result<Vec<String>, Refusal> {

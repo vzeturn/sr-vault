@@ -246,3 +246,24 @@ The same with a wrong bit in the file of a running server (crates/sv-server/test
 | J11 Address outside the range, or disabled, before anything is read from the issuer | Refused with the trust not given out |
 | J12 A beginning that names no owner or repository (`repository_owner:*`, `environment:*`, `repo:/*`), or a subject that names only a branch, an environment, a run or a commit, also in capitals or after a space; whole values and `repo:owner/*` | Not saved; saved |
 
+
+## Only the identity provider, and a second factor that is seen
+
+Tests: `tests/policy/`. The made-up providers sign real SAML responses and Microsoft tokens. (A) is an attack.
+
+| # | Case | Expected |
+|---|------|----------|
+| SP1 | Nothing is set | password, SAML and Microsoft sign-in open a session as before; no second code after the provider |
+| SP2 | (A) Passwords only for emergency accounts: a directory person, and a local account without the Owner role, with the right password | the same generic refusal as a wrong password; audit reason `password_sign_in_off`; no ticket |
+| SP3 | The same with a local account that holds the Owner role | password and code, session as before |
+| SP4 | (A) A ticket of a refused way, given out before the switch | the code opens nothing; the code of the app is not spent |
+| SP5 | Switched on with open sessions | sessions of refused ways end; SSO sessions, the emergency account's and the one that switched it on stay; a kept one ends at the next switch-on |
+| SP6 | Proof asked, SAML attribute holds `multipleauthn`, or the class is `https://refeds.org/profile/mfa` | session at once |
+| SP7 | Proof asked, Microsoft `amr` holds `mfa`, or `acr` / `acrs` holds a value that the owner named | session at once |
+| SP8 | (A) Proof missing, of another type, oversized, too many values, or the attribute or statement twice | no session; a ticket for the code of the vault's own app |
+| SP9 | (A) A Microsoft claim that comes twice | the token is refused |
+| SP10 | (A) Proof written into the unsigned part of a SAML response, or into a token that was changed after signing | no session |
+| SP11 | No proof, not enrolled | the ticket needs the one-time code of an administrator, then a code of the new app, then the session |
+| SP12 | (A) The ticket used a second time | refused |
+| SP13 | (A) Wrong codes on one ticket | the ticket ends after five; the throttle counts |
+| SP14 | (A) SAML switched off between the sign-in and the code | the ticket opens nothing |
