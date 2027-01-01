@@ -1,7 +1,7 @@
 //! Texts of automatic rotation: at a secret, and of the registered services.
 catalogue! {
     []
-    auto: "Tự động xoay" | "Automatic rotation";
+    auto: "Tự động đổi mật khẩu" | "Automatic rotation";
     auto_hint: "Kho đổi mật khẩu theo lịch và đăng nhập thử trước khi dùng." | "The vault changes the password by plan and signs in with it before using it.";
     is_on: "Đang bật" | "On";
     is_off: "Đang tắt" | "Off";
@@ -22,10 +22,11 @@ catalogue! {
     running: "Đang đổi mật khẩu. Bấm Cập nhật để xem kết quả." | "The password is being changed. Press Refresh to see the result.";
     history: "Lịch sử" | "History";
     history_none: "Chưa có gì." | "Nothing yet.";
-    ev_on: "Bật tự động xoay" | "Switched automatic rotation on";
-    ev_off: "Tắt tự động xoay" | "Switched automatic rotation off";
-    ev_run: "Đổi mật khẩu theo kho" | "Rotation by the vault";
+    ev_on: "Bật tự động đổi mật khẩu" | "Switched automatic rotation on";
+    ev_off: "Tắt tự động đổi mật khẩu" | "Switched automatic rotation off";
+    ev_run: "Kho đổi mật khẩu" | "Vault changed the password";
     ev_service: "Gắn hoặc gỡ dịch vụ" | "Attached to or detached from a service";
+    by_vault: "Kho tự động" | "Vault";
 
     add: "Thêm dịch vụ" | "Add service";
     edit: "Sửa dịch vụ" | "Edit service";
@@ -92,7 +93,7 @@ catalogue! {
     repair_text: "Kho dùng tài khoản quản trị của dịch vụ để đặt mật khẩu mới, bạn không phải nhập gì. Ứng dụng đang dùng mật khẩu khác với kho sẽ mất kết nối." | "The vault sets a new password with the administrator account of the service; you type nothing. Applications that use another password than the vault lose their connection.";
 
     why_other: "Không thực hiện được. Xem nhật ký hoặc báo quản trị viên." | "It did not work. See the audit log or tell an administrator.";
-    why_account_blocked: "Máy chủ đang chặn tài khoản này." | "The server blocks this account.";
+    why_account_blocked: "Máy chủ đang chặn tài khoản của bí mật hoặc tài khoản quản trị của dịch vụ. Hãy kiểm tra cả hai." | "The server blocks the account of the secret or the administrator account of the service. Check both.";
     why_account_disabled: "Tài khoản đã bị tắt trên máy chủ." | "The account is disabled on the server.";
     why_account_locked: "Tài khoản đang bị khóa trên máy chủ." | "The account is locked on the server.";
     why_account_not_found: "Không có tài khoản này trên máy chủ." | "The server has no such account.";
@@ -118,7 +119,8 @@ catalogue! {
     why_refused: "Máy chủ từ chối yêu cầu." | "The server refused the request.";
     why_rotation_refused: "Máy chủ không nhận tài khoản quản trị của dịch vụ." | "The server rejects the administrator account of the service.";
     why_rotation_stopped: "Tài khoản quản trị của dịch vụ đang bị khóa hoặc đã tắt." | "The administrator account of the service is locked or disabled.";
-    why_off: "Tự động xoay đang tắt." | "Automatic rotation is off.";
+    no_second: "Bí mật này chưa có trường alternate_username. Đóng cửa sổ này, bấm Sửa ở bí mật và thêm trường đó với tên tài khoản thứ hai." | "This secret has no field alternate_username. Close this window, press Edit on the secret and add that field with the name of the second account.";
+    why_off: "Tự động đổi mật khẩu đang tắt." | "Automatic rotation is off.";
     why_sign_in_limit: "Đã đăng nhập sai nhiều lần. Kho tạm dừng để tài khoản không bị khóa." | "Too many failed sign-ins. The vault waits so that the account is not locked.";
     why_store: "Kho không ghi được dữ liệu của mình." | "The vault could not write its own data.";
     why_tls_not_offered: "Máy chủ không nhận kết nối mã hóa." | "The server offers no encrypted connection.";

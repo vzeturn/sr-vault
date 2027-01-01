@@ -4,7 +4,9 @@ use crate::forms::{check, choice, dialog_end, field, problem};
 use crate::i18n::{fill, t, tx};
 use crate::icons::Icon;
 use crate::labels;
-use crate::logic::{hour_offset, rotation_again, rotation_reason, shift_hour};
+use crate::logic::{
+    hour_offset, lacks_second_account, rotation_again, rotation_reason, shift_hour,
+};
 use crate::state::app;
 use crate::ui::{Job, Load, confirm, dialog, fail_text, fetch, icon_text, notice, skeleton};
 use crate::util::{enc, local_parts, utc_parts};
@@ -74,7 +76,7 @@ impl Plan {
         })
     }
 
-    fn view(self, services: Vec<ServiceItem>) -> impl IntoView {
+    fn view(self, services: Vec<ServiceItem>, fields: StoredValue<Vec<String>>) -> impl IntoView {
         let two = move || self.strategy.get() == RotationStrategy::AlternatingUsers;
         view! {
             <div class="field">
@@ -89,6 +91,7 @@ impl Plan {
             </div>
             {choice("r-strategy", k!(rotation_strategy), self.strategy, labels::options(labels::strategy))}
             <p class="hint">{move || if two() { tx().strat_two_hint } else { tx().strat_single_hint }}</p>
+            {problem(move || fields.with_value(|f| lacks_second_account(self.strategy.get(), f)).then_some(k!(rot.no_second)))}
             <div class="row">
                 {field("r-days", k!(rotation_days), self.days).number().required().view()}
                 {field("r-length", k!(password_length), self.length).number().required().view()}
@@ -114,6 +117,7 @@ pub fn dialog_for(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> 
     let base = StoredValue::new(format!("/secrets/{}", enc(&m.id)));
     let now = fetch::<RotationView>(move || format!("{}/rotation", base.get_value()));
     let services = fetch::<Page<ServiceItem>>(|| "/services".into());
+    let fields = StoredValue::new(m.fields.clone());
     let run = Job::new();
     let done = Callback::new(move |said: crate::i18n::L| {
         app().say(true, said);
@@ -126,7 +130,7 @@ pub fn dialog_for(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> 
         close,
         view! {
             {move || match (now.data.get(), services.data.get()) {
-                (Load::Ready(v), Load::Ready(p)) => body(v, p.items, base, close, done, run).into_any(),
+                (Load::Ready(v), Load::Ready(p)) => body(v, p.items, base, fields, close, done, run).into_any(),
                 (Load::Fail(e), _) | (_, Load::Fail(e)) => view! {
                     {notice("bad", fail_text(e))}
                     {icon_text("btn", Icon::Rotate, k!(retry), move || { now.reload(); services.reload(); })}
@@ -162,6 +166,7 @@ fn body(
     v: RotationView,
     services: Vec<ServiceItem>,
     base: StoredValue<String>,
+    fields: StoredValue<Vec<String>>,
     close: Callback<()>,
     done: Callback<crate::i18n::L>,
     run: Job,
@@ -213,6 +218,9 @@ fn body(
             );
             return;
         }
+        if fields.with_value(|f| lacks_second_account(plan.strategy.get_untracked(), f)) {
+            return;
+        }
         let Some(config) = untrack(|| plan.config()).filter(|c| !c.target_id.is_empty()) else {
             return;
         };
@@ -226,14 +234,7 @@ fn body(
             },
         );
     };
-    let rotate = move || {
-        run.run(
-            move || async move {
-                api::post::<_, ()>(&format!("{}/rotate", base.get_value()), &()).await
-            },
-            move |()| done.run(k!(rotation_started)),
-        );
-    };
+    let rotate = move || start(run, base, move || done.run(k!(rotation_started)));
     let unbind = move || {
         off.run(
             move || async move {
@@ -265,7 +266,7 @@ fn body(
         })}
         <form on:submit=send>
             {check("r-auto", k!(rot.auto), plan.on, Some(k!(rot.auto_hint)))}
-            {move || plan.on.get().then(|| plan.view(usable.get_value()))}
+            {move || plan.on.get().then(|| plan.view(usable.get_value(), fields))}
             {move || refused.get().map(|a| {
                 let held = a.held_by.clone().map(|name| view! { {t!(rot.held_by)}" "{name} });
                 notice("bad", view! { {t!(rot.sign_in_refused)}" "{held} })
@@ -280,6 +281,16 @@ fn body(
         </form>
     }
     .into_any()
+}
+
+/// Starts a change at once, from the dialog and from the panel. `base` is the address of the secret.
+pub fn start(job: Job, base: StoredValue<String>, done: impl Fn() + Send + Sync + 'static) {
+    job.run(
+        move || async move {
+            api::post::<_, ()>(&format!("{}/rotate", base.get_value()), &()).await
+        },
+        move |()| done(),
+    );
 }
 
 /// What a person may do about the last run: (try again, set a new password).

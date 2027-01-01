@@ -4,13 +4,14 @@ use crate::forms::segmented;
 use crate::i18n::{fill, t, tx};
 use crate::icons::Icon;
 use crate::labels;
-use crate::logic::rotation_reason;
+use crate::live::{Place, refresh, watching};
+use crate::logic::{Watch, asked_and_not_ended, rotation_reason};
 use crate::pages::{changes, readers, reveal, rotation_edit, secret_edit, use_in_code};
 use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::state::{app, may};
 use crate::ui::{
-    Job, ago, confirm, fetch, icon_button, icon_text, notice, secret_name, show, tag, when,
+    Fetch, Job, ago, confirm, fetch, icon_button, icon_text, notice, secret_name, show, tag, when,
 };
 use crate::{browser, k, t};
 use leptos::prelude::*;
@@ -18,12 +19,46 @@ use sv_types::*;
 
 pub fn panel(id: String, folder: String, changed: Callback<()>) -> impl IntoView {
     let path = format!("/secrets/{}", crate::util::enc(&id));
+    let base = StoredValue::new(path.clone());
     let one = fetch::<SecretMeta>(move || path.clone());
+    // Versions and history are kept here, so a change of the secret builds the content again with them in place.
+    let versions = fetch::<Vec<VersionInfo>>(move || format!("{}/versions", base.get_value()));
+    let has_history = Memo::new(move |_| {
+        on(Part::Rotation) && one.ready().is_some_and(|m| may(&m, Capability::Rotate))
+    });
+    let log = fetch::<RotationView>(move || {
+        if has_history.get() {
+            format!("{}/rotation", base.get_value())
+        } else {
+            String::new()
+        }
+    });
+    let in_code = RwSignal::new(false);
     let back = Route::Secrets { folder, id: None }.href();
     let close = Callback::new(move |()| browser::go(&back));
     let updated = Callback::new(move |()| {
         one.reload();
+        versions.reload();
+        log.reload();
         changed.run(());
+    });
+    let running = Memo::new(move |_| {
+        one.ready()
+            .and_then(|m| m.rotation)
+            .is_some_and(|r| busy(r.state))
+            || log.ready().is_some_and(|v| asked_and_not_ended(&v.history))
+    });
+    watching(running, Place::Panel, move |step| {
+        let at = base.get_value();
+        refresh(one, at.clone(), Place::Panel, move || changed.run(()));
+        refresh(versions, format!("{at}/versions"), Place::Panel, || {});
+        if has_history.get_untracked() {
+            refresh(log, format!("{at}/rotation"), Place::Panel, || {});
+        }
+        // The row in the list on the left, once more when the run is over.
+        if step == Watch::Last {
+            changed.run(());
+        }
     });
     let before = StoredValue::new_local(browser::focused());
     Effect::new(move |_| request_animation_frame(|| browser::focus_id("panel")));
@@ -46,12 +81,19 @@ pub fn panel(id: String, folder: String, changed: Callback<()>) -> impl IntoView
     view! {
         <aside id="panel" class="panel" tabindex="-1" aria-label=t!(secret_details) on:keydown=key>
             <div class="panel-close">{icon_button(Icon::Close, k!(close), move || close.run(()))}</div>
-            {show(one, move |m| details(m, close, updated))}
+            {show(one, move |m| details(m, close, updated, in_code, versions, log))}
         </aside>
     }
 }
 
-fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl IntoView {
+fn details(
+    m: SecretMeta,
+    close: Callback<()>,
+    updated: Callback<()>,
+    in_code: RwSignal<bool>,
+    versions: Fetch<Vec<VersionInfo>>,
+    log: Fetch<RotationView>,
+) -> impl IntoView {
     let editing = RwSignal::new(false);
     let removing = RwSignal::new(false);
     let rotating = RwSignal::new(false);
@@ -59,7 +101,6 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
     let meta = StoredValue::new(m.clone());
     let path = StoredValue::new(format!("/secrets/{}", crate::util::enc(&m.id)));
     let write = may(&m, Capability::Write);
-    let in_code = RwSignal::new(false);
     let has_code = on(Part::Samples) && m.deleted_at.is_none();
     let pick = has_code.then(|| {
         segmented(
@@ -68,7 +109,6 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
             vec![(false, k!(code.tab_details)), (true, k!(code.title))],
         )
     });
-    let versions = fetch::<Vec<VersionInfo>>(move || format!("{}/versions", path.get_value()));
     let restore = move || {
         job.run(
             move || async move {
@@ -119,7 +159,7 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
                 {m.tags.iter().map(|(k, v)| view! { <dt>{k.clone()}</dt><dd>{v.clone()}</dd> }).collect_view()}
             </dl>
         </section>
-        {on(Part::Rotation).then(|| rotation(&m, rotating, updated))}
+        {on(Part::Rotation).then(|| rotation(&m, rotating, updated, log))}
         <section>
             <h3>{t!(versions)}</h3>
             {show(versions, |list| view! {
@@ -127,7 +167,7 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
                     {list.into_iter().map(|v| view! {
                         <li>
                             <b>{move || fill(tx().version_n, &[("n", &v.version.to_string())])}</b>
-                            <span>{when(v.created_at)}" "{v.created_by}</span>
+                            <span>{when(v.created_at)}" "{move || labels::author(&v.created_by)}</span>
                             {v.stages.into_iter().map(|s| view! { <code class="stage">{s}</code> }).collect_view()}
                         </li>
                     }).collect_view()}
@@ -152,21 +192,40 @@ fn details(m: SecretMeta, close: Callback<()>, updated: Callback<()>) -> impl In
     }
 }
 
-fn rotation(m: &SecretMeta, open: RwSignal<bool>, updated: Callback<()>) -> impl IntoView + use<> {
+fn rotation(
+    m: &SecretMeta,
+    open: RwSignal<bool>,
+    updated: Callback<()>,
+    log: Fetch<RotationView>,
+) -> impl IntoView + use<> {
     let rotate = may(m, Capability::Rotate);
     let state = m.rotation.clone();
-    let running = state.as_ref().is_some_and(|r| {
-        matches!(
-            r.state,
-            RotationState::Pending | RotationState::Set | RotationState::Tested
-        )
-    });
+    let running = state.as_ref().is_some_and(|r| busy(r.state));
+    // "Change now" beside the schedule. After a failure the block with "try again" below has this place.
+    let idle = state
+        .as_ref()
+        .is_some_and(|r| r.state == RotationState::Idle);
     let path = format!("/secrets/{}", crate::util::enc(&m.id));
+    let base = StoredValue::new(path.clone());
+    let job = Job::new();
+    let change = move || {
+        rotation_edit::start(job, base, move || {
+            app().say(true, k!(rotation_started));
+            updated.run(());
+        });
+    };
     view! {
         <section>
             <div class="section-head">
                 <h3>{t!(nav_rotation)}</h3>
-                {rotate.then(|| icon_text("btn small", Icon::Rotate, k!(rotation_open), move || open.set(true)))}
+                {rotate.then(|| view! {
+                    <div class="section-tools">
+                        {idle.then(|| view! {
+                            <button type="button" class="btn small" disabled=move || job.busy.get() on:click=move |_| change()>{t!(rotate_now)}</button>
+                        })}
+                        {icon_text("btn small", Icon::Rotate, k!(rotation_open), move || open.set(true))}
+                    </div>
+                })}
             </div>
             {match state {
                 None => view! { <p class="quiet">{t!(rot.is_off)}". "{t!(rotation_none)}</p> }.into_any(),
@@ -183,16 +242,15 @@ fn rotation(m: &SecretMeta, open: RwSignal<bool>, updated: Callback<()>) -> impl
                 <p role="status">{t!(rot.running)}</p>
                 {icon_text("btn small", Icon::Rotate, k!(rot.refresh), move || updated.run(()))}
             })}
-            {rotate.then(|| history(path, updated))}
+            {job.error_line()}
+            {rotate.then(|| history(path, updated, log))}
         </section>
     }
 }
 
 /// The last run if it failed, and what the audit log says about the rotation of this secret.
-fn history(base: String, updated: Callback<()>) -> impl IntoView {
-    let path = format!("{base}/rotation");
-    let view = fetch::<RotationView>(move || path.clone());
-    show(view, move |v: RotationView| {
+fn history(base: String, updated: Callback<()>, log: Fetch<RotationView>) -> impl IntoView {
+    show(log, move |v: RotationView| {
         view! {
             {rotation_edit::failed(base.clone(), &v, updated)}
             <h4>{t!(rot.history)}</h4>
@@ -203,7 +261,7 @@ fn history(base: String, updated: Callback<()>) -> impl IntoView {
                     view! {
                         <li>
                             <b>{match name { Some(l) => t(l).into_any(), None => e.action.into_any() }}</b>
-                            <span>{when(e.time)}" "{e.by}</span>
+                            <span>{when(e.time)}" "{move || labels::author(&e.by)}</span>
                             {tag(labels::outcome_tone(e.outcome), labels::outcome(e.outcome))}
                             {e.problem.map(|p| view! { <p class="row-error">{t(rotation_reason(&p))}</p> })}
                         </li>
@@ -212,6 +270,14 @@ fn history(base: String, updated: Callback<()>) -> impl IntoView {
             </ol>
         }
     })
+}
+
+/// The vault is in the middle of a change.
+fn busy(s: RotationState) -> bool {
+    matches!(
+        s,
+        RotationState::Pending | RotationState::Set | RotationState::Tested
+    )
 }
 
 pub async fn save(

@@ -311,3 +311,48 @@ pub fn hour_offset(local: [u32; 6], utc: [u32; 6]) -> i64 {
 pub fn shift_hour(hour: u8, by: i64) -> u8 {
     u8::try_from((i64::from(hour) + by).rem_euclid(24)).unwrap_or(0)
 }
+
+/// What a page does at a tick while it watches a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watch {
+    Reload,
+    /// A person types in a dialog: a reload could take it away.
+    Wait,
+    /// The run ended: reload once more, then stop.
+    Last,
+    Stop,
+}
+
+/// No run is watched for longer than this; the person still has the button.
+const WATCH_LIMIT_MS: i64 = 180_000;
+
+pub fn watch(running: bool, waited_ms: i64, typing: bool) -> Watch {
+    if waited_ms >= WATCH_LIMIT_MS {
+        Watch::Stop
+    } else if typing {
+        Watch::Wait
+    } else if running {
+        Watch::Reload
+    } else {
+        Watch::Last
+    }
+}
+
+/// Somebody asked for a change and the vault has not yet written its end: the state may still be the old one.
+pub fn asked_and_not_ended(history: &[sv_types::RotationEvent]) -> bool {
+    let newest = |action: &str, good: bool| {
+        history
+            .iter()
+            .filter(|e| e.action == action && (!good || e.outcome == sv_types::Outcome::Success))
+            .map(|e| e.time)
+            .max()
+    };
+    newest("rotation.request", true)
+        .is_some_and(|asked| Some(asked) > newest("rotation.run", false))
+}
+
+/// Two accounts in turn need the name of the second account as a field of the secret.
+pub fn lacks_second_account(strategy: sv_types::RotationStrategy, fields: &[String]) -> bool {
+    strategy == sv_types::RotationStrategy::AlternatingUsers
+        && !fields.iter().any(|f| f == "alternate_username")
+}

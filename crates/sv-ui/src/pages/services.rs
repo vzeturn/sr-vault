@@ -4,9 +4,12 @@ use crate::forms::{dialog_end, field, problem};
 use crate::i18n::{L, t};
 use crate::icons::Icon;
 use crate::labels;
+use crate::live::{Place, refresh, watching};
 use crate::logic::{host_ok, rotation_reason};
 use crate::state::app;
-use crate::ui::{Job, blank, confirm, dialog, fetch, icon_text, notice, show, table, tag, when};
+use crate::ui::{
+    Fetch, Job, blank, confirm, dialog, fetch, icon_text, notice, show, table, tag, when,
+};
 use crate::util::enc;
 use crate::{k, t};
 use leptos::prelude::*;
@@ -104,7 +107,7 @@ pub fn list() -> impl IntoView {
             }).collect();
             table(k!(rot.services), vec![(k!(col_name), ""), (k!(col_system), ""), (k!(col_state), "")], rows).into_any()
         })}
-        {move || open.get().map(|id| detail(id, close, editing, open))}
+        {move || open.get().map(|id| detail(id, close, editing, open, services))}
         {move || editing.get().map(|x| editor(x, close_edit, saved))}
     }
 }
@@ -222,6 +225,7 @@ fn detail(
     close: Callback<()>,
     editing: RwSignal<Option<Option<Service>>>,
     open: RwSignal<Option<String>>,
+    services: Fetch<Page<ServiceItem>>,
 ) -> impl IntoView {
     let base = StoredValue::new(format!("/services/{}", enc(&id)));
     let service = fetch::<Service>(move || base.get_value());
@@ -230,9 +234,22 @@ fn detail(
     let ca = RwSignal::new(String::new());
     let (probing, trusting, checking, gone) = (Job::new(), Job::new(), Job::new(), Job::new());
     let removing = RwSignal::new(false);
+    // A trial goes on in the vault: ask again until it ended, also for the state here and in the list behind.
+    let running = Memo::new(move |_| {
+        reports
+            .ready()
+            .is_some_and(|p| p.items.iter().any(|r| r.finished_at == 0))
+    });
+    watching(running, Place::Dialog, move |_| {
+        let at = base.get_value();
+        refresh(reports, format!("{at}/reports"), Place::Dialog, || {});
+        refresh(service, at, Place::Dialog, || {});
+        refresh(services, "/services".into(), Place::Dialog, || {});
+    });
     let again = move || {
         service.reload();
         reports.reload();
+        services.reload();
     };
     let probe = move || {
         probing.run(
@@ -348,7 +365,7 @@ fn detail(
                 [newest(ServiceReportKind::Trial), newest(ServiceReportKind::Check)]
                     .into_iter()
                     .flatten()
-                    .map(|r| report(r, reports))
+                    .map(|r| report(r, again))
                     .collect_view()
             })}
             {move || removing.get().then(|| confirm(k!(rot.remove_title), k!(rot.remove_text), k!(remove), gone,
@@ -357,7 +374,7 @@ fn detail(
     )
 }
 
-fn report(r: ServiceReport, list: crate::ui::Fetch<Page<ServiceReport>>) -> impl IntoView {
+fn report(r: ServiceReport, again: impl Fn() + Copy + Send + Sync + 'static) -> impl IntoView {
     let name = if r.kind == ServiceReportKind::Trial {
         k!(rot.trial)
     } else {
@@ -372,7 +389,7 @@ fn report(r: ServiceReport, list: crate::ui::Fetch<Page<ServiceReport>>) -> impl
     view! {
         <h3>{t(name)}" "{tag(tone, state)}</h3>
         <p class="hint">{when(r.started_at)}" · "{r.by}</p>
-        {running.then(|| icon_text("btn", Icon::Rotate, k!(rot.refresh), move || list.reload()))}
+        {running.then(|| icon_text("btn", Icon::Rotate, k!(rot.refresh), again))}
         {r.instances.into_iter().map(|i| {
             let rows = i.lines.into_iter().map(|l| {
                 let (tone, state) = line_state(l.state);

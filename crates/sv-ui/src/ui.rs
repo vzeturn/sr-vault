@@ -20,7 +20,7 @@ pub enum Load<T> {
 /// A GET that follows its address. Only the answer of the newest request is used.
 pub struct Fetch<T: Send + Sync + 'static> {
     pub data: RwSignal<Load<T>>,
-    round: RwSignal<u32>,
+    pub(crate) round: RwSignal<u32>,
 }
 impl<T: Send + Sync + 'static> Clone for Fetch<T> {
     fn clone(&self) -> Self {
@@ -69,6 +69,10 @@ where
     Effect::new(move |before: Option<String>| {
         me.round.track();
         let path = path();
+        // No address: there is nothing to ask for (yet).
+        if path.is_empty() {
+            return path;
+        }
         let n = newest.try_update_value(Newest::next).unwrap_or_default();
         let failed = me.data.with_untracked(|d| matches!(d, Load::Fail(_)));
         if before.as_ref() != Some(&path) || failed {

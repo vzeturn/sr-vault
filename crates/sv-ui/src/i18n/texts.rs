@@ -425,7 +425,7 @@ catalogue! {
     act_step_up: "Xác nhận danh tính" | "Confirmed identity";
     act_ask: "Xin phê duyệt" | "Asked for approval";
     act_decide: "Quyết định yêu cầu" | "Decided a request";
-    act_rotate: "Đổi mật khẩu" | "Changed a password";
+    act_rotate: "Yêu cầu đổi ngay" | "Change requested";
     act_policy: "Đổi quyền" | "Changed access";
     act_network: "Đổi mạng" | "Changed the network";
     act_settings: "Đổi cài đặt" | "Changed settings";

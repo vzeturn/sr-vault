@@ -2,9 +2,11 @@
 #![allow(clippy::unwrap_used)]
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use sv_types::RotationState;
+use sv_types::{Outcome, RotationEvent, RotationState};
 use sv_ui::i18n::{EN, VI};
-use sv_ui::logic::{hour_offset, rotation_again, rotation_reason, shift_hour};
+use sv_ui::logic::{
+    Watch, asked_and_not_ended, hour_offset, rotation_again, rotation_reason, shift_hour, watch,
+};
 use sv_ui::parts::{Part, released};
 
 #[test]
@@ -107,4 +109,51 @@ fn allowed_hours_are_shown_here_and_kept_in_utc() {
     // Another day on the other side of midnight: the same hour of the day.
     let west = hour_offset(at(22, 0), at(3, 0));
     assert_eq!((shift_hour(22, -west), shift_hour(3, west)), (3, 22));
+}
+
+#[test]
+fn a_page_reloads_while_a_run_goes_on_and_then_stops() {
+    // Running: again. Ended: one last reload, so that no part keeps the state from before the end.
+    assert_eq!(watch(true, 0, false), Watch::Reload);
+    assert_eq!(watch(false, 2_000, false), Watch::Last);
+    // At most three minutes, whatever the server says.
+    assert_eq!(watch(true, 179_999, false), Watch::Reload);
+    assert_eq!(watch(true, 180_000, false), Watch::Stop);
+    // Never while a person types in a dialog; it goes on afterwards, within the same three minutes.
+    assert_eq!(watch(true, 2_000, true), Watch::Wait);
+    assert_eq!(watch(false, 2_000, true), Watch::Wait);
+    assert_eq!(watch(true, 180_000, true), Watch::Stop);
+}
+
+#[test]
+fn a_request_without_an_end_is_a_run() {
+    let line = |time, action: &str, outcome| RotationEvent {
+        time,
+        action: action.into(),
+        outcome,
+        by: String::new(),
+        problem: None,
+    };
+    let asked = |time| line(time, "rotation.request", Outcome::Success);
+    let ran = |time| line(time, "rotation.run", Outcome::Failure);
+    assert!(!asked_and_not_ended(&[]));
+    assert!(asked_and_not_ended(&[asked(5)]));
+    assert!(asked_and_not_ended(&[asked(9), ran(5), asked(4)]));
+    assert!(!asked_and_not_ended(&[ran(9), asked(5)]));
+    assert!(!asked_and_not_ended(&[ran(5), asked(5)]));
+    // A refused request starts nothing.
+    let no = line(9, "rotation.request", Outcome::Denied);
+    assert!(!asked_and_not_ended(&[no, ran(5)]));
+}
+
+#[test]
+fn two_accounts_in_turn_need_the_second_name() {
+    use sv_types::RotationStrategy::{AlternatingUsers, SingleUser};
+    let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let one = names(&["username", "password"]);
+    assert!(sv_ui::logic::lacks_second_account(AlternatingUsers, &one));
+    assert!(sv_ui::logic::lacks_second_account(AlternatingUsers, &[]));
+    assert!(!sv_ui::logic::lacks_second_account(SingleUser, &one));
+    let two = names(&["username", "password", "alternate_username"]);
+    assert!(!sv_ui::logic::lacks_second_account(AlternatingUsers, &two));
 }

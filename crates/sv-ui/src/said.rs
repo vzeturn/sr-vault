@@ -323,7 +323,7 @@ pub const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "A rotation of this secret is not finished.",
-        "Một lần xoay mật khẩu của bí mật này chưa xong.",
+        "Một lần đổi mật khẩu của bí mật này chưa xong.",
     ),
     (
         "The vault is working with this service. Try again shortly.",
@@ -331,7 +331,7 @@ pub const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "Rotation is off for this secret.",
-        "Bí mật này chưa bật xoay mật khẩu.",
+        "Bí mật này chưa bật tự động đổi mật khẩu.",
     ),
     (
         "A trial or another change of this service is running.",
