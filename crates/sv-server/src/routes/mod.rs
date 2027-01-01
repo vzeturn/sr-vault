@@ -226,7 +226,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 33] {
+fn tables() -> [&'static [Route]; 35] {
     [
         system::ROUTES,
         setup::ROUTES,

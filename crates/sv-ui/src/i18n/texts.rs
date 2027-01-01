@@ -2,6 +2,9 @@
 
 catalogue! {
     [act review rot acme bak chg code ctl dev help live machine ms place plan ready rec req setup start watch life rules out]
+=======
+    [review rot acme bak chg code ctl dev help life live machine ms out place plan ready rec req rules setup start watch]
+>>>>>>> 9df8b91f99e2396838af1de0e84c51ccd0010784
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";
