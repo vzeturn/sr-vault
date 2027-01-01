@@ -231,7 +231,7 @@ impl Store {
                     (Post, ["probe"]) => ok(&vec![ServiceProbe {
                         instance: self.rot.services[i].instances[0].host.clone(),
                         reachable: true,
-                        kind: Some(TrustKind::Certificate),
+                        kind: Some(self.rot.services[i].driver.trust_kind()),
                         fingerprint: Some("3f9a1c0b7d24e8a65b1f".repeat(3)),
                         subject: Some("CN=sql.corp.example".into()),
                         issuer: Some("CN=Corp Internal CA".into()),
@@ -247,7 +247,7 @@ impl Store {
                         let s = &mut self.rot.services[i];
                         s.trust = vec![ServiceTrust {
                             instance: r.instance,
-                            kind: TrustKind::Certificate,
+                            kind: s.driver.trust_kind(),
                             fingerprint: r.fingerprint,
                             ca_subject: r.ca_pem.map(|_| "CN=Corp Internal CA".into()),
                             not_after: Some(now + 265 * DAY),

@@ -14,7 +14,8 @@ State of this document: the server side is in place and has run against a real S
 | Active Directory, account changes its own password | no | no |
 | MySQL and MariaDB, changed by a separate rotation account | yes: MySQL 8.0.46 and 8.4.13, MariaDB 10.11.20 and 11.4.14, containers (driver and engine, not through the API) | yes |
 | MySQL and MariaDB, account changes its own password | no | no |
-| Linux account, webhook | no | no |
+| Linux accounts over SSH, changed by a separate rotation account | yes: Debian 13 and AlmaLinux 9.9, containers (driver and engine, not through the API) | yes |
+| Linux account changes its own password; webhook | no | no |
 
 ## How it is set up
 
@@ -282,3 +283,68 @@ cargo run -p sv-rotate --example real_mysql --locked
 ### Not run
 
 Every version not named above; a managed cloud server; a replication pair; a proxy such as ProxySQL; `ed25519`; a server with an audit plugin or a password check plugin; a certificate trusted by a given CA (the code is shared with the other drivers); the server side of the vault (`sv-server`) against a real MySQL or MariaDB: the real run drives the driver and the engine.
+
+## Linux over SSH
+
+The vault changes the password of a **local** account of a Linux server. A separate rotation account signs in over SSH and runs one fixed command, `sudo -n /usr/sbin/chpasswd`; name and password go in on standard input only. Register **one service per server**: the same account reached under two host names would count as two.
+
+- **Host key, pinned.** The check shows kind and SHA-256 fingerprint of the host key, an administrator confirms it, as with the certificate of the other kinds. Before the key is accepted nothing of the sign-in is sent. A changed key stops the run.
+- **Modern algorithms only:** ed25519, ecdsa P-256/P-384, RSA with SHA-2; curve25519 and NIST key exchange; AES-GCM and ChaCha20-Poly1305. No `ssh-rsa` with SHA-1, no group1 or group14-sha1, no CBC, no SHA-1 MAC. The key exchange is not post-quantum.
+- **Where the cryptography runs.** Only the ciphers run in AWS-LC; key exchange, host key check and hashes are Rust libraries (see `docs/fips.md`).
+- **Sign-in** by password, or keyboard-interactive with exactly one hidden question that contains the word "password" (a question for a code never gets the password; a server that asks in another language is not supported). Key sign-in is not offered. The account under test signs in on a fresh connection; the sign-in alone is the proof.
+- **Never changed:** `root` and every account with uid 0, system accounts (below `UID_MIN`, and `nobody`), the rotation account outside its own rotation, members of `sudo`, `wheel`, `admin`, `root`, `docker`, `lxd`, `incus`, `incus-admin`, `libvirt`, `disk`, `kmem`, `shadow` and `staff`, accounts with a sudo rule, accounts that share their user id with another one, the deny list, accounts that are not in `/etc/passwd` (directory accounts), locked and expired accounts. What cannot be read counts as refused. A rotation account that is root itself is refused.
+- **Not covered by this list:** groups of your own that give much, for example by a rule of polkit. Put such accounts on the deny list.
+
+### The rights of the rotation account
+
+`/etc/sudoers.d/sv-rotate` (check it with `visudo -c`):
+
+```
+Defaults!/usr/sbin/chpasswd !log_input
+sv-rotate ALL=(root) NOPASSWD: /usr/sbin/chpasswd "", /usr/bin/passwd -S *, \
+    /usr/bin/chage -i -l *, /usr/bin/sudo -n -l -U *
+```
+
+**Say it plainly: this account is as strong as root.** `chpasswd` can set every password, that of `root` too. The refusals above are made by the vault, not by the server: whoever holds the password of the rotation account is not bound by them. The `*` in the three reading rules matches spaces, so those rules are no boundary either. Guard this password like the root password, and keep the account out of any other use. All three reading rules are needed: state, expiry or sudo rules that cannot be read refuse the change.
+
+A narrower form, a root-owned helper that only accepts permitted names, was not built or run, so none is shipped.
+
+### Server settings
+
+The rotation account and the rotated accounts need password or keyboard-interactive sign-in over SSH. From OpenSSH 9.8 the server can shut out an address after failed sign-ins (`PerSourcePenalties`); exempt the vault's address (`PerSourcePenaltyExemptList`). On Debian `pwquality` binds root, and so `chpasswd`, only with `enforce_for_root`; a refused password is reported in plain words and the old one stays. On AlmaLinux 9 `chpasswd` is built without PAM, so no password rule of the server is applied to it; expect the same on the rest of the Red Hat family (not run there). The vault generates the passwords itself.
+
+A connection that is lost after name and password were sent leaves the outcome unknown: both passwords may be valid until the next run has settled it.
+
+### Proof against real servers
+
+Run on 1 January 2027 with `crates/sv-rotate/examples/real_ssh.rs`, against throw-away containers on the loopback address: Debian 13 (OpenSSH 10.0p2) and AlmaLinux 9.9 (OpenSSH 9.9p1). The program drives the driver and the engine, not the API of the server.
+
+| Case | What it showed |
+|------|----------------|
+| host key shown, check, trial, change | the fingerprint is the one `ssh-keygen -lf` prints; new password accepted, old refused, a password full of shell characters taken literally |
+| two accounts in turn; keyboard-interactive; clock | passed on both |
+| wrong host key | check, change and sign-in refused; 0 bytes of sign-in left the client, no line about a sign-in on the server |
+| SHA-1 only server (Debian only) | `ssh-rsa` only, and group14-sha1 with CBC and hmac-sha1 only: refused |
+| no connection; sudo right missing | not applied; `missing_right`, the password stays |
+| protected accounts | `root`, a system account, a member of `sudo`/`wheel`, an account with a sudo rule, the rotation account, `nobody`, deny list, locked, expired, unknown: refused, `/etc/shadow` unchanged |
+| strange names | refused before a connection is made |
+| refused by the password rule (Debian only) | `password_policy`, the password stays |
+| connection cut after the password was sent | reported as unknown; the server had made the change |
+| no password in logs | none of the passwords, old or new, in own output, container log, auth log or process list while the command ran |
+
+### Running the Linux cases
+
+The program changes passwords, so run it against the containers it makes itself, and never at anything else. The logins file gets made-up passwords and is readable by the owner only.
+
+```sh
+export SV_SSH_CONTAINER=sv-rot-ssh-deb SV_SSH_LOGINS="$PWD/target/sv-rot-ssh-deb.logins"
+cargo run -p sv-rotate --example real_ssh --locked -- setup debian:13-slim
+cargo run -p sv-rotate --example real_ssh --locked
+docker rm -f "$SV_SSH_CONTAINER"
+```
+
+For the second system use `sv-rot-ssh-el` and `almalinux:9`.
+
+### Not run
+
+Ubuntu, Rocky Linux, RHEL and every version not named above; a real or a virtual machine (containers only, so no SELinux in force and no systemd); a server with sssd or winbind; a read-only root file system; the ECDSA and RSA host keys against a real server; the server side of the vault (`sv-server`) and the pages against a real Linux server.

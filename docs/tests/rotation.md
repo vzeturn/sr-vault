@@ -104,3 +104,25 @@ Unit tests are in `crates/sv-rotate/src/drivers/mysql_tests.rs` and `mysql_wire_
 | M19 | An answer comes after its time limit: the connection is broken, the late answer is not taken for the one of the next question, the ALTER is not sent on it | unit `attack_a_late_answer_is_not_taken_for_the_next_one` |
 | M20 | The account holds a second password: refused, because the old one would stay valid | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" (MySQL) |
 | M21 | The questions before the change take over 20 s together: "not applied", nothing was sent | no test: read in the code only |
+
+## Linux over SSH
+
+Unit tests are in `crates/sv-rotate/src/drivers/linux_tests.rs` (rules) and `linux_ssh_tests.rs` (an SSH server inside the test process); the cases marked "real run" are lines of `crates/sv-rotate/examples/real_ssh.rs` against servers in containers (`docs/rotation.md`). Listed before the code.
+
+| # | Case | Status |
+|---|------|--------|
+| L1 | A name that is not a portable user name (colon, line break, NUL, space, leading dash, quotes, shell signs, unicode, too long) is refused before a connection; a password with NUL, CR or LF is refused | unit `attack_a_strange_name_or_password_is_refused`; real run "strange names" |
+| L2 | The command that changes the password is fixed text; name and password go only to standard input, one line | unit `the_change_command_has_no_variable_part`, `attack_the_password_goes_only_to_standard_input` |
+| L3 | root, every uid 0, uid below UID_MIN or 1000, nobody, the rotation account, a rotation account that is root, members of sudo, wheel, admin, root, docker, lxd, incus, libvirt, disk, kmem, shadow, staff, an account with a sudo rule, a user id used twice, the deny list, an account that is not in /etc/passwd, a locked or expired account: refused | unit `attack_protected_accounts_are_never_changed`; real run "protected accounts refused" |
+| L4 | Empty or unknown is unsafe: account state, groups, /etc/passwd, login.defs, the sudo rules or the expiry date that cannot be read is refused | unit `what_cannot_be_read_is_refused` |
+| L5 | A wrong or changed host key: `host_key_not_trusted`, no sign-in message reaches the server; no pin, no sign-in | unit `attack_a_wrong_host_key_gets_no_sign_in`; real run "wrong host key" |
+| L6 | A server that only offers SHA-1 algorithms or CBC is refused before the sign-in | unit `attack_old_algorithms_are_not_offered`; real run "SHA-1 only server refused" |
+| L7 | One sign-in attempt per connection; keyboard-interactive with one hidden question only; a second question or a second factor gets nothing | unit `attack_only_one_password_question_is_answered` |
+| L8 | Stopped half way: the connection is lost, the command has no exit status or the time is over after the line was sent: "unknown"; only a known refusal is "not applied" | unit `a_cut_after_the_line_is_unknown`, `only_some_answers_prove_no_change`; real run "connection cut after the password was sent" |
+| L9 | Wrong permission: the sudo right is missing: `missing_right`, the old password stays | real run "sudo right missing" |
+| L10 | The password rule of the server refuses: `password_policy`, the old password stays, the words of the server carry no password | unit `only_some_answers_prove_no_change`; real run "refused by the password rule" |
+| L11 | Twice and two at once: the engine holds one run per secret (case 7); the driver keeps no state between calls; one account through two host names is two owners, so one service per server | unit `one_server_one_name_one_owner`; engine unchanged |
+| L12 | Old data: no stored service of kind `linux` exists before (the kind was refused); other kinds and their stored trust are not touched | no migration; test `rights_and_refusals` |
+| L13 | No connection: nothing is sent, `unreachable` | real run "no connection" |
+| L14 | No password in a log: own output, container log, auth log, process list while the command runs | real run "no password in logs" |
+| L15 | Check, trial, change, new accepted, old refused, two accounts in turn | real run |
