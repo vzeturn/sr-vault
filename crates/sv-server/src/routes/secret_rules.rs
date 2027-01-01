@@ -65,7 +65,6 @@ fn rules(app: &App, req: &Req, on: &SecretMeta) -> Result<Response, Fail> {
     })
 }
 
-/// Writes or takes away the rules, on top of the revision that the writer has read and of no other.
 /// A change on top of another person's change, said as such.
 pub(super) fn changed(e: sv_core::Error) -> Fail {
     match e {
@@ -74,6 +73,7 @@ pub(super) fn changed(e: sv_core::Error) -> Fail {
     }
 }
 
+/// Writes or takes away the rules, on top of the revision that the writer has read and of no other.
 fn write(
     app: &App,
     req: &Req,
