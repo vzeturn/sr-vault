@@ -135,3 +135,16 @@ fn the_binding_of_a_certificate_follows_its_signature() {
     assert_eq!(end_point_hash(&ed), None);
     assert_eq!(end_point_hash(b"no certificate"), None);
 }
+
+/// A change that waits ends at the server while the vault still listens.
+#[test]
+fn the_server_gives_up_first() {
+    let seconds = |name: &str| -> u64 {
+        let (_, rest) = OPTIONS.split_once(name).unwrap();
+        let (number, _) = rest.split_once('s').unwrap();
+        number.parse().unwrap()
+    };
+    let ours = crate::driver::Timeouts::default().command.as_secs();
+    let (lock, whole) = (seconds("lock_timeout="), seconds("statement_timeout="));
+    assert!(0 < lock && lock < whole && whole < ours);
+}

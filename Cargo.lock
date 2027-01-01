@@ -4173,7 +4173,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sv-appliance"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -4192,7 +4192,7 @@ dependencies = [
 
 [[package]]
 name = "sv-auth"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -4217,7 +4217,7 @@ dependencies = [
 
 [[package]]
 name = "sv-ci"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -4228,7 +4228,7 @@ dependencies = [
 
 [[package]]
 name = "sv-core"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "aws-lc-rs",
  "blahaj",
@@ -4249,7 +4249,7 @@ dependencies = [
 
 [[package]]
 name = "sv-rotate"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -4275,7 +4275,7 @@ dependencies = [
 
 [[package]]
 name = "sv-samples"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -4291,7 +4291,7 @@ dependencies = [
 
 [[package]]
 name = "sv-server"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -4335,7 +4335,7 @@ dependencies = [
 
 [[package]]
 name = "sv-types"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -4344,7 +4344,7 @@ dependencies = [
 
 [[package]]
 name = "sv-ui"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -5572,7 +5572,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.2701.7"
+version = "0.2701.8"
 dependencies = [
  "aws-lc-rs",
  "semver",

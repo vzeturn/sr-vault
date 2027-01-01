@@ -22,6 +22,10 @@ use tokio_postgres::tls::{ChannelBinding as Binding, TlsConnect, TlsStream};
 use tokio_postgres::{Client, Config};
 use x509_parser::signature_algorithm::SignatureAlgorithm;
 
+/// The server gives up before `Timeouts::command` ends, so a change that waits is not made later behind the
+/// back of the vault.
+const OPTIONS: &str = "-c search_path=pg_catalog -c lock_timeout=20s -c statement_timeout=25s";
+
 /// "Do you speak TLS?", the first message of the protocol.
 const SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f];
 
@@ -81,8 +85,7 @@ pub async fn connect(
             .ssl_mode(SslMode::Require)
             .channel_binding(ChannelBinding::Require)
             .application_name("SR Vault")
-            // The server gives up before this side does, so a change that waits is not made later behind its back.
-            .options("-c search_path=pg_catalog -c lock_timeout=20s -c statement_timeout=25s");
+            .options(OPTIONS);
         let (client, connection) = config
             .connect_raw(tcp, pinned)
             .await
