@@ -7,11 +7,19 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use sv_core::Context;
 use sv_rotate::sftp::Failed;
+use sv_server::config_changes::{Change, Step, Write};
+use sv_server::error::Fail;
 use sv_server::outside::{Sink, due, failing, note_failure, save, send, view};
 use sv_server::state::App;
+use sv_types::outside::OutsidePut;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncSeek, AsyncSeekExt as _};
 
 const DAY: i64 = 86_400_000;
+
+/// Saved without a second person.
+fn alone(_: Change<'_, OutsidePut>) -> Result<Step, Fail> {
+    Ok(Step::Write(Write::default()))
+}
 
 #[derive(Default)]
 struct Files {
@@ -224,7 +232,7 @@ impl Sink for Moves {
         R: AsyncRead + AsyncSeek + Unpin + Send,
     {
         let new = serde_json::from_value(self.to.clone()).unwrap();
-        save(&self.app, &Context::system("test"), &new).unwrap();
+        save(&self.app, &Context::system("test"), &new, alone).unwrap();
         if self.refuse {
             return Err(Failed {
                 step: "write",
@@ -248,7 +256,7 @@ async fn another_target_or_switching_off_ends_a_run_without_a_note() {
     let app = s.app();
     let set = |body: &Value| {
         let new = serde_json::from_value(body.clone()).unwrap();
-        save(app, &Context::system("test"), &new).unwrap();
+        save(app, &Context::system("test"), &new, alone).unwrap();
     };
     set(&first);
     backup(&s);
