@@ -175,7 +175,7 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Two alternating accounts | met | SQL Server 2022, AWS CLI loop, clock moved on by 12 h: 4 changes, 2237 sign-ins, none refused |
 | Ready for databases | met | SQL Server 2022; PostgreSQL 14, 17, 18; MySQL 8.0, 8.4; MariaDB 10.11, 11.4, each against a real server in a container ([rotation.md](rotation.md)). MySQL and MariaDB through the driver and the engine, not through the API. No Oracle, no Db2, no Redshift, no MongoDB |
 | Template for other kinds | done another way | Active Directory accounts over LDAPS: run against Samba 4.22, not against Windows Server. No script of the customer runs in the vault |
-| Find secrets that are not rotated | missing | not built as a filter |
+| Find secrets that are not rotated | done another way | the list of secrets has the filter all, automatic, by hand only, overdue, last change failed, and the dashboard has the four numbers with links, only over what the person may list (automated tests `it::watch`, `docs/tests/watch.md`). AWS finds them with a rule of AWS Config; `ListSecrets` of the endpoint has no such filter, as with AWS |
 | Rotate keys of outside services (28 partners) | project owner: not wanted | the vault has no way out to the internet |
 
 ### D. How applications read ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets.html))
@@ -218,11 +218,11 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Item | State | Proof or equivalent |
 |---|---|---|
 | Log | done another way | audit records of the vault (core and server tests); not CloudTrail |
-| Metrics | missing | not built |
+| Metrics | done another way | `GET /api/v1/metrics` in the text form of Prometheus: off until an owner names who may read, with a token; no name of a secret, folder, person or machine (automated test `it::watch`). No run with a real Prometheus; not CloudWatch |
 | Events on a secret change | done another way | audit records can be forwarded by syslog over TLS; not run here |
-| Alert when a secret to be deleted is still used | missing | not built |
+| Alert when a secret to be deleted is still used | done another way | a read of a deleted secret stays refused, with the same answer, and makes the audit record `secret.deleted_read` and a notice on the dashboard (automated tests `it::watch`); no mail and no CloudWatch alarm |
 | Compliance check | missing | not built |
-| Anomaly detection | missing | not built |
+| Anomaly detection | done another way | a read from an address not seen for 30 days, or unusually many different secrets in one hour, makes the audit record `secret.unusual_read` and a notice; two fixed rules after 7 days of learning, nothing is blocked (automated tests in `sv-core` and `it::watch`). Not Amazon GuardDuty |
 | Cost | done another way | no cost per secret or call on an own appliance |
 
 ### H. Security ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security.html))
