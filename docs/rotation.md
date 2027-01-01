@@ -1,6 +1,6 @@
 # Automatic rotation of passwords
 
-State of this document: the server side is in place and has run against a real SQL Server 2022 in a throw-away container (results below). No other SQL Server version or edition was run. The screens are not switched on.
+State of this document: the server side is in place and has run against a real SQL Server 2022 in a throw-away container (results below). No other SQL Server version or edition was run. The screens are part of the release: the page of automatic rotation with its services, and the panel of a secret.
 
 ## Kinds of service
 
