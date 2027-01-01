@@ -104,6 +104,7 @@ impl Tx<'_> {
             .detail("version", v.version)
             .list("fields", shown);
         self.log(ctx, event);
+        self.watch_read(ctx, &rec);
         Ok(Opened {
             secret_id: rec.id.clone(),
             name: rec.name.clone(),
@@ -122,6 +123,7 @@ impl Vault {
         if request.fields.len() > 64 || size > 64 * 128 {
             return Err(Error::Invalid("field"));
         }
+        self.watch_load();
         let (ctx, target) = (ctx.clone(), SecretRef::Id(id.to_owned()));
         let fields = request.fields.clone();
         let version = match request.version {
@@ -155,6 +157,7 @@ impl Vault {
         target: &SecretRef,
         version: &VersionSelector,
     ) -> Result<Opened> {
+        self.watch_load();
         let (ctx, target, version) = (ctx.clone(), target.clone(), version.clone());
         self.writer.submit(move |tx| {
             let action = "secret.use";

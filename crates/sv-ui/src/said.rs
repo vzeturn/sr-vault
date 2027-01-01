@@ -4,6 +4,7 @@ use crate::i18n::{Lang, fill};
 
 mod controls;
 mod rights;
+mod watch;
 
 /// Each line of an answer is one sentence. None: at least one of them is not known.
 pub fn said(lang: Lang, text: &str) -> Option<String> {
@@ -57,6 +58,7 @@ pub fn list() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         .iter()
         .chain(rights::SENTENCES)
         .chain(controls::SENTENCES)
+        .chain(watch::SENTENCES)
 }
 
 const SENTENCES: &[(&str, &str)] = &[

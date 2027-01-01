@@ -42,6 +42,11 @@ pub fn minute(app: &App) {
     {
         tracing::error!(error = %e, "deleted secrets cannot be removed");
     }
+    if let Err(e) = v.watch_save()
+        && !matches!(e, sv_core::Error::Sealed | sv_core::Error::NotInitialised)
+    {
+        tracing::error!(error = %e, "the watch cannot be written");
+    }
     crate::withdrawals::minute(app);
     crate::outbound::refresh(app);
     if let Ok(auth) = app.auth()

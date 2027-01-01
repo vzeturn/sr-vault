@@ -66,6 +66,7 @@ pub fn words(action: &str) -> Option<L> {
         "rotation.request" => k!(act_rotate),
         "rotation.on" => k!(rot.ev_on),
         "rotation.off" => k!(rot.ev_off),
+        "rotation.pause" => k!(plan.ev_pause),
         "rotation.run" => k!(rot.ev_run),
         "secret.service" => k!(rot.ev_service),
         "grant.create" | "grant.update" | "grant.delete" => k!(act_policy),

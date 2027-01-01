@@ -49,6 +49,9 @@ pub fn state(app: &App) -> ChainCheckState {
 
 pub fn keep(app: &App, status: &ChainStatus) {
     app.chain_damaged.store(!status.ok, Relaxed);
+    if status.ok {
+        app.metrics.chain_good(app.now());
+    }
     let check = ChainCheck {
         time: app.now(),
         ok: status.ok,

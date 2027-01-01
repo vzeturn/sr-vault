@@ -5,3 +5,4 @@ mod backup;
 mod common;
 mod schema;
 mod tamper;
+mod watch;

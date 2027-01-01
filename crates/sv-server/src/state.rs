@@ -271,6 +271,7 @@ pub struct App {
     pub controls: crate::controls::Controls,
     /// Requests since the start.
     pub requests: AtomicU64,
+    pub metrics: crate::metrics::Counters,
     /// The process cannot go on safely and must be started again.
     pub restart: Notify,
     auth: Slot,
@@ -350,6 +351,7 @@ impl App {
             chain_damaged: AtomicBool::new(false),
             controls: crate::controls::Controls::default(),
             requests: AtomicU64::new(0),
+            metrics: Default::default(),
             restart: Notify::new(),
             auth: Slot::default(),
             life: Mutex::new(()),
