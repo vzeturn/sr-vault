@@ -744,6 +744,6 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
   copy to compare with.
 - V14 The vault is sealed while a drill examines the copy: it stops at the next step. A share says whether it is for a drill;
   one meant for the other is refused before it is looked at; without the word it is meant for a restore.
-- V15 A drill has a record when it starts and one when it ends, also when it is cancelled, replaced by a restore or run out.
+- V15 A drill has a record when it starts and one when it ends, also when it is cancelled, replaced by a restore or run out. A drill that a restart of the server cut off has only the first one: its files are removed at the start, before the vault is open.
   A copy that cannot be removed is no good drill. The drills of the evidence come from the audit, not from the short list.
 - V16 The working files of the evidence count in the temporary space.

@@ -137,8 +137,8 @@ impl Words {
 
     pub fn note_version(self) -> &'static str {
         self.pick(
-            "Các lần nâng cấp ghi trong bảng là của máy này. Phiên bản đã lập tệp này:",
-            "The upgrades of this machine are in the table. The version that made this file:",
+            "Bảng có các lần nâng cấp mà kho đã nhận được từ máy này; nếu kho chưa lấy được nhật ký của máy thì bảng có thể thiếu. Phiên bản đã lập tệp này:",
+            "The table has the upgrades that the vault has taken over from this machine; where it could not reach the log of the machine, some can be missing. The version that made this file:",
         )
     }
     pub fn check_made(self) -> &'static str {
@@ -267,8 +267,8 @@ pub(super) static CONTROLS: &[Control] = &[
         "AU-9",
         Operations,
         "chain_checks.csv, SHA256SUMS.sig",
-        "Audit records are chained and signed. The whole chain is checked every day.",
-        "Bản ghi kiểm toán được móc chuỗi và ký. Toàn bộ chuỗi được kiểm tra hằng ngày."
+        "Audit records are chained and signed. The whole chain is to be checked every day; chain_checks.csv has the checks that were done.",
+        "Bản ghi kiểm toán được móc chuỗi và ký. Toàn bộ chuỗi phải được kiểm tra hằng ngày; chain_checks.csv có các lần kiểm tra đã thực hiện."
     ),
     control!(
         "AU-11",
