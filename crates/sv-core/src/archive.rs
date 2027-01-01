@@ -80,9 +80,29 @@ impl Vault {
         through: u64,
         out: &mut dyn Write,
     ) -> Result<ArchiveInfo> {
-        self.shared.guarded(|| self.export(ctx, through, out))
+        self.shared.guarded(|| self.export(ctx, None, through, out))
     }
-    fn export(&self, ctx: &Context, through: u64, out: &mut dyn Write) -> Result<ArchiveInfo> {
+
+    /// The same for the records `from..=through` only, such as one month. It does not count as an export:
+    /// what lies before was in no file, so nothing may be removed for it.
+    pub fn audit_export_part(
+        &self,
+        ctx: &Context,
+        from: u64,
+        through: u64,
+        out: &mut dyn Write,
+    ) -> Result<ArchiveInfo> {
+        self.shared
+            .guarded(|| self.export(ctx, Some(from), through, out))
+    }
+
+    fn export(
+        &self,
+        ctx: &Context,
+        from: Option<u64>,
+        through: u64,
+        out: &mut dyn Write,
+    ) -> Result<ArchiveInfo> {
         self.authorize(
             ctx,
             &[SystemRole::Owner, SystemRole::Auditor],
@@ -94,12 +114,18 @@ impl Vault {
         let long = self.shared.long_job();
         let snapshot = self.audit_snapshot()?;
         self.sound(ctx, "audit.export", &snapshot, &long)?;
-        let gaps: Vec<AuditGap> = snapshot
-            .gaps()
-            .iter()
-            .map(|g| g.part.clone())
-            .filter(|g| g.last > snapshot.base.seq && g.first <= through)
-            .collect();
+        let mut first = from
+            .unwrap_or(0)
+            .max(snapshot.base.seq.checked_add(1).ok_or(Error::Integrity)?);
+        let mut gaps: Vec<AuditGap> = snapshot.gaps().iter().map(|g| g.part.clone()).collect();
+        // A part starts after a record that can be read.
+        while first > snapshot.base.seq + 1 {
+            match part_of(&gaps, first - 1) {
+                Some(g) => first = g.first.max(snapshot.base.seq + 1),
+                None => break,
+            }
+        }
+        gaps.retain(|g| g.last >= first && g.first <= through);
         let Snapshot {
             txn, epochs, base, ..
         } = snapshot;
@@ -113,12 +139,19 @@ impl Vault {
         let public_key = signer.public_key()?;
         let table = txn.open_table(T::Audit.def())?;
         let head = table.last()?.map_or(Ok(0), |(k, _)| seq_of(k.value()))?;
-        if through <= base.seq || through > head {
+        if through < first || through > head {
             return Err(Error::Invalid("no such records"));
         }
         if part_of(&gaps, through).is_some() {
             return Err(IN_GAP);
         }
+        let prev_hash = if first == base.seq + 1 {
+            hex(&base.hash)
+        } else {
+            let seq = (first - 1).to_be_bytes();
+            let value = table.get(seq.as_slice())?.ok_or(Error::Integrity)?;
+            hex(Row::open(&epochs, &seq, value.value())?.hash())
+        };
         let mut sha = Sha::new(&SHA256);
         let mut line = |value: &[u8]| -> Result<()> {
             for part in [value, b"\n"] {
@@ -129,14 +162,15 @@ impl Vault {
         };
         line(&json(&First {
             format: FORMAT.into(),
-            first_seq: base.seq + 1,
-            prev_hash: hex(&base.hash),
+            first_seq: first,
+            prev_hash,
             public_key: public_key.clone(),
             public_keys: keys.collect::<Result<_>>()?,
             gaps: gaps.clone(),
         })?)?;
         let mut records = 0;
-        for item in table.range(..=through.to_be_bytes().as_slice())? {
+        let (low, high) = (first.to_be_bytes(), through.to_be_bytes());
+        for item in table.range(low.as_slice()..=high.as_slice())? {
             let (k, v) = item?;
             long.check()?;
             let record = Row::open(&epochs, k.value(), v.value()).and_then(|r| r.record());
@@ -158,7 +192,7 @@ impl Vault {
         out.flush()?;
 
         let info = ArchiveInfo {
-            first_seq: base.seq + 1,
+            first_seq: first,
             last_seq: through,
             records,
             sha256: sha256.clone(),
@@ -167,7 +201,9 @@ impl Vault {
         };
         let ctx = ctx.clone();
         self.writer.submit_urgent(move |tx| {
-            tx.exported = tx.exported.max(through);
+            if from.is_none() {
+                tx.exported = tx.exported.max(through);
+            }
             let done = AuditEvent::new("audit.exported", Outcome::Success)
                 .detail("through", through)
                 .detail("sha256", sha256);
