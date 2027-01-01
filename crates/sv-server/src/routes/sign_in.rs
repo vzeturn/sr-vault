@@ -31,15 +31,15 @@ pub static ROUTES: &[Route] = &[
         })
     }),
     Route::put("/api/v1/settings/sign-in", OWNER, ACTION, put).step_up(),
+    // Stores nothing: the record is that of the SAML answer that made the ticket.
     Route::post(
         "/api/v1/auth/saml/factor",
         Access::Open("hands the page the ticket of its own SAML sign-in"),
-        "auth.sign_in",
+        "auth.saml",
         factor,
     )
     .pool(Pool::SignIn)
-    .json(SMALL)
-    .no_record("the SAML answer that made the ticket is recorded"),
+    .json(SMALL),
 ];
 
 fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
