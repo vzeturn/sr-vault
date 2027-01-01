@@ -144,9 +144,7 @@ fn actor(app: &App, auth: &Auth, id: &str) -> Result<Actor, Fail> {
     a.method = known.as_ref().map(|k| k.method);
     let gone = known.as_ref().is_some_and(|k| k.gone.is_some());
     let stored = known.and_then(|k| k.groups);
-    let (saml, ldap) = if gone {
-        (Some(Vec::new()), Some(Vec::new()))
-    } else if id.starts_with(LOCAL) {
+    let (saml, ldap) = if gone || id.starts_with(LOCAL) {
         (Some(Vec::new()), Some(Vec::new()))
     } else if id.starts_with("ldap:") {
         (Some(Vec::new()), now_in_directory(auth, id, stored))

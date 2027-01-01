@@ -358,5 +358,6 @@ async fn stream_step<T>(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 #[path = "sftp_tests.rs"]
 mod tests;
