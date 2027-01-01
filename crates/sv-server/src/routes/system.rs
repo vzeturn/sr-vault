@@ -10,7 +10,7 @@ use std::sync::Arc;
 use sv_auth::Secret;
 use sv_auth::crypto::{random_token, sha256_hex};
 use sv_core::{Context, SealStatus};
-use sv_types::{InitRequest, ShareCheck, Status, SystemRole, UnsealRequest};
+use sv_types::{AutoUnsealChange, InitRequest, ShareCheck, Status, SystemRole, UnsealRequest};
 
 pub static ROUTES: &[Route] = &[
     Route::get(
@@ -72,6 +72,15 @@ pub static ROUTES: &[Route] = &[
         seal,
     )
     .pool(Pool::Seal),
+    Route::put(
+        "/api/v1/settings/auto-unseal",
+        Access::Roles(&[SystemRole::Owner]),
+        "vault.auto_unseal",
+        auto_unseal,
+    )
+    .json(SMALL)
+    .slow()
+    .step_up(),
 ];
 
 fn health(_: &Arc<App>, _: &Req) -> Result<Response, Fail> {
@@ -86,6 +95,7 @@ pub(crate) fn state_of(app: &App, s: &SealStatus) -> Status {
         shares_needed: s.shares_needed,
         shares_given: s.shares_given,
         auto_unseal: s.auto_unseal,
+        auto_unseal_possible: app.hooks.auto_unseal.is_some(),
         time: app.now(),
         recovery: s.recovery.clone(),
         setup_open: app.setup_is_open(),
@@ -194,14 +204,36 @@ fn unseal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let (ctx, set) = share_set(req)?;
     let after = app.vault.unseal_share(&ctx, &input.share)?;
+    if !after.sealed {
+        // Mostly there is none.
+        let _ = std::fs::remove_file(crate::temp::sealed_by_hand(&app.config));
+    }
     app.sync_auth(&life);
     with_set(ok(&state_of(app, &after))?, &set)
+}
+
+/// The vault opens by itself after a restart, or needs its shares again (docs/adr/0009).
+fn auto_unseal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let input: AutoUnsealChange = req.json()?;
+    let _life = app.life();
+    not_replaced(app)?;
+    match (input.on, &app.hooks.auto_unseal) {
+        (true, None) => return Err(Fail::invalid_because(setup::NO_TPM)),
+        (true, Some(auto)) => app.vault.enable_auto_unseal(&req.ctx, auto.as_ref())?,
+        // Also where the TPM is gone.
+        (false, _) => app.vault.disable_auto_unseal(&req.ctx)?,
+    }
+    ok(&state_of(app, &app.vault.status()))
 }
 
 fn seal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let life = app.life();
     // Counted refusals still have to find the chain open.
     app.denials.flush(&app.vault);
+    // First: a disk that fails below ends the process.
+    if let Err(error) = std::fs::write(crate::temp::sealed_by_hand(&app.config), []) {
+        tracing::error!(%error, "a restart of the server alone can open the vault again");
+    }
     let done = app.vault.seal(&req.ctx);
     app.sync_auth(&life);
     done?;

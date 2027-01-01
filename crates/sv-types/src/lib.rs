@@ -42,10 +42,10 @@ pub mod rotation;
 pub mod services;
 mod wipe;
 pub use admin::{
-    AppSecret, ApprovalDecision, ApprovalInput, Brand, BrandAsset, BrandColours, BrandFonts,
-    BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest, ClaimRule,
-    CsrAnswer, CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder, GrantInput,
-    Identity, InitRequest, InitResult, JwtTrust, LinkInput, LinkSource, LocalAccount,
+    AppSecret, ApprovalDecision, ApprovalInput, AutoUnsealChange, Brand, BrandAsset, BrandColours,
+    BrandFonts, BrandInput, ChainReport, ChainState, ChangeDecision, ChangeInput, ChangeRequest,
+    ClaimRule, CsrAnswer, CsrRequest, EnrolCode, EnrolCodeRequest, FirewallSettings, Folder,
+    GrantInput, Identity, InitRequest, InitResult, JwtTrust, LinkInput, LinkSource, LocalAccount,
     LocalAccountInput, MachineCreated, MachineInput, MachineJwtSignIn, MachineSignIn, MachineToken,
     NetworkChange, NetworkConfirm, NetworkState, NtpSettings, Person, RekeyRequest, RestoreState,
     RotationTargetInput, SamlStepUpRequest, SamlStepUpStart, SessionSettings, ShareCheck,
@@ -180,6 +180,9 @@ dto!(
         shares_needed: u8,
         shares_given: u8,
         auto_unseal: bool,
+        /// The machine has a TPM that can open the vault after a restart.
+        #[serde(default)]
+        auto_unseal_possible: bool,
         time: TimeMs,
         /// Set: the state on the disk cannot be proven, so nobody signs in until the people with the shares have accepted
         /// a recovery on the console. The text is the reason in one word.

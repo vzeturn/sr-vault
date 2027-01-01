@@ -304,6 +304,7 @@ pub const NEEDED: &[&str] = &[
     "usr/lib/systemd/systemd-cryptsetup",
     "usr/lib/systemd/systemd-socket-proxyd",
     "usr/bin/systemd-cryptenroll",
+    "usr/bin/systemd-creds",
     "usr/sbin/cryptsetup",
     "usr/sbin/sfdisk",
     "usr/sbin/wipefs",
