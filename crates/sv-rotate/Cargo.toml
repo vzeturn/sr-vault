@@ -23,6 +23,8 @@ rustls-webpki = { version = "0.103", default-features = false, features = ["aws-
 x509-parser = "0.18"
 base64 = "0.22"
 tiberius = { workspace = true, features = ["tds73"] } # TLS is ours, see src/drivers/tds.rs
+tokio-postgres = { workspace = true } # TLS is ours, see src/drivers/postgres_tls.rs
+postgres-protocol = { workspace = true }
 
 [dev-dependencies]
 rcgen = { workspace = true }

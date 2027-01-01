@@ -12,8 +12,8 @@ catalogue! {
     unbind: "Gỡ khỏi dịch vụ" | "Detach from the service";
     services_text: "Những máy chủ mà kho đổi được mật khẩu. Mỗi dịch vụ phải qua kiểm tra và đổi thử trước khi dùng." | "Servers on which the vault can change passwords. Each service has to pass the check and the trial before it is used.";
     services_none: "Chưa có dịch vụ nào" | "No services yet";
-    services_none_text: "Quản trị viên đăng ký SQL Server ở đây: địa chỉ, chứng chỉ và tài khoản quản trị." | "An administrator registers a SQL Server here: address, certificate and the administrator account.";
-    no_service: "Chưa có SQL Server nào sẵn sàng. Quản trị viên của kho đăng ký ở mục Đổi mật khẩu, thẻ Dịch vụ: địa chỉ, chứng chỉ, tài khoản quản trị, rồi kiểm tra và đổi thử." | "No SQL Server is ready yet. An administrator of the vault registers one under Rotation, tab Services: address, certificate, administrator account, then the check and the trial.";
+    services_none_text: "Quản trị viên đăng ký SQL Server hoặc PostgreSQL ở đây: địa chỉ, chứng chỉ và tài khoản quản trị." | "An administrator registers a SQL Server or PostgreSQL server here: address, certificate and the administrator account.";
+    no_service: "Chưa có máy chủ cơ sở dữ liệu nào sẵn sàng. Quản trị viên của kho đăng ký ở mục Đổi mật khẩu, thẻ Dịch vụ: địa chỉ, chứng chỉ, tài khoản quản trị, rồi kiểm tra và đổi thử." | "No database server is ready yet. An administrator of the vault registers one under Rotation, tab Services: address, certificate, administrator account, then the check and the trial.";
     to_services: "Mở danh sách dịch vụ" | "Open the services";
     pick: "Chọn dịch vụ" | "Choose a service";
     sign_in_refused: "Dịch vụ không nhận tài khoản và mật khẩu đang lưu trong bí mật này." | "The service does not accept the account and password stored in this secret.";
@@ -30,8 +30,10 @@ catalogue! {
 
     add: "Thêm dịch vụ" | "Add service";
     edit: "Sửa dịch vụ" | "Edit service";
-    only_mssql: "Chỉ SQL Server đã chạy thật. Các hệ khác chưa chạy thật nên chưa chọn được." | "Only SQL Server has run against a real server. Other kinds have not and cannot be chosen.";
-    version: "Phiên bản SQL Server" | "SQL Server version";
+    kinds_ran: "SQL Server và PostgreSQL đã chạy thật. Các hệ khác chưa chạy thật nên chưa chọn được." | "SQL Server and PostgreSQL have run against real servers. Other kinds have not and cannot be chosen.";
+    kind: "Loại máy chủ" | "Kind of server";
+    version: "Phiên bản máy chủ" | "Server version";
+    pg_guide: "Tạo tài khoản quản trị bằng psql, đăng nhập bằng superuser; lệnh \\password hỏi mật khẩu và không ghi nó vào nhật ký. Từ PostgreSQL 16, cấp thêm quyền ADMIN cho từng tài khoản mà kho sẽ đổi mật khẩu; bản 14 và 15 bỏ dòng GRANT. Máy chủ phải cho đăng nhập bằng hostssl với scram-sha-256." | "Make the rotation account with psql, signed in as a superuser; \\password asks for the password and keeps it out of the logs. From PostgreSQL 16 on, grant the ADMIN option for every role whose password the vault will change; on 14 and 15 leave the GRANT out. The server must allow the sign-in with hostssl and scram-sha-256.";
     admin_secret: "Tài khoản quản trị" | "Administrator account";
     admin_hint: "Một bí mật có tên đăng nhập và mật khẩu, được quyền đổi mật khẩu của tài khoản khác." | "A secret with username and password that may change the passwords of other logins.";
     trial_secret: "Tài khoản để đổi thử" | "Account for the trial";

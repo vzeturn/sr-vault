@@ -1,6 +1,6 @@
 # Automatic rotation of passwords
 
-State of this document: the server side is in place and has run against a real SQL Server 2022 in a throw-away container (results below). No other SQL Server version or edition was run. The screens are part of the release: the page of automatic rotation with its services, and the panel of a secret.
+State of this document: the server side is in place and has run against a real SQL Server 2022 and against PostgreSQL 14, 17 and 18, each in a throw-away container (results below). No other version or edition was run. The screens are part of the release: the page of automatic rotation with its services, and the panel of a secret.
 
 ## Kinds of service
 
@@ -8,7 +8,9 @@ State of this document: the server side is in place and has run against a real S
 |------|---------------------------|--------------------|
 | SQL Server, changed by a separate admin login | yes: SQL Server 2022, container | yes |
 | SQL Server, account changes its own password | no | no |
-| PostgreSQL, MySQL, directory, Linux account, webhook | no | no |
+| PostgreSQL, changed by a separate rotation role | yes: PostgreSQL 17 (all cases), 14 and 18 (check, trial, rotate now), containers | yes |
+| PostgreSQL, account changes its own password | no | no |
+| MySQL, directory, Linux account, webhook | no | no |
 
 ## How it is set up
 
@@ -21,6 +23,8 @@ The certificate of the server is always checked, against the trusted fingerprint
 ## Accounts that are never rotated
 
 `sa` and every name that starts with `smile` are fixed; nobody can remove them. Administrators can add names (`GET/PUT /api/v1/rotation/denied`). Names are compared without regard to case, spaces, brackets, quotes or a domain. The list is checked when a service or a secret is attached, when rotation is switched on and before every change. The admin login of a service is not held against the list: its password is used to sign in and is never changed.
+
+On PostgreSQL the server is also asked before every change, and these are refused as well: superusers and members of a superuser role, members of `pg_execute_server_program`, `pg_write_server_files` or `pg_read_server_files`, every name that starts with `pg_`, roles that cannot sign in or have expired, and the rotation role itself (its password changes only in its own rotation).
 
 ## What an application notices
 
@@ -77,4 +81,58 @@ for n in 1 2; do
 done
 cargo test -p sv-server --test it rotation_sql:: -- --ignored --test-threads=1
 docker rm -f sv-rot-sql-1 sv-rot-sql-2
+```
+
+## PostgreSQL
+
+Versions 14 to 18 are accepted; 14, 17 and 18 have run. The rotation role needs `LOGIN CREATEROLE`, and from 16 on the `ADMIN` option on every role it changes. The guide on the service form shows the statements.
+
+- **TLS only, checked.** The certificate is held against the trusted fingerprint or CA before any sign-in message. There is no unencrypted and no "prefer" connection.
+- **SCRAM with channel binding only** (`SCRAM-SHA-256-PLUS`). A server that asks for a clear-text or MD5 password, trusts the connection or offers no binding gets nothing of the password and the run fails (`password_not_checked`). So a role needs a `scram-sha-256` password, and the certificate a signature that has a binding (not Ed25519). A pooler between the vault and the server was not tried.
+- **The password is never in a statement.** The vault makes the SCRAM verifier itself and sends `ALTER ROLE "name" PASSWORD 'SCRAM-SHA-256$...'`, so the log of the server can hold only the verifier.
+- The sign-in goes to the database `postgres`, or to the one in the option `database`.
+- Role names are case-sensitive. A name longer than 63 bytes is refused, as the server would cut it and could reach another role.
+
+### Proof against a real PostgreSQL
+
+Cases of `crates/sv-server/tests/it/rotation_pg.rs`, with made-up roles, `log_statement=all`. Times are of one run on one machine.
+
+| Case | What happened | Figures |
+|------|---------------|---------|
+| Check, trial, rotate now twice (14.25, 17.12, 18.7) | the new password signs in, the old one is refused at once | 759 to 777 ms |
+| Rotate now, two accounts in turn (17) | the old one still signs in until the next round; a second round within 12 h is refused (`too_recent`) | 760 and 1009 ms |
+| Two at once (17) | while the server holds the change, a second request is refused (`rotation_running`) | one run |
+| Network lost after the statement (17, TCP proxy) | the server committed: the new password is accepted and kept as `AWSPENDING`, warning and audit (`no_answer`); the retry succeeds | |
+| Wrong certificate (17, another server at the same address) | run refused (`unreachable`), no sign-in reached the other server and it is unchanged; the probe says the certificate changed | |
+| Right missing and protected roles (17) | no `ADMIN` option or no `CREATEROLE` (`missing_right`); superuser or member of `pg_execute_server_program` (`privileged_account`); the password is untouched | |
+| Role name with quotes, `;`, `--`, a backslash and letters beyond ASCII (17) | changed; no other role touched | |
+| Log of the server (17) | holds the statement with the verifier, also of a cancelled change; none of the 6 passwords of the run is in it | |
+
+A run by schedule, a killed vault process and a client that reads during a rotation were not run against PostgreSQL: that part of the vault is the same for every kind and ran against SQL Server.
+
+### Running the PostgreSQL cases
+
+Four containers with exactly these names, each with its own throw-away certificate made inside it; `hostssl` with `scram-sha-256` is the only way in over the network.
+
+```sh
+export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+for c in 1:17 2:17 14:14 18:18; do
+  name=sv-rot-pg-${c%:*}
+  docker run -d --name $name -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:${c#*:}
+  until docker exec $name pg_isready -q -h 127.0.0.1; do sleep 1; done
+  docker exec -u postgres $name sh -ec '
+    cd "$PGDATA"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=sv-rot-pg -keyout server.key -out server.crt
+    chmod 600 server.key
+    printf "local all all trust\nhostssl all all all scram-sha-256\n" > pg_hba.conf
+    psql -U postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl = on" \
+      -c "ALTER SYSTEM SET log_statement = '\''all'\''" -c "ALTER SYSTEM SET log_connections = on" \
+      -c "SELECT pg_reload_conf()"'
+done
+cargo test -p sv-server --test it rotation_pg:: -- --ignored --test-threads=1
+for v in 14 18; do
+  SV_ROT_PG_SERVER=sv-rot-pg-$v cargo test -p sv-server --test it \
+    rotation_pg::check_trial_and_rotate -- --ignored
+done
+docker rm -f -v sv-rot-pg-1 sv-rot-pg-2 sv-rot-pg-14 sv-rot-pg-18
 ```

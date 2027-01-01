@@ -10,7 +10,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use sv_core::{Context, KvOp, SecretBytes};
 use sv_rotate::driver::{Driver, Target};
-use sv_rotate::drivers::mssql;
+use sv_rotate::drivers::{mssql, postgres};
 use sv_rotate::tls::{OPT_CA, OPT_FINGERPRINT, leads_back};
 use sv_types::*;
 
@@ -291,10 +291,13 @@ impl ServiceRow {
     }
 
     pub fn driver(&self, app: &App) -> Result<Arc<dyn Driver>, Fail> {
-        if !self.driver.proven() {
-            return Err(not_available());
+        match self.driver {
+            RotationDriver::Mssql => Ok(Arc::new(mssql::MssqlDriver::new(deny::list(app)?))),
+            RotationDriver::Postgres => {
+                Ok(Arc::new(postgres::PostgresDriver::new(deny::list(app)?)))
+            }
+            _ => Err(not_available()),
         }
-        Ok(Arc::new(mssql::MssqlDriver::new(deny::list(app)?)))
     }
 
     /// Only the hosts that somebody registered, each with the certificate or key that somebody confirmed.
