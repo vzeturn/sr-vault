@@ -1,10 +1,13 @@
 //! The periodic review of the access rights. Cases RV1 to RV6 of docs/tests/sv-server.md.
+use crate::people::directory_says;
 use crate::samples::World;
 use serde_json::{Value, json};
+use sv_core::Context;
 use sv_types::{Capability, SubjectKind, SystemRole};
 
 const REVIEWS: &str = "/api/v1/reviews";
 const GRANTS: &str = "/api/v1/grants";
+const GIL_GROUP: &str = "cn=gil-group,dc=corp,dc=example";
 
 fn line<'a>(r: &'a Value, grant: &str) -> &'a Value {
     let lines = r["lines"].as_array().unwrap();
@@ -198,7 +201,7 @@ async fn a_changed_right_is_asked_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_right_through_a_group_is_a_right_of_their_own() {
     let w = World::new().await;
-    let group = (SubjectKind::LdapGroup, "cn=gil-group,dc=corp,dc=example");
+    let group = (SubjectKind::LdapGroup, GIL_GROUP);
     let g = w.s.put_grant(group, "", &[], Some(SystemRole::Owner));
     let gil = w.s.person("gil").await;
     let (r, path) = begun(&w).await;
@@ -215,4 +218,37 @@ async fn a_right_through_a_group_is_a_right_of_their_own() {
         .is(200)
         .json();
     assert_eq!(line(&r, &g.id)["own"], false);
+}
+
+/// RV3. Every owner holds the right through the same group: one of them decides, and it is marked.
+#[tokio::test(flavor = "multi_thread")]
+async fn owners_in_one_group_can_finish() {
+    let w = World::new().await;
+    let g = w.s.put_grant(
+        (SubjectKind::LdapGroup, GIL_GROUP),
+        "erp",
+        &[Capability::List],
+        None,
+    );
+    let (gil, hana) = (w.s.person("gil").await, w.s.person("hana").await);
+    w.s.give_role(&gil, SystemRole::Owner);
+    w.s.give_role(&hana, SystemRole::Owner);
+    let (r, path) = begun(&w).await;
+    let decide = format!("{path}/decide");
+    gil.step_up(&w.s).await;
+    // The first owner is not in the group, so that one decides.
+    let keep = answer(&r, &g.id, true);
+    gil.post(&decide, &keep).await.fails(409, "conflict");
+    let ctx = Context::system("test");
+    let vault = &w.s.app().vault;
+    for old in vault.list_grants(&ctx).unwrap() {
+        if old.subject == w.owner.id && old.system_role.is_some() {
+            vault.delete_grant(&ctx, &old.id).unwrap();
+        }
+    }
+    // Neither is the other one, until the directory says so.
+    gil.post(&decide, &keep).await.fails(409, "conflict");
+    directory_says("hana", Some(&[GIL_GROUP]));
+    let r = gil.post(&decide, &keep).await.is(200).json();
+    assert_eq!(line(&r, &g.id)["own"], true);
 }

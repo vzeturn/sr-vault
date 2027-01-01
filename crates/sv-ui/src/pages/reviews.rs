@@ -239,7 +239,7 @@ fn line(
     l: ReviewLine,
     may: bool,
     job: Job,
-    keep: Callback<Id>,
+    keep: Callback<Grant>,
     removing: RwSignal<Option<Grant>>,
 ) -> AnyView {
     let g = l.grant;

@@ -12,7 +12,6 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use sv_core::policy::names_actor;
 use sv_core::{AuditEvent, KvOp, SecretBytes};
 use sv_types::*;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -225,20 +224,28 @@ fn last_used(app: &App) -> Result<HashMap<String, TimeMs>, Fail> {
     Ok(out)
 }
 
-/// Is the right one of the caller: under any of the linked accounts, or through a group of this sign-in?
+/// Is the right one of the caller: under any of the linked accounts, direct or through a group?
 fn is_own(app: &App, req: &Req, g: &Grant) -> Result<bool, Fail> {
     if g.subject_kind != SubjectKind::User {
-        return Ok(names_actor(g, &req.ctx.actor));
+        let me = &req.ctx.actor;
+        return people::reached_by(app, &me.id, Some(me), g);
     }
     let auth = app.auth()?;
     let links = auth.sign_in.people();
     Ok(links.person_of(&g.subject)? == links.person_of(&req.ctx.actor.id)?)
 }
 
-/// A group of owners that the caller is not in counts as somebody else: nobody here knows who is in it.
-fn another_owner(app: &App, req: &Req) -> Result<bool, Fail> {
+/// Is there an owner who can decide about this right of the caller instead? Not one who holds it through the same group:
+/// then nobody could. A group of owners that the caller is not in counts as somebody else.
+fn another_owner(app: &App, req: &Req, right: &Grant) -> Result<bool, Fail> {
     for g in app.vault.list_grants(&req.ctx)? {
-        if is_lasting_owner(&g) && !is_own(app, req, &g)? {
+        if !is_lasting_owner(&g) || is_own(app, req, &g)? {
+            continue;
+        }
+        let alike = right.subject_kind != SubjectKind::User
+            && g.subject_kind == SubjectKind::User
+            && people::reached_by(app, &g.subject, None, right)?;
+        if !alike {
             return Ok(true);
         }
     }
@@ -285,7 +292,7 @@ fn decide(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         ));
     }
     let own = is_own(app, req, &r.lines[i].grant)?;
-    if own && another_owner(app, req)? {
+    if own && another_owner(app, req, &r.lines[i].grant)? {
         return Err(Fail::conflict_because(
             "Another owner has to decide about a right of your own.",
         ));
