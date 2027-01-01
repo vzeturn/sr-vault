@@ -44,6 +44,13 @@ catalogue! {
     rule_own_requests: "Vừa được yêu cầu vừa được duyệt đối với bí mật cần phê duyệt. Kho vẫn từ chối tự duyệt." | "May both ask and decide for a secret that needs approval. The vault still refuses a self-approval.";
     rule_one_owner: "Chỉ có một chủ sở hữu: không ai thay được khi người này vắng mặt." | "Only one owner: nobody can take over when this person is away.";
     act_evidence: "Tạo tệp bằng chứng của một kỳ" | "Made the evidence file of a period";
+    warn_retention: "Đĩa sẽ không đủ chỗ cho nhật ký trong suốt thời gian cần lưu trực tuyến." | "The disk will not hold the audit records for as long as they are to be kept online.";
+    keep_title: "Thời gian lưu nhật ký trực tuyến" | "How long audit records are kept online";
+    keep_lead: "Từ 400 đến 3650 ngày. Cài đặt này không xóa bản ghi nào; khi đĩa không đủ chỗ cho thời gian đó, trang đầu sẽ cảnh báo." | "From 400 to 3650 days. This setting removes no record; when the disk will not hold that time, the first page warns.";
+    keep_days: "Số ngày" | "Days";
+    keep_save: "Lưu" | "Save";
+    keep_saved: "Đã lưu." | "Saved.";
+    keep_need_days: "Hãy nhập số ngày." | "Enter a number of days.";
     ev_title: "Bằng chứng cho một kỳ" | "Evidence for a period";
     ev_lead: "Một tệp .tar cho thấy các biện pháp kiểm soát của kho đã hoạt động thế nào trong kỳ, dài nhất 400 ngày. Đây là bằng chứng cho kiểm toán viên, không phải giấy chứng nhận." | "One .tar file that shows how the controls of the vault worked in the period, at most 400 days. It is evidence for an auditor, not a certificate.";
     ev_button: "Tạo tệp bằng chứng" | "Make the evidence file";

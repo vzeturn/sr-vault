@@ -19,6 +19,12 @@ dto!(
     }
 );
 dto!(
+    /// How long audit records are kept online.
+    pub struct Retention {
+        days: u32,
+    }
+);
+dto!(
     pub struct DrillSettings {
         /// 0: off.
         every_days: u32,

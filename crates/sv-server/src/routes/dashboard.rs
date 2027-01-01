@@ -193,6 +193,7 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
     syslog::warnings(app, &mut out)?;
     crate::controls::warnings(app, &mut out)?;
     crate::drill::warnings(app, &mut out)?;
+    crate::retention::warnings(app, &mut out)?;
     crate::acme::warnings(app, &mut out);
     crate::backup::warnings(app, &mut out)?;
     crate::appliance::warnings(app, &mut out);

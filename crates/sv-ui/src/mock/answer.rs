@@ -202,6 +202,7 @@ impl Store {
                 stale: false,
             }),
             (Put, ["settings", "drill"]) => ok(&DrillSettings { every_days: 90 }),
+            (Get | Put, ["settings", "audit"]) => ok(&Retention { days: 2555 }),
             (_, ["audit", rest @ ..]) => self.audit_routes(verb, rest, query, now),
             (_, ["machines", rest @ ..]) => self.machine_routes(verb, rest, json, now),
             (_, ["services", rest @ ..]) => self.service_routes(verb, rest, json, now),

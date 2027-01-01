@@ -111,6 +111,8 @@ pub const CALLS: &[Call] = &[
     call(Get, "/audit/verify"),
     call(Post, "/audit/export"),
     call(Post, "/evidence"),
+    call(Get, "/settings/audit"),
+    call(Put, "/settings/audit"),
     call(Put, "/settings/brand"),
     call(Delete, "/settings/brand"),
     call(Put, "/settings/brand/assets/{}"),

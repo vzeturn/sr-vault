@@ -56,4 +56,12 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "The evidence for this period is too large. Choose a shorter period.",
         "Bằng chứng của kỳ này quá lớn. Hãy chọn kỳ ngắn hơn.",
     ),
+    (
+        "The disk will not hold the audit records for as long as they are to be kept online.",
+        "Đĩa sẽ không đủ chỗ cho nhật ký trong suốt thời gian cần lưu trực tuyến.",
+    ),
+    (
+        "Audit records are kept online for 400 to 3650 days.",
+        "Nhật ký được lưu trực tuyến từ 400 đến 3650 ngày.",
+    ),
 ];

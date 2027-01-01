@@ -1,15 +1,15 @@
-//! Evidence of the controls: the chain check and the drills. The work is in [`crate::controls`] and
-//! [`crate::drill`].
+//! Evidence of the controls: the chain check, the drills and how long audit records are kept. The work is in
+//! [`crate::controls`], [`crate::drill`] and [`crate::retention`].
 use super::settings::save;
 use super::system::share_set;
 use super::{Access, Route};
 use crate::dispatch::{Req, ok};
 use crate::error::Fail;
 use crate::state::App;
-use crate::{controls, drill, separation};
+use crate::{controls, drill, retention, separation};
 use axum::response::Response;
 use std::sync::Arc;
-use sv_types::{DrillSettings, SystemRole};
+use sv_types::{DrillSettings, Retention, SystemRole};
 
 const READERS: Access = Access::Roles(&[SystemRole::Owner, SystemRole::Auditor]);
 const OWNER: Access = Access::Roles(&[SystemRole::Owner]);
@@ -32,6 +32,16 @@ pub static ROUTES: &[Route] = &[
         put_drill,
     )
     .step_up(),
+    Route::get("/api/v1/settings/audit", READERS, |app, _| {
+        ok(&retention::kept(app)?)
+    }),
+    Route::put(
+        "/api/v1/settings/audit",
+        OWNER,
+        super::settings::CHANGE,
+        put_retention,
+    )
+    .step_up(),
 ];
 
 /// The shares follow at `/api/v1/restore/shares`, as for a restore.
@@ -50,5 +60,17 @@ fn put_drill(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     }
     let _one = app.changes();
     save(app, req, drill::SETTING, &drill::schedule(app)?, &new)?;
+    ok(&new)
+}
+
+fn put_retention(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
+    let new: Retention = req.json()?;
+    if !(retention::MIN_DAYS..=retention::MAX_DAYS).contains(&new.days) {
+        return Err(Fail::invalid_because(
+            "Audit records are kept online for 400 to 3650 days.",
+        ));
+    }
+    let _one = app.changes();
+    save(app, req, retention::SETTING, &retention::kept(app)?, &new)?;
     ok(&new)
 }

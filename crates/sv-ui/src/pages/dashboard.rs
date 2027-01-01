@@ -131,6 +131,7 @@ fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
         "chain_broken" => (Some(k!(warn_chain)), "#/audit"),
         "chain_unchecked" => (Some(k!(ctl.warn_unchecked)), "#/audit"),
         "drill_overdue" => (Some(k!(ctl.warn_drill)), "#/settings/backup"),
+        "retention_disk" => (Some(k!(ctl.warn_retention)), "#/audit"),
         _ => (None, "#/audit"),
     };
     let tone = match w.severity {

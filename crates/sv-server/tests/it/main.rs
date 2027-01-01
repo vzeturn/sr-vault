@@ -18,6 +18,7 @@ mod machine_identity;
 mod pages;
 mod people;
 mod pg_bench;
+mod retention;
 mod reviews;
 mod rights;
 mod rotation;

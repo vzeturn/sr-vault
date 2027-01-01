@@ -731,3 +731,5 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
   signature fit; no secret value in the file; an audit record; a table without data says so; a second request while a
   file is being made is refused; a file over the size limit is refused with a sentence.
 - V11 Retention: default 7 years, 400 days to 10 years; it removes no record; a disk that will not hold it is a warning.
+  Only an owner with step-up sets it, owner and auditor read it; a number out of bounds or no number is refused; the same
+  number twice changes nothing else.

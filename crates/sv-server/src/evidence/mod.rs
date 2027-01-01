@@ -91,7 +91,7 @@ pub fn make(
 
     let day = |t: TimeMs| utc(t).chars().take(10).collect::<String>();
     let name = format!("evidence-{}-{}", day(period.from), day(period.to));
-    let index = index(app, ctx, period, words, &parts);
+    let index = index(app, ctx, period, words, &parts)?;
     let head = cell("control") + ",\"itgc_area\",\"what_the_vault_does\",\"files\"\r\n";
     let controls = CONTROLS
         .iter()
@@ -153,7 +153,13 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn index(app: &App, ctx: &Context, period: Period, w: Words, parts: &[Part]) -> String {
+fn index(
+    app: &App,
+    ctx: &Context,
+    period: Period,
+    w: Words,
+    parts: &[Part],
+) -> Result<String, Fail> {
     let mut out = format!(
         "<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title></head><body>\n<h1>{}</h1>\n<p><strong>{}</strong></p>\n",
         w.lang(),
@@ -168,6 +174,7 @@ fn index(app: &App, ctx: &Context, period: Period, w: Words, parts: &[Part]) -> 
         ),
         (w.made(), utc(app.now())),
         (w.made_by(), ctx.actor.display.clone()),
+        (w.kept(), crate::retention::kept(app)?.days.to_string()),
     ];
     for (label, value) in facts {
         out.push_str(&format!("<p>{label}: {}</p>\n", escape(&value)));
@@ -204,5 +211,5 @@ fn index(app: &App, ctx: &Context, period: Period, w: Words, parts: &[Part]) -> 
         "</ul>\n<p>{}</p>\n</body></html>\n",
         escape(w.signature())
     ));
-    out
+    Ok(out)
 }
