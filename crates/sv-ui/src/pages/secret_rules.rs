@@ -75,6 +75,7 @@ fn shown(path: StoredValue<String>, r: Rules, rules: Fetch<Rules>) -> impl IntoV
     let form = Form::new();
     let old = StoredValue::new(r.policy.clone());
     let readable = r.readable;
+    let revision = r.revision;
     let stored = r.policy.is_some();
     // A check holds for the text that was checked, not for what is typed afterwards.
     Effect::new(move |_| {
@@ -82,7 +83,10 @@ fn shown(path: StoredValue<String>, r: Rules, rules: Fetch<Rules>) -> impl IntoV
         found.set(None);
     });
     let save = move |policy: String| {
-        let body = StoredValue::new(RulesInput { policy });
+        let body = StoredValue::new(RulesInput {
+            policy,
+            expected: Some(revision),
+        });
         job.run(
             move || async move {
                 api::send::<_, Rules>(Verb::Put, &path.get_value(), &body.get_value()).await
@@ -104,6 +108,7 @@ fn shown(path: StoredValue<String>, r: Rules, rules: Fetch<Rules>) -> impl IntoV
     let check = move || {
         let body = StoredValue::new(RulesInput {
             policy: text.get_untracked(),
+            expected: None,
         });
         job.run(
             move || async move {
@@ -115,7 +120,9 @@ fn shown(path: StoredValue<String>, r: Rules, rules: Fetch<Rules>) -> impl IntoV
     };
     let remove = Callback::new(move |()| {
         job.run(
-            move || async move { api::delete(&path.get_value()).await },
+            move || async move {
+                api::delete(&format!("{}?revision={revision}", path.get_value())).await
+            },
             move |()| {
                 removing.set(false);
                 app().say(true, k!(rules.removed));

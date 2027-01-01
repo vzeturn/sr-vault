@@ -138,5 +138,6 @@ fn rules(id: &str, machines: Vec<String>, first: String) -> Rules {
         policy,
         readable: true,
         machines,
+        revision: 1,
     }
 }

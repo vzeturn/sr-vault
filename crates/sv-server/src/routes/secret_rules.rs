@@ -14,11 +14,14 @@ use axum::response::{IntoResponse, Response};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use sv_core::resource_policy::Policy;
-use sv_core::{Actor, AuditEvent, Candidate};
+use sv_core::{Actor, AuditEvent, Candidate, SecretRef};
 use sv_types::{
     AuthMethod, Capability, Holder, Outcome, RuleCheck, RuleFinding, Rules, RulesInput, SecretMeta,
     WhoMay,
 };
+
+/// A change names the revision that its writer has read.
+const CHANGED: &str = "Somebody else changed this secret. Open it again and repeat your change.";
 
 const CHECKED: Access = Access::Person("sv-core checks the grants of the person");
 const SET: &str = "secret.policy";
@@ -43,6 +46,9 @@ fn managed(app: &App, req: &Req, action: &'static str) -> Result<SecretMeta, Fai
 
 /// The rules as they are now. A stored text that this version cannot read is shown as it is, and marked.
 fn rules(app: &App, req: &Req, on: &SecretMeta) -> Result<Response, Fail> {
+    // The revision first: a change in between then leaves an old number, and the save is refused.
+    let id = SecretRef::Id(on.id.clone());
+    let revision = app.vault.get_secret(&req.ctx, &id)?.revision;
     let policy = app.vault.aws_meta(&req.ctx, &on.id)?.policy;
     let read = policy.as_deref().map(Policy::parse);
     let machines = app.auth()?.machines.list()?;
@@ -55,7 +61,26 @@ fn rules(app: &App, req: &Req, on: &SecretMeta) -> Result<Response, Fail> {
             .map_or_else(Vec::new, |p| p.statements()),
         policy,
         machines,
+        revision,
     })
+}
+
+/// Writes or takes away the rules, on top of the revision that the writer has read and of no other.
+fn write(
+    app: &App,
+    req: &Req,
+    on: &SecretMeta,
+    policy: Option<String>,
+    machines: BTreeMap<String, String>,
+    expected: u64,
+) -> Result<(), Fail> {
+    let done = app
+        .vault
+        .set_resource_policy_at(&req.ctx, &on.id, policy, machines, Some(expected));
+    match done {
+        Err(sv_core::Error::StaleRevision) => Err(Fail::conflict_because(CHANGED)),
+        other => Ok(other.map(drop)?),
+    }
 }
 
 fn read(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
@@ -63,12 +88,11 @@ fn read(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     rules(app, req, &on)
 }
 
-/// The machines that the text names, or what is wrong with it. The same checks as PutResourcePolicy.
-fn judge(
-    app: &App,
-    on: &SecretMeta,
-    text: &str,
-) -> Result<Result<(Policy, BTreeMap<String, String>), RuleFinding>, Fail> {
+/// The text and the machines that it names, or what is wrong with it.
+type Judged = Result<(Policy, BTreeMap<String, String>), RuleFinding>;
+
+/// The same checks as PutResourcePolicy.
+fn judge(app: &App, on: &SecretMeta, text: &str) -> Result<Judged, Fail> {
     if let Some(finding) = Policy::finding(text) {
         return Ok(Err(finding));
     }
@@ -110,19 +134,20 @@ fn check(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn set(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let on = managed(app, req, SET)?;
     let input: RulesInput = req.json()?;
+    let expected = input.expected.ok_or_else(Fail::invalid)?;
     let machines = match judge(app, &on, &input.policy)? {
         Ok((_, machines)) => machines,
         Err(finding) => return Err(Fail::invalid_text(finding.message)),
     };
-    app.vault
-        .set_resource_policy(&req.ctx, &on.id, Some(input.policy), machines)?;
+    write(app, req, &on, Some(input.policy), machines, expected)?;
     rules(app, req, &on)
 }
 
 fn remove(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let on = managed(app, req, REMOVE)?;
-    app.vault
-        .set_resource_policy(&req.ctx, &on.id, None, BTreeMap::new())?;
+    let expected = req.query("revision").and_then(|v| v.parse().ok());
+    let expected = expected.ok_or_else(Fail::invalid)?;
+    write(app, req, &on, None, BTreeMap::new(), expected)?;
     rules(app, req, &on)
 }
 

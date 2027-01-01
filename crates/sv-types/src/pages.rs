@@ -33,12 +33,17 @@ pub struct Rules {
     pub readable: bool,
     /// The names of all machines, for the form.
     pub machines: Vec<String>,
+    /// The revision of the secret that was read. A change names it.
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RulesInput {
     pub policy: String,
+    /// The revision that the writer has read. Needed to save, not to check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<u64>,
 }
 
 /// Why a text would be refused, and where.

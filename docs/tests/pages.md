@@ -24,3 +24,4 @@ Core: `crates/sv-core/tests/it/who.rs`. Server: `crates/sv-server/tests/it/secre
 | RU5 | (server) Saved twice: same text, two records. Removing where none is: the same answer |
 | RU6 | (server) An unknown machine, a resource of another secret and a deleted secret are refused, nothing is stored |
 | RU7 | (console) The forms build texts that the core accepts: only these machines, only from these networks, only this label, not by tag; each is added to the statements that are there; a text that cannot be read is not overwritten |
+| RU8 | (server) Two screens read, one saves: the save and the removal of the other get 409 and change nothing; a change that names no revision, or not a number, is refused |

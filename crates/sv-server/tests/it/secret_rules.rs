@@ -36,6 +36,22 @@ fn only_from(net: &str) -> Value {
     )
 }
 
+/// The revision that a screen opened now would name.
+async fn seen(p: &Person, id: &str) -> u64 {
+    let read = p.get(&rules(id)).await.is(200).json();
+    read["revision"].as_u64().expect("a revision")
+}
+
+fn on(input: &Value, revision: u64) -> Value {
+    let mut input = input.clone();
+    input["expected"] = json!(revision);
+    input
+}
+
+fn removal(id: &str, revision: u64) -> String {
+    format!("{}?revision={revision}", rules(id))
+}
+
 async fn finding(p: &Person, id: &str, input: &Value) -> Value {
     let r = p.post(&check(id), input).await.is(200).json();
     r["findings"][0].clone()
@@ -62,12 +78,15 @@ async fn ru4_a_rule_is_checked_saved_used_and_removed() {
     app.token.get(read).await.is(200);
 
     w.owner.step_up(&w.s).await;
-    let saved = w.owner.put(&rules(&id), &input).await.is(200).json();
+    let now = none["revision"].as_u64().expect("a revision");
+    let saved = w.owner.put(&rules(&id), &on(&input, now)).await;
+    let saved = saved.is(200).json();
     assert_eq!(saved["policy"], input["policy"]);
     assert_eq!(saved["statements"][0]["deny"], true);
     assert_ne!(app.token.get(read).await.status, 200);
 
-    let removed = w.owner.delete(&rules(&id)).await.is(200).json();
+    let now = saved["revision"].as_u64().expect("a revision");
+    let removed = w.owner.delete(&removal(&id, now)).await.is(200).json();
     assert_eq!(removed["policy"], Value::Null);
     app.token.get(read).await.is(200);
     assert!(!w.s.audit("secret.policy_check").is_empty());
@@ -119,13 +138,45 @@ async fn ru5_saved_twice_and_removed_twice() {
     let id = made(&w, "erp/db").await;
     let input = only_from("192.0.2.0/24");
     w.owner.step_up(&w.s).await;
-    let first = w.owner.put(&rules(&id), &input).await.is(200).json();
-    let again = w.owner.put(&rules(&id), &input).await.is(200).json();
-    assert_eq!(first, again);
+    let now = seen(&w.owner, &id).await;
+    w.owner.put(&rules(&id), &on(&input, now)).await.is(200);
+    // Sent a second time, the same request is one on top of an old number.
+    let again = w.owner.put(&rules(&id), &on(&input, now)).await;
+    again.fails(409, "conflict");
     for _ in 0..2 {
-        let gone = w.owner.delete(&rules(&id)).await.is(200).json();
+        let now = seen(&w.owner, &id).await;
+        let gone = w.owner.delete(&removal(&id, now)).await.is(200).json();
         assert_eq!(gone["policy"], Value::Null);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ru8_a_change_on_top_of_another_persons_is_refused() {
+    let w = World::new().await;
+    let id = made(&w, "erp/db").await;
+    let path = rules(&id);
+    w.owner.step_up(&w.s).await;
+    // Two screens are opened, one saves, then the other.
+    let old = seen(&w.owner, &id).await;
+    let first = only_from("192.0.2.0/24");
+    w.owner.put(&path, &on(&first, old)).await.is(200);
+    let second = only_from("198.51.100.0/24");
+    let late = w.owner.put(&path, &on(&second, old)).await;
+    let late = late.fails(409, "conflict");
+    assert!(late.text().contains("Somebody else changed this secret."));
+    let late = w.owner.delete(&removal(&id, old)).await;
+    late.fails(409, "conflict");
+    // A change that names no revision is not taken either.
+    w.owner.put(&path, &second).await.fails(400, "invalid");
+    w.owner.delete(&path).await.fails(400, "invalid");
+    let not_a_number = format!("{path}?revision=last");
+    let r = w.owner.delete(&not_a_number).await;
+    r.fails(400, "invalid");
+    let held = w.owner.get(&path).await.is(200).json();
+    assert_eq!(held["policy"], first["policy"]);
+    // With what is there now, it goes through.
+    let now = seen(&w.owner, &id).await;
+    w.owner.put(&path, &on(&second, now)).await.is(200);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -145,22 +196,25 @@ async fn ru6_a_text_that_does_not_pass_is_not_stored() {
     );
     let broken = json!({ "policy": "{\n  \"Statement\": [,]\n}" });
     w.owner.step_up(&w.s).await;
+    let now = seen(&w.owner, &id).await;
     for input in [&unknown, &other, &long, &deep, &strange, &broken] {
         let found = finding(&w.owner, &id, input).await;
         assert!(found["message"].is_string(), "{input}");
-        w.owner.put(&path, input).await.fails(400, "invalid");
+        let r = w.owner.put(&path, &on(input, now)).await;
+        r.fails(400, "invalid");
     }
     assert_eq!(finding(&w.owner, &id, &broken).await["line"], 2);
     assert_eq!(finding(&w.owner, &id, &strange).await["statement"], 1);
     // Another key beside the text.
-    let more = json!({ "policy": "{}", "force": true });
+    let more = json!({ "policy": "{}", "expected": now, "force": true });
     w.owner.put(&path, &more).await.fails(400, "invalid");
     let held = w.owner.get(&path).await.is(200).json();
     assert_eq!(held["policy"], Value::Null);
 
     // A secret that waits for its deletion takes no rule.
     w.owner.delete(&format!("{ALL}/{id}")).await.is(200);
-    let r = w.owner.put(&path, &only_from("192.0.2.0/24")).await;
+    let input = on(&only_from("192.0.2.0/24"), now);
+    let r = w.owner.put(&path, &input).await;
     assert_ne!(r.status, 200);
 }
 

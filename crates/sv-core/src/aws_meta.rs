@@ -207,6 +207,18 @@ impl Vault {
         policy: Option<String>,
         machines: BTreeMap<String, String>,
     ) -> Result<Secret> {
+        self.set_resource_policy_at(ctx, id, policy, machines, None)
+    }
+
+    /// The same, refused when somebody else changed the secret since `expected`.
+    pub fn set_resource_policy_at(
+        &self,
+        ctx: &Context,
+        id: &str,
+        policy: Option<String>,
+        machines: BTreeMap<String, String>,
+        expected: Option<u64>,
+    ) -> Result<Secret> {
         if let Some(text) = &policy {
             let parsed = Policy::parse(text).map_err(Error::Invalid)?;
             let locked = ["PutResourcePolicy", "DeleteResourcePolicy"]
@@ -225,6 +237,7 @@ impl Vault {
             let (id, old) = tx.secret_for(&ctx, &target, &[Capability::Manage], action)?;
             tx.writable()?;
             live(&old)?;
+            crate::secrets::check_revision(&old, expected)?;
             if policy.is_some() {
                 tx.raise(store::WITH_POLICY)?;
             }

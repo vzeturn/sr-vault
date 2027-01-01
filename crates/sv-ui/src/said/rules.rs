@@ -7,6 +7,10 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Một máy nêu trong quy tắc không phải là máy của kho này.",
     ),
     (
+        "Somebody else changed this secret. Open it again and repeat your change.",
+        "Người khác vừa sửa bí mật này. Hãy mở lại rồi làm lại thay đổi của bạn.",
+    ),
+    (
         "A resource of the policy is not this secret.",
         "Một tài nguyên trong quy tắc không phải là bí mật này.",
     ),
