@@ -142,7 +142,7 @@ fn shown(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
 fn two_who_decide(app: &App, req: &Req) -> Result<bool, Fail> {
     let grants = app.vault.list_grants(&req.ctx)?;
     let auth = app.auth()?;
-    let mut with = |role: SystemRole| -> Result<BTreeSet<&str>, Fail> {
+    let with = |role: SystemRole| -> Result<BTreeSet<&str>, Fail> {
         let mut out = BTreeSet::new();
         for g in &grants {
             let lasting = g.subject_kind == SubjectKind::User && g.expires_at.is_none();
