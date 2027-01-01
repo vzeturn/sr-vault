@@ -60,6 +60,7 @@ fn content(d: Dashboard, data: Fetch<Dashboard>) -> impl IntoView {
             {figure(d.secrets, k!(dash_secrets), Some(secrets), false)}
             {figure(d.machines, k!(dash_machines), Some(Route::Machines), false)}
         </dl>
+        {on(Part::Rotation).then(|| rotation_figures(d.rotation))}
         <section>
             <div class="section-head"><h2>{t!(dash_recent)}</h2><a href="#/audit">{t!(dash_all_audit)}</a></div>
             {if d.recent.is_empty() {
@@ -73,11 +74,36 @@ fn content(d: Dashboard, data: Fetch<Dashboard>) -> impl IntoView {
 
 /// A number the vault does not know, or does not tell this person, is said in words and never shown as 0.
 fn figure(n: impl Into<Option<u64>>, label: L, to: Option<Route>, alarm: bool) -> impl IntoView {
+    figure_to(n, label, to.map(|r| r.href()), alarm)
+}
+
+/// Each number leads to the list of exactly those secrets.
+fn rotation_figures(n: RotationCounts) -> impl IntoView {
+    let to = |filter: &str| Some(format!("#/secrets?rotation={filter}"));
+    view! {
+        <section>
+            <div class="section-head"><h2>{t!(watch.by_rotation)}</h2></div>
+            <dl class="figures">
+                {figure_to(n.automatic, k!(watch.rot_auto), to("auto"), false)}
+                {figure_to(n.manual, k!(watch.rot_manual), to("manual"), false)}
+                {figure_to(n.overdue, k!(watch.rot_overdue), to("overdue"), true)}
+                {figure_to(n.failed, k!(watch.rot_failed), to("failed"), true)}
+            </dl>
+        </section>
+    }
+}
+
+fn figure_to(
+    n: impl Into<Option<u64>>,
+    label: L,
+    to: Option<String>,
+    alarm: bool,
+) -> impl IntoView {
     let n: Option<u64> = n.into();
     let alarm = alarm && n.is_some_and(|n| n > 0);
     view! {
         <div class=if alarm { "alarm" } else { "" }>
-            <dt>{to.map(|r| view! { <a href=r.href()>{t(label)}</a> })}</dt>
+            <dt>{to.map(|href| view! { <a href=href>{t(label)}</a> })}</dt>
             {match n {
                 Some(n) => view! { <dd>{n}</dd> }.into_any(),
                 None => view! { <dd class="unknown">{t!(live.unknown)}</dd> }.into_any(),

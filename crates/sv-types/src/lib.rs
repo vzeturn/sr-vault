@@ -43,6 +43,7 @@ pub mod recovery;
 pub mod review;
 pub mod rotation;
 pub mod services;
+pub mod watch;
 mod wipe;
 pub use admin::{
     AppSecret, ApprovalDecision, ApprovalInput, AutoUnsealChange, Brand, BrandAsset, BrandColours,
@@ -60,6 +61,7 @@ pub use readiness::*;
 pub use review::*;
 pub use rotation::*;
 pub use services::*;
+pub use watch::*;
 
 tags!(SecretKind {
     Login,
@@ -789,5 +791,8 @@ dto!(
         approvals_waiting: u64,
         warnings: Vec<Warning>,
         recent: Vec<AuditRecord>,
+        /// Over the secrets that the caller may list.
+        #[serde(default)]
+        rotation: RotationCounts,
     }
 );

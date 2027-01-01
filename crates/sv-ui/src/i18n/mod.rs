@@ -26,6 +26,7 @@ mod rot;
 mod setup;
 mod start;
 mod texts;
+mod watch;
 pub use texts::{EN, Texts, VI};
 
 /// Key, Vietnamese, English of every text.
@@ -49,6 +50,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             rot::ALL,
             setup::ALL,
             start::ALL,
+            watch::ALL,
         ]
         .concat()
     })

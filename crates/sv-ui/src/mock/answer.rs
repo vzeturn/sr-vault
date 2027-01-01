@@ -365,6 +365,12 @@ impl Store {
                 ]
             },
             recent: self.audit.iter().take(8).cloned().collect(),
+            rotation: RotationCounts {
+                automatic: count(&|s| rotated(s, "auto")),
+                manual: count(&|s| rotated(s, "manual")),
+                overdue: count(&|s| rotated(s, "overdue")),
+                failed: count(&|s| rotated(s, "failed")),
+            },
         }
     }
 
@@ -413,6 +419,7 @@ impl Store {
                     })
                     .filter(|s| q("kind").is_empty() || json!(s.kind) == json!(q("kind")))
                     .filter(|s| q("rotating").is_empty() || s.rotation.is_some())
+                    .filter(|s| q("rotation").is_empty() || rotated(s, q("rotation")))
                     .collect();
                 page(&found)
             }
@@ -724,5 +731,18 @@ pub fn change(s: &mut SecretMeta, r: SecretInput, now: i64) {
     if let Some(v) = r.values {
         s.fields = v.into_keys().collect();
         s.current_version += 1;
+    }
+}
+
+/// The four classes of the watch. The sample data has no dates of changes, so a failed change counts as overdue.
+fn rotated(s: &SecretMeta, class: &str) -> bool {
+    let failed = s
+        .rotation
+        .as_ref()
+        .is_some_and(|r| r.state == RotationState::Failed);
+    match class {
+        "auto" => s.rotation.is_some(),
+        "manual" => s.rotation.is_none(),
+        _ => failed,
     }
 }
