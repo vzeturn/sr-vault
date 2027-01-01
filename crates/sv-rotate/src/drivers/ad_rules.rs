@@ -21,10 +21,11 @@ const MACHINE_CLASSES: [&str; 4] = [
 ];
 /// Administrator, Guest, krbtgt.
 const FIXED_RIDS: [u32; 3] = [500, 501, 502];
-/// Administrators, Account, Server, Print and Backup Operators: S-1-5-32-x.
-const BUILTIN_GROUPS: [u32; 5] = [544, 548, 549, 550, 551];
-/// Domain Admins, Domain Controllers, Schema Admins, Enterprise Admins: S-1-5-21-a-b-c-x.
-const DOMAIN_GROUPS: [u32; 4] = [512, 516, 518, 519];
+/// Administrators, Account, Server, Print and Backup Operators, Replicator: S-1-5-32-x.
+const BUILTIN_GROUPS: [u32; 6] = [544, 548, 549, 550, 551, 552];
+/// Domain Admins, Domain Controllers, Schema Admins, Enterprise Admins, Group Policy Creator
+/// Owners, Read-only Domain Controllers, Key Admins, Enterprise Key Admins: S-1-5-21-a-b-c-x.
+const DOMAIN_GROUPS: [u32; 8] = [512, 516, 518, 519, 520, 521, 526, 527];
 const MAX_NAME: usize = 256;
 
 /// An account as the directory shows it. None: the attribute was not there.
@@ -115,10 +116,20 @@ pub(super) fn bind_name(user: &str, domain: &str) -> String {
     }
 }
 
-/// The vault lets one secret own an account, and knows it by the name as it is written. So a
+/// The one name of an account: without the domain, in small letters. Blanks count: "a b" and "ab"
+/// are two accounts. (`DenyList::fold` drops them, which is right for a list of refusals only.)
+pub(super) fn account_name(asked: &str) -> String {
+    let name = match asked.split_once('@') {
+        Some((head, _)) if !head.is_empty() => head,
+        _ => asked,
+    };
+    name.to_lowercase()
+}
+
+/// The vault lets one secret own an account, and knows it by `account_name`. So a
 /// userPrincipalName is accepted only when it names the account as its sAMAccountName does.
 pub(super) fn one_spelling(asked: &str, sam: &str) -> Result<(), DriverError> {
-    if DenyList::fold(asked) == DenyList::fold(sam) {
+    if account_name(asked) == account_name(sam) {
         Ok(())
     } else {
         Err(refused(

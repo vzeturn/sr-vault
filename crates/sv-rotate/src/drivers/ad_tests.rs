@@ -101,6 +101,30 @@ fn attack_a_second_spelling_of_an_account_is_refused() {
 }
 
 #[test]
+fn attack_every_spelling_of_an_account_has_one_key() {
+    use super::ActiveDirectoryDriver;
+    use crate::driver::{Driver, Target};
+    let target = Target::one("192.0.2.10", 636, &Default::default());
+    let driver = ActiveDirectoryDriver::new(DenyList::new(["blocked"]));
+    let key = |name: &str| target.as_ref().ok().map(|t| driver.account_key(t, name));
+    assert!(key("app").is_some());
+    for same in ["APP", "app@example.test", "App@EXAMPLE.test"] {
+        assert_eq!(key(same), key("app"), "{same}");
+    }
+    for other in ["a pp", "app-b", "'app'"] {
+        assert_ne!(key(other), key("app"), "{other}");
+        assert!(one_spelling(other, "app").is_err(), "{other}");
+    }
+}
+
+#[test]
+fn the_steps_before_the_change_end_before_the_engine_stops_waiting() {
+    let driver = super::ActiveDirectoryDriver::new(DenyList::new(["blocked"]));
+    let longest = driver.before_modify + driver.timeouts.command;
+    assert!(longest < std::time::Duration::from_secs(60));
+}
+
+#[test]
 fn the_password_value_is_quoted_utf16() {
     assert_eq!(
         unicode_pwd("Ab€").as_slice(),
@@ -167,6 +191,11 @@ fn attack_protected_accounts_are_never_changed() {
         domain_sid(516),
         domain_sid(518),
         domain_sid(519),
+        domain_sid(520),
+        domain_sid(521),
+        domain_sid(526),
+        domain_sid(527),
+        sid(&[32, 552]),
         sid(&[32, 544]),
         sid(&[32, 548]),
         sid(&[32, 549]),

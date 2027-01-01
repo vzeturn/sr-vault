@@ -62,6 +62,8 @@ Unit tests are in `crates/sv-rotate/src/drivers/ad_tests.rs`; the cases marked "
 | A2 | An empty name, a name with control characters, a name with a domain before a backslash: refused, no search | unit `empty_and_unreadable_names_are_refused` |
 | A3 | The filter finds by sAMAccountName and by userPrincipalName; two entries are refused | unit `the_filter_and_the_bind_name`; real run "strange names" |
 | A4 | A userPrincipalName whose first part is not the sAMAccountName is refused (one account, one owner) | unit `attack_a_second_spelling_of_an_account_is_refused` |
+| A4b | `app`, `APP` and `app@domain` have one key, `a b` and `ab` two: a second secret, or two users in turn, for one account is refused | unit `attack_every_spelling_of_an_account_has_one_key` |
+| A4c | All steps before the modify and the modify end before the engine stops waiting for a late change | unit `the_steps_before_the_change_end_before_the_engine_stops_waiting` |
 | A5 | unicodePwd is the quoted password in UTF-16LE | unit `the_password_value_is_quoted_utf16` |
 | A6 | krbtgt, RID 500, 501, 502, computers, managed service accounts, adminCount, each protected group by SID (direct, nested, primary group), the rotation account, the deny list: never changed | unit `attack_protected_accounts_are_never_changed`; real run "protected account refused" |
 | A7 | What cannot be read (no account flags, no state, no group list, a bad SID) is refused | unit `what_cannot_be_read_is_refused` |

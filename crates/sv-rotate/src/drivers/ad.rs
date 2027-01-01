@@ -14,11 +14,14 @@ use crate::secret::Login;
 use crate::tls;
 use async_trait::async_trait;
 use ldap3::Scope;
+use std::time::Duration;
 use sv_types::{DiscoveredAccount, RotationPrecheck, TimeMs};
 
 pub struct ActiveDirectoryDriver {
     deny: DenyList,
     pub timeouts: Timeouts,
+    /// Connect, sign-in and every look before the modify, together.
+    pub before_modify: Duration,
 }
 
 fn admin_of<'a>(access: Access<'a>) -> Result<&'a Login, DriverError> {
@@ -78,6 +81,7 @@ impl ActiveDirectoryDriver {
         Self {
             deny,
             timeouts: Timeouts::default(),
+            before_modify: Duration::from_secs(25),
         }
     }
 
@@ -233,6 +237,30 @@ impl ActiveDirectoryDriver {
         Ok(())
     }
 
+    /// The engine waits `Engine::settle` (60 s) for a change that may still arrive. So all steps
+    /// before the modify share one limit: with the time of one command it stays below that.
+    async fn prepare(
+        &self,
+        target: &Target,
+        admin: &Login,
+        account: &str,
+    ) -> Result<(Session, String), DriverError> {
+        let steps = async {
+            let mut session = self.sign_in(target, admin).await?;
+            let mut unused = empty_precheck(target);
+            match self.changeable(&mut session, account, &mut unused).await {
+                Ok(dn) => Ok((session, dn)),
+                Err(e) => {
+                    session.close().await;
+                    Err(e)
+                }
+            }
+        };
+        tokio::time::timeout(self.before_modify, steps)
+            .await
+            .unwrap_or_else(|_| Err(DriverError::unreachable("time-out")))
+    }
+
     async fn change(&self, target: &Target, change: &Change<'_>) -> Result<(), DriverError> {
         self.check_target(target)?;
         let admin = admin_of(change.access)?;
@@ -240,12 +268,8 @@ impl ActiveDirectoryDriver {
         if change.new.expose().is_empty() {
             return Err(refused("password_policy", "the new password is empty"));
         }
-        let mut session = self.sign_in(target, admin).await?;
-        let mut unused = empty_precheck(target);
+        let (mut session, dn) = self.prepare(target, admin, change.account).await?;
         let done = async {
-            let dn = self
-                .changeable(&mut session, change.account, &mut unused)
-                .await?;
             let value = rules::unicode_pwd(change.new.expose());
             let (rc, text) = session.replace_password(&dn, &value).await?;
             let scrub = Scrubber::new([change.new, &admin.password]);
@@ -293,6 +317,11 @@ impl Driver for ActiveDirectoryDriver {
             out.problems.push(blocking(e.code, e.message));
         }
         out
+    }
+
+    /// app, APP and app@example.test are one account of the directory.
+    fn account_key(&self, target: &Target, account: &str) -> String {
+        format!("{}/{}", target.instance, rules::account_name(account))
     }
 
     async fn set(&self, target: &Target, change: Change<'_>) -> Result<(), DriverError> {
