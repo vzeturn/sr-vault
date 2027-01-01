@@ -132,7 +132,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("@version aws_secretsmanager_caching 3.0.0");
     client.create_secret().name(&name).secret_string("v1").send().await?;
     let cache = SecretsManagerCachingClient::new(client, NonZeroUsize::new(10).unwrap(), Duration::from_secs(5), false)?;
-    let read = || async { cache.get_secret_value(&name, None, None, false).await };
+    let read = || async { cache.get_secret_value(&name, None, None, false, None).await };
     let first = read().await?.secret_string.unwrap_or_default();
     let before = ask("@requests");
     let second = read().await?.secret_string.unwrap_or_default();

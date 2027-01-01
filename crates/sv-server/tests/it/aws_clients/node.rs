@@ -21,7 +21,7 @@ const test = async (name, f) => {
   try { say(name, await f()); } catch (e) { console.log(`@no ${name} ${e.name}: ${e.message}`); }
 };
 const fails = async (kind, f) => {
-  try { await f(); } catch (e) { return e instanceof kind || e.name === kind; }
+  try { await f(); } catch (e) { return typeof kind === "string" ? e.name === kind : e instanceof kind; }
   return false;
 };
 

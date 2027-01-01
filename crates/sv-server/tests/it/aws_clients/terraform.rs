@@ -70,7 +70,7 @@ output "read" {
 
 const RUN: &str = r#"
 cd /tf
-export TF_VAR_address="$AWS_ENDPOINT_URL_SECRETS_MANAGER" TF_VAR_machine="$APP_ID" TF_VAR_prefix="$PREFIX"
+export TF_VAR_address="$AWS_ENDPOINT_URL_SECRETS_MANAGER" TF_VAR_machine=app TF_VAR_prefix="$PREFIX"
 unset AWS_ENDPOINT_URL_SECRETS_MANAGER
 echo "@version $(terraform version | head -1), hashicorp/aws 6.75.0"
 step() { name=$1; shift; if "$@" -no-color -input=false > /tmp/$name.log 2>&1; then echo "@ok $name"; else echo "@no $name exit $?"; cat /tmp/$name.log; fi; }

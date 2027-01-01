@@ -1,5 +1,5 @@
 //! The server, the containers and the few lines that a program in a container says to the test:
-//! `@ok <case>`, `@no <case> <why>`, `@version <text>`, `@requests` (answered with the number of requests that the server
+//! `@ok <case>`, `@no <case> <why>`, `@version <text>`, `@create <secret>` (value "v1"), `@requests` (answered with the number of requests that the server
 //! has had), `@put <secret> <value>` and `@rotate <password>` (both answered with `done`).
 use crate::aws::{App, machine};
 use crate::samples::{World, start_as};
@@ -161,7 +161,6 @@ impl Bench {
             ("AWS_SECRET_ACCESS_KEY", self.ops.key.secret.clone()),
             ("APP_KEY_ID", self.app.key.id.clone()),
             ("APP_SECRET_KEY", self.app.key.secret.clone()),
-            ("APP_ID", self.app.id.clone()),
             ("AWS_CA_BUNDLE", "/ca.pem".into()),
             ("SSL_CERT_FILE", "/ca.pem".into()),
             ("NODE_EXTRA_CA_CERTS", "/ca.pem".into()),
@@ -236,6 +235,11 @@ impl Bench {
                     // A count that stays at nothing would make every cache look good.
                     assert!(seen > 0, "no request is counted");
                     Some(seen.to_string())
+                }
+                "@create" => {
+                    let body = json!({ "Name": first.trim_end(), "SecretString": "v1" });
+                    self.call("CreateSecret", body).await;
+                    Some("done".into())
                 }
                 "@put" => {
                     let body = json!({ "SecretId": first, "SecretString": rest });
