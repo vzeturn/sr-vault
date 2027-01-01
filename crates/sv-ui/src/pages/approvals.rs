@@ -19,8 +19,8 @@ pub fn page() -> impl IntoView {
         {page_head(k!(nav_approvals), k!(approvals_lead),
             segmented(k!(col_state), waiting, vec![(true, k!(app_waiting)), (false, k!(approvals_done))]))}
         {changes::section(waiting)}
-        {access_requests::section(waiting)}
-        {config_changes::waiting_section(waiting)}
+        <section class="part">{access_requests::section(waiting)}</section>
+        <section class="part">{config_changes::waiting_section(waiting)}</section>
         <h2 class="views-title">{t!(views_title)}</h2>
         {show(list, move |p: Page<Approval>| move || {
             let items: Vec<Approval> =

@@ -133,7 +133,7 @@ pub fn page() -> impl IntoView {
             view! { {table(k!(nav_audit), heads, rows)}{pager(cursors, p.next_cursor)} }.into_any()
         })}
         {move || open.get().map(|r| record(r, Callback::new(move |()| open.set(None))))}
-        {crate::pages::config_changes::record_section()}
+        <section class="part">{crate::pages::config_changes::record_section()}</section>
     }
 }
 
