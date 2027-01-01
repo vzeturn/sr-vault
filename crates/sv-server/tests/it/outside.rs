@@ -239,19 +239,23 @@ impl Sink for Moves {
 #[tokio::test(flavor = "multi_thread")]
 async fn another_target_or_switching_off_ends_a_run_without_a_note() {
     let s = Server::start().await;
-    // The month passes first: a sign-in does not last that long.
-    backup(&s);
-    s.clock.advance(33 * DAY);
-    backup(&s);
-    let owner = s.owner().await;
+    // Sets the vault up. The settings are saved directly: a sign-in does not last a month.
+    s.owner().await;
     let first = target("files.example.test", "in");
     let second = target("other.example.test", "in");
     let mut off = first.clone();
     off["enabled"] = json!(false);
-    assert_eq!(set(&s, &owner, &first).await, 200);
     let app = s.app();
+    let set = |body: &Value| {
+        let new = serde_json::from_value(body.clone()).unwrap();
+        save(app, &Context::system("test"), &new).unwrap();
+    };
+    set(&first);
+    backup(&s);
+    s.clock.advance(33 * DAY);
+    backup(&s);
     for (to, refuse) in [(&off, false), (&second, true), (&second, false)] {
-        assert_eq!(set(&s, &owner, &first).await, 200);
+        set(&first);
         let sink = Moves {
             app: app.clone(),
             to: to.clone(),
