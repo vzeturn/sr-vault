@@ -312,6 +312,11 @@ pub fn shift_hour(hour: u8, by: i64) -> u8 {
     u8::try_from((i64::from(hour) + by).rem_euclid(24)).unwrap_or(0)
 }
 
+/// "Change now" beside the schedule: nothing runs, and nothing waits for "try again".
+pub fn change_now(state: RotationState) -> bool {
+    matches!(state, RotationState::Idle | RotationState::Finished)
+}
+
 /// What a page does at a tick while it watches a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Watch {

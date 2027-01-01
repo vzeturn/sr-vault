@@ -19,7 +19,7 @@ catalogue! {
     sign_in_refused: "Dịch vụ không nhận tài khoản và mật khẩu đang lưu trong bí mật này." | "The service does not accept the account and password stored in this secret.";
     held_by: "Tài khoản này đã thuộc một bí mật khác." | "This account belongs to another secret already.";
     refresh: "Cập nhật" | "Refresh";
-    running: "Đang đổi mật khẩu. Bấm Cập nhật để xem kết quả." | "The password is being changed. Press Refresh to see the result.";
+    running: "Đang đổi mật khẩu. Kết quả tự hiện khi xong; sau 3 phút chưa thấy thì bấm Cập nhật." | "The password is being changed. The result appears by itself; press Refresh if it is not there after 3 minutes.";
     history: "Lịch sử" | "History";
     history_none: "Chưa có gì." | "Nothing yet.";
     ev_on: "Bật tự động đổi mật khẩu" | "Switched automatic rotation on";

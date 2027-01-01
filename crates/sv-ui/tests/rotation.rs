@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use sv_types::{Outcome, RotationEvent, RotationState};
 use sv_ui::i18n::{EN, VI};
 use sv_ui::logic::{
-    Watch, asked_and_not_ended, hour_offset, rotation_again, rotation_reason, shift_hour, watch,
+    Watch, asked_and_not_ended, change_now, hour_offset, rotation_again, rotation_reason, shift_hour, watch,
 };
 use sv_ui::parts::{Part, released};
 
@@ -156,4 +156,16 @@ fn two_accounts_in_turn_need_the_second_name() {
     assert!(!sv_ui::logic::lacks_second_account(SingleUser, &one));
     let two = names(&["username", "password", "alternate_username"]);
     assert!(!sv_ui::logic::lacks_second_account(AlternatingUsers, &two));
+}
+
+#[test]
+fn a_change_now_is_offered_before_and_after_a_good_run() {
+    use RotationState::{Failed, Finished, Idle, Pending, Set, Tested};
+    for state in [Idle, Finished] {
+        assert!(change_now(state), "{state:?}");
+    }
+    // While a run goes on there is nothing to start, and after a failure "try again" has this place.
+    for state in [Pending, Set, Tested, Failed] {
+        assert!(!change_now(state), "{state:?}");
+    }
 }

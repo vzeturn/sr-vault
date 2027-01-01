@@ -5,7 +5,7 @@ use crate::i18n::{fill, t, tx};
 use crate::icons::Icon;
 use crate::labels;
 use crate::live::{Place, refresh, watching};
-use crate::logic::{Watch, asked_and_not_ended, rotation_reason};
+use crate::logic::{Watch, asked_and_not_ended, change_now, rotation_reason};
 use crate::pages::{changes, readers, reveal, rotation_edit, secret_edit, use_in_code};
 use crate::parts::{Part, on};
 use crate::route::Route;
@@ -204,7 +204,7 @@ fn rotation(
     // "Change now" beside the schedule. After a failure the block with "try again" below has this place.
     let idle = state
         .as_ref()
-        .is_some_and(|r| r.state == RotationState::Idle);
+        .is_some_and(|r| change_now(r.state));
     let path = format!("/secrets/{}", crate::util::enc(&m.id));
     let base = StoredValue::new(path.clone());
     let job = Job::new();
