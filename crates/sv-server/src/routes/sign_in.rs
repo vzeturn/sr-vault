@@ -76,11 +76,17 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .detail("after", text(&saved.rules)?);
     stored::put(&app.vault, &req.ctx, SIGN_IN, &saved, event)?;
     // The session that switches it on stays, also when it began with a password.
-    if switching {
-        let (_, token) = req.session()?;
-        app.auth()?.sign_in.sessions().keep(token.expose(), since)?;
-    }
+    // The rules apply also where this fails: then that session ends with the others.
+    let kept = match switching {
+        true => {
+            let (_, token) = req.session()?;
+            let sessions = app.auth()?;
+            sessions.sign_in.sessions().keep(token.expose(), since)
+        }
+        false => Ok(()),
+    };
     app.reload_auth()?;
+    kept?;
     ok(&SignInRulesState {
         rules: saved.rules,
         missing,
