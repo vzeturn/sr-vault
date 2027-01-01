@@ -241,6 +241,10 @@ impl Sink for Moves {
 #[tokio::test(flavor = "multi_thread")]
 async fn another_target_or_switching_off_ends_a_run_without_a_note() {
     let s = Server::start().await;
+    // The month passes first: a sign-in does not last that long.
+    backup(&s);
+    s.clock.advance(33 * DAY);
+    backup(&s);
     let owner = s.owner().await;
     let first = target("files.example.test", "in");
     let second = target("other.example.test", "in");
@@ -248,9 +252,6 @@ async fn another_target_or_switching_off_ends_a_run_without_a_note() {
     off["settings"]["enabled"] = json!(false);
     assert_eq!(set(&s, &owner, &first).await, 200);
     let app = s.app();
-    backup(&s);
-    s.clock.advance(33 * DAY);
-    backup(&s);
     for (to, refuse) in [(&off, false), (&second, true), (&second, false)] {
         assert_eq!(set(&s, &owner, &first).await, 200);
         let sink = Moves {
