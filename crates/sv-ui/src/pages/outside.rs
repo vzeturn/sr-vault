@@ -36,7 +36,7 @@ pub fn card() -> impl IntoView {
     })
 }
 
-fn settings(x: &OutsideView, saved: Callback<()>) -> impl IntoView {
+fn settings(x: &OutsideView, saved: Callback<()>) -> impl IntoView + use<> {
     let old = &x.settings;
     let enabled = RwSignal::new(old.enabled);
     let by_key = RwSignal::new(old.by_key);

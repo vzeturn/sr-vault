@@ -784,13 +784,13 @@ impl SignIn {
         &self.parts.totp
     }
 
-    /// For approvals: [`People::same_or_unlinked_person`].
-    #[must_use]
     /// Who has a session now, for the check of the groups in the directory.
     pub fn open_principals(&self) -> Result<Vec<Principal>, AuthError> {
         self.parts.sessions.open_principals()
     }
 
+    /// For approvals: [`People::same_or_unlinked_person`].
+    #[must_use]
     pub fn people(&self) -> &People {
         &self.parts.people
     }
