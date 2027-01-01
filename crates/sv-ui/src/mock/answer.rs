@@ -196,6 +196,11 @@ impl Store {
             (Get, ["folders"]) => ok(&self.folders()),
             (_, ["secrets", rest @ ..]) => self.secret_routes(verb, rest, query, json, now),
             (_, ["approvals", rest @ ..]) => self.approval_routes(verb, rest, json, now),
+            (Get, ["audit", "check"]) => ok(&ChainCheckState {
+                last: Some(self.chain_check()),
+                stale: false,
+            }),
+            (Put, ["settings", "drill"]) => ok(&DrillSettings { every_days: 90 }),
             (_, ["audit", rest @ ..]) => self.audit_routes(verb, rest, query, now),
             (_, ["machines", rest @ ..]) => self.machine_routes(verb, rest, json, now),
             (_, ["services", rest @ ..]) => self.service_routes(verb, rest, json, now),
@@ -287,17 +292,12 @@ impl Store {
             }
             (Post, ["tls", "import"]) => self.imported(now),
             (_, ["tls", "acme"]) => self.acme(verb, json, now),
-            (Get, ["audit", "check"]) => ok(&ChainCheckState {
-                last: Some(self.chain_check()),
-                stale: false,
-            }),
             (Get, ["separation"]) => ok(&self.separation()),
             (Get, ["drills"]) => ok(&self.drills()),
             (Post, ["drills"]) => {
                 self.restore = Some(0);
                 ok(&self.restore_state())
             }
-            (Put, ["settings", "drill"]) => ok(&DrillSettings { every_days: 90 }),
             (Get, ["backups"]) => ok(&self.backups),
             (Post, ["backup"]) => {
                 let id = format!("b-{}", self.number() % 100_000);
