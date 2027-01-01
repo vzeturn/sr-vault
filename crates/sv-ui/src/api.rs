@@ -107,6 +107,8 @@ pub enum Payload {
     File(web_sys::Blob),
     /// A file that goes with the setup code of a new machine.
     Setup(web_sys::Blob, Zeroizing<String>),
+    /// A change on top of the revision that the screen showed, with Json or nothing.
+    Seen(u64, Option<Zeroizing<String>>),
 }
 
 const WAITING: &str = "A second person has to approve this change. Nothing is changed yet.";
@@ -120,7 +122,7 @@ async fn exchange(verb: Verb, path: &str, payload: Payload) -> Result<Zeroizing<
     #[cfg(feature = "mock")]
     let answer = {
         let json = match &payload {
-            Payload::Json(j) => j.to_string(),
+            Payload::Json(j) | Payload::Seen(_, Some(j)) => j.to_string(),
             _ => String::new(),
         };
         let _ = csrf;
@@ -164,6 +166,24 @@ pub async fn post<B: Serialize, T: DeserializeOwned>(path: &str, body: &B) -> Re
 
 pub async fn delete(path: &str) -> Result<(), Fail> {
     exchange(Verb::Delete, path, Payload::None)
+        .await
+        .map(|_| ())
+}
+
+/// As `post`, refused when the secret is not at this revision any more.
+pub async fn post_seen<B: Serialize, T: DeserializeOwned>(
+    path: &str,
+    body: &B,
+    revision: u64,
+) -> Result<T, Fail> {
+    let json = serde_json::to_string(body).map_err(|_| Fail::new("bad_answer"))?;
+    let payload = Payload::Seen(revision, Some(Zeroizing::new(json)));
+    decode(&exchange(Verb::Post, path, payload).await?)
+}
+
+/// As `delete`, refused when the secret is not at this revision any more.
+pub async fn delete_seen(path: &str, revision: u64) -> Result<(), Fail> {
+    exchange(Verb::Delete, path, Payload::Seen(revision, None))
         .await
         .map(|_| ())
 }
@@ -240,6 +260,17 @@ async fn transport(verb: Verb, path: &str, payload: Payload, csrf: Option<&str>)
                 .map_err(offline)?;
             headers.set("x-setup-code", code).map_err(offline)?;
             init.set_body(blob);
+        }
+        Payload::Seen(revision, json) => {
+            headers
+                .set("If-Match", &format!("\"{revision}\""))
+                .map_err(offline)?;
+            if let Some(json) = json {
+                headers
+                    .set("Content-Type", "application/json")
+                    .map_err(offline)?;
+                init.set_body(&JsValue::from_str(json));
+            }
         }
     }
     init.set_headers(&headers);

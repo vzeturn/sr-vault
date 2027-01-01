@@ -3,6 +3,8 @@
 mod aws;
 mod backup;
 mod common;
+mod rule_forms;
 mod schema;
 mod tamper;
 mod watch;
+mod who;

@@ -27,6 +27,8 @@ mod password;
 mod policies;
 
 pub use early::{REFUSED, WRITE_AHEAD_MS};
+pub(crate) use model::arn_end;
+pub(crate) use policies::{UNKNOWN_MACHINE, WRONG_RESOURCE, known_machines};
 
 const JSON: &str = "application/x-amz-json-1.1";
 /// A value has at most 64 KiB; the rest is for its encoding and the names around it.

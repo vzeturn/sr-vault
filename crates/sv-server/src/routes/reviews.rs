@@ -439,7 +439,7 @@ pub(crate) fn utc(t: TimeMs) -> String {
         .unwrap_or_default()
 }
 
-fn word<T: serde::Serialize>(tag: &T) -> String {
+pub(super) fn word<T: serde::Serialize>(tag: &T) -> String {
     let v = serde_json::to_value(tag).ok();
     v.and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default()

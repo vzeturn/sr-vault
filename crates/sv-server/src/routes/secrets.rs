@@ -1,6 +1,6 @@
 //! Secrets, their versions and folders. Who may do what is decided and recorded in `sv-core`; this layer adds the
 //! fresh second factor for critical secrets and for less protection.
-use super::{Access, Route};
+use super::{Access, Route, secret_labels, secret_rules};
 use crate::dispatch::{Req, done, ok};
 use crate::error::Fail;
 use crate::people;
@@ -147,6 +147,7 @@ fn list(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         if rotating {
             page.items.retain(|s| s.rotation.is_some());
         }
+        secret_labels::narrow(req, &mut page.items);
         if let Some(want) = rotation {
             let (now, mut kept) = (app.now(), Vec::new());
             for secret in page.items {
@@ -219,8 +220,16 @@ fn update(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 fn delete(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let old = meta(app, req)?;
     guard(app, req, &old, Capability::Manage, "secret.delete")?;
-    app.vault
-        .delete_secret(&req.ctx, &old.id, req.expected()?)?;
+    // A caller that names no revision removes as before.
+    let gone = match req.query("days") {
+        Some(days) => {
+            let days = days.parse().map_err(|_| Fail::invalid())?;
+            app.vault
+                .delete_within(&req.ctx, &old.id, days, req.expected()?)
+        }
+        None => app.vault.delete_secret(&req.ctx, &old.id, req.expected()?),
+    };
+    gone.map_err(secret_rules::changed)?;
     link::deleted(app, &old.id);
     done()
 }

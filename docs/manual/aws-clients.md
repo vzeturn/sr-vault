@@ -41,6 +41,13 @@ provider "aws" {
 
 A `Principal` of a resource policy is `arn:aws:iam::000000000000:user/<name of the machine>`. The state file of Terraform holds secret values: protect it.
 
+**Rules for machines** (a resource policy, also in the web console on a secret):
+
+- In a `Deny`, `NotPrincipal` with named machines is accepted: the statement holds for every machine that is not named, also one that is added later.
+- A person who manages a secret sees the names of all machines of the vault in the form of the rules, also of machines with no right on that secret.
+- A condition "`secretsmanager:VersionStage` is not X" holds only when no label of the version is X: a version that carries X together with another label is not refused by it.
+- The web console saves or removes rules, uses a version again, changes a label and removes a secret only on top of the secret as it was read; after a change in between it answers 409 and you open the secret again. `PutResourcePolicy` of AWS clients has no such check.
+
 **Kubernetes.** Use External Secrets Operator with its AWS provider: `AWS_SECRETSMANAGER_ENDPOINT` and `SSL_CERT_FILE` on the operator, the key pair in a `Secret` that the `SecretStore` names. The CSI provider of AWS cannot be used (docs/aws-parity.md, section D).
 
 ## Run the proofs again

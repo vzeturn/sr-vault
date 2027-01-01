@@ -6,16 +6,29 @@ use crate::icons::Icon;
 use crate::labels;
 use crate::live::{Place, refresh, watching};
 use crate::logic::{Watch, asked_and_not_ended, change_now, rotation_reason};
-use crate::pages::{changes, readers, reveal, rotation_edit, secret_edit, use_in_code};
+use crate::pages::{
+    changes, readers, reveal, rotation_edit, secret_delete, secret_edit, secret_rules,
+    secret_versions, secret_who, use_in_code,
+};
 use crate::parts::{Part, on};
 use crate::route::Route;
 use crate::state::{app, may};
 use crate::ui::{
-    Fetch, Job, ago, confirm, fetch, icon_button, icon_text, notice, secret_name, show, tag, when,
+    Fetch, Job, ago, fetch, icon_button, icon_text, notice, secret_name, show, tag, when,
 };
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use sv_types::*;
+
+/// The parts of the panel, in the order of the buttons.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Details,
+    Versions,
+    Code,
+    Rules,
+    Who,
+}
 
 pub fn panel(id: String, folder: String, changed: Callback<()>) -> impl IntoView {
     let path = format!("/secrets/{}", crate::util::enc(&id));
@@ -33,7 +46,7 @@ pub fn panel(id: String, folder: String, changed: Callback<()>) -> impl IntoView
             String::new()
         }
     });
-    let in_code = RwSignal::new(false);
+    let at = RwSignal::new(Tab::Details);
     let back = Route::Secrets { folder, id: None }.href();
     let close = Callback::new(move |()| browser::go(&back));
     let updated = Callback::new(move |()| {
@@ -81,7 +94,7 @@ pub fn panel(id: String, folder: String, changed: Callback<()>) -> impl IntoView
     view! {
         <aside id="panel" class="panel" tabindex="-1" aria-label=t!(secret_details) on:keydown=key>
             <div class="panel-close">{icon_button(Icon::Close, k!(close), move || close.run(()))}</div>
-            {show(one, move |m| details(m, close, updated, in_code, versions, log))}
+            {show(one, move |m| details(m, close, updated, at, versions, log))}
         </aside>
     }
 }
@@ -90,7 +103,7 @@ fn details(
     m: SecretMeta,
     close: Callback<()>,
     updated: Callback<()>,
-    in_code: RwSignal<bool>,
+    at: RwSignal<Tab>,
     versions: Fetch<Vec<VersionInfo>>,
     log: Fetch<RotationView>,
 ) -> impl IntoView {
@@ -101,14 +114,24 @@ fn details(
     let meta = StoredValue::new(m.clone());
     let path = StoredValue::new(format!("/secrets/{}", crate::util::enc(&m.id)));
     let write = may(&m, Capability::Write);
-    let has_code = on(Part::Samples) && m.deleted_at.is_none();
-    let pick = has_code.then(|| {
-        segmented(
-            k!(code.tab_what),
-            in_code,
-            vec![(false, k!(code.tab_details)), (true, k!(code.title))],
-        )
-    });
+    let mut tabs = vec![
+        (Tab::Details, k!(code.tab_details)),
+        (Tab::Versions, k!(versions)),
+    ];
+    if on(Part::Samples) && m.deleted_at.is_none() {
+        tabs.push((Tab::Code, k!(code.title)));
+    }
+    let manage = may(&m, Capability::Manage);
+    if manage && m.deleted_at.is_none() {
+        tabs.push((Tab::Rules, k!(rules.tab)));
+    }
+    if manage || app().has_role(&[SystemRole::Auditor]) {
+        tabs.push((Tab::Who, k!(rules.who_tab)));
+    }
+    // The panel of another secret may not have the part that was open.
+    if !tabs.iter().any(|(t, _)| *t == at.get_untracked()) {
+        at.set(Tab::Details);
+    }
     let restore = move || {
         job.run(
             move || async move {
@@ -120,17 +143,6 @@ fn details(
             },
         );
     };
-    let remove = Callback::new(move |()| {
-        job.run(
-            move || async move { api::delete(&path.get_value()).await },
-            move |()| {
-                removing.set(false);
-                app().say(true, k!(secret_removed));
-                updated.run(());
-                close.run(());
-            },
-        );
-    });
     view! {
         <header class="panel-head">
             <h2>{secret_name(&m.name)}</h2>
@@ -146,9 +158,12 @@ fn details(
             {notice("warn", t!(secret_is_removed))}
             {icon_text("btn", Icon::Rotate, k!(restore), restore)}
         })}
-        {pick}
-        {move || in_code.get().then(|| meta.with_value(|m| view! { {use_in_code::section(m)} {readers::section(m)} }))}
-        <div class="panel-part" hidden=move || in_code.get()>
+        {segmented(k!(code.tab_what), at, tabs)}
+        {move || (at.get() == Tab::Code).then(|| meta.with_value(|m| view! { {use_in_code::section(m)} {readers::section(m)} }))}
+        {move || (at.get() == Tab::Versions).then(|| meta.with_value(|m| secret_versions::section(m, versions, updated)))}
+        {move || (at.get() == Tab::Rules).then(|| meta.with_value(|m| secret_rules::section(&m.id, updated)))}
+        {move || (at.get() == Tab::Who).then(|| meta.with_value(|m| secret_who::section(&m.id)))}
+        <div class="panel-part" hidden=move || at.get() != Tab::Details>
         {m.deleted_at.is_none().then(|| view! { <section><h3>{t!(values)}</h3>{reveal::fields(&m)}</section> })}
         <section>
             <h3>{t!(facts)}</h3>
@@ -160,21 +175,7 @@ fn details(
             </dl>
         </section>
         {on(Part::Rotation).then(|| rotation(&m, rotating, updated, log))}
-        <section>
-            <h3>{t!(versions)}</h3>
-            {show(versions, |list| view! {
-                <ol class="versions">
-                    {list.into_iter().map(|v| view! {
-                        <li>
-                            <b>{move || fill(tx().version_n, &[("n", &v.version.to_string())])}</b>
-                            <span>{when(v.created_at)}" "{move || labels::author(&v.created_by)}</span>
-                            {v.stages.into_iter().map(|s| view! { <code class="stage">{s}</code> }).collect_view()}
-                        </li>
-                    }).collect_view()}
-                </ol>
-            })}
-        </section>
-        {move || (!removing.get()).then(|| job.error_line())}
+        {job.error_line()}
         {(write && m.deleted_at.is_none()).then(|| view! {
             <footer class="panel-end">
                 {icon_text("btn", Icon::Edit, k!(edit), move || editing.set(true))}
@@ -185,8 +186,10 @@ fn details(
         {move || editing.get().then(|| secret_edit::editor(Some(meta.get_value()), String::new(),
             Callback::new(move |()| editing.set(false)),
             Callback::new(move |_| { editing.set(false); updated.run(()); })))}
-        {move || removing.get().then(|| confirm(k!(secret_remove_title), k!(secret_remove_text), k!(remove), job,
-            Callback::new(move |()| removing.set(false)), remove))}
+        {move || removing.get().then(|| secret_delete::dialog_for(path.get_value(),
+            meta.with_value(|m| m.revision),
+            Callback::new(move |()| removing.set(false)),
+            Callback::new(move |()| { removing.set(false); updated.run(()); close.run(()); })))}
         {move || (on(Part::Rotation) && rotating.get()).then(|| rotation_edit::dialog_for(meta.get_value(),
             Callback::new(move |()| rotating.set(false)), updated))}
     }
