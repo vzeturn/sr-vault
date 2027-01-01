@@ -158,12 +158,12 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/secrets/{id}/versions` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `POST /api/v1/secrets/{id}/versions/{version}/current` | every person | no | Asks `write` on this one secret, then always the fresh code (in the handler, so a wrong role is refused first). Moves AWSCURRENT, so the programs get another value. | `sl2_an_old_version_is_used_again_only_with_a_fresh_code` |
 | `POST /api/v1/secrets/{id}/versions/{version}/labels` | every person | no | Asks `write` on this one secret. Own labels only; a critical secret asks for the fresh code. | `sl4_a_wrong_role_changes_no_label` |
-| `GET /api/v1/secrets/{id}/rules` | every person | no | Asks `manage` on this one secret. A role gives nothing here. | `wr1_the_rules_are_for_managers` |
-| `PUT /api/v1/secrets/{id}/rules` | every person | yes | Asks `manage` on this one secret. A rule only takes away from the grants. | `wr1_the_rules_are_for_managers` |
-| `DELETE /api/v1/secrets/{id}/rules` | every person | yes | Asks `manage` on this one secret. Removing gives back no more than the grants say. | `wr1_the_rules_are_for_managers` |
-| `POST /api/v1/secrets/{id}/rules/check` | every person | no | Asks `manage` on this one secret, then reads the text. Stores nothing. | `wr1_the_rules_are_for_managers` |
-| `GET /api/v1/secrets/{id}/who` | every person | no | Asks `manage` on this one secret, or the auditor. An administrator without that right learns nothing. | `wr2_who_has_rights_is_told_to_managers_and_the_auditor` |
-| `GET /api/v1/secrets/{id}/who/export` | every person | no | The same answer as a file, asked the same way. | `wr2_who_has_rights_is_told_to_managers_and_the_auditor` |
+| `GET /api/v1/secrets/{id}/rules` | every person | no | Asks `manage` on this one secret. A role gives nothing here. | `ru4_the_rules_are_for_managers_with_a_fresh_code` |
+| `PUT /api/v1/secrets/{id}/rules` | every person | yes | Asks `manage` on this one secret. A rule only takes away from the grants. | `ru4_the_rules_are_for_managers_with_a_fresh_code` |
+| `DELETE /api/v1/secrets/{id}/rules` | every person | yes | Asks `manage` on this one secret. Removing gives back no more than the grants say. | `ru4_the_rules_are_for_managers_with_a_fresh_code` |
+| `POST /api/v1/secrets/{id}/rules/check` | every person | no | Asks `manage` on this one secret, then reads the text. Stores nothing. | `ru4_the_rules_are_for_managers_with_a_fresh_code` |
+| `GET /api/v1/secrets/{id}/who` | every person | no | Asks `manage` on this one secret, or the auditor. An administrator without that right learns nothing. | `wh6_who_has_rights_is_told_to_managers_and_the_auditor` |
+| `GET /api/v1/secrets/{id}/who/export` | every person | no | The same answer as a file, asked the same way. | `wh6_who_has_rights_is_told_to_managers_and_the_auditor` |
 | `GET /api/v1/secrets/{id}/sample` | every person | no | The core asks the grants of the person for the folder. Holds names and the address, never a value. | `only_who_may_see_the_secret_gets_the_code_and_no_value_counts_as_read` |
 | `GET /api/v1/secrets/{id}/uses` | every person | no | Asks `manage` on this one secret. Shows its readers, their sign-ins and their reads and refusals here. An application with a right on a folder signs in for its other secrets too: that sign-in shows, their names do not. | `who_manages_a_secret_sees_its_applications_and_no_others` |
 | `POST /api/v1/secrets/{id}/versions` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |

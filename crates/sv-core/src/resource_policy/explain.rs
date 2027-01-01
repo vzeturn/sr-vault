@@ -3,6 +3,17 @@ use super::{ACTIONS, Condition, DateOp, Json, Key, Policy, statement};
 use sv_types::{RuleCondition, RuleFinding, RuleStatement, TimeMs};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+/// The refusals that name only the part of the text.
+const PARTS: [&str; 7] = [
+    "the policy",
+    "a statement",
+    "Condition",
+    "a condition",
+    "Principal",
+    "Action",
+    "Resource",
+];
+
 impl Policy {
     /// What the statements say, in their order.
     pub fn statements(&self) -> Vec<RuleStatement> {
@@ -26,8 +37,14 @@ impl Policy {
     /// Nothing when the text is accepted.
     pub fn finding(text: &str) -> Option<RuleFinding> {
         let why = Self::parse(text).err()?;
+        // The reader of a text is also told what is wrong with a part, not only its name.
+        let message = if PARTS.contains(&why) {
+            format!("{why} is empty or of the wrong form")
+        } else {
+            why.to_owned()
+        };
         let mut found = RuleFinding {
-            message: why.to_owned(),
+            message,
             statement: None,
             line: None,
             column: None,

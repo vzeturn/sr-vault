@@ -510,6 +510,7 @@ impl Store {
                         self.rotation_routes(i, verb, what, json, now)
                     }
                     (Post, ["reveal"]) => self.reveal(i, &body(json)?, now),
+                    (_, ["rules" | "who", ..]) => self.rule_routes(i, verb, rest, json, now),
                     _ => Err(MISSING),
                 }
             }

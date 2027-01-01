@@ -42,6 +42,7 @@ pub mod readiness;
 pub mod recovery;
 pub mod review;
 pub mod rotation;
+mod rule_forms;
 pub mod services;
 mod wipe;
 pub use admin::{
@@ -60,6 +61,7 @@ pub use pages::*;
 pub use readiness::*;
 pub use review::*;
 pub use rotation::*;
+pub use rule_forms::*;
 pub use services::*;
 
 tags!(SecretKind {

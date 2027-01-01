@@ -23,6 +23,7 @@ mod ready;
 mod rec;
 mod review;
 mod rot;
+mod rules;
 mod setup;
 mod start;
 mod texts;
@@ -47,6 +48,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             rec::ALL,
             review::ALL,
             rot::ALL,
+            rules::ALL,
             setup::ALL,
             start::ALL,
         ]

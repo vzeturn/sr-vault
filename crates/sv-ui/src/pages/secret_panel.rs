@@ -7,8 +7,8 @@ use crate::labels;
 use crate::live::{Place, refresh, watching};
 use crate::logic::{Watch, asked_and_not_ended, change_now, rotation_reason};
 use crate::pages::{
-    changes, readers, reveal, rotation_edit, secret_delete, secret_edit, secret_versions,
-    use_in_code,
+    changes, readers, reveal, rotation_edit, secret_delete, secret_edit, secret_rules,
+    secret_versions, secret_who, use_in_code,
 };
 use crate::parts::{Part, on};
 use crate::route::Route;
@@ -26,6 +26,8 @@ enum Tab {
     Details,
     Versions,
     Code,
+    Rules,
+    Who,
 }
 
 pub fn panel(id: String, folder: String, changed: Callback<()>) -> impl IntoView {
@@ -118,7 +120,16 @@ fn details(
     ];
     if on(Part::Samples) && m.deleted_at.is_none() {
         tabs.push((Tab::Code, k!(code.title)));
-    } else if at.get_untracked() == Tab::Code {
+    }
+    let manage = may(&m, Capability::Manage);
+    if manage && m.deleted_at.is_none() {
+        tabs.push((Tab::Rules, k!(rules.tab)));
+    }
+    if manage || app().has_role(&[SystemRole::Auditor]) {
+        tabs.push((Tab::Who, k!(rules.who_tab)));
+    }
+    // The panel of another secret may not have the part that was open.
+    if !tabs.iter().any(|(t, _)| *t == at.get_untracked()) {
         at.set(Tab::Details);
     }
     let restore = move || {
@@ -150,6 +161,8 @@ fn details(
         {segmented(k!(code.tab_what), at, tabs)}
         {move || (at.get() == Tab::Code).then(|| meta.with_value(|m| view! { {use_in_code::section(m)} {readers::section(m)} }))}
         {move || (at.get() == Tab::Versions).then(|| meta.with_value(|m| secret_versions::section(m, versions, updated)))}
+        {move || (at.get() == Tab::Rules).then(|| meta.with_value(|m| secret_rules::section(&m.id)))}
+        {move || (at.get() == Tab::Who).then(|| meta.with_value(|m| secret_who::section(&m.id)))}
         <div class="panel-part" hidden=move || at.get() != Tab::Details>
         {m.deleted_at.is_none().then(|| view! { <section><h3>{t!(values)}</h3>{reveal::fields(&m)}</section> })}
         <section>
