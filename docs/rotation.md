@@ -218,9 +218,12 @@ docker cp "$dir/." sv-rot-ad-1:/setup
 docker start sv-rot-ad-1
 until docker logs sv-rot-ad-1 2>&1 | grep -q "SETUP DONE"; do sleep 5; done
 export SV_AD_ADDR="$(docker port sv-rot-ad-1 636/tcp)"
-until openssl s_client -connect "$SV_AD_ADDR" </dev/null >/dev/null 2>&1; do sleep 1; done
-export SV_AD_FINGERPRINT="$(openssl s_client -connect "$SV_AD_ADDR" </dev/null 2>/dev/null \
-  | openssl x509 -fingerprint -sha256 -noout | cut -d= -f2)"
+# The exit code of s_client differs between OpenSSL and LibreSSL: wait for the fingerprint itself.
+until SV_AD_FINGERPRINT="$(openssl s_client -connect "$SV_AD_ADDR" </dev/null 2>/dev/null \
+  | openssl x509 -fingerprint -sha256 -noout 2>/dev/null | cut -d= -f2)"; [ -n "$SV_AD_FINGERPRINT" ]; do
+  sleep 1
+done
+export SV_AD_FINGERPRINT
 export SV_AD_LOGINS="$dir/logins.txt" SV_AD_CONTAINER=sv-rot-ad-1
 cargo run -p sv-rotate --example real_ad --locked
 docker rm -f -v sv-rot-ad-1
