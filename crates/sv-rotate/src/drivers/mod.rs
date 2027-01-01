@@ -5,7 +5,7 @@ mod ad_conn;
 mod ad_rules;
 pub mod linux;
 mod linux_rules;
-mod linux_ssh;
+pub(crate) mod linux_ssh;
 pub mod mssql;
 mod mssql_sql;
 pub mod mysql;

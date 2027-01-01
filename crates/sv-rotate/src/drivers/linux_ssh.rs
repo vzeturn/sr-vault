@@ -309,6 +309,58 @@ impl Session {
         }
     }
 
+    /// The same with a key instead of a password, for [`crate::sftp`].
+    pub(crate) async fn signed_in_with_key(
+        target: &Target,
+        user: &str,
+        key: russh::keys::PrivateKey,
+        limit: Duration,
+    ) -> Result<Self, DriverError> {
+        let mut session = open(target, Some(pins_for(target)?), limit).await?;
+        let key = russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), None);
+        let answer =
+            tokio::time::timeout(limit, session.handle.authenticate_publickey(user, key)).await;
+        let failed = match answer {
+            Ok(Ok(AuthResult::Success)) => return Ok(session),
+            Ok(Ok(AuthResult::Failure { .. })) => {
+                DriverError::refused("key_rejected", "the server refused the key of the vault")
+            }
+            Ok(Err(e)) => lost(&e),
+            Err(_) => DriverError::unreachable("the sign-in ran out of time"),
+        };
+        session.close().await;
+        Err(failed)
+    }
+
+    /// A channel that speaks the named subsystem of the server.
+    pub(crate) async fn subsystem(
+        &self,
+        name: &str,
+        limit: Duration,
+    ) -> Result<russh::ChannelStream<client::Msg>, DriverError> {
+        let start = async {
+            let mut channel = self.handle.channel_open_session().await?;
+            channel.request_subsystem(true, name).await?;
+            while let Some(message) = channel.wait().await {
+                match message {
+                    ChannelMsg::Success => return Ok(Some(channel.into_stream())),
+                    ChannelMsg::Failure => break,
+                    _ => {}
+                }
+            }
+            Ok::<_, russh::Error>(None)
+        };
+        match tokio::time::timeout(limit, start).await {
+            Ok(Ok(Some(stream))) => Ok(stream),
+            Ok(Ok(None)) => Err(DriverError::refused(
+                "subsystem_refused",
+                "the server does not offer SFTP to this account",
+            )),
+            Ok(Err(e)) => Err(lost(&e)),
+            Err(_) => Err(DriverError::unreachable("the server did not answer in time")),
+        }
+    }
+
     /// Protocol and cipher of this connection.
     pub(crate) fn encryption(&self) -> Option<String> {
         lock(&self.seen).cipher.clone()
