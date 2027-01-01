@@ -317,6 +317,22 @@ pub fn all(vault: &Vault) -> Result<Vec<Known>, Fail> {
     }
 }
 
+/// The account with the groups of its last sign-in, for the list of who has a right. True: they are not known.
+#[must_use]
+pub fn last_seen_actor(k: &Known) -> (Actor, bool) {
+    let mut a = identity::nobody();
+    a.id.clone_from(&k.id);
+    a.display.clone_from(&k.display);
+    a.method = Some(k.method);
+    let groups = k.groups.clone().unwrap_or_default();
+    if k.id.starts_with("saml:") {
+        a.saml_groups = groups;
+    } else if !k.id.starts_with(LOCAL) {
+        a.ldap_groups = groups;
+    }
+    (a, k.groups.is_none())
+}
+
 /// The one person that a typed text means: an identity, or a login name that only one account has.
 pub fn find(vault: &Vault, text: &str) -> Result<Known, Fail> {
     let text = text.trim();

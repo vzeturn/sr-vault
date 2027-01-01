@@ -80,9 +80,14 @@ fn suffix(id: &str) -> &str {
 pub fn arn(call: &Call, name: &str, id: &str) -> String {
     let region = call.region;
     format!(
-        "arn:aws:secretsmanager:{region}:000000000000:secret:{name}-{}",
-        suffix(id)
+        "arn:aws:secretsmanager:{region}:000000000000:secret:{}",
+        arn_end(name, id)
     )
+}
+
+/// The end of an ARN after ":secret:", which is the same in every region.
+pub(crate) fn arn_end(name: &str, id: &str) -> String {
+    format!("{name}-{}", suffix(id))
 }
 
 /// Name and suffix of a complete ARN. None: a plain name.

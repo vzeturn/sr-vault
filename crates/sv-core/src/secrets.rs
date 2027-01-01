@@ -88,10 +88,12 @@ impl SecretRec {
                 updated_at: self.updated_at,
                 expires_at: self.expires_at,
                 deleted_at: self.deleted_at,
+                purge_at: self.deleted_at.and(self.aws.recover_until),
                 require_reason: self.require_reason,
                 require_approval: self.require_approval,
                 rotation: self.rotation.clone(),
                 allowed: allowed.into_iter().collect(),
+                revision: self.revision,
             },
         }
     }

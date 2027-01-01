@@ -41,11 +41,13 @@ pub mod control;
 pub mod dashboard;
 pub mod expression;
 pub mod microsoft;
+mod pages;
 pub mod password;
 pub mod readiness;
 pub mod recovery;
 pub mod review;
 pub mod rotation;
+mod rule_forms;
 pub mod services;
 pub mod watch;
 mod wipe;
@@ -65,9 +67,11 @@ pub use config_change::*;
 pub use control::*;
 pub use dashboard::*;
 pub use microsoft::*;
+pub use pages::*;
 pub use readiness::*;
 pub use review::*;
 pub use rotation::*;
+pub use rule_forms::*;
 pub use services::*;
 pub use watch::*;
 
@@ -238,11 +242,17 @@ dto!(
         updated_at: TimeMs,
         expires_at: Option<TimeMs>,
         deleted_at: Option<TimeMs>,
+        /// A deleted secret with a waiting time: from then on it is removed for good.
+        #[serde(default)]
+        purge_at: Option<TimeMs>,
         require_reason: bool,
         require_approval: bool,
         rotation: Option<RotationSummary>,
         /// What the caller may do with this secret.
         allowed: Vec<Capability>,
+        /// The revision that was read. A change names it in If-Match.
+        #[serde(default)]
+        revision: u64,
     }
 );
 shut_dto!(

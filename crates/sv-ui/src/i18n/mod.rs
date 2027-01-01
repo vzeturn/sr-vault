@@ -18,6 +18,7 @@ mod code;
 mod ctl;
 mod dev;
 mod help;
+mod life;
 mod live;
 mod machine;
 mod ms;
@@ -28,6 +29,7 @@ mod rec;
 mod req;
 mod review;
 mod rot;
+mod rules;
 mod setup;
 mod start;
 mod texts;
@@ -47,6 +49,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             dev::ALL,
             ctl::ALL,
             help::ALL,
+            life::ALL,
             live::ALL,
             machine::ALL,
             ms::ALL,
@@ -58,6 +61,7 @@ pub fn all_texts() -> &'static [(&'static str, &'static str, &'static str)] {
             chg::ALL,
             review::ALL,
             rot::ALL,
+            rules::ALL,
             setup::ALL,
             start::ALL,
             watch::ALL,

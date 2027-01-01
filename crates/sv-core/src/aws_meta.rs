@@ -63,17 +63,35 @@ impl AwsMeta {
             return false;
         };
         Policy::parse(text).map_or(true, |p| {
+            let own: Vec<&str> = pinned(&self.policy_machines, &actor.id).collect();
             names_of(&self.policy_machines, actor).any(|machine| {
-                p.denies(&Ask {
+                let ask = Ask {
                     action,
                     machine,
                     source_ip,
                     stages,
                     tags: &rec.tags,
                     now,
-                })
+                };
+                p.denies_held(&ask, &own)
             })
         })
+    }
+
+    /// What the policy could keep this machine from: `Some(true)` whatever the request is, `Some(false)` under
+    /// conditions. People are never kept from anything.
+    pub(crate) fn keeps(&self, actor: &Actor, action: &str) -> Option<bool> {
+        if actor.kind != ActorKind::Machine {
+            return None;
+        }
+        let text = self.policy.as_ref()?;
+        let Ok(p) = Policy::parse(text) else {
+            return Some(true);
+        };
+        let own: Vec<&str> = pinned(&self.policy_machines, &actor.id).collect();
+        names_of(&self.policy_machines, actor)
+            .filter_map(|machine| p.keeps(action, machine, &own))
+            .max()
     }
 }
 
@@ -83,8 +101,13 @@ fn names_of<'a>(
     saved: &'a BTreeMap<String, String>,
     actor: &'a Actor,
 ) -> impl Iterator<Item = &'a str> {
-    let pinned = saved.iter().filter(|(_, id)| **id == actor.id);
-    std::iter::once(actor.display.as_str()).chain(pinned.map(|(name, _)| name.as_str()))
+    std::iter::once(actor.display.as_str()).chain(pinned(saved, &actor.id))
+}
+
+/// The names that were saved with this id.
+fn pinned<'a>(saved: &'a BTreeMap<String, String>, id: &'a str) -> impl Iterator<Item = &'a str> {
+    let found = saved.iter().filter(move |(_, saved)| *saved == id);
+    found.map(|(name, _)| name.as_str())
 }
 
 impl Tx<'_> {
@@ -184,6 +207,18 @@ impl Vault {
         policy: Option<String>,
         machines: BTreeMap<String, String>,
     ) -> Result<Secret> {
+        self.set_resource_policy_at(ctx, id, policy, machines, None)
+    }
+
+    /// The same, refused when somebody else changed the secret since `expected`.
+    pub fn set_resource_policy_at(
+        &self,
+        ctx: &Context,
+        id: &str,
+        policy: Option<String>,
+        machines: BTreeMap<String, String>,
+        expected: Option<u64>,
+    ) -> Result<Secret> {
         if let Some(text) = &policy {
             let parsed = Policy::parse(text).map_err(Error::Invalid)?;
             let locked = ["PutResourcePolicy", "DeleteResourcePolicy"]
@@ -202,6 +237,7 @@ impl Vault {
             let (id, old) = tx.secret_for(&ctx, &target, &[Capability::Manage], action)?;
             tx.writable()?;
             live(&old)?;
+            crate::secrets::check_revision(&old, expected)?;
             if policy.is_some() {
                 tx.raise(store::WITH_POLICY)?;
             }
@@ -231,12 +267,24 @@ impl Vault {
 
     /// Delete with a recovery window of 7 to 30 days. `manage`.
     pub fn delete_secret_within(&self, ctx: &Context, id: &str, days: u32) -> Result<Secret> {
+        self.delete_within(ctx, id, days, None)
+    }
+
+    /// The same, refused when somebody else changed the secret since `expected`.
+    pub fn delete_within(
+        &self,
+        ctx: &Context,
+        id: &str,
+        days: u32,
+        expected: Option<u64>,
+    ) -> Result<Secret> {
         if !(7..=30).contains(&days) {
-            return Err(Error::Invalid("the recovery window is 7 to 30 days"));
+            return Err(Error::Invalid("The waiting time is 7 to 30 days."));
         }
         let action = "secret.delete";
         self.manage(ctx, id, Capability::Manage, action, move |rec, now| {
             live(rec)?;
+            crate::secrets::check_revision(rec, expected)?;
             rec.deleted_at = Some(now);
             rec.aws.recover_until = Some(now + TimeMs::from(days) * DAY_MS);
             Ok(())

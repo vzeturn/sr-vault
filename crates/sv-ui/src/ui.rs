@@ -458,12 +458,26 @@ pub fn confirm(
     close: Callback<()>,
     act: Callback<()>,
 ) -> impl IntoView {
+    confirm_with(title, text, Vec::new(), yes, job, close, act)
+}
+
+/// The same, with the sentences that hold only for this case.
+pub fn confirm_with(
+    title: L,
+    text: L,
+    more: Vec<L>,
+    yes: L,
+    job: Job,
+    close: Callback<()>,
+    act: Callback<()>,
+) -> impl IntoView {
     dialog(
         title,
         "narrow",
         close,
         view! {
             <p>{t(text)}</p>
+            {more.into_iter().map(|m| view! { <p>{t(m)}</p> }).collect_view()}
             {job.error_line()}
             <footer>
                 {button("btn", k!(cancel), move || close.run(()))}
