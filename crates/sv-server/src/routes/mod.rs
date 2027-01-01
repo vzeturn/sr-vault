@@ -16,9 +16,11 @@ pub mod auth;
 pub mod backup;
 pub mod brand;
 pub mod dashboard;
+mod directory_check;
 pub mod grants;
 pub mod machines;
 pub mod microsoft;
+mod outside;
 pub mod persons;
 pub mod recovery;
 pub mod reviews;
@@ -216,7 +218,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 25] {
+fn tables() -> [&'static [Route]; 27] {
     [
         system::ROUTES,
         setup::ROUTES,
@@ -243,6 +245,8 @@ fn tables() -> [&'static [Route]; 25] {
         services::ROUTES,
         rotation::ROUTES,
         crate::aws::ROUTES,
+        outside::ROUTES,
+        directory_check::ROUTES,
     ]
 }
 

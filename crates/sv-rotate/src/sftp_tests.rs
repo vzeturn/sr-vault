@@ -110,7 +110,10 @@ impl server::Handler for Fake {
         let name = String::from_utf8_lossy(handle.as_bytes()).into_owned();
         let file = files.held.get(&name).ok_or(StatusCode::NoSuchFile)?;
         let at = usize::try_from(offset).map_err(|_| StatusCode::Failure)?;
-        let rest = file.get(at..).filter(|r| !r.is_empty()).ok_or(StatusCode::Eof)?;
+        let rest = file
+            .get(at..)
+            .filter(|r| !r.is_empty())
+            .ok_or(StatusCode::Eof)?;
         let data = rest.iter().take(len as usize).copied().collect();
         Ok(Data { id, data })
     }
@@ -188,7 +191,11 @@ async fn a_new_file_arrives_whole_and_a_second_time_changes_nothing() {
 #[tokio::test]
 async fn a_name_that_is_taken_is_never_written_over_and_nothing_is_removed() {
     let files: Arc<Mutex<Files>> = Arc::default();
-    files.lock().unwrap().held.insert("in/a".into(), b"old".to_vec());
+    files
+        .lock()
+        .unwrap()
+        .held
+        .insert("in/a".into(), b"old".to_vec());
     let r = remote(Fault::None, &files).await;
     assert_eq!(put(&r, "a", b"new").await.unwrap_err().step, "rename");
     assert_eq!(held(&files, "in/a"), Some(b"old".to_vec()));
@@ -202,7 +209,10 @@ async fn a_symlink_at_the_target_or_at_the_part_is_not_followed() {
     files.lock().unwrap().links = vec!["in/a".into(), "in/b.1.part".into()];
     let r = remote(Fault::None, &files).await;
     assert_eq!(put(&r, "a", b"x").await.unwrap_err().step, "rename");
-    assert_eq!(put(&r, "b", b"x").await.unwrap_err().step, "create the file");
+    assert_eq!(
+        put(&r, "b", b"x").await.unwrap_err().step,
+        "create the file"
+    );
     assert!(files.lock().unwrap().held.is_empty());
 }
 
@@ -217,7 +227,11 @@ async fn names_and_directories_with_dots_are_refused() {
     assert!(!good_directory("a/../b"));
     assert!(good_directory("/upload/vault") && good_directory(""));
     let (ours, _theirs) = tokio::io::duplex(64);
-    assert!(Remote::over(ours, "../x", Duration::from_secs(1)).await.is_err());
+    assert!(
+        Remote::over(ours, "../x", Duration::from_secs(1))
+            .await
+            .is_err()
+    );
 }
 
 /// O5
@@ -255,7 +269,10 @@ async fn the_test_writes_one_kibibyte_under_a_new_name() {
     let files: Arc<Mutex<Files>> = Arc::default();
     let r = remote(Fault::None, &files).await;
     assert_eq!(r.test(5).await, Ok(true));
-    assert_eq!(held(&files, "in/sr-vault-test-5.bin").map(|f| f.len()), Some(1024));
+    assert_eq!(
+        held(&files, "in/sr-vault-test-5.bin").map(|f| f.len()),
+        Some(1024)
+    );
 }
 
 /// O9

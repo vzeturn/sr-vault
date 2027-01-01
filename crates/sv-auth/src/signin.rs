@@ -786,6 +786,11 @@ impl SignIn {
 
     /// For approvals: [`People::same_or_unlinked_person`].
     #[must_use]
+    /// Who has a session now, for the check of the groups in the directory.
+    pub fn open_principals(&self) -> Result<Vec<Principal>, AuthError> {
+        self.parts.sessions.open_principals()
+    }
+
     pub fn people(&self) -> &People {
         &self.parts.people
     }

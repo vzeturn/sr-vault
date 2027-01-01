@@ -206,12 +206,18 @@ impl Remote {
             }
             total += n as u64;
             if total > size {
-                return Err(failed("read back", "the server gives more than was written"));
+                return Err(failed(
+                    "read back",
+                    "the server gives more than was written",
+                ));
             }
             sha.update(buf.get(..n).unwrap_or_default());
         }
         if total != size {
-            return Err(failed("read back", "the server gives less than was written"));
+            return Err(failed(
+                "read back",
+                "the server gives less than was written",
+            ));
         }
         Ok(Some(hex(sha.finish().as_ref())))
     }
@@ -279,7 +285,12 @@ impl Remote {
         within(self.limit, "rename", renamed).await?;
         match self.there(&path).await? {
             Some((found, true)) if found == size => {}
-            _ => return Err(failed("check", "the file on the server is not the one written")),
+            _ => {
+                return Err(failed(
+                    "check",
+                    "the file on the server is not the one written",
+                ));
+            }
         }
         match self.hash_of(&path, size).await? {
             Some(found) if found == sha256 => Ok(true),
@@ -338,7 +349,10 @@ async fn stream_step<T>(
 ) -> Result<T, Failed> {
     match tokio::time::timeout(limit, work).await {
         Ok(Ok(v)) => Ok(v),
-        Ok(Err(_)) => Err(failed("write", "the server did not take the data; is its disk full?")),
+        Ok(Err(_)) => Err(failed(
+            "write",
+            "the server did not take the data; is its disk full?",
+        )),
         Err(_) => Err(failed("write", "the server did not answer in time")),
     }
 }

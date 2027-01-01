@@ -36,6 +36,9 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/reviews/{id}/finish` | owner | yes | Closed. | `a_review_of_every_right` |
 | `PUT /api/v1/settings/reviews` | owner | yes | Closed. | `a_review_of_every_right` |
 | `POST /api/v1/auth/enrol-codes` | owner, administrator | yes | `people::guard`: the code for an owner needs an owner, also when the directory is silent. Otherwise a new second factor would open the account of the owner. | `an_owner_by_group_is_an_owner_for_codes_and_links` |
+| `GET /api/v1/directory-check` | owner, administrator, operator, auditor | no | Reads only: counts and times. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/directory-check` | owner | yes | Owner only: off or 24 hours leaves rights of people who left. | `the_hours_are_checked_and_set_by_the_owner_with_step_up` |
+| `POST /api/v1/directory-check` | owner, administrator | yes | It only takes rights away, never gives one, and never from the last owner. | `the_hours_are_checked_and_set_by_the_owner_with_step_up`, `the_last_owner_is_never_marked` |
 
 ## Which key, issuer and server is trusted
 
@@ -96,6 +99,11 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/backups/{id}/file` | owner, administrator | yes | Weighed. The file is sealed with the shares; the one who has it can read nothing. There is no recipient key and no target that could be changed. | `a_download_needs_a_fresh_second_factor` |
 | `GET /api/v1/settings/backup` | owner, administrator, operator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `PUT /api/v1/settings/backup` | owner, administrator | yes | Weighed. Only on or off, the time and the number kept: no target and no key. What is left is a missing backup, which the dashboard shows and which is on record. | `the_dashboard_counts_and_says_what_it_does_not_know` |
+| `GET /api/v1/outside` | owner, administrator, operator, auditor | no | Reads only; no password and no private key is in the answer. | `the_owner_sets_the_target_and_no_secret_comes_back` |
+| `PUT /api/v1/outside` | owner | yes | Owner only: it says where every backup and every audit record goes. | `the_owner_sets_the_target_and_no_secret_comes_back` |
+| `POST /api/v1/outside/host-key` | owner | yes | Owner only: it opens a connection to a server that is typed in. Nothing is sent but the greeting. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/outside/key` | owner | yes | Owner only: it replaces the key of the vault for that server. | `no_route_opens_for_a_wrong_role` |
+| `POST /api/v1/outside/test` | owner | yes | Owner only: it writes one file of 1 KiB to the server that the owner set. | `bad_places_and_the_vault_itself_are_refused` |
 | `GET /api/v1/restore` | everybody | no | Reads only: how far a restore is. | `a_restore_over_a_vault_in_use_waits_for_the_shares` |
 | `POST /api/v1/restore` | owner | yes | Closed: an old state would bring old rights back. | `reader_one_owner_alone_does_not_replace_the_vault_with_a_foreign_one` |
 | `DELETE /api/v1/restore` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |

@@ -30,5 +30,8 @@ fn a_part_verifies_holds_its_records_and_does_not_count_as_exported() {
     let all = v.audit_export_part(&sys(), 0, through, &mut whole).unwrap();
     assert_eq!(all.first_seq, 1);
     assert!(verify_archive(&mut whole.as_slice(), &all.public_key).is_ok());
-    assert!(v.audit_export_part(&sys(), head + 9, head, &mut whole).is_err());
+    assert!(
+        v.audit_export_part(&sys(), head + 9, head, &mut whole)
+            .is_err()
+    );
 }

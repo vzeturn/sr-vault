@@ -357,7 +357,9 @@ impl Session {
                 "the server does not offer SFTP to this account",
             )),
             Ok(Err(e)) => Err(lost(&e)),
-            Err(_) => Err(DriverError::unreachable("the server did not answer in time")),
+            Err(_) => Err(DriverError::unreachable(
+                "the server did not answer in time",
+            )),
         }
     }
 

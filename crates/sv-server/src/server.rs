@@ -67,6 +67,11 @@ pub async fn serve(app: Arc<App>) -> Result<Running, StartError> {
         )),
         tokio::spawn(syslog::run(Arc::clone(&app), stopped.clone())),
         tokio::spawn(schedule::run(Arc::clone(&app), stopped.clone())),
+        tokio::spawn(crate::outside::run(Arc::clone(&app), stopped.clone())),
+        tokio::spawn(crate::directory_check::run(
+            Arc::clone(&app),
+            stopped.clone(),
+        )),
         tokio::spawn(crate::services::work::run(
             Arc::clone(&app),
             stopped.clone(),

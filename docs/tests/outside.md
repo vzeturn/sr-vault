@@ -14,14 +14,14 @@ Listed before the code.
 - O9 a new key has its public line
 - O10 without a confirmed host key nobody signs in
 
-## Server (sv-server, outside_tests.rs)
+## Server (sv-server, tests/it/outside.rs)
 - S1 only the owner, with step-up, sets the target; secrets are never returned
 - S2 "../", control characters and the vault itself as host are refused
 - S3 backups not yet copied go oldest first; a failure keeps the local backup, waits longer each time (at most a day); warning after two
 - S4 the archive of a month holds its records, verifies, and does not move what counts as exported
 - S5 months are closed in order; a month is sent once
 
-## Groups (sv-server, directory_tests.rs; fake directory)
+## Groups (sv-server, tests/it/directory_check.rs; fake directory)
 - G1 gone or disabled: sessions and tokens end, account marked, group rights end
 - G2 fewer groups: rights shrink at once; more groups: recorded only
 - G3 directory away, an answer of another person, nobody with a group, more than half gone: nothing changes, one warning
