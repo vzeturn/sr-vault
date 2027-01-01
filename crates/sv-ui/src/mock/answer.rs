@@ -287,6 +287,17 @@ impl Store {
             }
             (Post, ["tls", "import"]) => self.imported(now),
             (_, ["tls", "acme"]) => self.acme(verb, json, now),
+            (Get, ["audit", "check"]) => ok(&ChainCheckState {
+                last: Some(self.chain_check()),
+                stale: false,
+            }),
+            (Get, ["separation"]) => ok(&self.separation()),
+            (Get, ["drills"]) => ok(&self.drills()),
+            (Post, ["drills"]) => {
+                self.restore = Some(0);
+                ok(&self.restore_state())
+            }
+            (Put, ["settings", "drill"]) => ok(&DrillSettings { every_days: 90 }),
             (Get, ["backups"]) => ok(&self.backups),
             (Post, ["backup"]) => {
                 let id = format!("b-{}", self.number() % 100_000);

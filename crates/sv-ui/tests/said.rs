@@ -97,7 +97,11 @@ fn every_reason_of_the_server_is_translated() {
     let mut files = vec![];
     let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sv-server/src");
     sources(&server, &mut files);
-    let known: Vec<String> = SENTENCES.iter().map(|(en, _)| without_names(en)).collect();
+    let known: Vec<String> = SENTENCES
+        .iter()
+        .chain(sv_ui::said_controls::MORE)
+        .map(|(en, _)| without_names(en))
+        .collect();
     let all: Vec<String> = files
         .iter()
         .flat_map(|f| sentences(&std::fs::read_to_string(f).unwrap()))

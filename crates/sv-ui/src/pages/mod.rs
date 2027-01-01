@@ -6,6 +6,7 @@ pub mod audit;
 pub mod backup;
 pub mod branding;
 pub mod changes;
+pub mod controls;
 pub mod dashboard;
 pub mod guide;
 pub mod guide_sign_in;

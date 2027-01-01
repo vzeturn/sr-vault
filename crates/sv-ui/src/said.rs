@@ -9,7 +9,7 @@ pub fn said(lang: Lang, text: &str) -> Option<String> {
 }
 
 fn one(lang: Lang, line: &str) -> Option<String> {
-    SENTENCES.iter().find_map(|(en, vi)| {
+    crate::said_controls::all().find_map(|(en, vi)| {
         let parts = parts(en, line)?;
         Some(match lang {
             Lang::En => line.to_owned(),
