@@ -38,6 +38,7 @@ pub mod admin;
 pub mod microsoft;
 pub mod readiness;
 pub mod recovery;
+pub mod review;
 pub mod rotation;
 pub mod services;
 mod wipe;
@@ -54,6 +55,7 @@ pub use admin::{
 };
 pub use microsoft::*;
 pub use readiness::*;
+pub use review::*;
 pub use rotation::*;
 pub use services::*;
 

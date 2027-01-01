@@ -16,6 +16,7 @@ mod machine_identity;
 mod pages;
 mod people;
 mod pg_bench;
+mod reviews;
 mod rights;
 mod rotation;
 mod rotation_again;

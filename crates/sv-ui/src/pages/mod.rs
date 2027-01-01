@@ -21,6 +21,7 @@ pub mod readiness;
 pub mod recovery;
 pub mod restore;
 pub mod reveal;
+pub mod reviews;
 pub mod rotation;
 pub mod rotation_edit;
 pub mod saml;

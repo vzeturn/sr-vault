@@ -196,9 +196,16 @@ impl Store {
             (_, ["secrets", rest @ ..]) => self.secret_routes(verb, rest, query, json, now),
             (_, ["approvals", rest @ ..]) => self.approval_routes(verb, rest, json, now),
             (_, ["audit", rest @ ..]) => self.audit_routes(verb, rest, query, now),
-            (_, ["settings", rest @ ..]) => self.setting_routes(verb, rest, json, now),
             (_, ["machines", rest @ ..]) => self.machine_routes(verb, rest, json, now),
             (_, ["services", rest @ ..]) => self.service_routes(verb, rest, json, now),
+            (_, ["reviews", rest @ ..]) => self.review_routes(verb, rest, json, now),
+            (Put, ["settings", "reviews"]) => {
+                self.stepped_up(now)?;
+                let s: ReviewSettings = body(json)?;
+                self.review_days = s.every_days;
+                ok(&s)
+            }
+            (_, ["settings", rest @ ..]) => self.setting_routes(verb, rest, json, now),
             (Get, ["grants"]) => page(&self.grants),
             (Post | Put, ["grants", rest @ ..]) => {
                 let id = rest.first().map_or_else(
