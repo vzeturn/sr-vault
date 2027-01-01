@@ -118,8 +118,19 @@ fn attack_protected_accounts_are_never_changed() {
         .account("low", 999);
     assert_eq!(s.first("low"), Some("privileged_account"));
     for group in [
-        "sudo", "wheel", "admin", "root", "docker", "lxd", "incus", "incus-admin", "libvirt", "disk",
-        "kmem", "shadow", "staff",
+        "sudo",
+        "wheel",
+        "admin",
+        "root",
+        "docker",
+        "lxd",
+        "incus",
+        "incus-admin",
+        "libvirt",
+        "disk",
+        "kmem",
+        "shadow",
+        "staff",
     ] {
         let s = Server::new().set("names", 0, &format!("app {group}\n"));
         assert_eq!(s.first("app"), Some("privileged_account"), "{group}");

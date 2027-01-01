@@ -10,8 +10,19 @@ const NOBODY: [u64; 2] = [65_534, 65_535];
 /// Groups whose members are root in all but name: by sudo, by a container or machine with the disk of
 /// the host, by the raw disk or memory, or by reading the password hashes.
 const POWERFUL: [&str; 13] = [
-    "sudo", "wheel", "admin", "root", "docker", "lxd", "incus", "incus-admin", "libvirt", "disk",
-    "kmem", "shadow", "staff",
+    "sudo",
+    "wheel",
+    "admin",
+    "root",
+    "docker",
+    "lxd",
+    "incus",
+    "incus-admin",
+    "libvirt",
+    "disk",
+    "kmem",
+    "shadow",
+    "staff",
 ];
 const MAX_NAME: usize = 32;
 
@@ -274,7 +285,8 @@ fn account_facts(
     // Two names of one user id are one account for the server: the rights of the other one count too.
     let shared = passwd.lines().any(|line| {
         let mut field = line.split(':');
-        field.next() != Some(account) && field.nth(1).and_then(|v| v.parse().ok()) == Some(entry.uid)
+        field.next() != Some(account)
+            && field.nth(1).and_then(|v| v.parse().ok()) == Some(entry.uid)
     });
     if shared {
         out.privileged("another account has the same user id");
