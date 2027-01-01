@@ -179,6 +179,14 @@ fn index(
     for (label, value) in facts {
         out.push_str(&format!("<p>{label}: {}</p>\n", escape(&value)));
     }
+    // What the vault no longer has, or never had, is said and not left to be guessed.
+    let first = app.vault.audit_since(&Context::system("evidence"), 0, 1)?;
+    if let Some(first) = first.first() {
+        out.push_str(&format!("<p>{}: {}</p>\n", w.oldest(), utc(first.time)));
+        if period.from < first.time {
+            out.push_str(&format!("<p><strong>{}</strong></p>\n", w.before_oldest()));
+        }
+    }
     out.push_str(&format!(
         "<table border=\"1\">\n<tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr>\n",
         w.control(),

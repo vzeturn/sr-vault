@@ -58,6 +58,18 @@ impl Words {
             "Days audit records are set to be kept online",
         )
     }
+    pub fn oldest(self) -> &'static str {
+        self.pick(
+            "Bản ghi kiểm toán cũ nhất kho còn giữ",
+            "Oldest audit record the vault still holds",
+        )
+    }
+    pub fn before_oldest(self) -> &'static str {
+        self.pick(
+            "Kỳ này bắt đầu trước bản ghi cũ nhất. Tệp này không cho biết gì về thời gian trước đó.",
+            "The period begins before the oldest record. This file shows nothing of the time before it.",
+        )
+    }
     pub fn control(self) -> &'static str {
         self.pick("Kiểm soát", "Control")
     }

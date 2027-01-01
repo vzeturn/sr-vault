@@ -202,6 +202,8 @@ async fn the_file_opens_with_tar_and_its_list_and_signature_are_right() {
         }
     }
     assert!(files["index.html"].contains("no statement of conformity"));
+    // The vault is younger than the period: the file says so.
+    assert!(files["index.html"].contains("This file shows nothing of the time before it."));
     // A table without data says so in words, what the vault does not know is said too.
     let none = "There is no data for this period.";
     assert!(files["drills.csv"].contains(none));
