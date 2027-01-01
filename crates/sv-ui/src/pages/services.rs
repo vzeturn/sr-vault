@@ -114,15 +114,24 @@ pub fn list() -> impl IntoView {
 }
 
 /// The kinds that ran against a real server, with their usual port and newest tested version.
-const KINDS: [(RotationDriver, &str, &str, &str); 2] = [
+const KINDS: [(RotationDriver, &str, &str, &str); 3] = [
     (RotationDriver::Mssql, "mssql", "1433", "2022"),
     (RotationDriver::Postgres, "postgres", "5432", "17"),
+    // Samba 4.22 is what ran; Windows Server did not.
+    (RotationDriver::ActiveDirectory, "ad", "636", "4.22"),
 ];
 
 /// The rotation account of PostgreSQL. No password is written here: psql asks for it.
 const PG_SCRIPT: &str = "CREATE ROLE sr_rotate WITH LOGIN CREATEROLE;\n\\password sr_rotate\n\
     CREATE ROLE sr_trial WITH LOGIN;\n\\password sr_trial\n\
     -- PostgreSQL 16+:\nGRANT sr_trial, app_login TO sr_rotate WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;";
+
+/// The rotation account of Active Directory: "Reset password" on the users of one unit, nothing else.
+/// PowerShell asks for the passwords. Names and domain are examples.
+const AD_SCRIPT: &str = "New-ADUser sr_rotate -Enabled $true -AccountPassword (Read-Host -AsSecureString)\n\
+    New-ADUser sr_trial -Path \"OU=Apps,DC=example,DC=test\" -Enabled $true \
+    -AccountPassword (Read-Host -AsSecureString)\n\
+    dsacls \"OU=Apps,DC=example,DC=test\" /I:S /G \"EXAMPLE\\sr_rotate:CA;Reset Password;user\"";
 
 fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) -> impl IntoView {
     let first = old.as_ref().and_then(|s| s.instances.first().cloned());
@@ -250,6 +259,10 @@ fn editor(old: Option<Service>, close: Callback<()>, saved: Callback<String>) ->
                 {move || (kind.get() == RotationDriver::Postgres).then(|| view! {
                     <p class="hint">{t!(rot.pg_guide)}</p>
                     {code_block(Signal::derive(|| PG_SCRIPT.to_owned()), false)}
+                })}
+                {move || (kind.get() == RotationDriver::ActiveDirectory).then(|| view! {
+                    <p class="hint">{t!(rot.ad_guide)}</p>
+                    {code_block(Signal::derive(|| AD_SCRIPT.to_owned()), false)}
                 })}
                 {problem(move || (tried.get() && !good()).then_some(k!(host_bad)))}
                 {problem(move || {

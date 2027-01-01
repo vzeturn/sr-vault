@@ -97,6 +97,11 @@ impl TlsTrust {
         })
     }
 
+    /// For a library that does the handshake itself: the same verifier and the name it checks.
+    pub(crate) fn client(&self) -> (Arc<ClientConfig>, ServerName<'static>) {
+        (self.config.clone(), self.name.clone())
+    }
+
     /// Nothing secret was sent when this fails.
     pub async fn connect<S>(&self, stream: S) -> Result<TlsStream<S>, DriverError>
     where
@@ -105,23 +110,25 @@ impl TlsTrust {
         TlsConnector::from(self.config.clone())
             .connect(self.name.clone(), stream)
             .await
-            .map_err(|e| {
-                let tls = e.get_ref().and_then(|e| e.downcast_ref::<TlsError>());
-                match tls {
-                    Some(TlsError::InvalidCertificate(
-                        CertificateError::ApplicationVerificationFailure,
-                    )) => DriverError::refused(
-                        "tls_not_trusted",
-                        "the certificate of the target is not trusted: it does not have the \
-                         pinned fingerprint",
-                    ),
-                    Some(TlsError::InvalidCertificate(c)) => DriverError::refused(
-                        "tls_not_trusted",
-                        format!("the certificate of the target is not trusted: {c}"),
-                    ),
-                    _ => DriverError::unreachable(format!("TLS failed: {e}")),
-                }
-            })
+            .map_err(|e| handshake_error(&e))
+    }
+}
+
+pub(crate) fn handshake_error(e: &std::io::Error) -> DriverError {
+    let tls = e.get_ref().and_then(|e| e.downcast_ref::<TlsError>());
+    match tls {
+        Some(TlsError::InvalidCertificate(CertificateError::ApplicationVerificationFailure)) => {
+            DriverError::refused(
+                "tls_not_trusted",
+                "the certificate of the target is not trusted: it does not have the pinned \
+                 fingerprint",
+            )
+        }
+        Some(TlsError::InvalidCertificate(c)) => DriverError::refused(
+            "tls_not_trusted",
+            format!("the certificate of the target is not trusted: {c}"),
+        ),
+        _ => DriverError::unreachable(format!("TLS failed: {e}")),
     }
 }
 

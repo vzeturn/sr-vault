@@ -4254,6 +4254,7 @@ dependencies = [
  "async-trait",
  "aws-lc-rs",
  "base64 0.22.1",
+ "ldap3",
  "postgres-protocol",
  "rcgen",
  "rustls",
