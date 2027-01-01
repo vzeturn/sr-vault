@@ -63,17 +63,35 @@ impl AwsMeta {
             return false;
         };
         Policy::parse(text).map_or(true, |p| {
+            let own: Vec<&str> = pinned(&self.policy_machines, &actor.id).collect();
             names_of(&self.policy_machines, actor).any(|machine| {
-                p.denies(&Ask {
+                let ask = Ask {
                     action,
                     machine,
                     source_ip,
                     stages,
                     tags: &rec.tags,
                     now,
-                })
+                };
+                p.denies_held(&ask, &own)
             })
         })
+    }
+
+    /// What the policy could keep this machine from: `Some(true)` whatever the request is, `Some(false)` under
+    /// conditions. People are never kept from anything.
+    pub(crate) fn keeps(&self, actor: &Actor, action: &str) -> Option<bool> {
+        if actor.kind != ActorKind::Machine {
+            return None;
+        }
+        let text = self.policy.as_ref()?;
+        let Ok(p) = Policy::parse(text) else {
+            return Some(true);
+        };
+        let own: Vec<&str> = pinned(&self.policy_machines, &actor.id).collect();
+        names_of(&self.policy_machines, actor)
+            .filter_map(|machine| p.keeps(action, machine, &own))
+            .max()
     }
 }
 
@@ -83,8 +101,13 @@ fn names_of<'a>(
     saved: &'a BTreeMap<String, String>,
     actor: &'a Actor,
 ) -> impl Iterator<Item = &'a str> {
-    let pinned = saved.iter().filter(|(_, id)| **id == actor.id);
-    std::iter::once(actor.display.as_str()).chain(pinned.map(|(name, _)| name.as_str()))
+    std::iter::once(actor.display.as_str()).chain(pinned(saved, &actor.id))
+}
+
+/// The names that were saved with this id.
+fn pinned<'a>(saved: &'a BTreeMap<String, String>, id: &'a str) -> impl Iterator<Item = &'a str> {
+    let found = saved.iter().filter(move |(_, saved)| *saved == id);
+    found.map(|(name, _)| name.as_str())
 }
 
 impl Tx<'_> {

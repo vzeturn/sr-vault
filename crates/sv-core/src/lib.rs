@@ -45,6 +45,7 @@ mod store;
 mod unlock;
 mod vault;
 mod versions;
+mod who;
 
 pub use archive::verify_archive;
 pub use aws_meta::{AwsMeta, AwsRotation};
@@ -55,3 +56,4 @@ pub use error::{Error, Result};
 pub use model::*;
 pub use rotation::{RotationRead, RotationRow, RotationStep};
 pub use vault::{AsyncVault, Vault};
+pub use who::Candidate;

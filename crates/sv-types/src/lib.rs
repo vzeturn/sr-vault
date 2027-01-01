@@ -36,6 +36,7 @@ macro_rules! tags { ($(#[$m:meta])* $n:ident { $($(#[$vm:meta])* $v:ident),* $(,
 /// `BackupInfo` is not exported here: the core has a type of the same name.
 pub mod admin;
 pub mod microsoft;
+mod pages;
 pub mod password;
 pub mod readiness;
 pub mod recovery;
@@ -55,6 +56,7 @@ pub use admin::{
     UnlinkInput, UnsealRequest, UpdateInfo, Weakening,
 };
 pub use microsoft::*;
+pub use pages::*;
 pub use readiness::*;
 pub use review::*;
 pub use rotation::*;

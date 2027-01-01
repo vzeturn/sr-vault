@@ -2,6 +2,8 @@
 //! `Deny` refuses, an `Allow` adds nothing to the grants of the vault. Whatever is not understood is refused
 //! when the policy is written.
 
+mod explain;
+
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -61,6 +63,8 @@ pub struct Policy(Vec<Statement>);
 struct Statement {
     deny: bool,
     everybody: bool,
+    /// `NotPrincipal`: the statement is for every machine that `machines` does not name.
+    except: bool,
     machines: Vec<String>,
     /// Lower case, without the prefix, `*` and `?` as wildcards.
     actions: Vec<String>,
@@ -163,22 +167,43 @@ impl Policy {
     /// Whether a `Deny` matches. `Resource` was checked when the policy was written and is not read again:
     /// the policy belongs to the secret, also after it was moved.
     pub fn denies(&self, ask: &Ask<'_>) -> bool {
+        self.denies_held(ask, &[ask.machine])
+    }
+
+    /// `own`: the names that let a `NotPrincipal` leave this machine out. A name alone is not enough there
+    /// once ids were saved: a new machine under an old name must not be let through.
+    pub(crate) fn denies_held(&self, ask: &Ask<'_>, own: &[&str]) -> bool {
         self.0.iter().any(|s| {
-            s.deny && s.names(ask.action, ask.machine) && s.conditions.iter().all(|c| c.holds(ask))
+            s.deny
+                && s.names(ask.action, ask.machine, own)
+                && s.conditions.iter().all(|c| c.holds(ask))
         })
     }
 
     /// Whether a `Deny` could ever keep this machine from the action, whatever the conditions say.
     pub fn could_deny(&self, machine: &str, action: &str) -> bool {
-        self.0.iter().any(|s| s.deny && s.names(action, machine))
+        self.keeps(action, machine, &[machine]).is_some()
+    }
+
+    /// `Some(true)`: refused whatever the request is. `Some(false)`: only under conditions. `None`: never.
+    pub(crate) fn keeps(&self, action: &str, machine: &str, own: &[&str]) -> Option<bool> {
+        self.0
+            .iter()
+            .filter(|s| s.deny && s.names(action, machine, own))
+            .map(|s| s.conditions.is_empty())
+            .max()
     }
 }
 
 impl Statement {
-    fn names(&self, action: &str, machine: &str) -> bool {
+    fn names(&self, action: &str, machine: &str, own: &[&str]) -> bool {
         let action = action.to_ascii_lowercase();
-        (self.everybody || self.machines.iter().any(|m| m == machine))
-            && self.actions.iter().any(|a| glob(a, &action))
+        let named = |name: &str| self.machines.iter().any(|m| m == name);
+        let who = match self.except {
+            true => !own.iter().any(|n| named(n)),
+            false => self.everybody || named(machine),
+        };
+        who && self.actions.iter().any(|a| glob(a, &action))
     }
 }
 
@@ -233,6 +258,7 @@ fn statement(json: &Json) -> Result<Statement, Refusal> {
             "Sid",
             "Effect",
             "Principal",
+            "NotPrincipal",
             "Action",
             "Resource",
             "Condition",
@@ -246,7 +272,12 @@ fn statement(json: &Json) -> Result<Statement, Refusal> {
         Some(Json::Text(e)) if e == "Allow" => false,
         _ => return Err("Effect must be Allow or Deny"),
     };
-    let principals = match s.get("Principal") {
+    let (except, principal) = match (s.get("Principal"), s.get("NotPrincipal")) {
+        (principal, None) => (false, principal),
+        (None, principal) if deny => (true, principal),
+        _ => return Err("NotPrincipal belongs to a Deny without Principal"),
+    };
+    let principals = match principal {
         Some(Json::Text(all)) if all == "*" => vec!["*".to_owned()],
         Some(Json::Object(o)) => {
             only(o, &["AWS"])?;
@@ -255,6 +286,9 @@ fn statement(json: &Json) -> Result<Statement, Refusal> {
         _ => return Err("Principal is missing or of an unsupported kind"),
     };
     let everybody = principals.iter().any(|p| p == "*");
+    if except && everybody {
+        return Err("NotPrincipal takes named machines only");
+    }
     let machines = principals
         .iter()
         .filter(|p| *p != "*")
@@ -291,6 +325,7 @@ fn statement(json: &Json) -> Result<Statement, Refusal> {
     Ok(Statement {
         deny,
         everybody,
+        except,
         machines,
         actions,
         resources,
