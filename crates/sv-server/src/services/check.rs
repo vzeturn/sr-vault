@@ -52,7 +52,7 @@ pub fn probe(app: &App, row: &ServiceRow) -> Result<Vec<ServiceProbe>, Fail> {
                     ServiceProbe {
                         instance: t.instance,
                         reachable: true,
-                        kind: Some(TrustKind::Certificate),
+                        kind: Some(row.driver.trust_kind()),
                         changed: old.is_some_and(|o| o != p.fingerprint),
                         fingerprint: Some(p.fingerprint.clone()),
                         subject: c.map(|c| c.subject.clone()),

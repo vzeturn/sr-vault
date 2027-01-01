@@ -299,7 +299,7 @@ fn trust(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             }
             (Some(f), None)
         }
-        (None, Some(pem)) => {
+        (None, Some(pem)) if row.driver.trust_kind() == TrustKind::Certificate => {
             let mut bare = row.clone();
             bare.trust.clear();
             let targets = bare.targets(app, false, &BTreeMap::new())?;
@@ -318,7 +318,7 @@ fn trust(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     };
     let shown = ServiceTrust {
         instance: input.instance.clone(),
-        kind: TrustKind::Certificate,
+        kind: row.driver.trust_kind(),
         fingerprint,
         ca_subject: if ca_pem.is_some() { seen.issuer } else { None },
         not_after: seen.not_after,

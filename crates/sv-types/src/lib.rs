@@ -131,7 +131,18 @@ tags!(RotationDriver {
 impl RotationDriver {
     /// This kind has run against a real server (docs/rotation.md). The others are neither shown nor accepted.
     pub fn proven(self) -> bool {
-        matches!(self, Self::Mssql | Self::Postgres | Self::ActiveDirectory)
+        matches!(
+            self,
+            Self::Mssql | Self::Postgres | Self::Mysql | Self::ActiveDirectory | Self::Linux
+        )
+    }
+
+    /// What an administrator confirms before anything of a sign-in goes to the server.
+    pub fn trust_kind(self) -> TrustKind {
+        match self {
+            Self::Linux => TrustKind::HostKey,
+            _ => TrustKind::Certificate,
+        }
     }
 }
 tags!(RotationStrategy {
