@@ -6,9 +6,11 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
-- **Rotation of passwords for SQL Server.** An administrator registers the server once (address, certificate, check, trial). On a secret, a person with the right to rotate switches on a schedule, or changes the password at once. The new password is stored first, signs in at the server, and only then takes the place of the old one. When something fails, the password in use stays, the page says the reason, and "Try again" goes on with the same run. Tried with SQL Server 2022 only; see docs/rotation.md.
-- **What an application notices.** With one account, sign-ins can be refused for up to two seconds at a change: read the secret again, wait two seconds, sign in again, as the samples in "Use in code" do. With two accounts in turn there was no refusal in 2237 sign-ins over four changes; the second account is named in the field `alternate_username`, and two changes are at least 12 hours apart.
-- **Way back.** Before you go back, open each secret whose rotation has failed or waits and finish it. The older version does not finish it; the password in force may then be the version with the label AWSPENDING.
+- **Review of rights.** An owner goes through every right that exists, keeps it or takes it away; the result stays with name and time and can be saved as a table. The first page reminds when the next review is due.
+- **Rotation of passwords in Active Directory**, next to SQL Server and PostgreSQL. The account of the vault needs the right "Reset password" and nothing more; built-in, administrator, computer and managed service accounts are never changed. Tried with Samba as domain controller, **not with Windows Server**; see docs/rotation.md.
+- **Stricter sign-in, off at first.** An owner can demand that everybody signs in through Microsoft or SAML (local accounts of owners stay as the emergency way), and that a second factor is proved. Not tried with a real Microsoft tenant.
+- **What an application notices at a rotation.** With one account, sign-ins can be refused for up to two seconds at a change: read the secret again, wait two seconds, sign in again, as the samples in "Use in code" do. With two accounts in turn there was no refusal in the trial; the second account is named in the field `alternate_username`.
+- **Way back.** A version before 0.2701.9 does not know the two sign-in rules: after going back both are off without a word. Before you go back, open each secret whose rotation has failed or waits and finish it: the password in force may then be the version with the label AWSPENDING.
 
 ## Files
 | File | Purpose |
@@ -52,7 +54,7 @@ These parts are in work and switched off. The interface does not show them, and 
 - Updates and network settings in the browser: both are done at the console of the machine
 
 ## Known limits
-- Passwords are rotated on SQL Server only. The list of accounts that are never rotated has no page yet, only the API.
+- Passwords are rotated on SQL Server, PostgreSQL and Active Directory. The list of accounts that are never rotated has no page yet, only the API.
 - One signed export of the audit log holds at most 256 MiB. Forward the log to another machine if you expect more.
 - When an owner links a Microsoft account whose name differs, another owner with a directory account has to confirm it.
 
