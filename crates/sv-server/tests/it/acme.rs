@@ -291,6 +291,10 @@ async fn a_stop_in_the_middle_of_an_order_leaves_the_old_certificate_and_the_nex
     ca.state().hold = true;
     save(&w.s, &input(&ca));
     ca.reached.notified().await;
+    let asked = ca.state().orders[0][0].clone();
+    let seen = probe(w.s.running.address, &asked, &[TLS_ALPN]).await;
+    let answer = seen.and_then(|x| acme_digest(&x.leaf));
+    assert!(answer.is_some());
     {
         let mut state = ca.state();
         state.hold = false;
@@ -298,9 +302,9 @@ async fn a_stop_in_the_middle_of_an_order_leaves_the_old_certificate_and_the_nex
     }
     let s = w.s.again().await;
     assert_eq!(served(&s).await, before);
-    let asked = ca.state().orders[0][0].clone();
+    // The next start orders at once, so there can be an answer already: never the one of the order that was cut off.
     let seen = probe(s.running.address, &asked, &[TLS_ALPN]).await;
-    assert!(seen.is_none_or(|x| acme_digest(&x.leaf).is_none()));
+    assert_ne!(seen.and_then(|x| acme_digest(&x.leaf)), answer);
     // The vault is sealed now: renewal does not need it.
     ca.state().vault = Some(s.running.address);
     look(&s).await;
