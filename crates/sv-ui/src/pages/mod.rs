@@ -20,6 +20,7 @@ pub mod people;
 pub mod readers;
 pub mod readiness;
 pub mod recovery;
+pub mod require_sso;
 pub mod restore;
 pub mod reveal;
 pub mod reviews;

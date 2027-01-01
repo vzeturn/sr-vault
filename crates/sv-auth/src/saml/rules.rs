@@ -4,6 +4,7 @@ use super::guard::Outline;
 use crate::error::Refusal;
 use crate::person::{guid_of, saml_identity};
 use crate::principal::{Principal, login_of};
+use crate::signin::{Evidence, REFEDS_MFA, SAML_METHODS_ATTRIBUTE, SAML_MULTIPLE, bounded};
 use samael::{SpError, VerifiedAssertion};
 use sv_types::AuthMethod;
 use uuid::Uuid;
@@ -123,6 +124,29 @@ pub(super) fn directory_guid(
     }
     let text = one(v, claim)?.ok_or(Refusal::SamlSubject)?;
     guid_of(text).map(Some).ok_or(Refusal::SamlSubject)
+}
+
+/// How the person signed in, read from the verified assertion only. Two attributes of that name, or two
+/// statements, and it is no proof.
+pub(super) fn evidence(v: &VerifiedAssertion) -> Evidence {
+    let mut named = v.attributes().filter(|a| a.name == SAML_METHODS_ATTRIBUTE);
+    let listed = match (named.next(), named.next()) {
+        (Some(one), None) => bounded(one.values.iter().map(|v| v.value.as_deref()))
+            .iter()
+            .any(|value| value == SAML_MULTIPLE),
+        _ => false,
+    };
+    let class = match v.assertion().authn_statements.as_slice() {
+        [one] => {
+            let context = one.authn_context.as_ref();
+            context.and_then(|c| c.authn_context_class_ref.as_deref()) == Some(REFEDS_MFA)
+        }
+        _ => false,
+    };
+    Evidence {
+        multi_factor: listed || class,
+        classes: Vec::new(),
+    }
 }
 
 pub(super) fn principal(

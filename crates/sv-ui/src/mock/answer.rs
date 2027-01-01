@@ -678,6 +678,7 @@ impl Store {
                 ok(&self.status(now))
             }
             (_, ["microsoft", rest @ ..]) => self.microsoft_settings(verb, rest, json, now),
+            (_, ["sign-in"]) => self.sign_in_rules(verb, json),
             (Put, ["brand"]) => {
                 let r: BrandInput = body(json)?;
                 (

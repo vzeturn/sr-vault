@@ -7,6 +7,7 @@ use crate::principal::Principal;
 use crate::store::{Store, Table, decode, save_new, update};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use sv_types::AuthMethod;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SessionPolicy {
@@ -67,6 +68,9 @@ struct Record {
     wrong_codes: u32,
     #[serde(default)]
     generation: u64,
+    /// Time of the switch to sign-in through the provider that this session lived through.
+    #[serde(default)]
+    kept_since: Option<i64>,
 }
 
 /// A valid session. `session_id` is for the audit; it is not the token and opens nothing.
@@ -220,6 +224,7 @@ impl Sessions {
             totp_at: totp.then_some(now),
             wrong_codes: 0,
             generation,
+            kept_since: None,
         };
         let key = key_of(token.expose());
         if !save_new(
@@ -383,18 +388,48 @@ impl Sessions {
 
     /// Ends every session of an identity or person and says how many.
     pub fn close_all(&self, key: &str) -> Result<usize, AuthError> {
-        self.close_where(|p| Ok(p.answers_to(key)))
+        self.close_where(|p, _| Ok(p.answers_to(key)))
     }
 
+    /// The session of `token` stays when the rule that was switched on at `since` ends the others of its
+    /// way in: the one who switches it on is not thrown out.
+    pub fn keep(&self, token: &str, since: i64) -> Result<(), AuthError> {
+        let (key, now) = (key_of(token), self.clock.now_ms());
+        update(&*self.store, Table::Session, &key, now, |r: &mut Record| {
+            r.kept_since = Some(since);
+            Ok::<_, AuthError>(())
+        })?;
+        Ok(())
+    }
+
+    /// Takes away what a provider confirmed in open sessions: the time of a step-up or of a sign-in that did
+    /// not come with a code of the vault. A code of the vault is proof of its own and stays.
+    pub(crate) fn drop_provider_step_ups(&self) -> Result<(), AuthError> {
+        let now = self.clock.now_ms();
+        for (id, _) in self.store.list(Table::Session, now)? {
+            update(&*self.store, Table::Session, &id, now, |r: &mut Record| {
+                if r.principal.method == AuthMethod::Saml {
+                    r.fresh_at = r.fresh_at.filter(|at| r.totp_at == Some(*at));
+                    r.enrol_at = None;
+                }
+                Ok::<_, AuthError>(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// `over` gets the person of a session and the switch that it was kept at.
     pub(crate) fn close_where(
         &self,
-        over: impl Fn(&Principal) -> Result<bool, AuthError>,
+        over: impl Fn(&Principal, Option<i64>) -> Result<bool, AuthError>,
     ) -> Result<usize, AuthError> {
         let now = self.clock.now_ms();
         let mut closed = 0;
         for (id, raw) in self.store.list(Table::Session, now)? {
             let r: Record = decode(&raw)?;
-            if over(&r.principal)? && self.store.take(Table::Session, &id, now)?.is_some() {
+            if over(&r.principal, r.kept_since)?
+                && self.store.take(Table::Session, &id, now)?.is_some()
+            {
                 closed += 1;
             }
         }

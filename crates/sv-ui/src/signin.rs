@@ -98,6 +98,25 @@ pub fn page() -> impl IntoView {
     let next = RwSignal::new(None::<NextFactor>);
     let kinds = RwSignal::new(Kinds::default());
     let failed = app().route.with_untracked(|r| *r == Route::SignInFailed) || browser::noted(TRIED);
+    // SAML named no proved second factor: the ticket for the code waits in a cookie of the vault.
+    let waiting = RwSignal::new(browser::address().1 == "?factor=saml");
+    if waiting.get_untracked() {
+        browser::rename(&format!("/{}", browser::hash()));
+        leptos::task::spawn_local(async move {
+            if let Ok(m) = api::get::<AuthMethods>("/auth/methods").await {
+                kinds.set(Kinds {
+                    directory: false,
+                    provider: Some(m.sso_label),
+                });
+            }
+            let body = serde_json::json!({});
+            match api::post::<_, NextFactor>("/auth/saml/factor", &body).await {
+                Ok(n) => next.set(Some(n)),
+                Err(_) => app().ended.set(Some(k!(ms.err_ticket))),
+            }
+            waiting.set(false);
+        });
+    }
     let flow = Flow {
         done: Callback::new(opened),
         back: Callback::new(move |()| next.set(None)),
@@ -113,6 +132,7 @@ pub fn page() -> impl IntoView {
                     view! { {code_form(n.ticket.clone(), None, flow)}{lost_help(kinds.get_untracked())} }.into_any()
                 }
                 Some(n) => enrol(n.ticket.clone(), flow).into_any(),
+                None if waiting.get() => ().into_any(),
                 None => show(methods, move |m| {
                     kinds.set(Kinds::of(&m));
                     first(m, failed, way, next)
@@ -205,6 +225,9 @@ fn choose(
     let label = m.sso_label.clone();
     let off = m.off_after_recovery.clone();
     let sso = m.saml || m.microsoft;
+    // With "only the identity provider" the one password form left is the one of the emergency accounts.
+    let only = m.only_provider;
+    let ldap = m.ldap && !only;
     let kinds = Kinds::of(&m);
     move || {
         if way.get() == Way::Emergency {
@@ -220,7 +243,7 @@ fn choose(
             .into_any();
         }
         // Local accounts are all there is: their form is the sign-in page, not a way for emergencies.
-        if !sso && !m.ldap && m.local {
+        if !sso && !m.ldap && m.local && !only {
             return view! {
                 <div class="stack">
                     <h1>{t!(signin_title)}</h1>
@@ -242,18 +265,18 @@ fn choose(
                 {crate::pages::recovery::off_ways(off.clone(), label.clone())}
                 {refused}
                 {slow.then(|| notice("warn", move || fill(tx().ms.going_slow, &[("name", &slow_label)])))}
-                {(sso && sso_failed && !said_why).then(|| notice("warn", t(if m.ldap { k!(sso_failed_ldap) } else { k!(sso_failed_no_ldap) })))}
+                {(sso && sso_failed && !said_why).then(|| notice("warn", t(if ldap { k!(sso_failed_ldap) } else { k!(sso_failed_no_ldap) })))}
                 {sso.then(|| view! {
                     <a class="btn primary wide" href=provider_start(m.microsoft, &asked_for())
                         on:click=|_| browser::note(TRIED, true)>
                         {move || fill(tx().signin_with, &[("name", &label)])}{icon(Icon::Arrow)}
                     </a>
                 })}
-                {(sso && m.ldap).then(|| view! { <div class="or"><span>{t!(or_domain)}</span></div> })}
-                {m.ldap.then(|| password_form("/auth/ldap", k!(domain_user), next))}
-                {(!sso && !m.ldap).then(|| notice("info", t!(no_methods)))}
+                {(sso && ldap).then(|| view! { <div class="or"><span>{t!(or_domain)}</span></div> })}
+                {ldap.then(|| password_form("/auth/ldap", k!(domain_user), next))}
+                {(!sso && !ldap).then(|| notice("info", t!(no_methods)))}
                 // Always there: it is the way back when the identity provider or the directory does not work.
-                <p class="quiet"><button type="button" class="link" on:click=move |_| way.set(Way::Emergency)>{t!(emergency_link)}</button></p>
+                <p class="quiet"><button type="button" class="link" on:click=move |_| way.set(Way::Emergency)>{t(if only { k!(ms.emergency) } else { k!(emergency_link) })}</button></p>
                 {lost_help(kinds.clone())}
             </div>
         }
@@ -389,7 +412,7 @@ impl Kinds {
             m.saml.then(|| m.sso_label.clone())
         };
         Kinds {
-            directory: m.ldap,
+            directory: m.ldap && !m.only_provider,
             provider,
         }
     }

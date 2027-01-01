@@ -15,6 +15,7 @@ pub const MICROSOFT: &str = "microsoft";
 /// Not a setting: the last test sign-in that passed.
 pub const MICROSOFT_TEST: &str = "microsoft-test";
 pub const BACKUP: &str = "backup";
+pub const SIGN_IN: &str = "sign_in";
 /// Not a setting: a recovery knew that a record is gone and nobody can say which one. While this stands, a setting that is
 /// not there is damaged, not "never set". An owner removes it on the list of the recovery.
 pub const MAY_BE_LOST: &str = "may-be-lost";

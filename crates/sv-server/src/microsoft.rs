@@ -203,6 +203,11 @@ impl Administrators for ByRole {
     }
 }
 
+/// Who is an administrator or an owner, as the roles of the vault say it.
+pub(crate) fn by_role(vault: &Arc<Vault>) -> Arc<dyn Administrators> {
+    Arc::new(ByRole(Arc::clone(vault)))
+}
+
 /// The test sign-in: the way of a real one up to the checked token, and nothing after it.
 pub struct Trial {
     pub service: OidcService,

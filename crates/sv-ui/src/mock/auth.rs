@@ -150,6 +150,7 @@ impl Store {
             link_ticket: ticket,
             return_to: "/secrets".into(),
             microsoft_name: Some("minh.anh@corp.example".into()),
+            factor: None,
         };
         match (verb, parts) {
             (Post, ["redeem"]) => {
@@ -225,8 +226,30 @@ impl Store {
         }
     }
 
+    pub(super) fn sign_in_rules(&mut self, verb: Verb, json: &str) -> Out {
+        if verb == Put {
+            let rules: SignInRules = body(json)?;
+            let stored = serde_json::to_value(rules).map_err(|_| MISSING)?;
+            self.settings.insert("sign-in".into(), stored);
+        }
+        let rules = self.settings.get("sign-in").cloned();
+        ok(&SignInRulesState {
+            rules: rules
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+            missing: match self.scene.as_str() {
+                "msoff" => vec!["no_provider".into(), "no_administrator".into()],
+                _ => vec![],
+            },
+        })
+    }
+
     pub fn auth(&mut self, verb: Verb, parts: &[&str], json: &str, now: i64) -> Out {
         match (verb, parts) {
+            (Post, ["saml", "factor"]) => ok(&NextFactor {
+                ticket: self.made_up(24),
+                enrolled: true,
+            }),
             (Get, ["methods"]) => ok(&AuthMethods {
                 saml: !matches!(self.scene.as_str(), "auto" | "onlysso" | "onlylocal"),
                 ldap: !matches!(self.scene.as_str(), "onlysso" | "onlylocal"),
@@ -235,6 +258,7 @@ impl Store {
                 microsoft: matches!(self.scene.as_str(), "auto" | "onlysso"),
                 auto_sign_in: matches!(self.scene.as_str(), "auto" | "onlysso" | "autosaml"),
                 off_after_recovery: vec![],
+                only_provider: self.scene == "onlyprovider",
             }),
             (Get, ["me"]) => {
                 let me = self.me.as_mut().ok_or((401, "unauthenticated"))?;

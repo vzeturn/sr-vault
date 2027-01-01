@@ -49,6 +49,8 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/settings/ldap` | owner, administrator, auditor | no | Reads only. Passwords are never shown. | `no_route_opens_for_a_wrong_role` |
 | `PUT /api/v1/settings/ldap` | owner | yes | Closed: a directory of their own would name them an owner. | `no_route_opens_for_a_wrong_role` |
 | `POST /api/v1/settings/ldap/test` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/settings/sign-in` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/sign-in` | owner | yes | Closed: switching a rule off would open a way in, switching one on would end the sessions of others. | `only_an_owner_sets_how_people_sign_in` |
 | `GET /api/v1/settings/syslog` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `PUT /api/v1/settings/syslog` | owner | yes | Closed: the copy of the records would go elsewhere. | `no_route_opens_for_a_wrong_role` |
 | `POST /api/v1/settings/syslog/test` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
@@ -128,6 +130,7 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/auth/methods` | everybody | no | Reads only. | `unknown_wrong_and_disabled_look_the_same` |
 | `GET /api/v1/auth/saml/start` | everybody | no | Opens nothing. | `saml_opens_a_session_only_for_the_browser_that_asked` |
 | `POST /api/v1/auth/saml/acs` | everybody | no | Needs an answer that the identity provider signed for this browser. | `saml_opens_a_session_only_for_the_browser_that_asked` |
+| `POST /api/v1/auth/saml/factor` | everybody | no | Gives the ticket for the app code only to the browser that holds the cookie of that sign-in, once. | `a_saml_sign_in_without_proof_asks_for_the_app_code` |
 | `GET /api/v1/auth/saml/metadata` | owner, administrator | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `POST /api/v1/auth/saml/step-up` | every person | no | For the own session only. | `a_confirmation_is_good_for_its_purpose_only` |
 | `POST /api/v1/auth/ldap` | everybody | no | Needs the password of the person. | `unknown_wrong_and_disabled_look_the_same` |

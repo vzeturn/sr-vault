@@ -1,10 +1,7 @@
-//! The sentences of the evidence of the controls. Part of the list in [`crate::said`].
-/// The whole list.
-pub(crate) fn all() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    crate::said::SENTENCES.iter().chain(MORE)
-}
+//! Sentences about the evidence of the controls: chain check, drills, separation of duties.
 
-pub const MORE: &[(&str, &str)] = &[
+/// English, Vietnamese.
+pub const SENTENCES: &[(&str, &str)] = &[
     (
         "The last check of the audit chain found damage.",
         "Lần kiểm tra gần nhất thấy chuỗi nhật ký bị hỏng.",
