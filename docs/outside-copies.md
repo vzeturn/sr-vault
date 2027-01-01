@@ -2,7 +2,8 @@
 
 ## The server
 
-Settings, page Backup, "Copies outside the machine". Only an owner changes them, after confirming it is them.
+Settings, page Backup, "Copies outside the machine". Only an owner changes them, after confirming it is them. Every change is kept with before
+and after; where changes of settings need a second person, this one waits for that person too.
 
 1. Give host, port, user and directory. An empty directory is where the account begins.
 2. Sign-in: a password, or "Sign in with the key of the vault". For the key press "Make the key of the vault" and put the line
