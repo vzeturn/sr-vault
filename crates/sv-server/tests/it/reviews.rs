@@ -1,7 +1,7 @@
 //! The periodic review of the access rights. Cases RV1 to RV6 of docs/tests/sv-server.md.
 use crate::samples::World;
 use serde_json::{Value, json};
-use sv_types::{Capability, SystemRole};
+use sv_types::{Capability, SubjectKind, SystemRole};
 
 const REVIEWS: &str = "/api/v1/reviews";
 const GRANTS: &str = "/api/v1/grants";
@@ -19,8 +19,10 @@ async fn begun(w: &World) -> (Value, String) {
     (r, path)
 }
 
-fn answer(grant: &str, keep: bool) -> Value {
-    json!({ "grant_id": grant, "answer": if keep { "keep" } else { "remove" }, "note": "=1+1" })
+/// What the page sends: the right as it was shown there.
+fn answer(r: &Value, grant: &str, keep: bool) -> Value {
+    let shown = &line(r, grant)["grant"];
+    json!({ "grant": shown, "answer": if keep { "keep" } else { "remove" }, "note": "a;=1+1" })
 }
 
 /// RV1, RV2, RV5, RV6.
@@ -60,7 +62,7 @@ async fn a_review_of_every_right() {
     let decide = format!("{path}/decide");
     let finish = format!("{path}/finish");
     w.admin
-        .post(&decide, &answer(&old.id, false))
+        .post(&decide, &answer(&r, &old.id, false))
         .await
         .fails(403, "forbidden");
     w.owner
@@ -69,26 +71,26 @@ async fn a_review_of_every_right() {
         .fails(409, "conflict");
     let r = w
         .owner
-        .post(&decide, &answer(&old.id, false))
+        .post(&decide, &answer(&r, &old.id, false))
         .await
         .is(200)
         .json();
     assert_eq!(line(&r, &old.id)["answer"], "remove");
     w.owner.delete(&bob_reads).await.fails(404, "not_found");
     w.owner
-        .post(&decide, &answer(&old.id, true))
+        .post(&decide, &answer(&r, &old.id, true))
         .await
         .fails(409, "conflict");
     for g in &grants {
         let id = g["id"].as_str().unwrap();
         if id != old.id {
-            w.owner.post(&decide, &answer(id, true)).await.is(200);
+            w.owner.post(&decide, &answer(&r, id, true)).await.is(200);
         }
     }
     let r = w.owner.post(&finish, &json!({})).await.is(200).json();
     assert!(r["finished_at"].is_number());
     w.owner
-        .post(&decide, &answer(&old.id, true))
+        .post(&decide, &answer(&r, &old.id, true))
         .await
         .fails(409, "conflict");
 
@@ -99,8 +101,7 @@ async fn a_review_of_every_right() {
     assert_eq!(all["next_due"], end + 90 * 86_400_000);
     let table = w.admin.get(&format!("{path}/file")).await.is(200).text();
     assert_eq!(table.lines().count(), grants.len() + 1);
-    assert!(table.contains("\"'=1+1\""), "no formula in the table");
-    assert!(!table.contains(",\"=1+1"));
+    assert!(table.contains("\"a;'=1+1\""), "no formula in the table");
     for action in ["review.start", "review.decide", "review.finish"] {
         assert!(!w.s.audit(action).is_empty(), "{action}");
     }
@@ -121,7 +122,7 @@ async fn nobody_reviews_a_right_of_their_own() {
     assert!(mine.len() >= 2);
     let r = w
         .owner
-        .post(&decide, &answer(mine[0], true))
+        .post(&decide, &answer(&r, mine[0], true))
         .await
         .is(200)
         .json();
@@ -130,7 +131,7 @@ async fn nobody_reviews_a_right_of_their_own() {
     w.s.give_role(&eve, SystemRole::Owner);
     w.owner.step_up(&w.s).await;
     for keep in [true, false] {
-        let reply = w.owner.post(&decide, &answer(mine[1], keep)).await;
+        let reply = w.owner.post(&decide, &answer(&r, mine[1], keep)).await;
         reply.fails(409, "conflict");
     }
     let r = w.owner.get(&path).await.is(200).json();
@@ -150,15 +151,20 @@ async fn a_changed_right_is_asked_again() {
     let grant = format!("{GRANTS}/{}", g.id);
     w.owner.put(&grant, &more).await.is(200);
     w.owner
-        .post(&decide, &answer(&g.id, true))
+        .post(&decide, &answer(&r, &g.id, true))
         .await
         .fails(409, "conflict");
     let now = w.owner.get(&path).await.is(200).json();
     let shown = &line(&now, &g.id)["grant"]["capabilities"];
     assert_eq!(*shown, json!(["list", "reveal"]));
-    for l in r["lines"].as_array().unwrap() {
+    // The old page asks again: still refused. Only what is shown now can be kept.
+    w.owner
+        .post(&decide, &answer(&r, &g.id, true))
+        .await
+        .fails(409, "conflict");
+    for l in now["lines"].as_array().unwrap() {
         let id = l["grant"]["id"].as_str().unwrap();
-        w.owner.post(&decide, &answer(id, true)).await.is(200);
+        w.owner.post(&decide, &answer(&now, id, true)).await.is(200);
     }
     let less = json!({ "subject_kind": "user", "subject": eve.id, "subject_display": "", "folder": "erp",
         "capabilities": ["reveal"], "system_role": null, "expires_at": null });
@@ -168,6 +174,45 @@ async fn a_changed_right_is_asked_again() {
         .post(&finish, &json!({}))
         .await
         .fails(409, "conflict");
+    // Attack: taken away and given again, wider. The new one has to be looked at too.
     w.owner.delete(&grant).await;
+    w.s.give(&eve, "erp", &[Capability::List, Capability::Reveal]);
+    w.owner
+        .post(&finish, &json!({}))
+        .await
+        .fails(409, "conflict");
+    let now = w.owner.get(&path).await.is(200).json();
+    let open: Vec<&Value> = now["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| l["answer"].is_null() && l["gone"] == false)
+        .collect();
+    assert_eq!(open.len(), 1);
+    let id = open[0]["grant"]["id"].as_str().unwrap();
+    w.owner.post(&decide, &answer(&now, id, true)).await.is(200);
     w.owner.post(&finish, &json!({})).await.is(200);
+}
+
+/// RV3. A right through a group is one's own right too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_right_through_a_group_is_a_right_of_their_own() {
+    let w = World::new().await;
+    let group = (SubjectKind::LdapGroup, "cn=gil-group,dc=corp,dc=example");
+    let g = w.s.put_grant(group, "", &[], Some(SystemRole::Owner));
+    let gil = w.s.person("gil").await;
+    let (r, path) = begun(&w).await;
+    let decide = format!("{path}/decide");
+    gil.step_up(&w.s).await;
+    for keep in [true, false] {
+        let reply = gil.post(&decide, &answer(&r, &g.id, keep)).await;
+        reply.fails(409, "conflict");
+    }
+    let r = w
+        .owner
+        .post(&decide, &answer(&r, &g.id, true))
+        .await
+        .is(200)
+        .json();
+    assert_eq!(line(&r, &g.id)["own"], false);
 }

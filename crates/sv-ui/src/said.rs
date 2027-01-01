@@ -71,6 +71,14 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Lý do dài tối đa 200 ký tự.",
     ),
     ("This review is finished.", "Đợt rà soát này đã kết thúc."),
+    (
+        "This right is already decided.",
+        "Quyền này đã được quyết định.",
+    ),
+    (
+        "There is no room for this note. Leave it out.",
+        "Không còn chỗ cho lý do này. Hãy bỏ trống.",
+    ),
     ("This right is already gone.", "Quyền này không còn nữa."),
     (
         "This right has changed since the review began. Look at it again.",

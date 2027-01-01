@@ -72,7 +72,8 @@ dto!(
 dto!(
     /// POST /reviews/{id}/decide. The answer is the review.
     pub struct ReviewDecision {
-        grant_id: Id,
+        /// The right as the page showed it. Another one than the stored is refused: nobody keeps what they did not see.
+        grant: Grant,
         answer: ReviewAnswer,
         note: Option<String>,
     }

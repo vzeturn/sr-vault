@@ -10,8 +10,9 @@ use crate::state::App;
 use crate::way_in::is_lasting_owner;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use sv_core::policy::names_actor;
 use sv_core::{AuditEvent, KvOp, SecretBytes};
 use sv_types::*;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -23,6 +24,8 @@ pub const SETTINGS: &str = "reviews";
 const DAY: i64 = 86_400_000;
 /// A record of the vault holds 1 MiB. The notes come later, so a review starts well below it.
 const MAX_START: usize = 600_000;
+const MAX_RECORD: usize = 1_000_000;
+const TOO_MANY: &str = "There are too many grants for one review.";
 const MAX_NOTE: usize = 200;
 const KEPT: usize = 500;
 
@@ -172,16 +175,7 @@ fn start(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .vault
         .list_grants(&req.ctx)?
         .into_iter()
-        .map(|grant| ReviewLine {
-            last_used: used.get(&grant.subject).copied(),
-            grant,
-            answer: None,
-            decided_by: None,
-            decided_at: None,
-            note: None,
-            own: false,
-            gone: false,
-        })
+        .map(|g| fresh(g, &used))
         .collect();
     let now = app.now();
     let r = Review {
@@ -194,14 +188,29 @@ fn start(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         finished_by: None,
         lines,
     };
-    if serde_json::to_vec(&r).map_err(|_| Fail::internal())?.len() > MAX_START {
-        return Err(Fail::conflict_because(
-            "There are too many grants for one review.",
-        ));
+    if size(&r)? > MAX_START {
+        return Err(Fail::conflict_because(TOO_MANY));
     }
     let e = event("review.start", &r).detail("lines", r.lines.len());
     store(app, req, &r, e)?;
     ok(&r)
+}
+
+fn fresh(grant: Grant, used: &HashMap<String, TimeMs>) -> ReviewLine {
+    ReviewLine {
+        last_used: used.get(&grant.subject).copied(),
+        grant,
+        answer: None,
+        decided_by: None,
+        decided_at: None,
+        note: None,
+        own: false,
+        gone: false,
+    }
+}
+
+fn size(r: &Review) -> Result<usize, Fail> {
+    Ok(serde_json::to_vec(r).map_err(|_| Fail::internal())?.len())
 }
 
 /// By the id that stands in a grant: people and machines.
@@ -216,17 +225,17 @@ fn last_used(app: &App) -> Result<HashMap<String, TimeMs>, Fail> {
     Ok(out)
 }
 
-/// Is the right one of the caller, under any of the linked accounts?
+/// Is the right one of the caller: under any of the linked accounts, or through a group of this sign-in?
 fn is_own(app: &App, req: &Req, g: &Grant) -> Result<bool, Fail> {
     if g.subject_kind != SubjectKind::User {
-        return Ok(false);
+        return Ok(names_actor(g, &req.ctx.actor));
     }
     let auth = app.auth()?;
     let links = auth.sign_in.people();
     Ok(links.person_of(&g.subject)? == links.person_of(&req.ctx.actor.id)?)
 }
 
-/// A group with the role counts as somebody else: nobody here knows who is in it.
+/// A group of owners that the caller is not in counts as somebody else: nobody here knows who is in it.
 fn another_owner(app: &App, req: &Req) -> Result<bool, Fail> {
     for g in app.vault.list_grants(&req.ctx)? {
         if is_lasting_owner(&g) && !is_own(app, req, &g)? {
@@ -251,18 +260,26 @@ fn decide(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if r.finished_at.is_some() {
         return Err(Fail::conflict_because("This review is finished."));
     }
-    let i = r.lines.iter().position(|l| l.grant.id == input.grant_id);
+    let id = &input.grant.id;
+    let i = r.lines.iter().position(|l| l.grant.id == *id);
     let i = i.ok_or_else(Fail::not_found)?;
     if r.lines[i].answer == Some(ReviewAnswer::Remove) || r.lines[i].gone {
         return Err(Fail::conflict_because("This right is already gone."));
     }
+    // A right that was kept can still be taken away; a second "keep" would put another name under the first decision.
+    if r.lines[i].answer.is_some() && input.answer == ReviewAnswer::Keep {
+        return Err(Fail::conflict_because("This right is already decided."));
+    }
     // The decision is about what the page showed, never about what the grant became since.
     let now = app.vault.list_grants(&req.ctx)?;
-    let now = now.into_iter().find(|g| g.id == input.grant_id);
-    if now.as_ref() != Some(&r.lines[i].grant) {
+    let now = now.into_iter().find(|g| g.id == *id);
+    let known = now.as_ref() == Some(&r.lines[i].grant);
+    if !known {
         renew(&mut r.lines[i], now);
-        let e = event("review.changed_grant", &r).detail("grant", &input.grant_id);
+        let e = event("review.changed_grant", &r).detail("grant", id);
         store(app, req, &r, e)?;
+    }
+    if !known || input.grant != r.lines[i].grant {
         return Err(Fail::conflict_because(
             "This right has changed since the review began. Look at it again.",
         ));
@@ -272,10 +289,6 @@ fn decide(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         return Err(Fail::conflict_because(
             "Another owner has to decide about a right of your own.",
         ));
-    }
-    // First the right, then the record: a record that says "removed" while the right stands would be a lie.
-    if input.answer == ReviewAnswer::Remove {
-        grants::remove(app, &req.ctx, &input.grant_id)?;
     }
     let l = &mut r.lines[i];
     l.answer = Some(input.answer);
@@ -289,9 +302,18 @@ fn decide(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     };
     let subject = r.lines[i].grant.subject_display.clone();
     let e = event("review.decide", &r)
-        .detail("grant", &input.grant_id)
+        .detail("grant", id)
         .detail("subject", subject)
         .detail("answer", answer);
+    if size(&r)? > MAX_RECORD {
+        return Err(Fail::conflict_because(
+            "There is no room for this note. Leave it out.",
+        ));
+    }
+    // First the right, then the record: a record that says "removed" while the right stands would be a lie.
+    if input.answer == ReviewAnswer::Remove {
+        grants::remove(app, &req.ctx, id)?;
+    }
     store(app, req, &r, e)?;
     ok(&r)
 }
@@ -301,6 +323,7 @@ fn renew(l: &mut ReviewLine, now: Option<Grant>) {
     l.answer = None;
     l.decided_by = None;
     l.decided_at = None;
+    l.note = None;
     l.own = false;
     match now {
         Some(g) => l.grant = g,
@@ -326,6 +349,21 @@ fn finish(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         if l.answer != Some(ReviewAnswer::Remove) && !l.gone && current != Some(&l.grant) {
             renew(l, current.cloned());
             changed += u32::from(!l.gone);
+        }
+    }
+    // A right given since the review began: taken away and given again it would otherwise pass unseen.
+    let seen: HashSet<Id> = r.lines.iter().map(|l| l.grant.id.clone()).collect();
+    let mut new: Vec<_> = now
+        .into_values()
+        .filter(|g| !seen.contains(&g.id))
+        .collect();
+    new.sort_by(|a, b| a.id.cmp(&b.id));
+    if !new.is_empty() {
+        let used = last_used(app)?;
+        changed += u32::try_from(new.len()).unwrap_or(u32::MAX);
+        r.lines.extend(new.into_iter().map(|g| fresh(g, &used)));
+        if size(&r)? > MAX_RECORD {
+            return Err(Fail::conflict_because(TOO_MANY));
         }
     }
     if changed > 0 {
@@ -359,11 +397,22 @@ fn put_settings(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     ok(&new)
 }
 
-/// One field of the table for a spreadsheet: quoted, and never read as a formula.
+/// One field of the table for a spreadsheet: quoted, and never read as a formula, also by one that splits at ";".
 pub(super) fn cell(text: &str) -> String {
-    let risky = text.starts_with(['=', '+', '-', '@', '\t', '\r']);
-    let text = text.replace('"', "\"\"");
-    format!("\"{}{text}\"", if risky { "'" } else { "" })
+    let mut out = String::from("\"");
+    let mut first = true;
+    for c in text.chars() {
+        if first && matches!(c, '=' | '+' | '-' | '@' | '\t' | '\r') {
+            out.push('\'');
+        }
+        if c == '"' {
+            out.push('"');
+        }
+        out.push(c);
+        first = matches!(c, ';' | ',' | '\t' | '\r' | '\n' | '"');
+    }
+    out.push('"');
+    out
 }
 
 /// Milliseconds as "2027-01-31T08:15:00Z".

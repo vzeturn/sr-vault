@@ -33,7 +33,8 @@ impl Store {
                 }
                 let line = |g: &Grant| ReviewLine {
                     grant: g.clone(),
-                    last_used: matches!(g.subject_kind, SubjectKind::User | SubjectKind::Machine).then_some(now - 3 * DAY),
+                    last_used: matches!(g.subject_kind, SubjectKind::User | SubjectKind::Machine)
+                        .then_some(now - 3 * DAY),
                     answer: None,
                     decided_by: None,
                     decided_at: None,
@@ -62,10 +63,10 @@ impl Store {
                     (Get, ["file"]) => return Ok("\"subject\"\r\n".into()),
                     (Post, ["decide"]) => {
                         let d: ReviewDecision = body(json)?;
-                        let l = r.lines.iter_mut().find(|l| l.grant.id == d.grant_id);
+                        let l = r.lines.iter_mut().find(|l| l.grant.id == d.grant.id);
                         let l = l.ok_or(MISSING)?;
                         if d.answer == ReviewAnswer::Remove {
-                            self.grants.retain(|g| g.id != d.grant_id);
+                            self.grants.retain(|g| g.id != d.grant.id);
                         }
                         (l.answer, l.note) = (Some(d.answer), d.note);
                         (l.decided_by, l.decided_at) = (me, Some(now));

@@ -32,7 +32,7 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `POST /api/v1/reviews` | owner | yes | Closed. | `a_review_of_every_right` |
 | `GET /api/v1/reviews/{id}` | owner, administrator, auditor | no | Reads only. | `a_review_of_every_right` |
 | `GET /api/v1/reviews/{id}/file` | owner, administrator, auditor | no | Reads only. | `a_review_of_every_right` |
-| `POST /api/v1/reviews/{id}/decide` | owner | yes | Closed. An owner decides about a right of their own only while there is no other owner. For an owner the last way in stays. | `nobody_reviews_a_right_of_their_own` |
+| `POST /api/v1/reviews/{id}/decide` | owner | yes | Closed. An owner decides about a right of their own, also one through a group, only while there is no other owner without an end date. What the page showed must still be true. For an owner the last way in stays. | `nobody_reviews_a_right_of_their_own` |
 | `POST /api/v1/reviews/{id}/finish` | owner | yes | Closed. | `a_review_of_every_right` |
 | `PUT /api/v1/settings/reviews` | owner | yes | Closed. | `a_review_of_every_right` |
 | `POST /api/v1/auth/enrol-codes` | owner, administrator | yes | `people::guard`: the code for an owner needs an owner, also when the directory is silent. Otherwise a new second factor would open the account of the owner. | `an_owner_by_group_is_an_owner_for_codes_and_links` |

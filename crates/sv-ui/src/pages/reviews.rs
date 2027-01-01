@@ -158,7 +158,7 @@ fn one(id: Id, open: RwSignal<Option<Id>>) -> impl IntoView {
         }
     });
     let removing = RwSignal::new(None::<Grant>);
-    let keep = Callback::new(move |grant: Id| {
+    let keep = Callback::new(move |grant: Grant| {
         job.run(
             move || {
                 decide(
@@ -222,13 +222,13 @@ fn one(id: Id, open: RwSignal<Option<Id>>) -> impl IntoView {
 
 async fn decide(
     path: String,
-    grant_id: Id,
+    grant: Grant,
     answer: ReviewAnswer,
     note: String,
 ) -> Result<Review, api::Fail> {
     let note = note.trim().to_owned();
     let body = ReviewDecision {
-        grant_id,
+        grant,
         answer,
         note: (!note.is_empty()).then_some(note),
     };
@@ -243,7 +243,7 @@ fn line(
     removing: RwSignal<Option<Grant>>,
 ) -> AnyView {
     let g = l.grant;
-    let (id, whole) = (g.id.clone(), g.clone());
+    let (kept, whole) = (g.clone(), g.clone());
     let answer = if l.gone {
         tag("plain", k!(review.gone)).into_any()
     } else if let Some(a) = l.answer {
@@ -261,7 +261,7 @@ fn line(
     } else if may {
         view! {
             <span class="actions">
-                <button type="button" class="btn" disabled=move || job.busy.get() on:click=move |_| keep.run(id.clone())>{t!(review.keep)}</button>
+                <button type="button" class="btn" disabled=move || job.busy.get() on:click=move |_| keep.run(kept.clone())>{t!(review.keep)}</button>
                 <button type="button" class="btn" on:click=move |_| removing.set(Some(whole.clone()))>{t!(review.remove)}</button>
             </span>
         }
@@ -295,14 +295,14 @@ fn remove(
 ) -> impl IntoView {
     let note = RwSignal::new(String::new());
     let job = Job::new();
-    let id = StoredValue::new(g.id);
+    let shown = StoredValue::new(g.clone());
     let send = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         job.run(
             move || {
                 decide(
                     path.get_value(),
-                    id.get_value(),
+                    shown.get_value(),
                     ReviewAnswer::Remove,
                     note.get_untracked(),
                 )
