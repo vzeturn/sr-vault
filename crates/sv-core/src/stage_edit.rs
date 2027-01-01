@@ -1,11 +1,11 @@
 //! One label on one version, changed by a person in the console. Everything is decided inside one write, so a
 //! rotation that starts at the same moment cannot slip between the check and the change.
+use crate::model::{STAGE_CURRENT, STAGE_PENDING};
 use crate::{
     Context, Error, Result, Secret, Vault,
     secrets::{by_id, check_live, done},
 };
 use sv_types::Capability;
-use crate::model::{STAGE_CURRENT, STAGE_PENDING};
 
 const BUSY: Error = Error::Conflict("A rotation is changing this version.");
 

@@ -402,7 +402,22 @@ impl Store {
                 let found: Vec<&SecretMeta> = self
                     .secrets
                     .iter()
-                    .filter(|s| s.deleted_at.is_none())
+                    .filter(|s| s.deleted_at.is_some() == (q("deleted") == "true"))
+                    .filter(|s| {
+                        let (key, value) = q("tag").split_once('=').unwrap_or((q("tag"), ""));
+                        key.is_empty()
+                            || s.tags.iter().any(|(k, v)| {
+                                k.eq_ignore_ascii_case(key)
+                                    && (value.is_empty() || v.eq_ignore_ascii_case(value))
+                            })
+                    })
+                    .filter(|s| {
+                        let text = s.description.to_lowercase();
+                        q("words")
+                            .to_lowercase()
+                            .split_whitespace()
+                            .all(|w| text.contains(w))
+                    })
                     .filter(|s| {
                         q("folder").is_empty() || s.name.starts_with(&format!("{}/", q("folder")))
                     })
@@ -459,10 +474,13 @@ impl Store {
                     }
                     (Delete, []) => {
                         self.secrets[i].deleted_at = Some(now);
+                        let days = crate::secret_logic::wait_days(q("days"));
+                        self.secrets[i].purge_at = Some(crate::secret_logic::purge_day(now, days));
                         NONE
                     }
                     (Post, ["restore"]) => {
                         self.secrets[i].deleted_at = None;
+                        self.secrets[i].purge_at = None;
                         ok(&self.secrets[i])
                     }
                     (Get, ["sample"]) => self.sample(i, q),
@@ -486,6 +504,8 @@ impl Store {
                             .collect();
                         ok(&all)
                     }
+                    // The made-up versions do not move; the answer is the secret as it is.
+                    (Post, ["versions", _, "current" | "labels"]) => ok(&self.secrets[i]),
                     (_, [what @ ("rotation" | "rotate" | "service")]) => {
                         self.rotation_routes(i, verb, what, json, now)
                     }

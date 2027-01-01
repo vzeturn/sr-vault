@@ -29,7 +29,11 @@ async fn made(w: &World, name: &str) -> String {
 async fn stages(w: &World, id: &str, version: u64) -> Vec<String> {
     let all = w.owner.get(&format!("{ALL}/{id}/versions")).await.is(200);
     let all = all.json();
-    let one = all.as_array().unwrap().iter().find(|v| v["version"] == version);
+    let one = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["version"] == version);
     serde_json::from_value(one.unwrap()["stages"].clone()).unwrap()
 }
 
@@ -46,14 +50,21 @@ fn label(name: &str, on: bool) -> Value {
 async fn names(p: &Person, query: &str) -> Vec<String> {
     let page = p.get(&format!("{ALL}?{query}")).await.is(200).json();
     let items = page["items"].as_array().unwrap();
-    items.iter().map(|s| s["name"].as_str().unwrap().to_owned()).collect()
+    items
+        .iter()
+        .map(|s| s["name"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sl1_the_list_is_narrowed_by_tag_and_by_words_of_the_description() {
     let w = World::new().await;
     for (name, text, tags) in [
-        ("erp/a", "Payroll database of the office", json!({ "env": "prod" })),
+        (
+            "erp/a",
+            "Payroll database of the office",
+            json!({ "env": "prod" }),
+        ),
         ("erp/b", "Test database", json!({ "env": "test" })),
         ("hr/c", "Payroll file share", json!({ "owner": "hr" })),
     ] {
@@ -93,9 +104,19 @@ async fn sl2_an_old_version_is_used_again_only_with_a_fresh_code() {
 async fn sl3_own_labels_are_put_and_taken_and_nothing_else() {
     let w = World::new().await;
     let id = made(&w, "erp/db").await;
-    w.owner.post(&labels(&id, 1), &label("blue", true)).await.is(200);
+    w.owner
+        .post(&labels(&id, 1), &label("blue", true))
+        .await
+        .is(200);
     assert!(stages(&w, &id, 1).await.contains(&"blue".to_owned()));
-    for bad in ["AWSCURRENT", "AWSPENDING", "awsprevious", "<img src=x>", "", "a b"] {
+    for bad in [
+        "AWSCURRENT",
+        "AWSPENDING",
+        "awsprevious",
+        "<img src=x>",
+        "",
+        "a b",
+    ] {
         for on in [true, false] {
             let r = w.owner.post(&labels(&id, 1), &label(bad, on)).await;
             r.fails(400, "invalid");
@@ -110,10 +131,16 @@ async fn sl3_own_labels_are_put_and_taken_and_nothing_else() {
         .post(&labels(&id, 2), &label("blue", false))
         .await
         .fails(409, "conflict");
-    w.owner.post(&labels(&id, 1), &label("blue", false)).await.is(200);
+    w.owner
+        .post(&labels(&id, 1), &label("blue", false))
+        .await
+        .is(200);
     assert_eq!(stages(&w, &id, 1).await, ["AWSPREVIOUS"]);
     let tags = json!({ "<b>": "<script>x</script>" });
-    let r = w.owner.post(ALL, &input("erp/h", "<i>", tags.clone())).await;
+    let r = w
+        .owner
+        .post(ALL, &input("erp/h", "<i>", tags.clone()))
+        .await;
     assert_eq!(r.is(200).json()["tags"], tags);
 }
 
@@ -191,7 +218,10 @@ async fn sl5_a_rotation_keeps_its_versions_to_itself() {
     assert_eq!(stages(&w, &id, 2).await, ["AWSCURRENT"]);
     assert_eq!(stages(&w, &id, 3).await, ["AWSPENDING"]);
     // A version that the run does not use stays free.
-    w.owner.post(&labels(&id, 1), &label("blue", true)).await.is(200);
+    w.owner
+        .post(&labels(&id, 1), &label("blue", true))
+        .await
+        .is(200);
 }
 
 #[tokio::test(flavor = "multi_thread")]

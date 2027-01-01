@@ -2,6 +2,7 @@
 //! is not shown as a reason (`tests/said.rs` finds the missing ones). `{name}` stands for a part that differs.
 use crate::i18n::{Lang, fill};
 
+mod life;
 mod rights;
 
 /// Each line of an answer is one sentence. None: at least one of them is not known.
@@ -52,7 +53,10 @@ fn parts<'a>(pattern: &'a str, line: &'a str) -> Option<Vec<(&'a str, &'a str)>>
 
 /// English, Vietnamese: every sentence of the lists.
 pub fn list() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    SENTENCES.iter().chain(rights::SENTENCES)
+    SENTENCES
+        .iter()
+        .chain(rights::SENTENCES)
+        .chain(life::SENTENCES)
 }
 
 const SENTENCES: &[(&str, &str)] = &[

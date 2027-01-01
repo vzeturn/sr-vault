@@ -54,21 +54,10 @@ fn version(req: &Req) -> Result<u32, Fail> {
     req.param("version").parse().map_err(|_| Fail::invalid())
 }
 
-fn change(
-    app: &App,
-    req: &Req,
-    on: &SecretMeta,
-    stage: &str,
-    put: bool,
-) -> Result<Response, Fail> {
-    let s = app.vault.console_stage(
-        &req.ctx,
-        &on.id,
-        version(req)?,
-        stage,
-        put,
-        req.expected()?,
-    )?;
+fn change(app: &App, req: &Req, on: &SecretMeta, stage: &str, put: bool) -> Result<Response, Fail> {
+    let s =
+        app.vault
+            .console_stage(&req.ctx, &on.id, version(req)?, stage, put, req.expected()?)?;
     tagged(ok(&s.meta)?, &s.revision.to_string())
 }
 

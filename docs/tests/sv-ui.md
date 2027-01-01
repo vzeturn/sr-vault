@@ -160,3 +160,13 @@ How it can go wrong: run twice (double click, finish twice), two tabs at once, s
 | 147 | "Thiết lập ban đầu": each of the five steps says done or not from the settings of now; the line on the overview goes when all are done; only an owner has the page | browser, picture, `tests/said.rs` (menu) |
 | 148 | The certificate has not the address in the browser: a red line says so, the form is filled so that its button repairs it; a name with a star covers one part only | `tests/said.rs`, browser |
 | 149 | The vault has a new address, SAML was saved for the old one: the page says so and one button changes both values | browser |
+
+## Tags, version labels and deletion on the secret page (tests/secret_pages.rs)
+
+| # | Case | How |
+|---|------|-----|
+| SP1 | Only labels of one's own can be removed; no label whose name starts with "AWS" has the button | unit |
+| SP2 | The waiting time offered is 7 to 30 days, 30 first; a value outside or not a number gives 30; the day shown is now plus that many days | unit |
+| SP3 | The tag, the words of the description and "removed ones" reach the list call, encoded; empty ones are left out | unit |
+| SP4 | The two new calls are allowed, with another verb they are not | unit |
+| SP5 | Tags, descriptions and labels with markup are shown as text (no `inner_html` on the pages) | review |

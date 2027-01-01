@@ -1,15 +1,16 @@
 //! Folder tree, list, and the panel with one secret.
-use crate::i18n::t;
+use crate::forms::check;
+use crate::i18n::{L, t};
 use crate::icons::{Icon, icon};
 use crate::labels::{self, wire};
-use crate::pages::{access, secret_edit, secret_panel};
+use crate::pages::{access, secret_deleted, secret_edit, secret_panel};
 use crate::parts::{Part, on};
 use crate::route::Route;
+use crate::secret_logic::list_query;
 use crate::state::app;
 use crate::ui::{
     Fetch, ago, blank, button, fetch, icon_text, page_head, secret_name, show, table, tag,
 };
-use crate::util::query;
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use sv_types::*;
@@ -23,25 +24,31 @@ pub fn page() -> impl IntoView {
     let open = Memo::new(move |_| place.get().1);
     let text = RwSignal::new(String::new());
     let kind = RwSignal::new(None::<SecretKind>);
+    let tag_text = RwSignal::new(String::new());
+    let words = RwSignal::new(String::new());
+    let removed = RwSignal::new(false);
     let cursors = RwSignal::new(Vec::<String>::new());
     Effect::new(move |_| {
         folder.track();
         text.track();
         kind.track();
+        tag_text.track();
+        words.track();
+        removed.track();
         cursors.update_untracked(Vec::clear);
     });
     let list = fetch::<Page<SecretMeta>>(move || {
         let kind = kind.get().map(|k| wire(&k)).unwrap_or_default();
         let cursor = cursors.with(|c| c.last().cloned()).unwrap_or_default();
-        format!(
-            "/secrets{}",
-            query(&[
-                ("folder", &folder.get()),
-                ("q", text.get().trim()),
-                ("kind", &kind),
-                ("cursor", &cursor)
-            ])
-        )
+        let usual = [
+            ("folder", folder.get()),
+            ("q", text.get().trim().to_owned()),
+            ("kind", kind),
+            ("cursor", cursor),
+        ];
+        let usual: Vec<(&str, &str)> = usual.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let asked = list_query(&usual, &tag_text.get(), &words.get(), removed.get());
+        format!("/secrets{asked}")
     });
     let folders = fetch::<Vec<Folder>>(|| "/folders".into());
     let adding = RwSignal::new(false);
@@ -49,10 +56,17 @@ pub fn page() -> impl IntoView {
         list.reload();
         folders.reload();
     });
-    let filtered = move || !text.with(String::is_empty) || kind.get().is_some();
+    let filtered = move || {
+        kind.get().is_some()
+            || [text, tag_text, words]
+                .iter()
+                .any(|s| !s.with(String::is_empty))
+    };
     let clear = move || {
         text.set(String::new());
         kind.set(None);
+        tag_text.set(String::new());
+        words.set(String::new());
     };
     view! {
         {page_head(k!(nav_secrets), k!(secrets_lead),
@@ -77,17 +91,27 @@ pub fn page() -> impl IntoView {
                                 .map(|(k, l)| view! { <option value=wire(&k)>{t(l)}</option> }).collect_view()}
                         </select>
                     </label>
+                    {extra_filter(tag_text, k!(life.filter_tag))}
+                    {extra_filter(words, k!(life.filter_words))}
+                    {check("f-removed", k!(life.removed_only), removed, None)}
                 </div>
                 {show(list, move |p: Page<SecretMeta>| {
                     if p.items.is_empty() {
-                        return if filtered() {
+                        return if removed.get_untracked() && !filtered() {
+                            blank(Icon::Trash, k!(life.removed_none), k!(life.removed_none_text), ()).into_any()
+                        } else if filtered() {
                             blank(Icon::Search, k!(none_found), k!(none_found_text), button("btn", k!(filter_clear), clear)).into_any()
                         } else {
                             nothing_yet(adding).into_any()
                         };
                     }
                     let next = p.next_cursor.clone();
-                    view! { {rows(p.items, folder, open)}{pager(cursors, next)} }.into_any()
+                    let found = if removed.get_untracked() {
+                        secret_deleted::rows(p.items, changed).into_any()
+                    } else {
+                        rows(p.items, folder, open).into_any()
+                    };
+                    view! { {found}{pager(cursors, next)} }.into_any()
                 })}
             </section>
             {move || open.get().map(|id| secret_panel::panel(id, folder.get_untracked(), changed))}
@@ -99,6 +123,15 @@ pub fn page() -> impl IntoView {
                 changed.run(());
                 browser::go(&Route::Secrets { folder: folder.get_untracked(), id: Some(m.id) }.href());
             })))}
+    }
+}
+
+fn extra_filter(value: RwSignal<String>, label: L) -> impl IntoView {
+    view! {
+        <label class="stacked">
+            <span class="sr-only">{t(label)}</span>
+            <input type="search" placeholder=move || t(label)() autocomplete="off" spellcheck="false" bind:value=value />
+        </label>
     }
 }
 

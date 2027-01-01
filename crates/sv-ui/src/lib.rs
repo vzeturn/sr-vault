@@ -27,6 +27,7 @@ pub mod parts;
 pub mod route;
 pub mod rows;
 pub mod said;
+pub mod secret_logic;
 mod shares;
 mod shell;
 mod signin;

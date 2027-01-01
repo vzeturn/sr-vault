@@ -76,6 +76,8 @@ pub const CALLS: &[Call] = &[
     call(Get, "/secrets/{}/versions"),
     call(Post, "/secrets/{}/versions"),
     call(Post, "/secrets/{}/restore"),
+    call(Post, "/secrets/{}/versions/{}/current"),
+    call(Post, "/secrets/{}/versions/{}/labels"),
     call(Post, "/secrets/{}/reveal"),
     call(Get, "/folders"),
     call(Get, "/approvals"),
