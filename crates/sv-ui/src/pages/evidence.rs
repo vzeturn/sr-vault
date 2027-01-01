@@ -53,15 +53,17 @@ pub fn panel() -> impl IntoView {
         .has_role(&[SystemRole::Owner, SystemRole::Auditor])
         .then(|| {
             view! {
-                <h2>{t!(ctl.ev_title)}</h2>
-                <p class="hint">{t!(ctl.ev_lead)}</p>
-                <div class="filters audit-filters">
-                    {date(k!(from_day), from)}
-                    {date(k!(to_day), to)}
-                    {icon_text("btn", Icon::Download, k!(ctl.ev_button), make)}
-                </div>
-                {job.error_line()}
-                {kept()}
+                <section class="part">
+                    <h2>{t!(ctl.ev_title)}</h2>
+                    <p class="hint">{t!(ctl.ev_lead)}</p>
+                    <div class="filters audit-filters">
+                        {date(k!(from_day), from)}
+                        {date(k!(to_day), to)}
+                        {icon_text("btn", Icon::Download, k!(ctl.ev_button), make)}
+                    </div>
+                    {job.error_line()}
+                </section>
+                <section class="part">{kept()}</section>
             }
         })
 }

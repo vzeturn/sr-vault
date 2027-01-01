@@ -135,8 +135,12 @@ pub fn drills() -> impl IntoView {
             .collect_view();
         let rows: Vec<AnyView> = x.records.into_iter().map(row).collect();
         view! {
-            <label for="drill-every">{t!(ctl.drill_every)}</label>
-            <select id="drill-every" disabled=!owner on:change=choose>{options}</select>
+            <div class="filters">
+                <label class="stacked">
+                    <span>{t!(ctl.drill_every)}</span>
+                    <select disabled=!owner on:change=choose>{options}</select>
+                </label>
+            </div>
             {if rows.is_empty() {
                 view! { <p class="hint">{t!(ctl.drill_none)}</p> }.into_any()
             } else {
@@ -153,11 +157,13 @@ pub fn drills() -> impl IntoView {
         }
     };
     view! {
-        <h2>{t!(ctl.drill_title)}</h2>
-        <p class="hint">{t!(ctl.drill_lead)}</p>
-        {show(waiting, shares)}
-        {job.error_line()}
-        {show(list, records)}
+        <section class="part">
+            <h2>{t!(ctl.drill_title)}</h2>
+            <p class="hint">{t!(ctl.drill_lead)}</p>
+            {show(waiting, shares)}
+            {job.error_line()}
+            {show(list, records)}
+        </section>
     }
 }
 
@@ -240,7 +246,9 @@ pub fn separation() -> impl IntoView {
         table(k!(ctl.sep_tab), heads, rows).into_any()
     };
     view! {
-        <p class="hint">{t!(ctl.sep_lead)}</p>
-        {show(found, table_of)}
+        <section class="part">
+            <p class="hint">{t!(ctl.sep_lead)}</p>
+            {show(found, table_of)}
+        </section>
     }
 }
