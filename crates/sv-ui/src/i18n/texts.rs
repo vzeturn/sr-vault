@@ -1,7 +1,7 @@
 //! All texts. One line per key: Vietnamese | English. "{name}" marks are filled in by `fill`.
 
 catalogue! {
-    [rot acme bak code help live machine ms place ready rec setup start]
+    [review rot acme bak code help live machine ms place ready rec setup start]
     // Navigation and general words
     nav_label: "Các trang" | "Pages";
     nav_dashboard: "Tổng quan" | "Overview";
@@ -194,6 +194,7 @@ catalogue! {
     warn_saml: "Chứng chỉ của nhà cung cấp đăng nhập một lần sắp hết hạn." | "A certificate of the single sign-on provider expires soon.";
     warn_disk: "Ổ đĩa đã dùng hơn 80%." | "The disk is more than 80% full.";
     warn_backup: "Đã lâu chưa có bản sao lưu mới." | "There has been no backup for a while.";
+    warn_review: "Đến hạn rà soát quyền truy cập." | "The review of the access rights is due.";
     warn_rotation: "Có mật khẩu chưa đổi được. Giá trị cũ vẫn dùng được." | "A password could not be changed. The old value still works.";
     warn_syslog: "Không gửi được nhật ký đến máy chủ syslog." | "The audit log cannot be sent to the syslog server.";
     warn_clock: "Đồng hồ của máy chủ bị lệch. Mã 6 số và đăng nhập một lần có thể không hoạt động." | "The clock of the server is off. 6-digit codes and single sign-on may fail.";

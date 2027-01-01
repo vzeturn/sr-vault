@@ -217,6 +217,13 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
             ),
         ));
     }
+    if super::reviews::late(app)? {
+        out.push(warn(
+            Normal,
+            "review_due",
+            "The review of the access rights is due.",
+        ));
+    }
     Ok(out)
 }
 
