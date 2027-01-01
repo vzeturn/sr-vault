@@ -10,7 +10,7 @@ This table compares the vault with the technical parts of NIST SP 800-63B, 800-5
 | customer | the organisation that runs the vault has to do it |
 | outside | only an accredited laboratory or body can say it |
 
-Proof: a name in `code` is a test. A test with † was taken out of the repository on 30 December 2026 to shorten the checks (tag `before-test-cut-20261230`); it was put back beside the code of 1 January 2027 and run once. All others run for every change that touches their part. "VM" is the installed machine, "read" means that only the code or the setting was read.
+Proof: a name in `code` is a test. A test with † was taken out of the repository on 30 December 2026 to shorten the checks (tag `before-test-cut-20261230`); those of the crates sv-auth and sv-core were put back beside the code of 1 January 2027 and run once; those of the crate sv-server have not run again since they were taken out. All others run for every change that touches their part. "VM" is the installed machine, "read" means that only the code or the setting was read.
 
 ## What only others can do
 | What | Who |
