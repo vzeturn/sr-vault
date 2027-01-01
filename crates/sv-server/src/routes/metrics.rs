@@ -1,5 +1,6 @@
 //! The numbers for a monitoring system, and who may read them.
 use super::{Access, Route};
+use crate::config_changes::{self, Change, Step};
 use crate::dispatch::{Req, ok};
 use crate::error::Fail;
 use crate::metrics::{self, Refused};
@@ -70,11 +71,29 @@ fn write(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let event = AuditEvent::new("metrics.settings", Outcome::Success)
         .detail("enabled", on)
         .detail("networks", input.networks.len().to_string());
-    let record = || {
-        app.vault.record(&req.ctx, event)?;
-        Ok(())
+    let record = |old: &metrics::Set, new: &metrics::Set| {
+        let change = Change {
+            what: "metrics",
+            old,
+            new,
+            secrets: &[],
+            refs: &[],
+            file: None,
+        };
+        match config_changes::prepare(app, req, change)? {
+            Step::Held(answer) => Ok(Some(answer)),
+            Step::Write(write) => {
+                let event = write.mark(event);
+                app.vault.kv_write(&req.ctx, write.ops, vec![event])?;
+                Ok(None)
+            }
+        }
     };
-    ok(&metrics::change(app, &input, record)?)
+    let _one = app.changes();
+    if let Some(held) = metrics::change(app, &input, record)? {
+        return Ok(held);
+    }
+    ok(&metrics::settings(app))
 }
 
 fn token(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {

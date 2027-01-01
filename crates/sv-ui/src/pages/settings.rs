@@ -4,7 +4,9 @@ use crate::forms::{check, choice, field, problem};
 use crate::i18n::L;
 use crate::labels;
 use crate::logic::{host_ok, overlay, subnet_ok};
-use crate::pages::{backup, branding, microsoft, missing, network, saml, tls};
+use crate::pages::{
+    access_requests, backup, branding, config_changes, microsoft, missing, network, saml, tls,
+};
 use crate::parts::{Part, has, on};
 use crate::route::Route;
 use crate::said::said;
@@ -18,7 +20,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use sv_types::*;
 
 /// Name in the address, title, and the part it belongs to.
-pub const TABS: [(&str, L, Option<Part>); 12] = [
+pub const TABS: [(&str, L, Option<Part>); 13] = [
     ("microsoft", |x| x.ms.tab, Some(Part::Microsoft)),
     ("saml", |x| x.set_saml, None),
     ("ldap", |x| x.set_ldap, None),
@@ -30,6 +32,7 @@ pub const TABS: [(&str, L, Option<Part>); 12] = [
     ("syslog", |x| x.set_syslog, None),
     ("branding", |x| x.set_branding, None),
     ("backup", |x| x.bak.tab, Some(Part::Backup)),
+    ("rules", |x| x.req.rules_tab, None),
     ("metrics", |x| x.watch.metrics_tab, None),
 ];
 
@@ -58,6 +61,11 @@ pub fn page() -> impl IntoView {
                     "firewall" if on(Part::Firewall) => firewall().into_any(),
                     "tls" if on(Part::Certificate) => tls::page().into_any(),
                     "syslog" => syslog().into_any(),
+                    "rules" => view! {
+                    {access_requests::ticket_rule()}
+                    {config_changes::second_person_rule()}
+                }
+                .into_any(),
                     "branding" => branding::page().into_any(),
                     "saml" => saml::page().into_any(),
                     "microsoft" if on(Part::Microsoft) => microsoft::page().into_any(),

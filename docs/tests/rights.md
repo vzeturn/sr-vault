@@ -213,6 +213,23 @@ machine itself, which no role of the vault gives. The test above checks only tha
 | A link that waits ends | the server | no | Only closes. | `a_link_that_waits_can_be_refused_and_ends_by_itself` |
 | Records go to syslog | the server | no | Sends to the target that an owner set. | `every_record_arrives_once_and_in_order` |
 
+## Requests for access, and changes of the settings
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/access-requests` | every person | no | The own requests only; a system role reads all. | `a_request_is_checked_and_ends` |
+| `POST /api/v1/access-requests` | every person | no | Asks for a folder right for oneself; no system role, and nothing is given. | `a_request_is_checked_and_ends` |
+| `POST /api/v1/access-requests/{id}/decide` | owner, administrator | yes | Never the own request or one of a second identity; the right is made by the checks of `POST /api/v1/grants`. | `nobody_gives_a_right_to_themselves` |
+| `POST /api/v1/access-requests/{id}/withdraw` | every person | no | The own request only. | `a_request_is_checked_and_ends` |
+| `GET /api/v1/settings/access-requests` | every person | no | Says whether a ticket is needed. | `a_request_is_checked_and_ends` |
+| `PUT /api/v1/settings/access-requests` | owner | yes | Closed. | `a_request_is_checked_and_ends` |
+| `GET /api/v1/config-changes` | owner, administrator, auditor | no | Reads only; no secret is in a record. | `a_change_is_kept_and_put_back` |
+| `GET /api/v1/config-changes/waiting` | owner, administrator, auditor | no | Reads only; the body that waits is never shown. | `a_second_person_approves_a_change` |
+| `POST /api/v1/config-changes/waiting/{id}/decide` | owner, administrator | yes | Never the own change or one of a second identity; saved by the checks of the setting itself, and only while who asked may still make it. | `a_second_person_approves_a_change` |
+| `POST /api/v1/config-changes/{id}/restore` | owner, administrator | yes | Needs the role of the setting itself: what only an owner saves only an owner puts back. | `a_change_is_kept_and_put_back` |
+| `GET /api/v1/settings/second-person` | owner, administrator, auditor | no | Says whether changes wait. | `a_second_person_approves_a_change` |
+| `PUT /api/v1/settings/second-person` | owner | yes | Closed. | `a_second_person_approves_a_change` |
+
 ## Rotation and services
 
 | Action | Who | Fresh code | Why | Test |

@@ -21,6 +21,7 @@ pub mod backup;
 pub mod brand;
 pub mod certificate;
 pub mod config;
+pub mod config_changes;
 pub mod console;
 pub mod controls;
 pub mod denials;

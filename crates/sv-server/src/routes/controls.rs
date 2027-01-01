@@ -59,7 +59,9 @@ fn put_drill(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         ));
     }
     let _one = app.changes();
-    save(app, req, drill::SETTING, &drill::schedule(app)?, &new)?;
+    if let Some(held) = save(app, req, drill::SETTING, &drill::schedule(app)?, &new)? {
+        return Ok(held);
+    }
     ok(&new)
 }
 
@@ -71,6 +73,8 @@ fn put_retention(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         ));
     }
     let _one = app.changes();
-    save(app, req, retention::SETTING, &retention::kept(app)?, &new)?;
+    if let Some(held) = save(app, req, retention::SETTING, &retention::kept(app)?, &new)? {
+        return Ok(held);
+    }
     ok(&new)
 }

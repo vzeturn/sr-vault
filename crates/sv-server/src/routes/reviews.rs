@@ -407,7 +407,9 @@ fn put_settings(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         ));
     }
     let _one = app.changes();
-    save(app, req, SETTINGS, &settings(app)?, &new)?;
+    if let Some(held) = save(app, req, SETTINGS, &settings(app)?, &new)? {
+        return Ok(held);
+    }
     ok(&new)
 }
 

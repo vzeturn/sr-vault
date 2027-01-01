@@ -5,6 +5,7 @@ use crate::error::Fail;
 use crate::state::App;
 use crate::tls::write_private;
 use aws_lc_rs::{constant_time, digest};
+use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -131,12 +132,20 @@ fn checked(input: &MetricsSettings) -> Result<Vec<String>, Fail> {
     Ok(networks)
 }
 
-/// `record` writes the audit record; nothing changes when it cannot be written.
+/// What is kept of a change: whether there is a token is not changed here.
+#[derive(Serialize)]
+pub struct Set {
+    enabled: bool,
+    networks: Vec<String>,
+}
+
+/// `record` gets the settings before and after and writes the audit record; nothing changes when it cannot be written,
+/// or when it has an answer of its own because the change waits for a second person.
 pub fn change(
     app: &App,
     input: &MetricsSettings,
-    record: impl FnOnce() -> Result<(), Fail>,
-) -> Result<MetricsSettings, Fail> {
+    record: impl FnOnce(&Set, &Set) -> Result<Option<Response>, Fail>,
+) -> Result<Option<Response>, Fail> {
     let networks = checked(input)?;
     let _one = app
         .metrics
@@ -144,10 +153,20 @@ pub fn change(
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let mut now = stored(app);
-    (now.enabled, now.networks) = (input.enabled, networks);
-    record()?;
+    let old = Set {
+        enabled: now.enabled,
+        networks: now.networks,
+    };
+    let new = Set {
+        enabled: input.enabled,
+        networks,
+    };
+    if let Some(held) = record(&old, &new)? {
+        return Ok(Some(held));
+    }
+    (now.enabled, now.networks) = (new.enabled, new.networks);
     keep(app, &now)?;
-    Ok(shown(now))
+    Ok(None)
 }
 
 fn hex(bytes: &[u8]) -> String {

@@ -4,7 +4,7 @@ use crate::dispatch::{Req, ok, word};
 use crate::error::Fail;
 use crate::limits::Pool;
 use crate::state::App;
-use crate::{brand, dispatch};
+use crate::{brand, config_changes};
 use axum::http::{HeaderName, header};
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
@@ -32,19 +32,18 @@ pub static ROUTES: &[Route] = &[
     .while_sealed()
     .in_setup(),
     Route::put("/api/v1/settings/brand", SETTERS, ACTION, |app, req| {
-        ok(&brand::change(app, &req.ctx, req.json()?)?)
+        brand::change(app, req, req.json()?)
     })
     .json(SMALL),
     Route::delete("/api/v1/settings/brand", SETTERS, ACTION, |app, req| {
-        ok(&brand::reset(app, &req.ctx)?)
+        brand::reset(app, req)
     }),
     Route::put(SLOT, SETTERS, ACTION, |app, req| {
-        let data = std::fs::read(req.file()?).map_err(dispatch::disk)?;
-        ok(&brand::asset(app, &req.ctx, &slot(req)?, Some(data))?)
+        brand::asset(app, req, &slot(req)?, Some(config_changes::file(app, req)?))
     })
     .upload(brand::MAX_FILE),
     Route::delete(SLOT, SETTERS, ACTION, |app, req| {
-        ok(&brand::asset(app, &req.ctx, &slot(req)?, None)?)
+        brand::asset(app, req, &slot(req)?, None)
     }),
 ];
 

@@ -5,6 +5,7 @@
     clippy::panic,
     clippy::print_stdout
 )]
+mod access_requests;
 mod acme;
 mod acme_ca;
 mod acme_real;
@@ -12,6 +13,7 @@ mod address;
 mod auto_unseal;
 mod aws;
 mod aws_clients;
+mod config_changes;
 mod controls;
 mod evidence;
 mod evidence_gaps;
@@ -31,6 +33,7 @@ mod rotation_rules;
 mod rotation_sql;
 mod rotation_ways;
 mod samples;
+mod second_person;
 mod setting_up;
 mod sign_in_rules;
 mod signer;

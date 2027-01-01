@@ -1,5 +1,6 @@
 //! What happens to every request: [`entry`] gives it an id and an address and writes the headers of the answer;
 //! `run` does the checks that the route table asks for and calls the handler on a blocking thread.
+use crate::config_changes::Order;
 use crate::error::Fail;
 use crate::limits::{Place, Pool, plain};
 use crate::routes::{self, Access, Audit, Body as Wants, Route};
@@ -62,7 +63,7 @@ struct Call {
 }
 
 /// Who calls, after the check.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub enum Who {
     #[default]
     Nobody,
@@ -88,12 +89,39 @@ pub struct Req {
     pub upload: Option<Temporary>,
     /// The place in the pool. An answer that goes on after its handler keeps it, see [`crate::wipe::FileBody`].
     pub place: Option<Arc<Place>>,
+    /// Set when nobody sent the request as it is: a second person approved it, or it puts a value back.
+    pub order: Option<Order>,
     params: Vec<(String, String)>,
     /// Memory for the body, given back at the end.
     _memory: Option<OwnedSemaphorePermit>,
 }
 
 impl Req {
+    /// This person's request once more with another body: for a setting that was approved or is put back.
+    pub(crate) fn replay(
+        &self,
+        method: Method,
+        params: Vec<(String, String)>,
+        body: &[u8],
+        order: Order,
+    ) -> Req {
+        Req {
+            ctx: self.ctx.clone(),
+            ip: self.ip,
+            peer: self.peer,
+            who: self.who.clone(),
+            method,
+            uri: self.uri.clone(),
+            headers: self.headers.clone(),
+            certificate: self.certificate.clone(),
+            body: Zeroizing::new(body.to_vec()),
+            upload: None,
+            place: self.place.clone(),
+            order: Some(order),
+            params,
+            _memory: None,
+        }
+    }
     /// The parser knows where the text is wrong, but says nothing: it could quote a value.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, Fail> {
         serde_json::from_slice(&self.body).map_err(|_| Fail::invalid())
@@ -497,6 +525,7 @@ async fn serve(
         body: Zeroizing::default(),
         upload: None,
         place: None,
+        order: None,
         params,
         _memory: None,
     };
