@@ -78,6 +78,9 @@ fn verify(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     };
     let s = app.vault.audit_verify(&req.ctx, known.as_ref())?;
     app.chain_damaged.store(!s.ok, Relaxed);
+    if s.ok {
+        app.metrics.chain_good(app.now());
+    }
     ok(&ChainReport {
         state: match (s.ok, s.compared) {
             (false, _) => ChainState::Damaged,

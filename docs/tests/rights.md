@@ -54,6 +54,10 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/settings/syslog` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `PUT /api/v1/settings/syslog` | owner | yes | Closed: the copy of the records would go elsewhere. | `no_route_opens_for_a_wrong_role` |
 | `POST /api/v1/settings/syslog/test` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/metrics` | everybody | no | Numbers only; off by default, for named addresses with a token. | `the_numbers_are_off_until_an_owner_lets_them_out` |
+| `GET /api/v1/settings/metrics` | owner, auditor | no | Reads only. | `the_numbers_are_off_until_an_owner_lets_them_out` |
+| `PUT /api/v1/settings/metrics` | owner | yes | Closed: it opens a way in without an account. | `the_numbers_are_off_until_an_owner_lets_them_out` |
+| `POST /api/v1/settings/metrics/token` | owner | yes | Closed. | `the_numbers_are_off_until_an_owner_lets_them_out` |
 | `GET /api/v1/settings/microsoft` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `PUT /api/v1/settings/microsoft` | owner, administrator | yes | An administrator changes the label and on and off. The tenant id and the client id decide whose signing keys count, so only an owner changes them, and the first key of a registration needs the typed code of an owner. What an administrator may change here opens nothing: it goes on only after a passed test and with a way back. What is left is an outage that everybody sees and that is on record. | `two_reports_never_bring_in_the_first_key_of_a_registration` |
 | `POST /api/v1/settings/microsoft/test/start` | owner, administrator | yes | The test opens no session and stores no key as accepted. | `the_test_proves_the_settings_and_opens_nothing` |
@@ -149,6 +153,8 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | Action | Who | Fresh code | Why an administrator is no owner with it | Test |
 |---|---|---|---|---|
 | `GET /api/v1/dashboard` | every person | no | Reads only. | `the_dashboard_counts_and_says_what_it_does_not_know` |
+| `GET /api/v1/notices` | every person | no | Reads only; everybody gets the notices of what they may see. | `notices_are_for_those_who_may_see_them` |
+| `POST /api/v1/notices/{id}/seen` | owner, administrator, auditor | no | Closes nothing and opens nothing: a note on a notice, recorded. | `a_notice_is_marked_by_those_who_may` |
 | `GET /api/v1/secrets` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `POST /api/v1/secrets` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `GET /api/v1/secrets/{id}` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |

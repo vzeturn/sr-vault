@@ -23,11 +23,13 @@ pub fn page() -> impl IntoView {
     let open = Memo::new(move |_| place.get().1);
     let text = RwSignal::new(String::new());
     let kind = RwSignal::new(None::<SecretKind>);
+    let rotation = RwSignal::new(linked("rotation"));
     let cursors = RwSignal::new(Vec::<String>::new());
     Effect::new(move |_| {
         folder.track();
         text.track();
         kind.track();
+        rotation.track();
         cursors.update_untracked(Vec::clear);
     });
     let list = fetch::<Page<SecretMeta>>(move || {
@@ -39,6 +41,7 @@ pub fn page() -> impl IntoView {
                 ("folder", &folder.get()),
                 ("q", text.get().trim()),
                 ("kind", &kind),
+                ("rotation", &rotation.get()),
                 ("cursor", &cursor)
             ])
         )
@@ -49,10 +52,13 @@ pub fn page() -> impl IntoView {
         list.reload();
         folders.reload();
     });
-    let filtered = move || !text.with(String::is_empty) || kind.get().is_some();
+    let filtered = move || {
+        !text.with(String::is_empty) || kind.get().is_some() || !rotation.with(String::is_empty)
+    };
     let clear = move || {
         text.set(String::new());
         kind.set(None);
+        rotation.set(String::new());
     };
     view! {
         {page_head(k!(nav_secrets), k!(secrets_lead),
@@ -77,6 +83,7 @@ pub fn page() -> impl IntoView {
                                 .map(|(k, l)| view! { <option value=wire(&k)>{t(l)}</option> }).collect_view()}
                         </select>
                     </label>
+                    {on(Part::Rotation).then(|| rotation_select(rotation))}
                 </div>
                 {show(list, move |p: Page<SecretMeta>| {
                     if p.items.is_empty() {
@@ -99,6 +106,33 @@ pub fn page() -> impl IntoView {
                 changed.run(());
                 browser::go(&Route::Secrets { folder: folder.get_untracked(), id: Some(m.id) }.href());
             })))}
+    }
+}
+
+/// A value that a link on another page put behind the address of this one.
+fn linked(name: &str) -> String {
+    let hash = browser::hash();
+    let (_, query) = hash.split_once('?').unwrap_or_default();
+    query
+        .split('&')
+        .filter_map(|p| p.split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_string())
+        .unwrap_or_default()
+}
+
+fn rotation_select(at: RwSignal<String>) -> impl IntoView {
+    view! {
+        <label class="inline-select">
+            <span class="sr-only">{t!(watch.rot_filter)}</span>
+            <select prop:value=move || at.get() on:change=move |e| at.set(event_target_value(&e))>
+                <option value="">{t!(watch.rot_all)}</option>
+                <option value="auto">{t!(watch.rot_auto)}</option>
+                <option value="manual">{t!(watch.rot_manual)}</option>
+                <option value="overdue">{t!(watch.rot_overdue)}</option>
+                <option value="failed">{t!(watch.rot_failed)}</option>
+            </select>
+        </label>
     }
 }
 

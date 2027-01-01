@@ -44,6 +44,7 @@ mod store;
 mod unlock;
 mod vault;
 mod versions;
+mod watch;
 
 pub use archive::verify_archive;
 pub use aws_meta::{AwsMeta, AwsRotation};
