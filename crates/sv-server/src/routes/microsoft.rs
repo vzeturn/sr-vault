@@ -7,6 +7,7 @@ use super::settings::{CHANGE, READERS, SETTERS, TEST, save};
 use super::{Access, Route, SMALL, sign_in};
 use crate::authstore::{Change, audited_or};
 use crate::back::is_own_page;
+use crate::config_changes;
 use crate::dispatch::{self, Req, ok, page, set_cookie};
 use crate::error::Fail;
 use crate::limits::Pool;
@@ -29,7 +30,7 @@ use sv_types::{
     MicrosoftFinish, MicrosoftKeyDecision, MicrosoftKeyInfo, MicrosoftKeyState, MicrosoftLink,
     MicrosoftLinkDecision, MicrosoftLinkFactor, MicrosoftLinkInfo, MicrosoftLinkRequest,
     MicrosoftRedeem, MicrosoftRedeemRequest, MicrosoftSettings, MicrosoftSignIn, MicrosoftStart,
-    MicrosoftStatus, MicrosoftTestResult, NextFactor, Outcome,
+    MicrosoftStatus, MicrosoftTestResult, NextFactor, Outcome, SystemRole,
 };
 
 /// As much as `sv-auth` reads of a key list.
@@ -167,7 +168,12 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let old = microsoft::load(app)?;
     // Whoever holds the registration can have tokens made for any account of its tenant, so it is chosen by an owner.
     if (&new.tenant_id, &new.client_id) != (&old.tenant_id, &old.client_id) {
-        people::owner(app, &req.ctx, CHANGE)?;
+        match config_changes::asked_by(app, req)? {
+            // The owner who chose it is the one who asked; the second person can be an administrator.
+            Some(id) if people::certain_roles(app, &id)?.contains(&SystemRole::Owner) => {}
+            Some(_) => return Err(Fail::conflict_because(config_changes::NOT_ANY_MORE)),
+            None => people::owner(app, &req.ctx, CHANGE)?,
+        }
     }
     if !new.enabled
         && old.enabled
@@ -180,7 +186,9 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if new.enabled {
         microsoft::may_be_on(app, &*app.auth()?, &old, &new)?;
     }
-    save(app, req, MICROSOFT, &old, &new)?;
+    if let Some(held) = save(app, req, MICROSOFT, &old, &new)? {
+        return Ok(held);
+    }
     app.reload_auth()?;
     ok(&status(app, new)?)
 }

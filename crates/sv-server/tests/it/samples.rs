@@ -7,8 +7,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use sv_auth::clock::ManualClock;
 use sv_core::{AuditEvent, Context, Options, Vault};
-use sv_server::Config;
+use sv_server::config::Config;
 use sv_server::state::App;
+use sv_server::state::Hooks;
 use sv_types::{Capability, Outcome, SystemRole};
 
 /// A server in use: people with their roles. Everything is made up.
@@ -19,6 +20,8 @@ pub struct World {
     pub admin: Person,
     /// Has "reveal" on erp, and no role.
     pub bob: Person,
+    /// The shares of this vault.
+    pub shares: Vec<String>,
 }
 
 /// Password of the account that looks people up in the directory.
@@ -30,12 +33,16 @@ pub fn ldap() -> Value {
         "user_filter": "(sAMAccountName={user})", "group_base_dn": "" })
 }
 
-async fn start() -> Server {
-    start_as(|_| {}, clock()).await
-}
-
 /// The server of these tests with other settings and another time.
 pub async fn start_as(change: impl FnOnce(&mut Config), clock: Arc<ManualClock>) -> Server {
+    start(change, |_| {}, clock).await
+}
+
+async fn start(
+    change: impl FnOnce(&mut Config),
+    set: impl FnOnce(&mut Hooks),
+    clock: Arc<ManualClock>,
+) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(&dir);
     change(&mut config);
@@ -43,6 +50,7 @@ pub async fn start_as(change: impl FnOnce(&mut Config), clock: Arc<ManualClock>)
     hooks.directory = Some(Arc::new(Directory));
     hooks.rotate = Some(Arc::new(|_, _, _| Ok(())));
     hooks.machine = Some(Arc::new(crate::setting_up::TestMachine::of(clock.clone())));
+    set(&mut hooks);
     let options = Options {
         clock: {
             let clock = clock.clone();
@@ -65,12 +73,18 @@ pub async fn start_as(change: impl FnOnce(&mut Config), clock: Arc<ManualClock>)
 
 impl World {
     pub async fn new() -> Self {
-        Self::on(start().await).await
+        Self::with(|_| {}).await
+    }
+    pub async fn with(change: impl FnOnce(&mut Config)) -> Self {
+        Self::on(start_as(change, clock()).await).await
+    }
+    pub async fn hooked(set: impl FnOnce(&mut Hooks)) -> Self {
+        Self::on(start(|_| {}, set, clock()).await).await
     }
     /// Fills a new server. It needs the directory of these tests.
     pub async fn on(s: Server) -> Self {
         let code = s.setup_code();
-        s.set_up().await;
+        let shares = s.set_up().await;
         let idp = Idp::new();
         let app = s.app();
         let ctx = Context::system("test");
@@ -92,6 +106,7 @@ impl World {
             owner,
             admin,
             bob,
+            shares,
         }
     }
 }

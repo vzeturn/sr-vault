@@ -1,5 +1,6 @@
 //! What happens to every request: [`entry`] gives it an id and an address and writes the headers of the answer;
 //! `run` does the checks that the route table asks for and calls the handler on a blocking thread.
+use crate::config_changes::Order;
 use crate::error::Fail;
 use crate::limits::{Place, Pool, plain};
 use crate::routes::{self, Access, Audit, Body as Wants, Route};
@@ -62,7 +63,7 @@ struct Call {
 }
 
 /// Who calls, after the check.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub enum Who {
     #[default]
     Nobody,
@@ -77,6 +78,8 @@ pub enum Who {
 pub struct Req {
     pub ctx: Context,
     pub ip: IpAddr,
+    /// The address of the connection itself, whatever a header says.
+    pub peer: IpAddr,
     pub who: Who,
     pub method: Method,
     pub uri: Uri,
@@ -86,12 +89,38 @@ pub struct Req {
     pub upload: Option<Temporary>,
     /// The place in the pool. An answer that goes on after its handler keeps it, see [`crate::wipe::FileBody`].
     pub place: Option<Arc<Place>>,
+    /// Set when nobody sent the request as it is: a second person approved it, or it puts a value back.
+    pub order: Option<Order>,
     params: Vec<(String, String)>,
     /// Memory for the body, given back at the end.
     _memory: Option<OwnedSemaphorePermit>,
 }
 
 impl Req {
+    /// This person's request once more with another body: for a setting that was approved or is put back.
+    pub(crate) fn replay(
+        &self,
+        method: Method,
+        params: Vec<(String, String)>,
+        body: &[u8],
+        order: Order,
+    ) -> Req {
+        Req {
+            ctx: self.ctx.clone(),
+            ip: self.ip,
+            who: self.who.clone(),
+            method,
+            uri: self.uri.clone(),
+            headers: self.headers.clone(),
+            certificate: self.certificate.clone(),
+            body: Zeroizing::new(body.to_vec()),
+            upload: None,
+            place: self.place.clone(),
+            order: Some(order),
+            params,
+            _memory: None,
+        }
+    }
     /// The parser knows where the text is wrong, but says nothing: it could quote a value.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, Fail> {
         serde_json::from_slice(&self.body).map_err(|_| Fail::invalid())
@@ -318,6 +347,7 @@ pub async fn entry(app: &Arc<App>, router: Router, peer: Peer, mut req: Request)
     let id: Arc<str> = uuid::Uuid::now_v7().to_string().into();
     let ip = client(app, peer.ip, req.headers());
     let method = req.method().clone();
+    let path = req.uri().path().to_owned();
     let mut res = match app.limiter.take(&app.limiter.requests, ip, started) {
         Ok(()) => {
             let call = Call {
@@ -343,6 +373,8 @@ pub async fn entry(app: &Arc<App>, router: Router, peer: Peer, mut req: Request)
         }
     };
     let status = res.status().as_u16();
+    let aws_call = method == Method::POST && path == "/";
+    app.metrics.answered(&path, aws_call, status);
     tracing::debug!(id = %id, %method, status, ms = started.elapsed().as_millis(), "request");
     finish(res.headers_mut(), &id);
     res
@@ -483,6 +515,7 @@ async fn serve(
     let mut out = Req {
         ctx: identity::context(identity::nobody(), call.ip, None, &call.id),
         ip: call.ip,
+        peer: call.peer.ip,
         who: Who::Nobody,
         method: parts.method,
         uri: parts.uri,
@@ -491,6 +524,7 @@ async fn serve(
         body: Zeroizing::default(),
         upload: None,
         place: None,
+        order: None,
         params,
         _memory: None,
     };

@@ -126,7 +126,11 @@ pub async fn run(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
             _ = clock.tick() => {}
         }
         let a = Arc::clone(&app);
-        let done = tokio::task::spawn_blocking(move || look(&a).is_some()).await;
+        let done = tokio::task::spawn_blocking(move || {
+            crate::controls::look(&a);
+            look(&a).is_some()
+        })
+        .await;
         if done.is_err() {
             tracing::error!("the daily backup stopped with a panic");
         }

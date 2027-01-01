@@ -5,6 +5,7 @@ use crate::dispatch::{Req, done, ok};
 use crate::error::Fail;
 use crate::people;
 use crate::services::link;
+use crate::services::rotation_state::{self, RotationFilter};
 use crate::state::App;
 use axum::http::{HeaderValue, header};
 use axum::response::Response;
@@ -134,6 +135,10 @@ fn list(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         deleted: req.query("deleted").is_some_and(|v| v == "true"),
     };
     let rotating = req.query("rotating").is_some_and(|v| v == "true");
+    let rotation = match req.query("rotation") {
+        None => None,
+        Some(text) => Some(RotationFilter::parse(&text).ok_or_else(Fail::invalid)?),
+    };
     let mut cursor = req.query("cursor");
     loop {
         let mut page =
@@ -141,6 +146,15 @@ fn list(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
                 .list_secrets(&req.ctx, &filter, cursor.as_deref(), req.limit(100))?;
         if rotating {
             page.items.retain(|s| s.rotation.is_some());
+        }
+        if let Some(want) = rotation {
+            let (now, mut kept) = (app.now(), Vec::new());
+            for secret in page.items {
+                if rotation_state::of(app, &secret.id, now)?.is(want) {
+                    kept.push(secret);
+                }
+            }
+            page.items = kept;
         }
         if !page.items.is_empty() || page.next_cursor.is_none() {
             return ok(&page);
