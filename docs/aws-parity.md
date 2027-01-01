@@ -143,7 +143,7 @@ The page of each parameter is the page of its operation above. A "Met" or "Diffe
 
 ## Features of the service
 
-One line per item of the measure. States: `met` (with a test or a run that really ran), `in work`, `missing`, `done another way` (the equivalent is named). "CLI" is the genuine AWS CLI 2.41.2, run by hand against a test server with made-up data; `AP1` to `AP4` are the automated tests of `crates/sv-server/tests/it/aws.rs`. The pages of the user guide were taken from its table of contents (read 2027-01-01) and were not all read in full.
+One line per item of the measure. States: `met` (with a test or a run that really ran), `missing`, `done another way` (the equivalent is named). "CLI" is the genuine AWS CLI 2.41.2, run by hand against a test server with made-up data; `AP1` to `AP4` are the automated tests of `crates/sv-server/tests/it/aws.rs`. The pages of the user guide were taken from its table of contents (read 2027-01-01) and were not all read in full.
 
 ### A. The 26 API operations
 
@@ -175,7 +175,7 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Two alternating accounts | met | SQL Server 2022, AWS CLI loop, clock moved on by 12 h: 4 changes, 2237 sign-ins, none refused |
 | Ready for databases | met | SQL Server 2022; PostgreSQL 14, 17, 18; MySQL 8.0, 8.4; MariaDB 10.11, 11.4, each against a real server in a container ([rotation.md](rotation.md)). MySQL and MariaDB through the driver and the engine, not through the API. No Oracle, no Db2, no Redshift, no MongoDB |
 | Template for other kinds | done another way | Active Directory accounts over LDAPS: run against Samba 4.22, not against Windows Server. No script of the customer runs in the vault |
-| Find secrets that are not rotated | missing | not built as a filter |
+| Find secrets that are not rotated | met | state and filter in the list (automatic, by hand, overdue, last change failed), the same four numbers on the first page (server tests `it::watch`) |
 | Rotate keys of outside services (28 partners) | project owner: not wanted | the vault has no way out to the internet |
 
 ### D. How applications read ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets.html))
@@ -209,7 +209,7 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | By person or role | done another way | grants per folder and roles (server tests `it::rights`) |
 | By secret | done another way | grants per folder, and a resource policy that only narrows (AP3) |
 | By tag | met | `Deny` with `secretsmanager:ResourceTag` (AP3); machines only |
-| See who has rights on a secret | done another way | the list of grants of the vault; no view per secret was run |
+| See who has rights on a secret | met | the page of a secret shows who reaches it and why (server tests `it::rights`) |
 | Cross-account | missing | one vault has no accounts |
 | Block public access | met | CLI `put-resource-policy --block-public-policy` answers `PublicPolicyException` |
 
@@ -218,11 +218,11 @@ One line per operation is in [Operations](#operations) above. `Different` there 
 | Item | State | Proof or equivalent |
 |---|---|---|
 | Log | done another way | audit records of the vault (core and server tests); not CloudTrail |
-| Metrics | missing | not built |
-| Events on a secret change | done another way | audit records can be forwarded by syslog over TLS; not run here |
-| Alert when a secret to be deleted is still used | missing | not built |
+| Metrics | met | `/metrics` in the Prometheus text form, off by default, with a token and allowed networks; no name of a secret, person or machine in it (server tests `it::watch`) |
+| Events on a secret change | done another way | audit records forwarded by syslog over TLS (not run here); each month as one signed file to an SFTP server (docs/outside-copies.md; run against OpenSSH). No write-once store: the server there has to keep the files |
+| Alert when a secret to be deleted is still used | met | record and notice when a secret that waits for deletion is asked for (server tests `it::watch`) |
 | Compliance check | missing | not built |
-| Anomaly detection | missing | not built |
+| Anomaly detection | done another way | fixed rules after 7 days of learning: an address not seen for 30 days, many more secrets in an hour than usual; it reports and blocks nothing (core tests `it::watch`) |
 | Cost | done another way | no cost per secret or call on an own appliance |
 
 ### H. Security ([user guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security.html))
@@ -248,13 +248,14 @@ Not part of AWS Secrets Manager. The list follows the questions of a SOX 404 aud
 | Certificate for HTTPS | met | own authority, upload, ACME (test server Pebble, no public authority tried), guided in the first setup |
 | Sign-in through a provider | met | OpenID Connect and SAML against Keycloak in a container; real Entra tenant not run |
 | Only the provider, second factor asked for | met | rules with a way back for owners (server tests, pressed in Chrome and seen in Firefox) |
-| Group sync or SCIM, passkey | missing | rights come from the groups of the directory at sign-in; no SCIM |
+| Group sync | done another way | the vault asks the directory every 4 hours (1 to 24) about everybody with a session or a grant through a group; who left loses the rights (server tests `it::directory_check`, LDAP test server) |
+| SCIM, passkey | missing | not built |
 | Review of rights by period | met | start, keep, revoke with a reason, end, CSV file (server tests, pressed in Chrome) |
-| Separation of duties, checks by the clock, evidence file, years of keeping | in work | on a branch |
-| Access for a time, with a request and a second person | partly | grants with an end: met. Request with a ticket number: in work |
-| Settings with before and after, approver, way back | partly | before and after for the sign-in rules only |
+| Separation of duties, checks by the clock, evidence file, years of keeping | met | server tests `it::controls`, `it::evidence`; no auditor has looked at the file |
+| Access for a time, with a request and a second person | met | request with a reason and a ticket number, a second person decides, the grant ends by itself (server tests `it::access_requests`) |
+| Settings with before and after, approver, way back | met | every setting of the console; the second person is switched on by the owner (server tests `it::config_changes`). A new token for the metrics is in the audit only |
 | Forwarding of the audit to a collector | partly | syslog over TLS; no write-once store |
-| Restore drill by schedule with a record | missing | backup by schedule is there; the restore is tried by hand |
+| Restore drill by schedule with a record | met | every 30, 90 or 180 days the vault asks for it; holders of the key shares open a copy beside the vault in use, its contents are counted, its audit chain is checked (server tests `it::controls`) |
 | Opening by the TPM after a restart | met | virtual TPM on the test machine; no physical TPM tried |
 
 ## Differences to know before moving an application
@@ -270,5 +271,5 @@ Not part of AWS Secrets Manager. The list follows the questions of a SOX 404 aud
 - An older server version does not know the stored exact text and answers the JSON in its own form. After going back and forward again, look at the recovery windows and rotation rules: an older version drops them when it changes the secret.
 - After the first resource policy an older server version refuses the vault file (ADR 0007). Before going back to such a version, restore a backup that was made before the first policy.
 - `StringNotEquals` on `secretsmanager:VersionStage` refuses a version that has the named label and another one. This is stricter than AWS.
-- The console does not show resource policies yet. They are read and changed through the endpoint.
+- The console shows the policy of a secret as rules and changes it with a form; what the form cannot show is kept as text.
 - The API for applications applies the same policies (automated test AP3).
