@@ -45,9 +45,9 @@ Written before the driver. Unit tests are in `crates/sv-rotate/src/drivers/postg
 | 32 | A wrong certificate ends before any sign-in message; nothing changes | real `wrong_certificate` |
 | 33 | Never changed: superusers and their members, `pg_*` roles, the deny list, the rotation account through itself | unit `attack_accounts_that_are_never_changed`; real `right_missing_and_protected_accounts` |
 | 34 | The rotation account has no right for the role (no CREATEROLE, from 16 on no ADMIN option): said by the check, refused by the change, the password stays | unit `who_may_change`; real `right_missing_and_protected_accounts` |
-| 35 | Not known is unsafe: an account that does not exist, cannot sign in or is past VALID UNTIL blocks; a server version below 14 is said | unit `who_may_change`; real `right_missing_and_protected_accounts` |
+| 35 | Not known is unsafe: an account that does not exist, cannot sign in or is past VALID UNTIL blocks | unit `who_may_change` |
 | 36 | Check and trial, then rotate now: the old password is refused, the new one accepted; done twice, the second ends the same | real `check_trial_and_rotate` |
 | 37 | Two accounts in turn: the one that was handed out before keeps working until the next turn; two presses at once are one run | real `two_accounts_in_turn` |
 | 38 | The connection is lost after the statement was sent, or the server ends the session: unknown, both values are kept, and the run ends with the right one | unit `only_an_error_of_the_server_proves_no_change`; real `network_lost` |
-| 39 | No connection before the statement: nothing is changed, the problem is "unreachable" | real `network_lost` |
+| 39 | No connection before the statement: nothing is changed, the problem is "unreachable" | real `network_lost` (first part) |
 | 40 | Old data: services and links of SQL Server stay as they are; no stored record changes its form | the tests of cases 1 to 28 |

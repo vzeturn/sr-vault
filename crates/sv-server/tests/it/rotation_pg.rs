@@ -103,6 +103,19 @@ async fn network_lost() {
     let (b, _) = new().await;
     let id = rotating(&b, "app_one", None).await;
     let first = held(&b.s, &id);
+
+    // No connection before the statement: nothing is asked of the server.
+    b.proxy.cut();
+    let run = b.rotate(&id).await;
+    b.proxy.restore();
+    assert!(
+        !run.success && run.line.contains("unreachable"),
+        "{}",
+        run.line
+    );
+    assert!(accepts("app_one", &first.password));
+    println!("RESULT pg.unreachable success=false old=accepted problem=unreachable");
+
     let hold = Hold::new("app_one", 8);
     let before = runs(&b.s);
     b.ask(&id).await;
