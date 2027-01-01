@@ -19,6 +19,7 @@ mod rotation;
 mod rotation_again;
 mod rotation_open;
 mod rotation_sql;
+mod rotation_ways;
 mod samples;
 mod setting_up;
 mod signer;

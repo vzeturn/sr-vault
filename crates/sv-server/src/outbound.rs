@@ -1,10 +1,11 @@
-//! The servers that the vault itself contacts (SPEC, D9): the directory and the log server of the settings, and the
-//! key addresses of the issuers that machines trust.
+//! The servers that the vault itself contacts (SPEC, D9): the directory and the log server of the settings, the servers
+//! whose passwords it changes, and the key addresses of the issuers that machines trust.
 //!
 //! On the appliance the firewall lets nothing out that nobody has named. So the machine is told the addresses of these
 //! servers: after a change, before a test with values that are not saved yet, and every minute, because a name can get
 //! another address. The machine keeps its last list, also over a restart, so a sealed vault needs to say nothing.
 use crate::machine::Machine;
+use crate::services::{self, SERVICE, ServiceRow};
 use crate::settings::{self, LDAP};
 use crate::setup::wait;
 use crate::state::App;
@@ -101,6 +102,9 @@ fn saved(app: &App) -> Option<Vec<Server>> {
         out.push((log.host.trim().to_owned(), log.port));
     }
     out.extend(crate::acme::server(app));
+    // Not readable now: what is open stays.
+    let rows = services::all::<ServiceRow>(app, SERVICE).ok()?;
+    out.extend(rows.iter().flat_map(|(_, row, _)| of_service(row)));
     // Last: when there are too many, the directory and the log server stay.
     let machines = app.auth().ok().and_then(|a| a.machines.list().ok());
     out.extend(
@@ -110,6 +114,13 @@ fn saved(app: &App) -> Option<Vec<Server>> {
             .filter_map(|m| issuer_server(m.jwt.as_ref()?)),
     );
     Some(out)
+}
+
+/// Every instance with its port. Only an administrator registers them.
+fn of_service(row: &ServiceRow) -> Vec<Server> {
+    let server =
+        |i: &sv_types::ServiceInstance| Some((i.host.trim_matches(['[', ']']).to_owned(), i.port?));
+    row.instances.iter().filter_map(server).collect()
 }
 
 fn issuer_server(trust: &JwtTrust) -> Option<Server> {

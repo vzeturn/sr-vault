@@ -1,0 +1,66 @@
+//! The firewall of the appliance and the services for rotation (OUT7..OUT9 in docs/tests/sv-server.md).
+//! No server is reached: the addresses are those of documentation.
+use crate::rotation::login;
+use crate::setting_up::TestMachine;
+use crate::support::Server;
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use sv_types::Capability;
+
+fn at(text: &str) -> SocketAddr {
+    text.parse().unwrap()
+}
+fn open(machine: &TestMachine, to: &str) -> bool {
+    let ways = machine.ways.lock().unwrap();
+    ways.last().is_some_and(|w| w.contains(&at(to)))
+}
+
+// OUT7, OUT8, OUT9
+#[tokio::test(flavor = "multi_thread")]
+async fn the_firewall_opens_for_exactly_the_servers_of_the_services() {
+    let machine = Arc::new(TestMachine::default());
+    let hook = machine.clone();
+    let s = Server::with_hooks(|_| {}, move |h| h.machine = Some(hook)).await;
+    let owner = s.owner().await;
+    s.give(&owner, "sql", &[Capability::List, Capability::Reveal]);
+    let (admin, trial) = (
+        login(&s, "sql/a", "made_up_a"),
+        login(&s, "sql/t", "made_up_t"),
+    );
+    owner.step_up(&s).await;
+    let input = |instances: Value, revision: &Value| {
+        json!({"name": "made-up", "driver": "mssql", "version": "2022",
+            "way": "rotation_account", "instances": instances, "options": {},
+            "admin_secret": admin, "trial_secret": trial, "revision": revision})
+    };
+    let one = |host: &str, port: u16| json!({"host": host, "port": port, "named_instance": null});
+    let (first, second) = ("192.0.2.20:1433", "[2001:db8::20]:1444");
+
+    // OUT9: what is refused opens nothing.
+    let refused = input(json!([one("127.0.0.1", 1433)]), &json!(0));
+    owner.post("/api/v1/services", &refused).await.is(400);
+    assert!(!open(&machine, "127.0.0.1:1433") && !open(&machine, first));
+
+    // OUT7: every instance, at once, and no other port.
+    let both = json!([one("192.0.2.20", 1433), one("[2001:db8::20]", 1444)]);
+    let made = owner
+        .post("/api/v1/services", &input(both, &json!(0)))
+        .await;
+    let made = made.is(200).json();
+    assert!(
+        open(&machine, first),
+        "the server of the service is shut out"
+    );
+    assert!(open(&machine, second), "the second instance is shut out");
+    assert_eq!(machine.ways.lock().unwrap().last().unwrap().len(), 2);
+
+    // OUT8: another address takes the place of the old one; a deleted service leaves nothing open.
+    let path = format!("/api/v1/services/{}", made["id"].as_str().unwrap());
+    let moved = input(json!([one("192.0.2.21", 1433)]), &made["revision"]);
+    owner.put(&path, &moved).await.is(200);
+    assert!(open(&machine, "192.0.2.21:1433"));
+    assert!(!open(&machine, first) && !open(&machine, second));
+    owner.delete(&path).await.is(204);
+    assert!(!open(&machine, "192.0.2.21:1433"));
+}
