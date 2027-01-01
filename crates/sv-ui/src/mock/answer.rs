@@ -168,6 +168,7 @@ impl Store {
                 self.issue(r.shares, r.threshold)
             }
             (_, ["changes", rest @ ..]) => self.change_routes(verb, rest, query, json, now),
+            (_, ["notices", rest @ ..]) => self.notice_routes(verb, rest, json, now),
             (_, ["people", rest @ ..]) => {
                 if verb != Get {
                     self.stepped_up(now)?;

@@ -72,6 +72,7 @@ pub(crate) struct Shared {
     /// Last durable audit record.
     pub head: RwLock<Option<Chain>>,
     pub counters: Mutex<Counters>,
+    pub watch: Mutex<crate::watch::Watch>,
     pub newest: Mutex<Newest>,
     pub space: RwLock<Space>,
     pub outside_copy: RwLock<OutsideCopy>,
@@ -106,6 +107,7 @@ impl Shared {
             confirming: Mutex::default(),
             head: RwLock::default(),
             counters: Mutex::default(),
+            watch: Mutex::default(),
             newest: Mutex::default(),
             space: RwLock::default(),
             outside_copy: RwLock::default(),

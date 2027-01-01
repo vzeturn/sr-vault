@@ -15,6 +15,7 @@ pub mod links;
 pub mod machines;
 pub mod microsoft;
 pub mod network;
+pub mod notices;
 pub mod people;
 pub mod readers;
 pub mod readiness;

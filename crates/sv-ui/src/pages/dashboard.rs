@@ -18,6 +18,7 @@ pub fn page() -> impl IntoView {
         {crate::pages::start::overview_line()}
         {on(Part::Readiness).then(crate::pages::readiness::overview_line)}
         {crate::pages::recovery::unproven()}
+        {crate::pages::notices::section()}
         {show(data, move |d| content(d, data))}
     }
 }

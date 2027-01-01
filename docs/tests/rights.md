@@ -149,6 +149,8 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | Action | Who | Fresh code | Why an administrator is no owner with it | Test |
 |---|---|---|---|---|
 | `GET /api/v1/dashboard` | every person | no | Reads only. | `the_dashboard_counts_and_says_what_it_does_not_know` |
+| `GET /api/v1/notices` | every person | no | Reads only; everybody gets the notices of what they may see. | `notices_are_for_those_who_may_see_them` |
+| `POST /api/v1/notices/{id}/seen` | owner, administrator, auditor | no | Closes nothing and opens nothing: a note on a notice, recorded. | `a_notice_is_marked_by_those_who_may` |
 | `GET /api/v1/secrets` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `POST /api/v1/secrets` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |
 | `GET /api/v1/secrets/{id}` | every person | no | The core asks the grants of the person for the folder. A role gives nothing here. | `a_secret_from_first_to_last_day` |

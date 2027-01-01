@@ -41,6 +41,8 @@ pub const CALLS: &[Call] = &[
     call(Post, "/seal"),
     call(Get, "/brand"),
     call(Get, "/dashboard"),
+    call(Get, "/notices"),
+    call(Post, "/notices/{}/seen"),
     call(Get, "/auth/methods"),
     call(Get, "/auth/me"),
     call(Post, "/auth/local"),

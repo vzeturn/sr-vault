@@ -4,6 +4,8 @@ Written before the code. What the vault tells about secrets that are not rotated
 for, numbers for a monitoring system and unusual reading. Nothing here blocks a request.
 
 ## Not rotated (sv-server: services/rotation_state.rs, tests/it/watch.rs)
+| # | Case | Expected |
+|---|---|---|
 | NR1 | Days schedule: last change older than the days plus one day of grace | overdue; one day earlier: not |
 | NR2 | Expression: the first window after the last change is over | overdue; while it is open: not |
 | NR3 | Paused, no link, never set up | by hand only, never overdue |
@@ -14,6 +16,8 @@ for, numbers for a monitoring system and unusual reading. Nothing here blocks a 
 | NR8 | Attack: a person without the right to a secret | it is in no list and in no number |
 
 ## Deleted secret asked for (sv-core: watch.rs, tests/it/watch.rs)
+| # | Case | Expected |
+|---|---|---|
 | DR1 | Read of a deleted secret by a person, an application, an AWS client | refused as before; record "secret.deleted_read"; one notice |
 | DR2 | The same caller again within an hour, then after an hour | one record, then a second one; the notice counts every time |
 | DR3 | A name that never existed | no record of this kind, no notice; the same answer byte for byte as before |
@@ -23,6 +27,8 @@ for, numbers for a monitoring system and unusual reading. Nothing here blocks a 
 | DR7 | Restart | notices and the hour of each caller are still known |
 
 ## Numbers (sv-server: metrics.rs, tests/it/watch.rs)
+| # | Case | Expected |
+|---|---|---|
 | ME1 | Fresh vault | 404 for the numbers, also with any token |
 | ME2 | Switched on; token from the page, shown once | 200 in the text form of Prometheus; only the hash is stored |
 | ME3 | No token, wrong token, old token after a new one | 401 |
@@ -35,6 +41,8 @@ for, numbers for a monitoring system and unusual reading. Nothing here blocks a 
 | ME10 | Settings file damaged or unreadable | off |
 
 ## Unusual reading (sv-core: watch.rs, tests/it/watch.rs)
+| # | Case | Expected |
+|---|---|---|
 | UR1 | New identity, first 7 days, many addresses and secrets | nothing |
 | UR2 | After learning: address not seen for 30 days | one record "secret.unusual_read" and one notice; a known address: nothing |
 | UR3 | More than max(20, 5 times the daily mean of 14 days) different secrets in one hour | one record and one notice; 20: nothing; the same secret 100 times: nothing |
