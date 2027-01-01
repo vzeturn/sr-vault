@@ -284,6 +284,8 @@ pub struct App {
     changes: Mutex<()>,
     /// Lost notes for which everything has ended already, see withdrawals.rs.
     withdrawals: Mutex<BTreeSet<String>>,
+    /// Sealed by hand: the sessions from before are over, also where no mark could be written.
+    pub(crate) sessions_over: AtomicBool,
     pub(crate) setup: phase::Watch,
     pub services: crate::services::work::Runner,
 }
@@ -361,6 +363,7 @@ impl App {
             life: Mutex::new(()),
             accounts: Mutex::new(()),
             withdrawals: Mutex::default(),
+            sessions_over: AtomicBool::new(false),
             setup: phase::Watch::default(),
             config,
         };
@@ -444,7 +447,7 @@ impl App {
         let first = !shut && self.auth().is_err();
         // What a restored backup brings along goes before anybody asks for the state of its setup.
         let ready = if first {
-            restore::forget_sessions(self)
+            restore::end_sessions(self).and_then(|()| restore::forget_sessions(self))
         } else {
             Ok(())
         };

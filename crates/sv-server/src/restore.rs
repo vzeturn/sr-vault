@@ -17,6 +17,7 @@ use std::fs::{self, File};
 use std::io::BufReader;
 use std::net::IpAddr;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::{MutexGuard, PoisonError};
 use sv_auth::local::LocalAccount;
 use sv_core::{AuditEvent, Context, Error, KvOp, SecretBytes, Vault, restore_backup};
@@ -456,6 +457,22 @@ pub fn replaced(app: &App, ctx: &Context, life: &LifeGuard<'_>) {
     }
     app.sync_auth(life);
     app.restart.notify_one();
+}
+
+/// After a seal by hand no session from before is good again. Call at the unseal, before anybody can sign in.
+pub fn end_sessions(app: &App) -> Result<(), Fail> {
+    let mark = setup::sessions_over_mark(&app.config.data_dir);
+    if !app.sessions_over.load(Ordering::SeqCst) && !mark.try_exists().map_err(disk)? {
+        return Ok(());
+    }
+    empty(
+        &app.vault,
+        &crate::authstore::collection(sv_auth::Table::Session),
+    )?;
+    // Last: whatever stops this before, the next try does it again.
+    setup::remove(&mark).map_err(disk)?;
+    app.sessions_over.store(false, Ordering::SeqCst);
+    Ok(())
 }
 
 /// Sessions and codes of the time of the backup: some of them were ended or used since then. Call at the first unseal

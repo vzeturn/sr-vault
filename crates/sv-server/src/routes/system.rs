@@ -7,6 +7,7 @@ use crate::setup;
 use crate::state::App;
 use axum::response::Response;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use sv_auth::Secret;
 use sv_auth::crypto::{random_token, sha256_hex};
 use sv_core::{Context, SealStatus};
@@ -234,7 +235,20 @@ fn seal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     if let Err(error) = std::fs::write(crate::temp::sealed_by_hand(&app.config), []) {
         tracing::error!(%error, "a restart of the server alone can open the vault again");
     }
+    app.sessions_over.store(true, Ordering::SeqCst);
     let done = app.vault.seal(&req.ctx);
+    let dir = app.config.data_dir.clone();
+    let end_sessions = move || {
+        if let Err(error) = setup::end_sessions(&dir) {
+            tracing::error!(%error, "a restart of the machine alone can leave the sessions as they are");
+        }
+    };
+    if done.is_ok() {
+        end_sessions();
+    } else {
+        // A disk that hangs does not hold up the answer: the keys are gone.
+        std::thread::spawn(end_sessions);
+    }
     app.sync_auth(&life);
     done?;
     ok(&state_of(app, &app.vault.status()))

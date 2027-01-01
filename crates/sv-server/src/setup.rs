@@ -41,6 +41,14 @@ pub fn waiting_file(dir: &Path) -> PathBuf {
 pub fn restored_mark(dir: &Path) -> PathBuf {
     dir.join("restored")
 }
+/// Somebody sealed the vault by hand: the sessions from before end when it opens, also by itself after a restart.
+pub fn sessions_over_mark(dir: &Path) -> PathBuf {
+    dir.join("sessions-over")
+}
+/// Put down only when the keys are gone: a disk that hangs must not hold up a seal.
+pub fn end_sessions(dir: &Path) -> std::io::Result<()> {
+    write_private(&sessions_over_mark(dir), b"")
+}
 /// The setup starts again from nothing. The next start puts the vault aside.
 fn again_mark(dir: &Path) -> PathBuf {
     dir.join("start-again")
@@ -133,6 +141,7 @@ fn set_aside(dir: &Path) -> std::io::Result<()> {
     remove(&dir.join(crate::syslog::BESIDE))?;
     remove(&dir.join(crate::syslog::DIFFERED))?;
     remove(&restored_mark(dir))?;
+    remove(&sessions_over_mark(dir))?;
     forget_code(dir)?;
     remove(&now)?;
     remove(&mark)?;

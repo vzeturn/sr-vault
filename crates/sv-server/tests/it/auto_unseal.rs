@@ -1,5 +1,6 @@
 //! The TPM opens the vault after a restart (AU1..AU5 in docs/tests/sv-server.md). A made-up TPM stands for the real one.
-use crate::support::{OWNER, PASSWORD, Server};
+use crate::people::Person;
+use crate::support::{OWNER, PASSWORD, Reply, Server};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -86,6 +87,50 @@ async fn attack_a_server_that_starts_again_does_not_undo_a_seal_by_hand() {
     std::fs::remove_file(sv_server::temp::sealed_by_hand(&s.app().config)).unwrap();
     let s = s.again_with(|_| {}, move |h| h.auto_unseal = Some(c)).await;
     assert_eq!(state(&s).await, (false, true, true));
+}
+
+// A17
+#[tokio::test(flavor = "multi_thread")]
+async fn attack_a_session_from_before_a_seal_by_hand_is_dead() {
+    const ME: &str = "/api/v1/auth/me";
+    let tpm = Arc::new(MadeUpTpm::default());
+    let (a, b, c) = (tpm.clone(), tpm.clone(), tpm);
+    let s = Server::with_hooks(|_| {}, move |h| h.auto_unseal = Some(a)).await;
+    let code = s.setup_code();
+    let shares = s.set_up().await;
+    let first = s.enrol("local", OWNER, PASSWORD, &code).await;
+    first.put(PATH, &json!({"on": true})).await.is(200);
+    let again = |p: &Person, s: &Server, r: &Reply| Person::from(&s.client(), r, p.totp.clone());
+
+    // A restart alone ends nothing.
+    let r = s.sign_in("local", OWNER, PASSWORD, &first).await.is(200);
+    let s = s.again_with(|_| {}, move |h| h.auto_unseal = Some(b)).await;
+    let owner = again(&first, &s, &r);
+    owner.get(ME).await.is(200);
+
+    // Opened again with the shares.
+    owner.post("/api/v1/seal", &json!({})).await.is(200);
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    assert!(!state(&s).await.0);
+    owner.get(ME).await.fails(401, "unauthenticated");
+
+    // Opened again by the TPM: the restart of the machine emptied its memory.
+    let r = s.sign_in("local", OWNER, PASSWORD, &first).await.is(200);
+    let owner = again(&first, &s, &r);
+    owner.post("/api/v1/seal", &json!({})).await.is(200);
+    std::fs::remove_file(sv_server::temp::sealed_by_hand(&s.app().config)).unwrap();
+    let s = s.again_with(|_| {}, move |h| h.auto_unseal = Some(c)).await;
+    assert!(!state(&s).await.0);
+    again(&first, &s, &r)
+        .get(ME)
+        .await
+        .fails(401, "unauthenticated");
+
+    // Once only: the sessions after it live.
+    let r = s.sign_in("local", OWNER, PASSWORD, &first).await.is(200);
+    let s = s.again().await;
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    again(&first, &s, &r).get(ME).await.is(200);
 }
 
 // AU5
