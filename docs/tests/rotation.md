@@ -32,3 +32,22 @@ Cases 1 to 5 are in `crates/sv-server/tests/it/rotation.rs`, cases 6 to 9 in `ro
 | 26 | The admin login is refused, other secrets stand still; right again, two presses at once are one run and both secrets end well | `rotation_again.rs`: `again_after_the_rotation_account` (SQL Server) |
 | 27 | An administrator sets a new password where the stored one is refused | `rotation_again.rs`: `an_administrator_sets_a_new_password` (SQL Server) |
 | 28 | Which buttons the page shows after a failed run | unit test `a_run_that_stands_still_can_be_started_again` in `sv-ui` |
+
+## PostgreSQL
+
+Written before the driver. Unit tests are in `crates/sv-rotate/src/drivers/postgres*.rs`; the cases against a real server are in `crates/sv-server/tests/it/rotation_pg.rs` (ignored by default, see `docs/rotation.md`).
+
+| # | Case | Test |
+|---|------|------|
+| 29 | A name reaches a statement only quoted: quotes are doubled, unicode stays; empty, NUL and more than 63 bytes are refused (the server would cut the name and change another account) | unit `attack_a_name_cannot_leave_its_quotes`; real `a_strange_name` |
+| 30 | The statement holds the SCRAM-SHA-256 verifier, never the password; no password in the server log with `log_statement=all`, in an error or an answer | unit `the_statement_holds_a_verifier`; real `no_password_in_the_server_log` |
+| 31 | A server that asks for md5, a clear text password or no password at all is refused and gets no password; a server without TLS gets no sign-in message | unit `attack_a_server_asks_for_a_weaker_sign_in`, `attack_a_server_without_tls` |
+| 32 | A wrong certificate ends before any sign-in message; nothing changes | real `wrong_certificate` |
+| 33 | Never changed: superusers and their members, `pg_*` roles, the deny list, the rotation account through itself | unit `attack_accounts_that_are_never_changed`; real `right_missing_and_protected_accounts` |
+| 34 | The rotation account has no right for the role (no CREATEROLE, from 16 on no ADMIN option): said by the check, refused by the change, the password stays | unit `who_may_change`; real `right_missing_and_protected_accounts` |
+| 35 | Not known is unsafe: an account that does not exist, cannot sign in or is past VALID UNTIL blocks; a server version below 14 is said | unit `who_may_change`; real `right_missing_and_protected_accounts` |
+| 36 | Check and trial, then rotate now: the old password is refused, the new one accepted; done twice, the second ends the same | real `check_trial_and_rotate` |
+| 37 | Two accounts in turn: the one that was handed out before keeps working until the next turn; two presses at once are one run | real `two_accounts_in_turn` |
+| 38 | The connection is lost after the statement was sent, or the server ends the session: unknown, both values are kept, and the run ends with the right one | unit `only_an_error_of_the_server_proves_no_change`; real `network_lost` |
+| 39 | No connection before the statement: nothing is changed, the problem is "unreachable" | real `network_lost` |
+| 40 | Old data: services and links of SQL Server stay as they are; no stored record changes its form | the tests of cases 1 to 28 |

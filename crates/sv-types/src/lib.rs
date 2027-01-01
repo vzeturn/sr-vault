@@ -127,7 +127,7 @@ tags!(RotationDriver {
 impl RotationDriver {
     /// This kind has run against a real server (docs/rotation.md). The others are neither shown nor accepted.
     pub fn proven(self) -> bool {
-        matches!(self, Self::Mssql)
+        matches!(self, Self::Mssql | Self::Postgres)
     }
 }
 tags!(RotationStrategy {
