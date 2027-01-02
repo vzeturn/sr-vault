@@ -91,6 +91,17 @@ Written before the code. R and B run everywhere, also without the feature `check
 | S14 | Record of background runs | one when the addresses change and one a day, not one every 15 minutes |
 | S15 | Stored results damaged or unreadable | counts as nothing checked |
 | S16 | Directory password, outside password, answers of other servers | in no answer, stored result or record |
+| S18 | No break-glass account; one that is disabled, without the role, without TOTP or never signed in; disabled people as managers or approvers | not counted |
+| S19 | Microsoft test sign-in proven, then Microsoft switched off; a proof older than 24 hours | no way in; no longer shown as passed |
+| S20 | Directory test: none, passed, failed, then settings changed | service account not tested, ok, failed, not tested |
+| S21 | No time source that this version can use | time "not tested" as a warning, does not block; a failed or not yet made check still does |
+| S22 | Ten directory servers configured | the run takes them all |
+| S23 | The machine's network (name service) changes between two runs | the second run sees the new one |
+| S24 | A check's turn on the way-out list with a saved name not yet looked up | nothing looked up |
+| S25 | Vault sealed during a check; server started again after a kill | the way of the check is closed before sealing; the list is sent at start |
+| S26 | A saved address that cannot be opened beside a good one | only the check of the bad one fails |
+| S27 | SRV records name hosts that are not configured | counted, not contacted |
+| S28 | "Check again" on a line that names no configured address | the list of addresses is shown first |
 | S17 | On the appliance without internet (xtask vm-test, group CONSOLE), no address allowed | TPM, UEFI and Secure Boot good; Microsoft, directory, log server and MTU never good |
 
 ## In the browser (crates/sv-ui)

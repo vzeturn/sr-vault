@@ -14,7 +14,7 @@ The vault finds out what the environment allows, recommends the fitting options 
 |---|---|---|---|
 | Machine | installer, vault | CPU with AES, cores, memory, disk size and write delay, UEFI, Secure Boot, virtual TPM, hypervisor | minimum size, automatic unseal or key shares at each start, ARM or x86 |
 | Network | installer, vault | link, address already in use, gateway, DNS forward and reverse, name of the vault, MTU | static address, name for the certificate |
-| Time | vault | NTP servers, deviation, also against the domain controller | TOTP, tokens, audit |
+| Time | vault | deviation against the domain controller (LDAPS only) and Microsoft; NTP servers not built | TOTP, tokens, audit |
 | Microsoft | browser | sign-in address and keys reachable, tenant exists, clock difference, then a real test sign-in that proves client id, redirect address, consent and assignment | OIDC sign-in, automatic sign-in |
 | Microsoft | vault, only on request | direct or through a proxy | fetching signing keys itself, or renewal through administrators |
 | Directory | vault | domain controllers from DNS, LDAPS and StartTLS, certificate chain, service account, groups, nested groups, more than one controller | directory sign-in, rights from groups, failover |
@@ -22,7 +22,7 @@ The vault finds out what the environment allows, recommends the fitting options 
 | Log target | vault | TLS syslog reachable, test message accepted | outside copy of the audit log |
 | Backup | vault | SFTP target reachable, writable, space, last restore test | schedule |
 | Rotation services | vault | see docs/services.md | which passwords can be changed |
-| People | vault | two administrators, two approvers, break-glass enrolled, key shares confirmed by their holders | second person, way back |
+| People | vault | two administrators, two approvers, break-glass enrolled, the needed number of key shares entered back (who holds the others is not known to the vault) | second person, way back |
 
 ## Recommendations (examples of the rules)
 | Facts | Recommendation |
@@ -68,4 +68,8 @@ Every rule with its facts, each fact also as "not tested"; contradicting browser
 ## As built
 - In the background: local and configured targets every 15 to 20 minutes, Microsoft once a day; certificate and machine run with the others, not only daily. The record of such a run is written when it has an address the last record did not name, and once a day.
 - Copies outside, restore drill, rotation services and people are read from the vault's own state when the page is read; nothing is asked a second time. Approvers are counted over the whole vault, and a grant to a group counts as one.
-- The way out is added to the machine's list for the time of one check. A vault that is killed or sealed during a check keeps that list until its next turn after start or unseal.
+- The way out is added to the machine's list for the time of one check. Sealing closes the ways of checks before the vault seals, and the start of the server sends the list again, which covers a killed vault. A check looks up no names in its turn; it uses the ones already known.
+- Domain controllers found only over SRV records are counted and never contacted; only configured servers are. One run takes all configured directory servers (at most 10).
+- Time: without an LDAPS server in an enabled directory and without Microsoft reachable by the vault itself, the clock cannot be compared. The page says "not tested" with what to do; this does not block going live.
+- Service account: the result of the last connection test of the directory settings, as long as the saved settings are the tested ones.
+- A proof of a Microsoft test sign-in counts for 24 hours and only while Microsoft is switched on.
