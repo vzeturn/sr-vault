@@ -28,15 +28,18 @@ const fn severity(w: &Warning) -> &'static str {
 /// The same warning with another number (days, percent) is the same warning, until it becomes critical.
 #[must_use]
 pub fn name(w: &Warning) -> String {
-    let mut before = "";
-    let mut out = format!("{} {}", severity(w), w.code);
-    for word in w.message.split(' ') {
-        // A machine may have a number as its name.
-        let number =
-            before != "machine" && !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
+    // The name of a machine may have numbers in it ("Kiosk 1"): only what comes after the name is a number of days.
+    let (kept, text) = if w.code == dashboard::MACHINE_SECRET {
+        let at = w.message.rfind(" ends in ").unwrap_or(w.message.len());
+        w.message.split_at(at)
+    } else {
+        ("", w.message.as_str())
+    };
+    let mut out = format!("{} {} {kept}", severity(w), w.code);
+    for word in text.split(' ') {
+        let number = !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
         out.push(' ');
         out.push_str(if number { "#" } else { word });
-        before = word;
     }
     out
 }
