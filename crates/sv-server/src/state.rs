@@ -56,7 +56,12 @@ pub struct Hooks {
     pub hash_cost: HashCost,
     /// Tests only: services at addresses of this machine.
     pub local_services: bool,
+    /// Instead of the network of the readiness checks.
+    pub wire: Option<WireSource>,
 }
+
+/// Gives the network of the checks. Asked for every run.
+pub type WireSource = Arc<dyn Fn() -> Arc<dyn sv_readiness::checks::Wire> + Send + Sync>;
 
 impl Default for Hooks {
     fn default() -> Self {
@@ -70,6 +75,7 @@ impl Default for Hooks {
             examining: None,
             hash_cost: HashCost::default(),
             local_services: false,
+            wire: None,
         }
     }
 }
@@ -268,6 +274,7 @@ pub struct App {
     pub backups: crate::backup::Backups,
     pub outside: crate::outside::Outside,
     pub directory_checks: crate::directory_check::Checks,
+    pub readiness: crate::readiness::Desk,
     /// The last check of the audit chain found damage.
     pub chain_damaged: AtomicBool,
     pub controls: crate::controls::Controls,
@@ -356,6 +363,7 @@ impl App {
             backups: crate::backup::Backups::default(),
             outside: crate::outside::Outside::default(),
             directory_checks: crate::directory_check::Checks::default(),
+            readiness: crate::readiness::Desk::default(),
             chain_damaged: AtomicBool::new(false),
             controls: crate::controls::Controls::default(),
             requests: AtomicU64::new(0),

@@ -223,6 +223,8 @@ pub const CONSOLE: Group = Group {
         "web Network, not confirmed:",
         "web Network, confirmed on the new address:",
         "web Network, kept: the allowed networks",
+        "web Environment: the TPM",
+        "web Environment: what was not checked",
         "console Restart:",
         "console Password:",
         "console Update:",

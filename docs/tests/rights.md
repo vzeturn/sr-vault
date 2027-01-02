@@ -249,6 +249,16 @@ machine itself, which no role of the vault gives. The test above checks only tha
 | `GET /api/v1/settings/second-person` | owner, administrator, auditor | no | Says whether changes wait. | `a_second_person_approves_a_change` |
 | `PUT /api/v1/settings/second-person` | owner | yes | Closed. | `a_second_person_approves_a_change` |
 
+## Environment check
+
+| Action | Who | Fresh code | Why an administrator is no owner with it | Test |
+|---|---|---|---|---|
+| `GET /api/v1/readiness` | owner, administrator, auditor | no | Reads only; no secret is in a result. | `only_administrators_run_and_apply` |
+| `POST /api/v1/readiness/run` | owner, administrator | no | Contacts only configured addresses that were shown and allowed; changes nothing that is configured. | `a_request_allows_a_configured_target_and_never_adds_one` |
+| `GET /api/v1/readiness/runs/{id}` | owner, administrator, auditor | no | Reads only. | `one_run_at_a_time_and_an_unfinished_run_passes_nothing` |
+| `POST /api/v1/readiness/apply` | owner, administrator | no | Only fills a draft, with the right of the call that saves it; saves nothing. | `apply_gives_no_right_that_the_setting_does_not_give` |
+| `POST /api/v1/readiness/browser` | owner, administrator | no | Keeps what the browser saw of the Microsoft pages; passes no check of the vault itself. | `only_administrators_run_and_apply` |
+
 ## Rotation and services
 
 | Action | Who | Fresh code | Why | Test |

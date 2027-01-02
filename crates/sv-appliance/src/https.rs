@@ -238,3 +238,17 @@ fn unseal_at(port: u16, share: &SecretText, set: &mut Option<SecretText>) -> io:
     }
     Ok(r.status < 300)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The connection is taken and nothing ever comes back.
+    #[test]
+    fn a_server_that_hangs_is_given_up_in_time_for_the_menu() {
+        let hangs = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let since = Instant::now();
+        assert!(status_at(hangs.local_addr().unwrap().port()).is_err());
+        assert!(since.elapsed() < Duration::from_secs(5));
+    }
+}

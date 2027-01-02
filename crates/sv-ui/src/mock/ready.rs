@@ -286,6 +286,14 @@ impl Store {
                 recommendations: if empty { vec![] } else { advice() },
                 may_go_live: false,
                 run: self.run.as_ref().map(|r| r.id.clone()),
+                entered: [
+                    "dc01.corp.example:636",
+                    "dc02.corp.example:636",
+                    "siem.corp.example:6514",
+                    "login.microsoftonline.com:443",
+                ]
+                .map(str::to_owned)
+                .into(),
             }),
             (Post, ["run"]) => {
                 body::<ReadinessRunRequest>(json)?;

@@ -17,6 +17,7 @@ path = "src/main.rs"
 sv-appliance = { path = "../sv-appliance", default-features = false }
 sv-types = { workspace = true }
 sv-core = { workspace = true }
+sv-readiness = { workspace = true, features = ["checks"] }
 sv-auth = { workspace = true }
 sv-rotate = { workspace = true }
 async-trait = "0.1"

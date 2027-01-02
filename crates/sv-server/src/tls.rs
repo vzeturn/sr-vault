@@ -364,6 +364,29 @@ impl TlsState {
             .unwrap_or_else(PoisonError::into_inner) = Arc::new(new);
     }
 
+    /// The certificate chain that the server shows, without any key.
+    #[must_use]
+    pub fn chain_pem(&self) -> String {
+        use base64::Engine as _;
+        self.current
+            .get()
+            .cert
+            .iter()
+            .map(|der| {
+                let text = base64::engine::general_purpose::STANDARD.encode(der);
+                let lines: Vec<&str> = text
+                    .as_bytes()
+                    .chunks(64)
+                    .filter_map(|c| std::str::from_utf8(c).ok())
+                    .collect();
+                format!(
+                    "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+                    lines.join("\n")
+                )
+            })
+            .collect()
+    }
+
     pub fn info(&self) -> Result<TlsInfo, TlsError> {
         self.describe(&self.current.get())
     }

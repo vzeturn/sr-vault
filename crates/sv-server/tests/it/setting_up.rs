@@ -13,6 +13,8 @@ pub struct TestMachine {
     pub ways: Mutex<Vec<Vec<SocketAddr>>>,
     /// The machine does not do what it is asked.
     pub broken: AtomicBool,
+    /// The machine takes the list of servers and does not answer.
+    pub hangs: AtomicBool,
 }
 impl TestMachine {
     pub fn of(clock: Arc<ManualClock>) -> Self {
@@ -32,6 +34,9 @@ impl Machine for TestMachine {
         Ok(())
     }
     fn let_out(&self, servers: &[SocketAddr]) -> Result<(), MachineError> {
+        while self.hangs.load(SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         if self.broken.load(SeqCst) {
             return Err(MachineError::Failed);
         }

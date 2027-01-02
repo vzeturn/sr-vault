@@ -262,6 +262,8 @@ fn ending(out: &mut Vec<Warning>, code: &str, what: &str, left: i64, limit: i64)
     out.push(warn(severity, code, format!("{what} {when}")));
 }
 
+pub const MACHINE_SECRET: &str = "machine_secret_ending";
+
 /// Machines in use whose secret id ends within 30 days or has ended, the first end first. One that signs in with
 /// signed tokens goes on without its secret, so its end is no trouble once it is over.
 pub fn secret_ends(machines: &[Machine], now: i64) -> Vec<Warning> {
@@ -275,7 +277,7 @@ pub fn secret_ends(machines: &[Machine], now: i64) -> Vec<Warning> {
     let mut out = Vec::new();
     for (end, m) in ends {
         let what = format!("The secret id of the machine {}", m.name);
-        ending(&mut out, "machine_secret_ending", &what, end - now, 30);
+        ending(&mut out, MACHINE_SECRET, &what, end - now, 30);
     }
     out
 }

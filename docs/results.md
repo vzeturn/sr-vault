@@ -1,6 +1,6 @@
-# What was tried for 0.2701.11
+# What was tried for 0.2701.12
 
-On 1 and 2 January 2027, with made-up data on throw-away machines. The vault ran as a release build on one computer, its directory (Samba) and its servers in containers. Two browsers: Chrome and Firefox. 0.2701.11 changes only the words and the state of an update at the console, so the results of 0.2701.10 stand for the rest.
+On 1 and 2 January 2027, with made-up data on throw-away machines. The vault ran as a release build on one computer, its directory (Samba) and its servers in containers. Two browsers: Chrome and Firefox. 0.2701.12 adds the check of the environment, the network in the browser and the warnings to the log server; the results of 0.2701.10 and 0.2701.11 stand for the rest.
 
 ## Results
 
@@ -20,7 +20,10 @@ On 1 and 2 January 2027, with made-up data on throw-away machines. The vault ran
 | Backup | Now, download, list | Works |
 | Copies outside | Against OpenSSH: host key, write, read back, wrong key, broken transfer | 11 of 11 cases |
 | Console | Each of the 13 commands of the menu, once, on the ISO in a virtual machine (docs/tests/xtask.md): refresh, unseal, network, clients, password, restart, power off, update, older version, version before, unlock with the recovery key, new password for the owner, new owner | Works. Found here and repaired in 0.2701.11: an update file that was refused was answered with "OK, restart" |
-| Power cut | The virtual machine is killed five times while three programs write secrets, and once while another version is written to the disk | All 1,418 secrets that the vault had acknowledged are there with their values, the audit chain is whole; the version of before starts |
+| Network in the browser | The server with a stand-in for the machine: rights, second factor, wrong values, two changes at once, a late or false confirmation, a machine that does not answer (docs/tests/sv-server.md, NW1 to NW15) | Works |
+| Warnings with nobody signed in | A certificate near its end, a log server over TLS, no session | One record a day reaches the log server |
+| Check of the environment | docs/tests/sv-readiness.md, with stand-ins and with a directory, a log server and SFTP servers in containers | What was not checked is never shown as good. No real Microsoft tenant was asked |
+| Power cut | The virtual machine is killed five times while three programs write secrets, and once while another version is written to the disk | All 1,163 secrets that the vault had acknowledged are there with their values, the audit chain is whole; the version of before starts |
 | New machine | The backup goes into a new, empty virtual machine with another TPM | The same secrets, program, owner and settings. A wrong setup code and a file without its end are refused |
 | AWS clients | docs/aws-parity.md | See there |
 | Rotation | docs/rotation.md | See there |

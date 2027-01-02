@@ -20,6 +20,7 @@ use sv_auth::session::SessionPolicy;
 use sv_auth::store::MemoryStore;
 use sv_auth::{AuthError, Store};
 use sv_core::AuditEvent;
+use sv_readiness::Fault;
 use sv_types::{
     LdapMode, LdapSettings, Outcome, SamlSettings, SessionSettings, SsoSettings, SyslogSettings,
     SystemRole, TestResult,
@@ -263,7 +264,10 @@ fn ldap(app: &App) -> Result<Hidden, Fail> {
 fn given_ldap(req: &Req, old: &Hidden) -> Result<Hidden, Fail> {
     let mut new = Hidden(req.json()?);
     let (n, o) = (&mut new.0, &old.0);
-    check(n.urls.len() <= 10, "At most 10 servers.")?;
+    check(
+        n.urls.len() <= sv_readiness::MAX_DIRECTORY_SERVERS,
+        "At most 10 servers.",
+    )?;
     if n.bind_password.as_ref().is_some_and(String::is_empty) {
         n.bind_password = None;
     }
@@ -321,6 +325,14 @@ fn test_ldap(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         Ok(d) => {
             outbound::for_test(app, outbound::of_directory(&s.0.urls));
             let answers = wait(d.probe());
+            let refused = |a: &Result<(), AuthError>| matches!(a, Err(AuthError::Refused(_)));
+            let fault = if answers.iter().any(refused) {
+                Some(Fault::SignInRefused)
+            } else {
+                let all = !answers.is_empty() && answers.iter().all(Result::is_ok);
+                (!all).then_some(Fault::Unreachable)
+            };
+            crate::readiness::directory_tested(app, &req.ctx, &s.0, fault)?;
             let lines = s.0.urls.iter().zip(&answers).map(|(url, a)| match a {
                 Ok(()) => format!("{url}: works."),
                 Err(AuthError::Refused(_)) => {

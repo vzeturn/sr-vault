@@ -14,7 +14,6 @@ use crate::ui::{
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use std::collections::BTreeSet;
 use sv_types::*;
 
 const AREAS: [(ReadinessArea, L); 10] = [
@@ -34,6 +33,22 @@ fn area(a: ReadinessArea) -> L {
         .iter()
         .find(|(x, _)| *x == a)
         .map_or(k!(ready.title), |(_, l)| *l)
+}
+
+/// The addresses to contact for one line, out of the configured ones. None: ask with the list.
+fn again_targets(about: &str, entered: Vec<String>, area: ReadinessArea) -> Option<Vec<String>> {
+    let contacts = matches!(
+        area,
+        ReadinessArea::Directory | ReadinessArea::Microsoft | ReadinessArea::LogTarget
+    );
+    let none_configured = entered.is_empty();
+    let of_line: Vec<String> = entered
+        .into_iter()
+        .filter(|t| {
+            about.contains(t.as_str()) || t.rsplit_once(':').is_some_and(|(h, _)| about.contains(h))
+        })
+        .collect();
+    (!contacts || none_configured || !of_line.is_empty()).then_some(of_line)
 }
 
 pub fn state_class(s: CheckState) -> &'static str {
@@ -76,40 +91,6 @@ fn is_open(r: &ReadinessResult) -> bool {
 }
 fn blocks(r: &ReadinessResult) -> bool {
     r.blocking && !matches!(r.state, CheckState::Ok | CheckState::NotNeeded)
-}
-
-/// "host:port" of the addresses that an administrator entered in the settings.
-fn targets(
-    ldap: Option<&LdapSettings>,
-    ntp: Option<&NtpSettings>,
-    log: Option<&SyslogSettings>,
-) -> Vec<String> {
-    let mut out = BTreeSet::new();
-    for url in ldap.iter().flat_map(|l| &l.urls) {
-        let (host, port) = match (url.strip_prefix("ldaps://"), url.strip_prefix("ldap://")) {
-            (Some(h), _) => (h, 636),
-            (_, Some(h)) => (h, 389),
-            _ => continue,
-        };
-        let host = host.split('/').next().unwrap_or_default();
-        let has_port = host.rsplit_once(':').is_some_and(|(h, p)| {
-            p.parse::<u16>().is_ok() && (!h.contains(':') || h.ends_with(']'))
-        });
-        out.insert(if has_port {
-            host.to_owned()
-        } else {
-            format!("{host}:{port}")
-        });
-    }
-    out.extend(
-        ntp.iter()
-            .flat_map(|n| &n.servers)
-            .map(|s| format!("{s}:123")),
-    );
-    if let Some(l) = log.filter(|l| l.enabled && !l.host.is_empty()) {
-        out.insert(format!("{}:{}", l.host, l.port));
-    }
-    out.into_iter().collect()
 }
 
 /// The tab that shows the settings of a recommendation.
@@ -343,13 +324,13 @@ impl View {
             }
         };
         let (code, about) = (r.code.clone(), r.tested.clone());
-        let name = r.tested.clone();
+        let (name, area) = (r.tested.clone(), r.area);
         let again = match r.origin {
             ReadinessOrigin::Vault => Some(
                 view! {
                     <button type="button" class="btn small" disabled=move || self.busy()
                         aria-label=move || fill(tx().ready.again_of, &[("name", &name)])
-                        on:click=move |_| self.again(code.clone(), about.clone())>{t!(ready.again)}</button>
+                        on:click=move |_| self.again(code.clone(), about.clone(), area)>{t!(ready.again)}</button>
                 }
                 .into_any(),
             ),
@@ -389,35 +370,27 @@ impl View {
         }
     }
 
-    /// One point again. Only addresses that its line shows are allowed.
-    fn again(self, code: String, about: String) {
-        spawn_local(async move {
-            let targets = entered()
-                .await
-                .into_iter()
-                .filter(|t| {
-                    about.contains(t.as_str())
-                        || t.rsplit_once(':').is_some_and(|(h, _)| about.contains(h))
-                })
-                .collect();
-            if !self.run.is_disposed() {
-                self.start(vec![code], targets);
-            }
-        });
+    /// One point again. Only addresses that its line shows are allowed; where the line shows none of them and the
+    /// point needs one, the list of all of them is shown first.
+    fn again(self, code: String, about: String, area: ReadinessArea) {
+        match again_targets(&about, self.entered(), area) {
+            Some(targets) => self.start(vec![code], targets),
+            None => self.asking.set(true),
+        }
+    }
+
+    /// The addresses that the server would contact.
+    fn entered(self) -> Vec<String> {
+        self.data.ready().map(|r| r.entered).unwrap_or_default()
     }
 
     fn ask(self) -> impl IntoView {
-        let list = RwSignal::new(None::<Vec<(String, bool)>>);
-        spawn_local(async move {
-            let found = entered().await.into_iter().map(|t| (t, true)).collect();
-            list.try_set(Some(found));
-        });
+        let found: Vec<(String, bool)> = self.entered().into_iter().map(|t| (t, true)).collect();
+        let list = RwSignal::new(found);
         let close = Callback::new(move |()| self.asking.set(false));
         let send = move |e: leptos::ev::SubmitEvent| {
             e.prevent_default();
-            let Some(l) = list.get_untracked() else {
-                return;
-            };
+            let l = list.get_untracked();
             self.asking.set(false);
             self.start(
                 vec![],
@@ -434,15 +407,14 @@ impl View {
             view! {
                 <form on:submit=send>
                     {move || match list.get() {
-                        None => crate::ui::skeleton().into_any(),
-                        Some(l) if l.is_empty() => view! { <p>{t!(ready.run_no_targets)}</p> }.into_any(),
-                        Some(l) => view! {
+                        l if l.is_empty() => view! { <p>{t!(ready.run_no_targets)}</p> }.into_any(),
+                        l => view! {
                             <p>{t!(ready.run_text)}</p>
                             <fieldset class="targets"><legend class="sr-only">{t!(ready.run_title)}</legend>
                                 {l.into_iter().enumerate().map(|(i, (name, on))| view! {
                                     <label class="pill"><input type="checkbox" checked=on on:change=move |e| {
                                         let on = event_target_checked(&e);
-                                        list.update_untracked(|l| if let Some(x) = l.as_mut().and_then(|l| l.get_mut(i)) { x.1 = on });
+                                        list.update_untracked(|l| if let Some(x) = l.get_mut(i) { x.1 = on });
                                     } /><span class="mono breaks">{name}</span></label>
                                 }).collect_view()}
                             </fieldset>
@@ -460,13 +432,6 @@ impl View {
 
 fn blocks_tag(on: bool) -> impl IntoView {
     on.then(|| view! { " "{tag("ink", k!(ready.blocking))} })
-}
-
-async fn entered() -> Vec<String> {
-    let ldap = api::get::<LdapSettings>("/settings/ldap").await.ok();
-    let ntp = api::get::<NtpSettings>("/settings/ntp").await.ok();
-    let log = api::get::<SyslogSettings>("/settings/syslog").await.ok();
-    targets(ldap.as_ref(), ntp.as_ref(), log.as_ref())
 }
 
 fn card(r: Recommendation) -> impl IntoView {
@@ -577,4 +542,26 @@ fn report(r: &Readiness, now: i64) -> String {
 }
 fn tx_now() -> &'static crate::i18n::Texts {
     crate::i18n::texts(app().lang.get_untracked())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_without_a_configured_address_shows_the_list_first() {
+        let entered = || vec!["dc1.corp.example:636".to_owned()];
+        let directory = ReadinessArea::Directory;
+        assert_eq!(
+            again_targets("dc1.corp.example", entered(), directory),
+            Some(entered())
+        );
+        assert_eq!(again_targets("corp.example", entered(), directory), None);
+        let machine = ReadinessArea::Machine;
+        assert_eq!(again_targets("memory", entered(), machine), Some(vec![]));
+        assert_eq!(
+            again_targets("corp.example", vec![], directory),
+            Some(vec![])
+        );
+    }
 }

@@ -211,3 +211,8 @@ pub fn run() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    mod session;
+}

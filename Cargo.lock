@@ -118,6 +118,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "array-const-fn-init"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8bcb85e548c05d407fa6faff46b750ba287714ef32afc0f5e15b4641ffd6affb"
+
+[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -757,6 +763,24 @@ name = "critical-section"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
+
+[[package]]
+name = "crossbeam-channel"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
 
 [[package]]
 name = "crossbeam-utils"
@@ -1657,6 +1681,71 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e712f64ec3850b98572bffac52e2c6f282b29fe6c5fa6d42334b30be438d95c1"
 
 [[package]]
+name = "hickory-net"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea9b43710d47761c90da994eeec7e1bee50095f2b4bcdfd42acd67ca5f814e47"
+dependencies = [
+ "async-trait",
+ "cfg-if",
+ "data-encoding",
+ "futures-channel",
+ "futures-io",
+ "futures-util",
+ "hickory-proto",
+ "idna",
+ "ipnet",
+ "jni",
+ "rand 0.10.5",
+ "thiserror 2.0.24",
+ "tinyvec",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "hickory-proto"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "927c672dc4fd1e4b7cfcb7b751fe1d5766638080b8d243b78165ef660c2061e7"
+dependencies = [
+ "data-encoding",
+ "idna",
+ "ipnet",
+ "jni",
+ "once_cell",
+ "prefix-trie",
+ "rand 0.10.5",
+ "ring",
+ "thiserror 2.0.24",
+ "tinyvec",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "hickory-resolver"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e847eb9a1b4e6bd038c2ff9400aff8ba02b450baa7f691bc56359c9af0418145"
+dependencies = [
+ "cfg-if",
+ "futures-util",
+ "hickory-net",
+ "hickory-proto",
+ "ipnet",
+ "moka",
+ "once_cell",
+ "parking_lot",
+ "rand 0.10.5",
+ "smallvec",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hkdf"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1922,6 +2011,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2179,6 +2278,17 @@ checksum = "cbcf559624bfd9fe8d488329a8959766335a43a9b8b2cdd6a2c379fca02909a5"
 dependencies = [
  "bytes",
  "nom",
+]
+
+[[package]]
+name = "ldap-parser"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68c2188a55824beabd45a6c292a4876c626b2cccce937248c0298e96ee95edda"
+dependencies = [
+ "asn1-rs",
+ "rusticata-macros",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2549,6 +2659,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "moka"
+version = "0.12.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4293f18e7567a1caf3c584855554377025c65e0aa445344d04171f5ad63d19b9"
+dependencies = [
+ "crossbeam-channel",
+ "crossbeam-epoch",
+ "crossbeam-utils",
+ "equivalent",
+ "parking_lot",
+ "portable-atomic",
+ "smallvec",
+ "tagptr",
+ "uuid",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2713,6 +2840,10 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+dependencies = [
+ "critical-section",
+ "portable-atomic",
+]
 
 [[package]]
 name = "openssl-probe"
@@ -3240,6 +3371,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
+name = "prefix-trie"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77fe9ec8fb906114b52bc2e9aa142ac11817d0fcd33a32fb2feb94d823ad9a4d"
+dependencies = [
+ "array-const-fn-init",
+ "either",
+ "ipnet",
+ "num-traits",
+ "smallvec",
+]
+
+[[package]]
 name = "pretty-hex"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3703,11 +3847,14 @@ version = "0.67.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40833aaf5f9a97e05238fc541e7439389c61588b5b9249bc74bf93e13821b50f"
 dependencies = [
+ "aes",
  "aws-lc-rs",
  "bitflags 2.13.2",
  "byteorder",
  "bytes",
+ "cipher",
  "crypto-bigint",
+ "ctr",
  "curve25519-dalek",
  "data-encoding",
  "delegate",
@@ -3720,6 +3867,8 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "hex-literal",
+ "hmac",
+ "inout",
  "libc",
  "log",
  "p256",
@@ -4406,6 +4555,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
+name = "sntpc"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "294278b134cd7d06d7f22eca970aebe38707864c080f66547f9ad26327534af3"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "socket2"
 version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4573,7 +4731,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sv-appliance"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -4593,7 +4751,7 @@ dependencies = [
 
 [[package]]
 name = "sv-auth"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -4618,7 +4776,7 @@ dependencies = [
 
 [[package]]
 name = "sv-ci"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -4629,7 +4787,7 @@ dependencies = [
 
 [[package]]
 name = "sv-core"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "aws-lc-rs",
  "blahaj",
@@ -4649,8 +4807,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "sv-readiness"
+version = "0.2701.12"
+dependencies = [
+ "async-trait",
+ "aws-lc-rs",
+ "hickory-resolver",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
+ "ldap-parser",
+ "rand 0.10.5",
+ "rcgen",
+ "russh",
+ "russh-sftp",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sntpc",
+ "sv-types",
+ "thiserror 2.0.24",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "uuid",
+ "webpki-roots",
+ "x509-parser",
+ "zeroize",
+]
+
+[[package]]
 name = "sv-rotate"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -4679,7 +4871,7 @@ dependencies = [
 
 [[package]]
 name = "sv-samples"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -4695,7 +4887,7 @@ dependencies = [
 
 [[package]]
 name = "sv-server"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -4719,6 +4911,7 @@ dependencies = [
  "sv-appliance",
  "sv-auth",
  "sv-core",
+ "sv-readiness",
  "sv-rotate",
  "sv-samples",
  "sv-types",
@@ -4739,7 +4932,7 @@ dependencies = [
 
 [[package]]
 name = "sv-types"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -4748,7 +4941,7 @@ dependencies = [
 
 [[package]]
 name = "sv-ui"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -4857,6 +5050,12 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
 ]
+
+[[package]]
+name = "tagptr"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417"
 
 [[package]]
 name = "tempfile"
@@ -5512,6 +5711,7 @@ checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
+ "serde_core",
  "wasm-bindgen",
 ]
 
@@ -5696,6 +5896,15 @@ name = "webpki-root-certs"
 version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]
@@ -6091,7 +6300,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.2701.11"
+version = "0.2701.12"
 dependencies = [
  "aws-lc-rs",
  "semver",

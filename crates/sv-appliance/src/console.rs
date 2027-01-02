@@ -759,6 +759,10 @@ pub fn round(ui: &mut dyn Ui, b: &mut dyn Backend) -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "console_tests.rs"]
+pub(crate) mod console_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

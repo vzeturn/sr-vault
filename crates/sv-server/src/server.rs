@@ -77,6 +77,10 @@ pub async fn serve(app: Arc<App>) -> Result<Running, StartError> {
             stopped.clone(),
         )),
         tokio::spawn(acme::run(Arc::clone(&app), stopped.clone())),
+        tokio::spawn(crate::readiness::background(
+            Arc::clone(&app),
+            stopped.clone(),
+        )),
         tokio::spawn(accept(Listener::new(&app, first, false)?, stopped.clone())),
     ];
     // On the appliance only: the root helper beside the server.

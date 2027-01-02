@@ -169,6 +169,12 @@ fn only_the_numbers_of_the_text_are_the_same_warning() {
         first,
         normal("The secret id of the machine 102 ends in 9 days.")
     );
+    for end in ["ends in 9 days.", "ends within a day.", "has ended."] {
+        assert_ne!(
+            normal(&format!("The secret id of the machine Kiosk 1 {end}")),
+            normal(&format!("The secret id of the machine Kiosk 2 {end}")),
+        );
+    }
     let critical = of(
         Severity::Critical,
         "The secret id of the machine 101 ends in 7 days.",

@@ -44,8 +44,9 @@ pub const ALL: [Part; 13] = [
 pub const fn released(p: Part) -> bool {
     match p {
         // Not in 0.1.0.
-        Part::Services | Part::Readiness => false,
+        Part::Services => false,
         Part::Rotation
+        | Part::Readiness
         | Part::Samples
         | Part::Microsoft
         | Part::Network

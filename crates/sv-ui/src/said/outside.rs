@@ -39,6 +39,10 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Thư mục không trả về nhóm nào cho bất cứ ai.",
     ),
     (
+        "A run of the checks is under way.",
+        "Đang có một lượt kiểm tra chạy.",
+    ),
+    (
         "A check of the directory runs already.",
         "Đang có một lần hỏi thư mục.",
     ),
