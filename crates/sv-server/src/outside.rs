@@ -99,6 +99,11 @@ fn save_state(app: &App, ctx: &Context, state: &State, event: AuditEvent) -> Res
     settings::put(&app.vault, ctx, STATE, state, event)
 }
 
+/// Whether copies go to another machine.
+pub fn on(app: &App) -> Result<bool, Fail> {
+    Ok(stored(app)?.enabled)
+}
+
 /// For the dashboard: how often in a row, from the second time on.
 pub fn failing(app: &App) -> Result<Option<u32>, Fail> {
     if !stored(app)?.enabled {

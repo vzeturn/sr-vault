@@ -5,6 +5,7 @@ use crate::i18n::{Lang, fill};
 mod change;
 mod controls;
 mod life;
+mod network;
 mod outside;
 mod rights;
 mod rules;
@@ -63,6 +64,7 @@ pub fn list() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         .chain(rights::SENTENCES)
         .chain(outside::SENTENCES)
         .chain(life::SENTENCES)
+        .chain(network::SENTENCES)
         .chain(rules::SENTENCES)
         .chain(change::SENTENCES)
         .chain(controls::SENTENCES)

@@ -27,6 +27,7 @@ impl Test<'_> {
         let vm = self.install_and_start(KIND, "console")?;
         let (mut vm, vault) = self.set_up(vm, KIND, "console", medium)?;
         self.settings_commands(&mut vm, &vault)?;
+        self.network_in_the_browser(&mut vm, &vault)?;
         let vm = self.version_commands(vm, &vault, medium)?;
         self.switch_off(vm)?;
         self.ok("console PowerOff: the machine switches off");
@@ -151,6 +152,49 @@ impl Test<'_> {
             closed && self.host.https(8050),
             "console Clients: a network that is not allowed is shut out, an allowed one comes in",
         )
+    }
+
+    /// From the address 50, with allowed networks that only the console has set.
+    fn network_in_the_browser(&self, vm: &mut Vm<'_>, vault: &Vault) -> Res<()> {
+        vault.move_to(&self.host, "10.0.2.60/24")?;
+        let moved = self.answers(8060, 30);
+        // Nobody confirms: the helper counts 120 seconds.
+        self.check(
+            moved && self.answers(8050, 180) && !self.host.https(8060),
+            "web Network, not confirmed: the old address returns by itself",
+        )?;
+        let token = vault.move_to(&self.host, "10.0.2.60/24")?;
+        let moved = self.answers(8060, 30);
+        let kept = vault.keep_network(&self.host, 8060, &token)?;
+        sleep(Duration::from_secs(130));
+        self.check(
+            moved && kept && self.host.https(8060) && !self.host.https(8050),
+            "web Network, confirmed on the new address: it stays after the time is over",
+        )?;
+        self.action(vm, CLIENTS, None, "--- Allowed networks ---")?;
+        let form = vm.expect("> ", 10)?;
+        vm.send("10.0.2.0/24")?;
+        self.answer_change(vm, 1)?;
+        self.check(
+            form.contains("10.99.0.0/16"),
+            "web Network, kept: the allowed networks are as they were",
+        )?;
+        self.change_address(vm, "10.0.2.50/24", "")?;
+        self.answer_change(vm, 1)?;
+        vm.wait_state("https://10.0.2.50/", 60).map(drop)
+    }
+
+    fn answers(&self, port: u16, seconds: u64) -> bool {
+        let end = std::time::Instant::now() + self.host.scale(seconds);
+        loop {
+            if self.host.https(port) {
+                return true;
+            }
+            if std::time::Instant::now() > end {
+                return false;
+            }
+            sleep(Duration::from_secs(1));
+        }
     }
 
     fn answer_change(&self, vm: &mut Vm<'_>, number: usize) -> Res<()> {

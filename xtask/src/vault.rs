@@ -2,6 +2,7 @@
 //! All values are made up here and die with the machine.
 mod kept;
 mod later;
+mod network;
 mod servers;
 
 use crate::Res;

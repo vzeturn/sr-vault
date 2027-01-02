@@ -79,7 +79,7 @@ impl Drop for Hidden {
 }
 
 /// Names of the fields that are different, for the audit. Never a value: one could be a password.
-fn changed<T: Serialize>(old: &T, new: &T) -> Result<String, Fail> {
+pub(super) fn changed<T: Serialize>(old: &T, new: &T) -> Result<String, Fail> {
     let fields = |v: &T| match serde_json::to_value(v) {
         Ok(Value::Object(o)) => Ok(o),
         _ => Err(Fail::internal()),
