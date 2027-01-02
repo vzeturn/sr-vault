@@ -23,6 +23,7 @@ On-prem secrets vault, shipped as one ISO, for one VM on a network with no inter
 | sv-auth | SAML, LDAP, TOTP, break-glass, sessions, machine identities, SigV4 verification |
 | sv-rotate | Rotation state machine and drivers |
 | sv-guide | Guided setup of a service: steps, prepare, undo and repair scripts. Pure functions, no network |
+| sv-readiness | Readiness check: facts, rules and texts (wasm-safe); checks of machine and network behind the feature `checks` ([readiness.md](readiness.md)) |
 | sv-server | `sr-vaultd`: axum HTTP, TLS, limits, AWS endpoint, scheduler, serves the UI |
 | sv-ui | Leptos CSR app |
 | sv-appliance | `sv-installer` (ISO TUI), `sv-console` (tty1 TUI), `sv-sysd` (root helper) |
