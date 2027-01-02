@@ -1,9 +1,10 @@
 //! Network settings with commit-confirm: without a confirmation from the new address the old settings return.
 use crate::api::{self, Verb};
-use crate::forms::{check, dialog_end, field, problem};
+use crate::forms::{dialog_end, field, problem};
 use crate::i18n::{L, fill, tx};
 use crate::icons::{Icon, countdown_ring, icon};
 use crate::logic::{NetError, check_network, new_address_link, secs};
+use crate::owner_only::owner_only;
 use crate::state::app;
 use crate::ui::{Job, code_block, dialog, fetch, notice, show};
 use crate::util::lines;
@@ -25,12 +26,16 @@ fn text_of(e: NetError) -> L {
     }
 }
 
+/// The change that waits, and whether it has another gateway.
+type Applied = (NetworkChange, bool);
+
 pub fn page() -> impl IntoView {
     let now = fetch::<NetworkState>(|| "/settings/network".into());
-    let change = RwSignal::new(None::<NetworkChange>);
+    let change = RwSignal::new(None::<Applied>);
     move || match change.get() {
-        Some(c) => wait(
+        Some((c, gateway)) => wait(
             c,
+            gateway,
             Callback::new(move |()| {
                 change.set(None);
                 now.reload();
@@ -47,10 +52,10 @@ pub fn page() -> impl IntoView {
     }
 }
 
-fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl IntoView {
+fn form(old: NetworkSettings, change: RwSignal<Option<Applied>>) -> impl IntoView {
     let s = |v: &str| RwSignal::new(v.to_owned());
     let host = s(&old.hostname);
-    let dhcp = RwSignal::new(old.dhcp);
+    let dhcp = old.dhcp;
     let address = s(old.address.as_deref().unwrap_or_default());
     let gateway = s(old.gateway.as_deref().unwrap_or_default());
     let (dns, search, ntp) = (
@@ -64,9 +69,10 @@ fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl I
     let read = Memo::new(move |_| NetworkSettings {
         interface: interface.get_value(),
         hostname: host.get().trim().to_owned(),
-        dhcp: dhcp.get(),
-        address: some(address.get()).filter(|_| !dhcp.get()),
-        gateway: some(gateway.get()).filter(|_| !dhcp.get()),
+        // Only the console can keep a network with DHCP: nobody here would know the address to confirm on.
+        dhcp: false,
+        address: some(address.get()),
+        gateway: some(gateway.get()),
         dns: lines(&dns.get()),
         search_domains: lines(&search.get()),
         ntp: lines(&ntp.get()),
@@ -76,7 +82,9 @@ fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl I
     let bad = move || read.with(|n| check_network(n).err());
     let before = StoredValue::new(old);
     let changed = move || read.with(|n| before.with_value(|b| b != n));
+    let other_gateway = move || read.with(|n| before.with_value(|b| b.gateway != n.gateway));
     let asking = RwSignal::new(false);
+    let closed = owner_only("/settings/network") && !app().is_owner();
     let job = Job::new();
     let close = Callback::new(move |()| asking.set(false));
     let send = move |e: leptos::ev::SubmitEvent| {
@@ -88,22 +96,22 @@ fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl I
             },
             move |c| {
                 asking.set(false);
-                change.set(Some(c));
+                change.set(Some((c, other_gateway())));
             },
         );
     };
     view! {
-        <form class="sheet" on:submit=move |e| { e.prevent_default(); if bad().is_none() { asking.set(true) } }>
+        <form class="sheet" on:submit=move |e| { e.prevent_default(); if bad().is_none() && !closed { asking.set(true) } }>
             <h2>{t!(set_network)}</h2>
             <p class="lead">{t!(net_lead)}</p>
+            {closed.then(|| notice("info", t!(set_owner_only)))}
+            <fieldset class="fields" disabled=closed>
             {field("n-host", k!(net_host), host).mono().required().view()}
-            {check("n-dhcp", k!(net_dhcp), dhcp, Some(k!(net_dhcp_hint)))}
-            {move || (!dhcp.get()).then(|| view! {
-                <div class="row">
-                    {field("n-addr", k!(net_address), address).mono().hint(k!(net_address_hint)).required().view()}
-                    {field("n-gw", k!(net_gateway), gateway).mono().view()}
-                </div>
-            })}
+            {dhcp.then(|| notice("info", t!(net_dhcp_now)))}
+            <div class="row">
+                {field("n-addr", k!(net_address), address).mono().hint(k!(net_address_hint)).required().view()}
+                {field("n-gw", k!(net_gateway), gateway).mono().view()}
+            </div>
             <div class="row">
                 {field("n-dns", k!(net_dns), dns).area(2).mono().hint(k!(one_per_line)).view()}
                 {field("n-search", k!(net_search), search).area(2).mono().hint(k!(one_per_line)).view()}
@@ -112,8 +120,11 @@ fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl I
                 {field("n-ntp", k!(ntp_servers), ntp).area(2).mono().hint(k!(one_per_line)).view()}
                 {field("n-vlan", k!(net_vlan), vlan).number().hint(k!(net_vlan_hint)).view()}
             </div>
+            </fieldset>
             {problem(move || bad().map(text_of))}
-            <footer><button type="submit" class="btn primary" disabled=move || bad().is_some() || !changed()>{t!(net_check)}</button></footer>
+            {(!closed).then(|| view! {
+                <footer><button type="submit" class="btn primary" disabled=move || bad().is_some() || !changed()>{t!(net_check)}</button></footer>
+            })}
         </form>
         {move || asking.get().then(|| dialog(k!(net_apply_title), "", close, view! {
             <form on:submit=send>
@@ -121,6 +132,7 @@ fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl I
                     {read.with_untracked(|n| before.with_value(|b| differences(b, n)))}
                 </dl>
                 {notice("warn", t!(net_apply_text))}
+                {other_gateway().then(|| notice("warn", t!(net_gateway_check)))}
                 {dialog_end(job, k!(net_apply), close)}
             </form>
         }))}
@@ -169,7 +181,7 @@ fn differences(old: &NetworkSettings, new: &NetworkSettings) -> impl IntoView + 
 }
 
 /// The 120 seconds after the change. This page still has the old address, so the confirmation comes from the link.
-fn wait(c: NetworkChange, back: Callback<()>) -> impl IntoView {
+fn wait(c: NetworkChange, gateway: bool, back: Callback<()>) -> impl IntoView {
     let end = c.pending.confirm_before;
     let link = new_address_link(&c.pending.settings, &browser::port(), &c.confirm_token);
     let rest = Memo::new(move |_| (end - app().now()).max(0));
@@ -189,18 +201,16 @@ fn wait(c: NetworkChange, back: Callback<()>) -> impl IntoView {
                         {countdown_ring(move || rest.get() as f64 / CONFIRM_MS)}
                         <span>{move || fill(tx().net_wait_left, &[("n", &secs(rest.get()).to_string())])}</span>
                     </p>
-                    {match link {
-                        Some(l) => {
-                            let copy = l.clone();
-                            view! {
-                                <p>{t!(net_wait_text)}</p>
-                                <p><a class="btn primary" href=l target="_blank" rel="noopener noreferrer">{t!(net_wait_open)}{icon(Icon::Arrow)}</a></p>
-                                {code_block(Signal::derive(move || copy.clone()), false)}
-                                <p class="hint">{t!(net_wait_cert)}</p>
-                            }.into_any()
+                    {link.map(|l| {
+                        let copy = l.clone();
+                        view! {
+                            <p>{t!(net_wait_text)}</p>
+                            {gateway.then(|| notice("warn", t!(net_gateway_check)))}
+                            <p><a class="btn primary" href=l target="_blank" rel="noopener noreferrer">{t!(net_wait_open)}{icon(Icon::Arrow)}</a></p>
+                            {code_block(Signal::derive(move || copy.clone()), false)}
+                            <p class="hint">{t!(net_wait_cert)}</p>
                         }
-                        None => view! { <p>{t!(net_wait_dhcp)}</p> }.into_any(),
-                    }}
+                    })}
                 }.into_any()
             }}
         </section>

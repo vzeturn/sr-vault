@@ -48,6 +48,10 @@ const CSP_MICROSOFT: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-
 #[derive(Debug, Clone)]
 pub struct Peer {
     pub ip: IpAddr,
+    /// The address of this machine on which the connection arrived.
+    pub local: Option<IpAddr>,
+    /// How many changes of the network were in use when the connection was accepted.
+    pub moves: u64,
     /// Client certificate (DER); the client has proved that it holds the key.
     pub certificate: Option<Arc<[u8]>>,
     /// Came in on the listener for applications.
@@ -80,6 +84,10 @@ pub struct Req {
     pub ip: IpAddr,
     /// The address of the connection itself, whatever a header says.
     pub peer: IpAddr,
+    /// The address of this machine on which the connection arrived.
+    pub local: Option<IpAddr>,
+    /// How many changes of the network were in use when the connection was accepted.
+    pub moves: u64,
     pub who: Who,
     pub method: Method,
     pub uri: Uri,
@@ -109,6 +117,8 @@ impl Req {
             ctx: self.ctx.clone(),
             ip: self.ip,
             peer: self.peer,
+            local: self.local,
+            moves: self.moves,
             who: self.who.clone(),
             method,
             uri: self.uri.clone(),
@@ -517,6 +527,8 @@ async fn serve(
         ctx: identity::context(identity::nobody(), call.ip, None, &call.id),
         ip: call.ip,
         peer: call.peer.ip,
+        local: call.peer.local,
+        moves: call.peer.moves,
         who: Who::Nobody,
         method: parts.method,
         uri: parts.uri,

@@ -5,9 +5,13 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval};
 
+/// Minutes between two looks at the warnings.
+const WARNINGS_EVERY: u32 = 10;
+
 pub async fn run(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
     let mut clock = interval(Duration::from_secs(60));
     clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut turns = 0_u32;
     loop {
         let last = tokio::select! {
             _ = stopped.wait_for(|s| *s) => true,
@@ -23,6 +27,14 @@ pub async fn run(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
         if last {
             return;
         }
+        if turns.is_multiple_of(WARNINGS_EVERY) {
+            let a = Arc::clone(&app);
+            let looked = tokio::task::spawn_blocking(move || crate::alarm::look(&a)).await;
+            if looked.is_err() {
+                tracing::error!("the look at the warnings stopped with a panic");
+            }
+        }
+        turns = turns.wrapping_add(1);
     }
 }
 

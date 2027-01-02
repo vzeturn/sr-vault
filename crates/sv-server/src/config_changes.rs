@@ -552,9 +552,11 @@ mod tests {
     /// CC9
     #[test]
     fn every_setting_with_a_put_is_in_the_list() {
-        // The documents name what one person may do alone; a file of the brand has a record of its own.
-        const APART: [&str; 2] = [
+        // The documents name what one person may do alone; a file of the brand has a record of its own, and a change
+        // of the network has to be confirmed within two minutes, so it cannot wait for somebody else.
+        const APART: [&str; 3] = [
             "/api/v1/settings/auto-unseal",
+            "/api/v1/settings/network",
             "/api/v1/settings/brand/assets/{slot}",
         ];
         for route in crate::routes::all() {

@@ -55,7 +55,7 @@ Not tested by this run: Hyper-V, VMware, Proxmox, real hardware, BIOS.
 ## Not in this version
 These parts are in work and switched off. The interface does not show them, and the server refuses their calls.
 - The check of the environment (readiness)
-- Updates and network settings in the browser: both are done at the console of the machine
+- Updates in the browser: they are done at the console of the machine
 
 ## Known limits
 - Passwords are rotated on SQL Server, PostgreSQL, MySQL, MariaDB, Active Directory and Linux. The list of accounts that are never rotated has no page yet, only the API.

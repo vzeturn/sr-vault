@@ -8,19 +8,19 @@
 //! expects to see that event first. When it is not there, the helper has another list (a new installation, a restored
 //! backup, a lost end of the file). The server then reads the list from the start: no new event is held back by an old
 //! number, and what the list still holds is stored once more at most.
-use crate::machine::{Machine, MachineError};
+use crate::machine::{Machine, MachineError, Network};
 use crate::state::App;
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use sv_appliance::client::{Client, ClientError};
-use sv_appliance::config::Outbound;
+use sv_appliance::config::{Ipv4, Outbound, SystemConfig, from_api, to_api};
 use sv_appliance::proto::{ErrorCode, Event, Request, Response};
 use sv_appliance::secret::SecretText;
 use sv_core::{AuditEvent, AutoUnseal, AutoUnsealError, Context, KvOp, SecretBytes};
-use sv_types::{Outcome, Severity, Warning};
+use sv_types::{NetworkSettings, Outcome, Severity, Warning};
 use tokio::sync::watch;
 
 const EVERY: Duration = Duration::from_secs(10);
@@ -67,18 +67,49 @@ impl Helper {
     }
 
     fn ask(&self, request: &Request) -> Result<(), MachineError> {
-        let answer = Client::connect(&self.socket).and_then(|mut c| c.call(request));
-        match answer {
-            Ok(_) => Ok(()),
-            Err(ClientError::Refused {
-                code: ErrorCode::Invalid,
-                ..
-            }) => Err(MachineError::Refused),
-            Err(e) => {
-                tracing::error!(error = %e, "the helper of the machine did not do what was asked");
-                Err(MachineError::Failed)
+        self.call(request).map(|_| ())
+    }
+
+    fn call(&self, request: &Request) -> Result<Response, MachineError> {
+        // A person waits for these, and the request of the browser ends after 30 seconds.
+        let limit = match request {
+            Request::Status | Request::GetConfig | Request::Confirm { .. } => 5,
+            Request::Probe { .. } => 15,
+            _ => 60,
+        };
+        let answer = Client::connect_within(&self.socket, Duration::from_secs(limit))
+            .and_then(|mut c| c.call(request));
+        answer.map_err(|e| {
+            let code = match &e {
+                ClientError::Refused { code, .. } => Some(*code),
+                _ => None,
+            };
+            match code {
+                Some(ErrorCode::Invalid) => MachineError::Refused,
+                Some(ErrorCode::Busy) => MachineError::Waits,
+                Some(ErrorCode::NotFound) => MachineError::Over,
+                _ => {
+                    tracing::error!(error = %e, "the helper of the machine did not do what was asked");
+                    MachineError::Failed
+                }
             }
+        })
+    }
+
+    fn config(&self) -> Result<SystemConfig, MachineError> {
+        match self.call(&Request::GetConfig)? {
+            Response::Config(c) => Ok(*c),
+            _ => Err(MachineError::Failed),
         }
+    }
+
+    /// The settings in use with another network. The rules for it are those of the console.
+    fn with(&self, new: &NetworkSettings) -> Result<(SystemConfig, SystemConfig), MachineError> {
+        let old = self.config()?;
+        let mut config = old.clone();
+        config.network = from_api(new, Some(&old.network)).map_err(|_| MachineError::Refused)?;
+        config.check().map_err(|_| MachineError::Refused)?;
+        Ok((old, config))
     }
 }
 
@@ -96,6 +127,49 @@ impl Machine for Helper {
         let list: Option<Vec<Outbound>> = servers.iter().map(one).collect();
         let list = list.ok_or(MachineError::Refused)?;
         self.ask(&Request::Outbound { list })
+    }
+
+    fn network(&self) -> Result<Network, MachineError> {
+        let Response::Status(status) = self.call(&Request::Status)? else {
+            return Err(MachineError::Failed);
+        };
+        Ok(Network {
+            settings: to_api(&self.config()?.network),
+            waits_until: status.pending.map(|p| p.confirm_before),
+        })
+    }
+
+    fn try_network(&self, new: &NetworkSettings) -> Result<(), MachineError> {
+        let (old, new) = self.with(new)?;
+        // The helper asks once more when it changes the settings, but then nobody hears the answer.
+        let Ipv4::Static { address, .. } = new.network.ipv4 else {
+            return Ok(());
+        };
+        if old.network.static_ip() == Some(address.addr()) || new.network.vlan.is_some() {
+            return Ok(());
+        }
+        let interface = new.network.interface;
+        match self.call(&Request::Probe { interface, address })? {
+            Response::Free(true) => Ok(()),
+            Response::Free(false) => Err(MachineError::Taken),
+            _ => Err(MachineError::Failed),
+        }
+    }
+
+    fn change_network(&self, new: &NetworkSettings) -> Result<String, MachineError> {
+        let (_, config) = self.with(new)?;
+        let config = Box::new(config);
+        match self.call(&Request::SetConfig { config })? {
+            Response::Pending(change) => Ok(change.change_id),
+            _ => Err(MachineError::Failed),
+        }
+    }
+
+    fn confirm_network(&self, change: &str, local: IpAddr) -> Result<(), MachineError> {
+        self.ask(&Request::Confirm {
+            change_id: change.to_owned(),
+            local_ip: Some(local),
+        })
     }
 }
 

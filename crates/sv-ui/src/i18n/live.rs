@@ -129,5 +129,7 @@ catalogue! {
     act_acme: "Đổi thiết lập chứng chỉ ACME" | "Changed the ACME certificate settings";
     act_acme_order: "Xin chứng chỉ qua ACME" | "Ordered a certificate by ACME";
     act_acme_alert: "Cảnh báo chứng chỉ ACME không gia hạn được" | "Alert: the ACME certificate cannot be renewed";
+    act_warning: "Cảnh báo mới của kho" | "New warning of the vault";
+    act_network_kept: "Xác nhận giữ cài đặt mạng mới" | "Confirmed the new network settings";
     warn_acme: "Không gia hạn được chứng chỉ qua ACME. Xem tab chứng chỉ." | "The ACME certificate cannot be renewed. Look at the certificate tab.";
 }

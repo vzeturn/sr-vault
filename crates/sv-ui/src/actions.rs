@@ -150,6 +150,8 @@ pub fn words(action: &str) -> Option<L> {
         "tls.acme" => k!(live.act_acme),
         "tls.acme.order" => k!(live.act_acme_order),
         "tls.acme.alert" => k!(live.act_acme_alert),
+        "system.warning" => k!(live.act_warning),
+        "network.confirm" => k!(live.act_network_kept),
         "vault.recovery" => k!(live.act_recovery),
         "recovery.confirm" => k!(rec.act_confirm),
         "recovery.remove" => k!(rec.act_remove),

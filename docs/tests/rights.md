@@ -57,6 +57,9 @@ The tests that the column Test names were removed on 30/12/2026; they are in the
 | `GET /api/v1/settings/syslog` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
 | `PUT /api/v1/settings/syslog` | owner | yes | Closed: the copy of the records would go elsewhere. | `no_route_opens_for_a_wrong_role` |
 | `POST /api/v1/settings/syslog/test` | owner | yes | Closed. | `no_route_opens_for_a_wrong_role` |
+| `GET /api/v1/settings/network` | owner, administrator, auditor | no | Reads only. | `no_route_opens_for_a_wrong_role` |
+| `PUT /api/v1/settings/network` | owner | yes | Closed: another name server or gateway decides where the vault looks for its directory. | `only_an_owner_with_a_fresh_factor_changes_the_network` |
+| `POST /api/v1/settings/network/confirm` | everybody | no | Needs the random token that only the owner who made the change was given, and holds 120 seconds. It can only keep what that owner asked for. | `a_change_holds_after_the_confirmation_with_its_token` |
 | `GET /api/v1/metrics` | everybody | no | Numbers only; off by default, for named addresses with a token. | `the_numbers_are_off_until_an_owner_lets_them_out` |
 | `GET /api/v1/settings/metrics` | owner, auditor | no | Reads only. | `the_numbers_are_off_until_an_owner_lets_them_out` |
 | `PUT /api/v1/settings/metrics` | owner | yes | Closed: it opens a way in without an account. | `the_numbers_are_off_until_an_owner_lets_them_out` |
