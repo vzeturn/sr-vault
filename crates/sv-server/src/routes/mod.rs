@@ -25,6 +25,7 @@ pub mod grants;
 pub mod machines;
 pub mod metrics;
 pub mod microsoft;
+pub mod network;
 pub mod notices;
 mod outside;
 pub mod persons;
@@ -256,6 +257,7 @@ fn tables() -> [&'static [Route]; 36] {
         notices::ROUTES,
         metrics::ROUTES,
         settings::ROUTES,
+        network::ROUTES,
         sign_in::ROUTES,
         microsoft::ROUTES,
         tls::ROUTES,

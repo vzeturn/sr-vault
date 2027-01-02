@@ -772,7 +772,34 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - SP11 A put back that only waits is not recorded as done.
 - SP12 (A) A new address of a service needs a new check unless the person who asked is an owner; who approves does not count.
 
-Not covered by the switch, one person is enough: the address and the certificate of the vault (ACME, CSR, import), automatic unseal, to restore a backup, to confirm or remove what a recovery switched off, to delete a service, to probe or check one, the links and keys of Microsoft sign-in, rights and accounts (they have rules of their own).
+Not covered by the switch, one person is enough: the address, the network and the certificate of the vault (ACME, CSR, import), automatic unseal, to restore a backup, to confirm or remove what a recovery switched off, to delete a service, to probe or check one, the links and keys of Microsoft sign-in, rights and accounts (they have rules of their own).
+
+## Network settings in the browser (routes/network.rs; tests/it/network.rs)
+
+- NW1 An owner changes the address: the answer with the token comes before the machine changes anything; old and new settings are shown;
+  a browser without a session confirms with the token and the machine is told on which address it arrived. Both steps are recorded.
+- NW2 Nobody confirms: the settings before are shown again, and the token is worth nothing.
+- NW3 Attack: an empty, wrong, cut or longer token, the token of an earlier change, the same token twice: refused with the same words, the
+  change goes on waiting.
+- NW4 Attack: the confirmation comes over the old address: refused, the change goes on waiting.
+- NW5 Everybody but an owner, and an owner without a fresh second factor: refused.
+- NW6 Another change while one waits, also one of the console: refused. The change of the console cannot be confirmed here.
+- NW7 An address in use by another machine, another network card, a value that the machine refuses, no change at all: refused, no record.
+- NW8 A server without the helper of the appliance says so.
+- NW9 The second person for settings is on: refused, with the way over the console. The switch is not passed by.
+- NW10 The machine cannot use the settings: nothing waits, the token is worth nothing.
+- NW11 The token is in no record.
+- NW12 On the appliance (xtask vm-test, group CONSOLE): changed in the web, taken back without a confirmation, kept after it over the new
+  address; IPv6, allowed networks and time zone stay as they were.
+
+## Warnings that nobody is there to see (alarm.rs; tests/it/alarm.rs)
+Every ten minutes the server looks at the warnings of the front page, without the ones that are only for a person.
+- WA1 The certificate comes near its end and nobody signs in: the log server gets exactly one record `system.warning` with its code.
+- WA2 The next looks write nothing, also when only the number in the text changes (days, percent, times).
+- WA3 A warning that goes away and comes back within a day is not told again; after more than a day it is.
+- WA4 A sealed vault, and one whose first shares are not confirmed, writes nothing.
+- WA5 The record and the list of what was told are one write: a warning is never noted as told without its record.
+- WA6 `copy_off`: a vault with confirmed shares and no copy outside says so on the front page; with one set it is gone; switched off it is back.
 
 ## Control evidence (controls.rs, drill.rs, separation.rs, evidence.rs)
 - V1 The chain is checked by the schedule once a day: result and time are kept, shown on the audit page and the first page, and

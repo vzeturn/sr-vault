@@ -4,6 +4,7 @@ use crate::forms::{check, dialog_end, field, problem};
 use crate::i18n::{L, fill, tx};
 use crate::icons::{Icon, countdown_ring, icon};
 use crate::logic::{NetError, check_network, new_address_link, secs};
+use crate::owner_only::owner_only;
 use crate::state::app;
 use crate::ui::{Job, code_block, dialog, fetch, notice, show};
 use crate::util::lines;
@@ -77,6 +78,7 @@ fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl I
     let before = StoredValue::new(old);
     let changed = move || read.with(|n| before.with_value(|b| b != n));
     let asking = RwSignal::new(false);
+    let closed = owner_only("/settings/network") && !app().is_owner();
     let job = Job::new();
     let close = Callback::new(move |()| asking.set(false));
     let send = move |e: leptos::ev::SubmitEvent| {
@@ -93,9 +95,11 @@ fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl I
         );
     };
     view! {
-        <form class="sheet" on:submit=move |e| { e.prevent_default(); if bad().is_none() { asking.set(true) } }>
+        <form class="sheet" on:submit=move |e| { e.prevent_default(); if bad().is_none() && !closed { asking.set(true) } }>
             <h2>{t!(set_network)}</h2>
             <p class="lead">{t!(net_lead)}</p>
+            {closed.then(|| notice("info", t!(set_owner_only)))}
+            <fieldset class="fields" disabled=closed>
             {field("n-host", k!(net_host), host).mono().required().view()}
             {check("n-dhcp", k!(net_dhcp), dhcp, Some(k!(net_dhcp_hint)))}
             {move || (!dhcp.get()).then(|| view! {
@@ -112,8 +116,11 @@ fn form(old: NetworkSettings, change: RwSignal<Option<NetworkChange>>) -> impl I
                 {field("n-ntp", k!(ntp_servers), ntp).area(2).mono().hint(k!(one_per_line)).view()}
                 {field("n-vlan", k!(net_vlan), vlan).number().hint(k!(net_vlan_hint)).view()}
             </div>
+            </fieldset>
             {problem(move || bad().map(text_of))}
-            <footer><button type="submit" class="btn primary" disabled=move || bad().is_some() || !changed()>{t!(net_check)}</button></footer>
+            {(!closed).then(|| view! {
+                <footer><button type="submit" class="btn primary" disabled=move || bad().is_some() || !changed()>{t!(net_check)}</button></footer>
+            })}
         </form>
         {move || asking.get().then(|| dialog(k!(net_apply_title), "", close, view! {
             <form on:submit=send>

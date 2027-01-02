@@ -11,6 +11,7 @@
 pub mod acme;
 pub mod activity;
 pub mod address;
+pub mod alarm;
 pub mod appliance;
 mod assets;
 pub mod authstore;

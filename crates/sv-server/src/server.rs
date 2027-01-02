@@ -231,6 +231,7 @@ async fn connection(
         return refuse(tcp);
     };
     let _ = tcp.set_nodelay(true);
+    let local = tcp.local_addr().ok().map(|a| plain(a.ip()));
     let shake = handshake(&on, tcp);
     let Ok(Some(tls)) = timeout(Duration::from_millis(limits.handshake_ms), shake).await else {
         return;
@@ -245,6 +246,7 @@ async fn connection(
         .map(|c| Arc::from(c.as_ref()));
     let peer = Peer {
         ip,
+        local,
         certificate,
         applications_only: on.client_certificates,
     };

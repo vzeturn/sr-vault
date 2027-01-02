@@ -19,7 +19,7 @@ use sv_types::{Outcome, TimeMs};
 pub const OVER: Fail = Fail::conflict_because("The setup is finished.");
 /// Less than this is the ordinary work of a time server.
 const BEHIND_MS: i64 = 60_000;
-const NO_MACHINE: Fail = Fail::conflict_because(
+pub const NO_MACHINE: Fail = Fail::conflict_because(
     "The server cannot do this on this machine. Do it on the machine itself.",
 );
 

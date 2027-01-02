@@ -292,6 +292,7 @@ pub struct App {
     pub(crate) sessions_over: AtomicBool,
     pub(crate) setup: phase::Watch,
     pub services: crate::services::work::Runner,
+    pub(crate) network: crate::routes::network::Slot,
 }
 
 pub struct LifeGuard<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
@@ -369,6 +370,7 @@ impl App {
             life: Mutex::new(()),
             accounts: Mutex::new(()),
             withdrawals: Mutex::default(),
+            network: crate::routes::network::Slot::default(),
             sessions_over: AtomicBool::new(sealed_by_hand),
             setup: phase::Watch::default(),
             config,

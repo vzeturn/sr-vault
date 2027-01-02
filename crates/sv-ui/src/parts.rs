@@ -49,11 +49,12 @@ pub const fn released(p: Part) -> bool {
         | Part::Readiness
         | Part::Samples
         | Part::Microsoft
+        | Part::Network
         | Part::Certificate
         | Part::Backup
         | Part::Restore => true,
         // The server has no route for them yet.
-        Part::Network | Part::Clock | Part::Firewall | Part::Update | Part::Rekey => false,
+        Part::Clock | Part::Firewall | Part::Update | Part::Rekey => false,
     }
 }
 

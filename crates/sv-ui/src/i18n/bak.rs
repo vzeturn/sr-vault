@@ -47,6 +47,7 @@ catalogue! {
     keep_bad: "Nhập số từ 1 đến 60." | "Enter a number from 1 to 60.";
     warn_failed: "Bản sao lưu hằng ngày không thành công. Xem nhật ký để biết lý do." | "The daily backup failed. The audit log says why.";
     warn_off: "Kho không tự sao lưu hằng ngày." | "No daily backup is made.";
+    warn_copy_off: "Bản sao lưu chỉ nằm trên máy này. Mất máy là mất cả bản sao lưu." | "Backups are only on this machine. When it is lost, they are lost with it.";
     warn_restored: "Một bản sao lưu vừa được khôi phục trong 24 giờ qua. Quyền và tài khoản đã thu hồi sau bản đó có hiệu lực trở lại." | "A backup was put back in the last 24 hours. Rights and accounts that were taken away since that backup are there again.";
     foreign: "Bản sao lưu này dùng bộ mảnh khóa khác với kho đang dùng nên không thể thay kho này. Hãy khôi phục nó trên một máy mới." | "This backup has other recovery shares than the vault in use, so it cannot replace it. Restore it on a new machine.";
     reviewed: "Tôi đã xem lại" | "I have looked through these";

@@ -149,10 +149,11 @@ fn warning(w: Warning, data: Fetch<Dashboard>) -> impl IntoView {
         "backup_off" => (Some(k!(bak.warn_off)), "#/settings/backup"),
         "restored" => (Some(k!(bak.warn_restored)), "#/system"),
         "copy_failed" => (Some(k!(out.warn)), "#/settings/backup"),
+        "copy_off" => (Some(k!(bak.warn_copy_off)), "#/settings/backup"),
         "review_due" => (Some(k!(warn_review)), "#/access"),
         "rotation_failed" => (Some(k!(warn_rotation)), "#/rotation"),
         "syslog_down" => (Some(k!(warn_syslog)), "#/settings/syslog"),
-        "clock_drift" => (Some(k!(warn_clock)), "#/settings/ntp"),
+        "clock_drift" => (Some(k!(warn_clock)), "#/settings/network"),
         "appliance_events" => (Some(k!(live.warn_console)), "#/audit"),
         // The text has the name of the machine.
         "machine_secret_ending" => (None, "#/machines"),
