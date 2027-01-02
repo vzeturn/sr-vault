@@ -74,6 +74,8 @@ jobs:
           key: containers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
       - name: ACME against Pebble
         run: cargo test -p sv-server --test it acme_real --locked -- --ignored
+      - name: Check of the environment against a directory, a log server and SFTP servers
+        run: cargo test -p sv-readiness --test containers --locked -- --ignored
 
   dependencies:
     runs-on: ubuntu-24.04

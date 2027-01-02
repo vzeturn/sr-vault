@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 use sv_core::{AuditEvent, Context, KvOp, SecretBytes};
@@ -37,6 +37,8 @@ const MICROSOFT_TARGET: &str = "login.microsoftonline.com:443";
 const DAY_MS: i64 = 24 * 3_600_000;
 /// How often the vault looks whether its own run is due.
 const TURN: Duration = Duration::from_secs(60);
+/// A server that stops waits this long for the end of a run.
+const TO_END: Duration = Duration::from_secs(5);
 /// A run of the vault itself waits this long after a run started, so that the page of the person who asked can
 /// still read it.
 const PAGE_READS_MS: i64 = 120_000;
@@ -61,6 +63,8 @@ pub struct Current {
     pub started_at: i64,
     /// Set when the run is over: the time, and whether its results are stored.
     pub end: OnceLock<(i64, bool)>,
+    /// Ended by the stop of the server: its results are not stored.
+    cut: AtomicBool,
 }
 
 impl Desk {
@@ -501,11 +505,17 @@ pub fn launch(app: &Arc<App>, ask: &Ask) -> Result<Arc<Current>, Fail> {
         run,
         started_at: app.now(),
         end: OnceLock::new(),
+        cut: AtomicBool::new(false),
     });
     *desk.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&current));
     let (app, over) = (Arc::clone(app), Arc::clone(&current));
     tokio::runtime::Handle::current().spawn(async move {
         let report = over.run.finished().await;
+        if over.cut.load(Ordering::Relaxed) {
+            drop(app);
+            let _ = over.end.set((0, false));
+            return;
+        }
         let target = Arc::clone(&app);
         let saved = tokio::task::spawn_blocking(move || {
             keep(&target, &report.observations, &stamps, record)
@@ -515,7 +525,9 @@ pub fn launch(app: &Arc<App>, ask: &Ask) -> Result<Arc<Current>, Fail> {
         if !saved {
             tracing::warn!("the results of the checks were not stored");
         }
-        let _ = over.end.set((app.now(), saved));
+        let now = app.now();
+        drop(app);
+        let _ = over.end.set((now, saved));
     });
     Ok(current)
 }
@@ -557,6 +569,23 @@ pub fn background_run(app: &Arc<App>) -> Result<Option<Arc<Current>>, Fail> {
     Ok(Some(run))
 }
 
+/// The server stops: a run ends with it, so its ways close. What it did not reach takes no result of before away.
+async fn end(app: &App) {
+    let Some(current) = app.readiness.current() else {
+        return;
+    };
+    current.cut.store(true, Ordering::Relaxed);
+    current.run.cancel();
+    let over = async {
+        while current.end.get().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    if tokio::time::timeout(TO_END, over).await.is_err() {
+        tracing::warn!("the checks did not end with the server");
+    }
+}
+
 pub async fn background(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
     let started = Arc::clone(&app);
     if let Err(e) = tokio::task::spawn_blocking(move || outbound::at_start(&started)).await {
@@ -567,7 +596,7 @@ pub async fn background(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
     loop {
         tokio::select! {
             // The guard of `wait_for` must not live over the awaits of the other branch.
-            () = async { let _ = stopped.wait_for(|s| *s).await; } => return,
+            () = async { let _ = stopped.wait_for(|s| *s).await; } => return end(&app).await,
             _ = clock.tick() => {
                 let app = Arc::clone(&app);
                 match tokio::task::spawn_blocking(move || background_run(&app).map(|_| ())).await {

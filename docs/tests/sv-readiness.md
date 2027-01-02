@@ -98,10 +98,13 @@ Written before the code. R and B run everywhere, also without the feature `check
 | S22 | Ten directory servers configured | the run takes them all |
 | S23 | The machine's network (name service) changes between two runs | the second run sees the new one |
 | S24 | A check's turn on the way-out list with a saved name not yet looked up | nothing looked up |
-| S25 | Vault sealed during a check; server started again after a kill | the way of the check is closed before sealing; the list is sent at start |
+| S25 | Vault sealed during a check; server started again after a kill | the way of the check is closed right after sealing; the list is sent at start |
 | S26 | A saved address that cannot be opened beside a good one | only the check of the bad one fails |
 | S27 | SRV records name hosts that are not configured | counted, not contacted |
 | S28 | "Check again" on a line that names no configured address | the list of addresses is shown first |
+| S29 | The machine hangs or refuses the list while the vault seals | sealed at once; the way of the check closes when the machine answers again |
+| S30 | The server starts open, its list of services is damaged | no list is sent, the saved ways stay; sealed: an empty list |
+| S31 | The server stops during a run | the run ends, its ways close, the results of before stay; the next start opens the vault file at once (auto_unseal.rs) |
 | S17 | On the appliance without internet (xtask vm-test, group CONSOLE), no address allowed | TPM, UEFI and Secure Boot good; Microsoft, directory, log server and MTU never good |
 
 ## In the browser (crates/sv-ui)

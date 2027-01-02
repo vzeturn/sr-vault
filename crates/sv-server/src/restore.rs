@@ -447,7 +447,7 @@ fn commit(
 pub fn replaced(app: &App, ctx: &Context, life: &LifeGuard<'_>) {
     *app.backups.step() = Step::Done;
     app.denials.flush(&app.vault);
-    let _ways = crate::outbound::close_checks(app);
+    // The ways of running checks close with the next start (outbound::at_start): nothing here waits for the machine.
     if app.vault.status().initialised
         && let Err(e) = app.vault.seal(&crate::identity::system_for("restore", ctx))
     {

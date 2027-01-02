@@ -3,7 +3,8 @@
 //!
 //! On the appliance the firewall lets nothing out that nobody has named. So the machine is told the addresses of these
 //! servers: after a change, before a test with values that are not saved yet, and every minute, because a name can get
-//! another address. The machine keeps its last list, also over a restart, so a sealed vault needs to say nothing.
+//! another address. The machine keeps its last list, also over a restart. After sealing the vault sends it once more
+//! without the ways of checks, and a vault that starts sealed closes everything until it opens.
 use crate::machine::Machine;
 use crate::services::{self, SERVICE};
 use crate::settings::{self, LDAP};
@@ -13,7 +14,7 @@ use crate::syslog;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use sv_appliance::config::{MAX_SERVERS, Outbound};
 use sv_auth::ldap::host_and_port;
@@ -26,17 +27,23 @@ use uuid::Uuid;
 const FOR_TEST: Duration = Duration::from_secs(120);
 /// The longest wait for the name servers. They are asked for all names at once.
 const NAMES: Duration = Duration::from_secs(5);
+/// A machine that did not close the ways of checks is asked again after this time.
+const AGAIN: Duration = Duration::from_secs(2);
 
 /// Name or address, and port.
 pub type Server = (String, u16);
+/// The addresses of each name.
+type Found = BTreeMap<String, Vec<IpAddr>>;
 
 #[derive(Default)]
 struct State {
     /// What each name meant last. A name server that is silent for a moment closes no way.
-    known: BTreeMap<String, Vec<IpAddr>>,
+    known: Found,
     tested: Option<(Instant, Vec<Server>)>,
     /// One way for each running check of the environment, until its time.
     checks: BTreeMap<Uuid, (Instant, SocketAddr)>,
+    /// The saved servers of the last list: what stays open when the vault seals.
+    kept: Option<Vec<SocketAddr>>,
 }
 
 /// Held for a whole turn, so the list that arrives last is the one of the newest settings.
@@ -69,37 +76,80 @@ struct Instance {
 
 /// After a change and every minute. A machine that does not do it is asked again a minute later.
 pub fn refresh(app: &App) {
-    if let Some(m) = &app.hooks.machine {
-        turn(app, m.as_ref(), &mut app.ways_out.lock(), true, None);
-    }
-}
-
-/// The machine keeps its list over a restart of the server, also after a kill: what a check left open is closed
-/// here. A vault that cannot read its settings yet closes everything; the saved ways open when it is unsealed.
-pub fn at_start(app: &App) {
     let Some(m) = &app.hooks.machine else {
         return;
     };
-    let mut state = app.ways_out.lock();
-    if saved(app).is_some() {
-        turn(app, m.as_ref(), &mut state, true, None);
-    } else if let Err(e) = m.let_out(&[]) {
-        tracing::error!(error = ?e, "the machine did not close the ways of before the restart");
+    // Before the turn: a name that stays silent holds nobody up.
+    let mut asked = saved(app).unwrap_or_default();
+    asked.extend(app.ways_out.lock().tested.iter().flat_map(|t| t.1.clone()));
+    let found = wait(look_up(&asked));
+    turn(app, m.as_ref(), &mut app.ways_out.lock(), found, None);
+}
+
+/// The same for a caller who cannot wait for the name servers and the machine.
+pub fn refresh_soon(app: &Arc<App>) {
+    if app.hooks.machine.is_none() {
+        return;
+    }
+    let app = Arc::clone(app);
+    tokio::runtime::Handle::current().spawn_blocking(move || refresh(&app));
+}
+
+fn shut(app: &App) -> bool {
+    let s = app.vault.status();
+    s.sealed || !s.initialised
+}
+
+/// The machine keeps its list over a restart of the server, also after a kill: what a check left open is closed
+/// here. A vault that is sealed closes everything; the saved ways open when it is unsealed. An open vault that cannot
+/// read its settings leaves everything as it is.
+pub fn at_start(app: &Arc<App>) {
+    if shut(app) {
+        app.ways_out.lock().kept = Some(vec![]);
+        after_seal(app);
+    } else {
+        refresh(app);
     }
 }
 
-/// Held while the vault seals: no check opens a way in between.
-pub struct Closed<'a>(#[allow(dead_code)] MutexGuard<'a, State>);
-
-/// Before sealing: closes the ways of running checks, which cannot be closed by a sealed vault.
-#[must_use]
-pub fn close_checks(app: &App) -> Closed<'_> {
-    let mut state = app.ways_out.lock();
-    state.checks.clear();
-    if let Some(m) = &app.hooks.machine {
-        turn(app, m.as_ref(), &mut state, false, None);
+/// Call when the keys are gone: the ways of running checks close, the saved ones stay. The seal does not wait for it,
+/// because the machine may be busy or silent. It is asked until it has done it, or the vault is open again.
+pub fn after_seal(app: &Arc<App>) {
+    if app.hooks.machine.is_none() {
+        return;
     }
-    Closed(state)
+    let app = Arc::downgrade(app);
+    std::thread::spawn(move || {
+        while let Some(app) = app.upgrade() {
+            if checks_closed(&app) {
+                return;
+            }
+            drop(app);
+            std::thread::sleep(AGAIN);
+        }
+    });
+}
+
+/// True: there is nothing left to do here.
+fn checks_closed(app: &App) -> bool {
+    let Some(m) = &app.hooks.machine else {
+        return true;
+    };
+    let mut state = app.ways_out.lock();
+    // A way of a check that was opened while the vault sealed is in the list of before; from now on none opens.
+    if !shut(app) {
+        return true;
+    }
+    state.checks.clear();
+    state.tested = None;
+    let Some(kept) = &state.kept else {
+        return true;
+    };
+    let done = m.let_out(kept);
+    if let Err(e) = &done {
+        tracing::error!(error = ?e, "the machine did not close the ways of the checks");
+    }
+    done.is_ok()
 }
 
 /// The way for one check of the environment: this address only, for `lasts` at most. False: it is not open, and
@@ -110,10 +160,10 @@ pub fn for_check(app: &App, id: Uuid, to: SocketAddr, lasts: Duration) -> bool {
     };
     let mut state = app.ways_out.lock();
     state.checks.insert(id, (Instant::now() + lasts, to));
-    let open = turn(app, m.as_ref(), &mut state, false, Some(id));
+    let open = turn(app, m.as_ref(), &mut state, Found::new(), Some(id));
     // An address that cannot be opened fails this check alone: the next list is without it.
     if !open && state.checks.remove(&id).is_some() {
-        turn(app, m.as_ref(), &mut state, false, None);
+        turn(app, m.as_ref(), &mut state, Found::new(), None);
     }
     open
 }
@@ -125,16 +175,13 @@ pub fn after_check(app: &App, id: Uuid) -> bool {
     };
     let mut state = app.ways_out.lock();
     state.checks.remove(&id);
-    turn(app, m.as_ref(), &mut state, false, None)
+    turn(app, m.as_ref(), &mut state, Found::new(), None)
 }
 
 /// Before a test: these servers too, for a short time. The servers of the test before are no longer needed.
 pub fn for_test(app: &App, servers: Vec<Server>) {
-    if let Some(m) = &app.hooks.machine {
-        let mut state = app.ways_out.lock();
-        state.tested = Some((Instant::now() + FOR_TEST, servers));
-        turn(app, m.as_ref(), &mut state, true, None);
-    }
+    app.ways_out.lock().tested = Some((Instant::now() + FOR_TEST, servers));
+    refresh(app);
 }
 
 #[must_use]
@@ -142,14 +189,13 @@ pub fn of_directory(urls: &[String]) -> Vec<Server> {
     urls.iter().filter_map(|u| host_and_port(u)).collect()
 }
 
-/// True: the machine has the list of now, and the way of the check `asking` is in it. `look_up_names`: the names
-/// are asked again; else those already known are used, so that the turn for a check answers at once and no name
-/// that stays silent holds the others up.
+/// True: the machine has the list of now, and the way of the check `asking` is in it. `found`: the
+/// names that were asked just now; for the others the address of before counts.
 fn turn(
     app: &App,
     machine: &dyn Machine,
     state: &mut State,
-    look_up_names: bool,
+    found: Found,
     asking: Option<Uuid>,
 ) -> bool {
     // Sealed: what is open stays.
@@ -162,14 +208,22 @@ fn turn(
         state.tested = None;
     }
     // The saved ones come first: a test cannot push them out.
+    let own = servers.len();
     servers.extend(state.tested.iter().flat_map(|t| t.1.clone()));
-    let asked = if look_up_names {
-        servers.clone()
-    } else {
-        Vec::new()
-    };
-    let found = wait(look_up(&asked));
-    let mut list = addresses(&servers, found, &mut state.known);
+    state.known.extend(found);
+    state
+        .known
+        .retain(|name, _| servers.iter().any(|s| s.0 == *name));
+    let mut kept = addresses(&servers[..own], &state.known);
+    kept.truncate(MAX_SERVERS);
+    state.kept = Some(kept);
+    let mut list = addresses(&servers, &state.known);
+    if list.len() > MAX_SERVERS {
+        tracing::error!(
+            "the servers of the settings have too many addresses; the last ones stay closed"
+        );
+        list.truncate(MAX_SERVERS);
+    }
     // After the saved ones, so that a check can never push one of them out; the older check before the newer.
     let mut checks: Vec<_> = state.checks.iter().collect();
     checks.sort_by_key(|(_, (until, _))| *until);
@@ -240,7 +294,7 @@ fn issuer_server(trust: &JwtTrust) -> Option<Server> {
 }
 
 /// The names that have an address now.
-async fn look_up(servers: &[Server]) -> BTreeMap<String, Vec<IpAddr>> {
+async fn look_up(servers: &[Server]) -> Found {
     let names: BTreeSet<&String> = servers.iter().map(|s| &s.0).collect();
     let mut asked = JoinSet::new();
     for name in names {
@@ -267,13 +321,7 @@ async fn look_up(servers: &[Server]) -> BTreeMap<String, Vec<IpAddr>> {
 }
 
 /// Every address once. What is no other machine is left out: a name may point anywhere.
-fn addresses(
-    servers: &[Server],
-    found: BTreeMap<String, Vec<IpAddr>>,
-    known: &mut BTreeMap<String, Vec<IpAddr>>,
-) -> Vec<SocketAddr> {
-    known.extend(found);
-    known.retain(|name, _| servers.iter().any(|s| s.0 == *name));
+fn addresses(servers: &[Server], known: &Found) -> Vec<SocketAddr> {
     let mut out: Vec<SocketAddr> = vec![];
     for (name, port) in servers {
         for ip in known.get(name).into_iter().flatten() {
@@ -282,12 +330,6 @@ fn addresses(
                 out.push(at);
             }
         }
-    }
-    if out.len() > MAX_SERVERS {
-        tracing::error!(
-            "the servers of the settings have too many addresses; the last ones stay closed"
-        );
-        out.truncate(MAX_SERVERS);
     }
     out
 }

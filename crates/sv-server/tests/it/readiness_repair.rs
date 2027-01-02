@@ -1,4 +1,4 @@
-//! What the review of the environment check found, one test each. Cases S18 to S27 in docs/tests/sv-readiness.md.
+//! What the review of the environment check found, one test each. Cases S18 to S30 in docs/tests/sv-readiness.md.
 use crate::readiness::{
     NoNetwork, Reached, asking, directory, report, run, server_on, start, state_of,
 };
@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use sv_core::{AuditEvent, Context};
+use sv_core::{AuditEvent, Context, KvOp, SecretBytes};
 use sv_readiness::Fault;
 use sv_readiness::checks::Wire;
 use sv_types::{Capability, CheckState, LdapSettings, Outcome, SubjectKind, SystemRole};
@@ -225,6 +225,86 @@ async fn sealing_and_starting_close_the_ways_of_checks() {
     });
     assert!(open.await.unwrap());
     c.post("/api/v1/seal", &json!({})).await.is(200);
-    let last = machine.ways.lock().unwrap().last().cloned().unwrap();
-    assert!(!last.contains(&at), "left open by sealing");
+    assert!(closed(&machine, at).await, "left open by sealing");
+}
+
+/// Whether the last list of the machine is soon without this address.
+async fn closed(machine: &TestMachine, at: SocketAddr) -> bool {
+    for _ in 0..800 {
+        if !machine.ways.lock().unwrap().last().unwrap().contains(&at) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+/// A machine that is busy or silent does not keep the keys in memory: the way of the check closes when it answers again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_hangs_or_fails_does_not_hold_up_sealing() {
+    let machine = Arc::new(TestMachine::default());
+    let (s, _) = server_on(Some(Arc::clone(&machine))).await;
+    let c = s.owner().await.client;
+    let at: SocketAddr = "192.0.2.10:636".parse().unwrap();
+    let app = Arc::clone(s.app());
+    let open = tokio::task::spawn_blocking(move || {
+        let id = uuid::Uuid::from_u128(1);
+        sv_server::outbound::for_check(&app, id, at, Duration::from_secs(300))
+    });
+    assert!(open.await.unwrap());
+    machine.hangs.store(true, Ordering::SeqCst);
+    let app = Arc::clone(s.app());
+    let turn = tokio::task::spawn_blocking(move || sv_server::outbound::refresh(&app));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let asked = std::time::Instant::now();
+    let nothing = json!({});
+    let seal = c.post("/api/v1/seal", &nothing);
+    let answer = tokio::time::timeout(Duration::from_secs(8), seal).await;
+    let sealed = s.app().vault.status().sealed;
+    machine.broken.store(true, Ordering::SeqCst);
+    machine.hangs.store(false, Ordering::SeqCst);
+    answer.expect("sealing waited for the machine").is(200);
+    assert!(sealed, "after {:?}", asked.elapsed());
+    turn.await.unwrap();
+    let has = || machine.ways.lock().unwrap().last().unwrap().contains(&at);
+    assert!(has(), "the machine refused every list since");
+    machine.broken.store(false, Ordering::SeqCst);
+    assert!(closed(&machine, at).await, "nobody asked again");
+}
+
+/// An open vault whose settings cannot be read leaves the ways as they are; only a sealed one closes all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_with_damaged_settings_closes_no_saved_way() {
+    let machine = Arc::new(TestMachine::default());
+    let (s, _) = server_on(Some(Arc::clone(&machine))).await;
+    let c = s.owner().await.client;
+    let op = KvOp::Put {
+        collection: "service".into(),
+        key: "x".into(),
+        value: SecretBytes::new(b"not json".to_vec()),
+        expires_at: None,
+        expected: None,
+    };
+    let event = AuditEvent::new("test", Outcome::Success);
+    let ctx = Context::system("test");
+    s.app().vault.kv_write(&ctx, vec![op], vec![event]).unwrap();
+    let count = || machine.ways.lock().unwrap().len();
+    let start = async || {
+        let app = Arc::clone(s.app());
+        let started = tokio::task::spawn_blocking(move || sv_server::outbound::at_start(&app));
+        started.await.unwrap();
+    };
+    let before = count();
+    start().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(count(), before, "a list was sent");
+    c.post("/api/v1/seal", &json!({})).await.is(200);
+    start().await;
+    for _ in 0..200 {
+        if count() > before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(machine.ways.lock().unwrap().last().unwrap().is_empty());
 }
