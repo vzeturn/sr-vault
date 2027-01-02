@@ -141,6 +141,12 @@ async fn report(c: &mut Client) -> Readiness {
     c.get("/api/v1/readiness").await.is(200).to()
 }
 
+/// What the page sends: these checks (none: all) and every configured address that it showed.
+async fn asking(c: &mut Client, checks: &[&str]) -> Value {
+    let targets = report(c).await.entered;
+    json!({ "checks": checks, "targets": targets })
+}
+
 #[tokio::test]
 async fn before_a_run_nothing_of_the_surroundings_is_passed() {
     let (_s, mut c, reached) = start().await;
@@ -189,8 +195,8 @@ async fn a_request_allows_a_configured_target_and_never_adds_one() {
     directory(&s, "dc1.corp.example");
 
     // Targets that are not configured: nothing is asked, the directory stays not checked.
-    let body =
-        json!({ "targets": ["other.example:636", "10.0.0.1:22", "login.microsoftonline.com:443"] });
+    let body = json!({ "checks": [],
+        "targets": ["other.example:636", "10.0.0.1:22", "login.microsoftonline.com:443"] });
     let first = run(&mut c, body).await;
     assert_eq!(first.state, ReadinessRunState::Finished);
     let asked = reached.all().join("\n");
@@ -211,13 +217,14 @@ async fn a_request_allows_a_configured_target_and_never_adds_one() {
     );
 
     // All that is configured, and no more. Microsoft is not configured: it is not asked.
-    run(&mut c, json!({})).await;
+    let body = asking(&mut c, &[]).await;
+    run(&mut c, body).await;
     let asked = reached.all().join("\n");
     assert!(asked.contains("name dc1.corp.example"), "{asked}");
     assert!(asked.contains("tcp 192.0.2.10:636"), "{asked}");
     assert!(!asked.contains("microsoftonline"), "{asked}");
     let r = report(&mut c).await;
-    assert!(r.run.is_some());
+    assert_eq!(r.run, None, "no run is under way");
     let ldaps = r
         .results
         .iter()
@@ -249,7 +256,8 @@ async fn a_changed_setting_drops_its_old_result_and_a_restart_keeps_the_last() {
     let shares = s.set_up().await;
     let mut c = s.enrol("local", OWNER, PASSWORD, &code).await.client;
     directory(&s, "dc1.corp.example");
-    run(&mut c, json!({})).await;
+    let body = asking(&mut c, &[]).await;
+    run(&mut c, body).await;
 
     let s = s.again().await;
     s.shares("/api/v1/unseal", &shares[..3]).await;
@@ -268,13 +276,10 @@ async fn one_run_at_a_time_and_an_unfinished_run_passes_nothing() {
     let (s, mut c, reached) = start().await;
     directory(&s, "dc1.corp.example");
     reached.1.store(true, Ordering::SeqCst);
-    let first: ReadinessRun = c
-        .post("/api/v1/readiness/run", &json!({}))
-        .await
-        .is(200)
-        .to();
+    let body = asking(&mut c, &[]).await;
+    let first: ReadinessRun = c.post("/api/v1/readiness/run", &body).await.is(200).to();
     assert_eq!(first.state, ReadinessRunState::Running);
-    c.post("/api/v1/readiness/run", &json!({})).await.is(409);
+    c.post("/api/v1/readiness/run", &body).await.is(409);
     let r = report(&mut c).await;
     assert!(
         r.results
@@ -361,7 +366,9 @@ async fn only_administrators_run_and_apply() {
     auditor.get("/api/v1/readiness").await.is(200);
     user.get("/api/v1/readiness").await.is(403);
     for c in [&mut auditor, &mut user] {
-        c.post("/api/v1/readiness/run", &json!({})).await.is(403);
+        c.post("/api/v1/readiness/run", &json!({ "checks": [] }))
+            .await
+            .is(403);
         let body = json!({ "recommendation": "keys_by_administrators" });
         c.post("/api/v1/readiness/apply", &body).await.is(403);
         c.post("/api/v1/readiness/browser", &json!({ "results": [] }))
@@ -404,28 +411,34 @@ async fn the_way_out_is_open_for_the_check_only() {
     let mut c = s.owner().await.client;
     directory(&s, "dc1.corp.example");
     let at: SocketAddr = "192.0.2.10:636".parse().unwrap();
-    run(&mut c, json!({ "checks": ["ldaps"] })).await;
+    let body = asking(&mut c, &["ldaps"]).await;
+    run(&mut c, body).await;
     let ways = machine.ways.lock().unwrap().clone();
     assert!(ways.iter().any(|w| w.contains(&at)), "never opened");
     assert!(!ways.last().unwrap().contains(&at), "left open");
 
     // A way that nobody closes ends by itself: the next turn of anybody drops it.
     let short = std::time::Duration::from_millis(50);
-    assert!(sv_server::outbound::for_check(
-        s.app(),
-        uuid::Uuid::from_u128(1),
-        at,
-        short
-    ));
+    let app = Arc::clone(s.app());
+    let opened = tokio::task::spawn_blocking(move || {
+        sv_server::outbound::for_check(&app, uuid::Uuid::from_u128(1), at, short)
+    });
+    assert!(opened.await.unwrap());
     assert!(machine.ways.lock().unwrap().last().unwrap().contains(&at));
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    sv_server::outbound::after_check(s.app(), uuid::Uuid::from_u128(2));
+    let app = Arc::clone(s.app());
+    tokio::task::spawn_blocking(move || {
+        sv_server::outbound::after_check(&app, uuid::Uuid::from_u128(2));
+    })
+    .await
+    .unwrap();
     assert!(!machine.ways.lock().unwrap().last().unwrap().contains(&at));
 
     // The machine does not open the way: nothing is contacted and nothing is passed.
     machine.broken.store(true, Ordering::SeqCst);
     let before = reached.all().len();
-    run(&mut c, json!({ "checks": ["ldaps"] })).await;
+    let body = asking(&mut c, &["ldaps"]).await;
+    run(&mut c, body).await;
     let asked = reached.all().split_off(before).join("\n");
     assert!(!asked.contains("tcp "), "{asked}");
     assert_ne!(state_of(&mut c, "ldaps").await, Some(CheckState::Ok));
@@ -525,8 +538,9 @@ async fn rotation_services_count_by_what_they_proved() {
         open_trial: None,
     };
     let warning = Some(CheckState::Warning);
+    // A draft is work in hand: only a service that needs a check warns.
     store(&s, "service", "s1", &row);
-    assert_eq!(state_of(&mut c, "services").await, warning);
+    assert_eq!(state_of(&mut c, "services").await, Some(CheckState::Ok));
 
     row.state = ServiceState::Ready;
     row.ready_for = Some(row.settings());
@@ -569,24 +583,34 @@ async fn the_background_run_takes_the_configured_targets_in_turn() {
     let (s, _, reached) = start().await;
     directory(&s, "dc1.corp.example");
     let app = s.app();
-    let due = || sv_server::readiness::background_run(app).ok().flatten();
+    // On a blocking thread, as the real background task does it.
+    let due = || {
+        let app = Arc::clone(app);
+        async move {
+            tokio::task::spawn_blocking(move || {
+                sv_server::readiness::background_run(&app).ok().flatten()
+            })
+            .await
+            .unwrap()
+        }
+    };
     let records = || s.audit(sv_server::readiness::RUN).len();
-    ended(due()).await;
+    ended(due().await).await;
     assert!(reached.all().iter().any(|a| a == "name dc1.corp.example"));
-    assert!(due().is_none(), "too soon");
+    assert!(due().await.is_none(), "too soon");
     assert_eq!(records(), 1);
 
     s.clock.advance(21 * 60_000);
-    ended(due()).await;
+    ended(due().await).await;
     assert_eq!(records(), 1, "the same addresses on the same day");
 
     directory(&s, "dc2.corp.example");
     s.clock.advance(21 * 60_000);
-    ended(due()).await;
+    ended(due().await).await;
     assert_eq!(records(), 2, "another address is recorded");
 
     s.clock.advance(24 * 3_600_000);
-    ended(due()).await;
+    ended(due().await).await;
     assert_eq!(records(), 3, "once a day");
 }
 
@@ -594,10 +618,10 @@ async fn the_background_run_takes_the_configured_targets_in_turn() {
 async fn damaged_stored_results_count_as_nothing_checked() {
     let (s, mut c, _) = start().await;
     directory(&s, "dc1.corp.example");
-    run(&mut c, json!({})).await;
+    let body = asking(&mut c, &[]).await;
+    run(&mut c, body).await;
     assert_eq!(state_of(&mut c, "ldaps").await, Some(CheckState::Failed));
     store(&s, "readiness", "last", &"not a list of results");
-    let s = s.again().await;
     assert!(
         sv_server::readiness::known(s.app())
             .is_ok_and(|k| { k.iter().all(|o| o.check != Check::Ldaps) })
