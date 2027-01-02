@@ -21,7 +21,7 @@ use tokio::net::{TcpStream, UdpSocket};
 
 /// What the vault tried to reach, and whether names take long.
 #[derive(Default)]
-struct Reached(Mutex<Vec<String>>, AtomicBool);
+pub(crate) struct Reached(Mutex<Vec<String>>, AtomicBool);
 
 impl Reached {
     fn note(&self, what: String) {
@@ -38,7 +38,7 @@ impl Reached {
     }
 }
 
-struct NoNetwork(Arc<Reached>);
+pub(crate) struct NoNetwork(pub(crate) Arc<Reached>);
 
 fn refused<T>() -> io::Result<T> {
     Err(io::Error::from(io::ErrorKind::ConnectionRefused))
@@ -78,7 +78,7 @@ async fn server() -> (Server, Arc<Reached>) {
     server_on(None).await
 }
 
-async fn server_on(machine: Option<Arc<TestMachine>>) -> (Server, Arc<Reached>) {
+pub(crate) async fn server_on(machine: Option<Arc<TestMachine>>) -> (Server, Arc<Reached>) {
     let reached = Arc::new(Reached::default());
     let wire = Arc::new(NoNetwork(Arc::clone(&reached)));
     let s = Server::with_hooks(
@@ -87,7 +87,8 @@ async fn server_on(machine: Option<Arc<TestMachine>>) -> (Server, Arc<Reached>) 
             if let Some(m) = machine {
                 h.machine = Some(m);
             }
-            h.wire = Some(wire);
+            let wire: Arc<dyn Wire> = wire;
+            h.wire = Some(Arc::new(move || Arc::clone(&wire)));
             h.directory = Some(Arc::new(crate::people::Directory));
         },
     )
@@ -96,14 +97,14 @@ async fn server_on(machine: Option<Arc<TestMachine>>) -> (Server, Arc<Reached>) 
 }
 
 /// A server that is set up, its owner signed in, and the stand-in for the network.
-async fn start() -> (Server, Client, Arc<Reached>) {
+pub(crate) async fn start() -> (Server, Client, Arc<Reached>) {
     let (s, reached) = server().await;
     let owner = s.owner().await.client;
     (s, owner, reached)
 }
 
 /// A directory in the settings, at made-up addresses.
-fn directory(s: &Server, host: &str) {
+pub(crate) fn directory(s: &Server, host: &str) {
     let app = s.app();
     let value = json!({ "mode": "always",
         "start_tls": false,
@@ -124,7 +125,7 @@ fn directory(s: &Server, host: &str) {
     .unwrap();
 }
 
-async fn run(c: &mut Client, body: Value) -> ReadinessRun {
+pub(crate) async fn run(c: &mut Client, body: Value) -> ReadinessRun {
     let mut run: ReadinessRun = c.post("/api/v1/readiness/run", &body).await.is(200).to();
     for _ in 0..600 {
         if run.state != ReadinessRunState::Running {
@@ -137,12 +138,12 @@ async fn run(c: &mut Client, body: Value) -> ReadinessRun {
     panic!("the run did not end");
 }
 
-async fn report(c: &mut Client) -> Readiness {
+pub(crate) async fn report(c: &mut Client) -> Readiness {
     c.get("/api/v1/readiness").await.is(200).to()
 }
 
 /// What the page sends: these checks (none: all) and every configured address that it showed.
-async fn asking(c: &mut Client, checks: &[&str]) -> Value {
+pub(crate) async fn asking(c: &mut Client, checks: &[&str]) -> Value {
     let targets = report(c).await.entered;
     json!({ "checks": checks, "targets": targets })
 }
@@ -380,7 +381,7 @@ async fn only_administrators_run_and_apply() {
 }
 
 /// What the report says about one check.
-async fn state_of(c: &mut Client, code: &str) -> Option<CheckState> {
+pub(crate) async fn state_of(c: &mut Client, code: &str) -> Option<CheckState> {
     let r = report(c).await;
     r.results.iter().find(|x| x.code == code).map(|x| x.state)
 }

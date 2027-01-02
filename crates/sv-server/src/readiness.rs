@@ -3,6 +3,8 @@
 //! entered domain; a request can only allow one of them, never add one.
 mod own;
 
+pub use own::directory_tested;
+
 use crate::error::Fail;
 use crate::settings::{self as stored};
 use crate::setup::wait;
@@ -107,7 +109,7 @@ impl Outbound for Firewall {
 
 fn wire(app: &App) -> Result<Arc<dyn Wire>, Fail> {
     if let Some(wire) = &app.hooks.wire {
-        return Ok(Arc::clone(wire));
+        return Ok(wire());
     }
     let resolv = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     let servers: Vec<SocketAddr> = resolv
@@ -129,7 +131,9 @@ fn checker(app: &Arc<App>) -> Result<Checker, Fail> {
         .checker
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    // The names are asked where the machine asks them now: a change of its DNS servers counts from the next run.
     if let Some(checker) = &*slot {
+        checker.set_wire(wire(app)?);
         return Ok(checker.clone());
     }
     let new = Checker::new(CheckerConfig {
@@ -179,7 +183,7 @@ fn some(pem: &str) -> Option<String> {
 }
 
 /// The directory settings without their password.
-fn ldap(app: &App) -> Result<Option<LdapSettings>, Fail> {
+pub fn ldap(app: &App) -> Result<Option<LdapSettings>, Fail> {
     let mut found = stored::readable::<LdapSettings>(&app.vault, stored::LDAP)?;
     if let Some(s) = &mut found {
         if let Some(password) = &mut s.bind_password {
@@ -422,7 +426,8 @@ pub fn known(app: &App) -> Result<Vec<Observation>, Fail> {
         })
         .map(|k| k.observation)
         .collect();
-    all.extend(own::facts(app)?);
+    let own = own::facts(app, &all)?;
+    all.extend(own);
     Ok(all)
 }
 
@@ -553,6 +558,10 @@ pub fn background_run(app: &Arc<App>) -> Result<Option<Arc<Current>>, Fail> {
 }
 
 pub async fn background(app: Arc<App>, mut stopped: watch::Receiver<bool>) {
+    let started = Arc::clone(&app);
+    if let Err(e) = tokio::task::spawn_blocking(move || outbound::at_start(&started)).await {
+        tracing::error!(error = %e, "the ways of before the restart were not closed");
+    }
     let mut clock = tokio::time::interval(TURN);
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {

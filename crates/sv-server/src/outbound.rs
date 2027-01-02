@@ -70,18 +70,52 @@ struct Instance {
 /// After a change and every minute. A machine that does not do it is asked again a minute later.
 pub fn refresh(app: &App) {
     if let Some(m) = &app.hooks.machine {
-        turn(app, m.as_ref(), &mut app.ways_out.lock(), true);
+        turn(app, m.as_ref(), &mut app.ways_out.lock(), true, None);
     }
 }
 
-/// The way for one check of the environment: this address only, for `lasts` at most. False: it is not open.
+/// The machine keeps its list over a restart of the server, also after a kill: what a check left open is closed
+/// here. A vault that cannot read its settings yet closes everything; the saved ways open when it is unsealed.
+pub fn at_start(app: &App) {
+    let Some(m) = &app.hooks.machine else {
+        return;
+    };
+    let mut state = app.ways_out.lock();
+    if saved(app).is_some() {
+        turn(app, m.as_ref(), &mut state, true, None);
+    } else if let Err(e) = m.let_out(&[]) {
+        tracing::error!(error = ?e, "the machine did not close the ways of before the restart");
+    }
+}
+
+/// Held while the vault seals: no check opens a way in between.
+pub struct Closed<'a>(#[allow(dead_code)] MutexGuard<'a, State>);
+
+/// Before sealing: closes the ways of running checks, which cannot be closed by a sealed vault.
+#[must_use]
+pub fn close_checks(app: &App) -> Closed<'_> {
+    let mut state = app.ways_out.lock();
+    state.checks.clear();
+    if let Some(m) = &app.hooks.machine {
+        turn(app, m.as_ref(), &mut state, false, None);
+    }
+    Closed(state)
+}
+
+/// The way for one check of the environment: this address only, for `lasts` at most. False: it is not open, and
+/// nothing of it stays behind.
 pub fn for_check(app: &App, id: Uuid, to: SocketAddr, lasts: Duration) -> bool {
     let Some(m) = &app.hooks.machine else {
         return true;
     };
     let mut state = app.ways_out.lock();
     state.checks.insert(id, (Instant::now() + lasts, to));
-    turn(app, m.as_ref(), &mut state, false)
+    let open = turn(app, m.as_ref(), &mut state, false, Some(id));
+    // An address that cannot be opened fails this check alone: the next list is without it.
+    if !open && state.checks.remove(&id).is_some() {
+        turn(app, m.as_ref(), &mut state, false, None);
+    }
+    open
 }
 
 /// The check is over. False: the machine did not take the way away; the next turn tries again.
@@ -91,7 +125,7 @@ pub fn after_check(app: &App, id: Uuid) -> bool {
     };
     let mut state = app.ways_out.lock();
     state.checks.remove(&id);
-    turn(app, m.as_ref(), &mut state, false)
+    turn(app, m.as_ref(), &mut state, false, None)
 }
 
 /// Before a test: these servers too, for a short time. The servers of the test before are no longer needed.
@@ -99,7 +133,7 @@ pub fn for_test(app: &App, servers: Vec<Server>) {
     if let Some(m) = &app.hooks.machine {
         let mut state = app.ways_out.lock();
         state.tested = Some((Instant::now() + FOR_TEST, servers));
-        turn(app, m.as_ref(), &mut state, true);
+        turn(app, m.as_ref(), &mut state, true, None);
     }
 }
 
@@ -108,9 +142,16 @@ pub fn of_directory(urls: &[String]) -> Vec<Server> {
     urls.iter().filter_map(|u| host_and_port(u)).collect()
 }
 
-/// True: the machine has the list of now, with every running check in it. `fresh`: all names are asked again; else
-/// only those with no known address, so that the turn for a check answers at once.
-fn turn(app: &App, machine: &dyn Machine, state: &mut State, fresh: bool) -> bool {
+/// True: the machine has the list of now, and the way of the check `asking` is in it. `look_up_names`: the names
+/// are asked again; else those already known are used, so that the turn for a check answers at once and no name
+/// that stays silent holds the others up.
+fn turn(
+    app: &App,
+    machine: &dyn Machine,
+    state: &mut State,
+    look_up_names: bool,
+    asking: Option<Uuid>,
+) -> bool {
     // Sealed: what is open stays.
     let Some(mut servers) = saved(app) else {
         return false;
@@ -122,22 +163,25 @@ fn turn(app: &App, machine: &dyn Machine, state: &mut State, fresh: bool) -> boo
     }
     // The saved ones come first: a test cannot push them out.
     servers.extend(state.tested.iter().flat_map(|t| t.1.clone()));
-    let mut asked = servers.clone();
-    if !fresh {
-        asked.retain(|s| !state.known.contains_key(&s.0));
-    }
+    let asked = if look_up_names {
+        servers.clone()
+    } else {
+        Vec::new()
+    };
     let found = wait(look_up(&asked));
     let mut list = addresses(&servers, found, &mut state.known);
-    // After the saved ones, so that a check can never push one of them out.
+    // After the saved ones, so that a check can never push one of them out; the older check before the newer.
+    let mut checks: Vec<_> = state.checks.iter().collect();
+    checks.sort_by_key(|(_, (until, _))| *until);
     let mut all_in = true;
-    for (_, at) in state.checks.values() {
+    for (id, (_, at)) in checks {
         let at = SocketAddr::new(at.ip().to_canonical(), at.port());
         if list.contains(&at) {
             continue;
         }
         if Outbound::server(at.ip(), at.port()).is_some() && list.len() < MAX_SERVERS {
             list.push(at);
-        } else {
+        } else if asking == Some(*id) {
             all_in = false;
         }
     }

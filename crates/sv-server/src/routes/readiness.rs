@@ -4,10 +4,10 @@ use super::settings::{CHANGE, READERS, SETTERS};
 use super::{Access, NORMAL, Route};
 use crate::dispatch::{Req, ok};
 use crate::error::Fail;
+use crate::microsoft;
 use crate::readiness::{self, Ask, Current};
-use crate::settings::{self as stored};
+use crate::settings as stored;
 use crate::state::App;
-use crate::{microsoft, settings::LDAP};
 use axum::http::Method;
 use axum::response::Response;
 use std::collections::BTreeMap;
@@ -180,10 +180,8 @@ struct Now {
 impl Now {
     fn read(app: &App) -> Result<Self, Fail> {
         let entra = microsoft::load(app)?;
-        let mut ldap = stored::readable::<LdapSettings>(&app.vault, LDAP)?;
-        if let Some(s) = &mut ldap {
-            s.bind_password = None;
-        }
+        // Without the password, which is wiped. None: off, or never set.
+        let ldap = readiness::ldap(app)?;
         Ok(Self {
             microsoft: entra.enabled,
             keys_by_vault: entra.fetch_keys,

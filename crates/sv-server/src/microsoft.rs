@@ -18,7 +18,7 @@ use sv_types::{MicrosoftSettings, SubjectKind, SystemRole};
 use uuid::Uuid;
 
 /// A passed test counts this long for switching on.
-pub const TEST_COUNTS_MS: i64 = 24 * 3_600_000;
+pub const TEST_COUNTS_MS: i64 = sv_readiness::results::MS_TEST_COUNTS_MS;
 /// Home of every personal Microsoft account: like "consumers", it is nobody's company.
 const PERSONAL_ACCOUNTS: Uuid = Uuid::from_u128(0x9188_040d_6c67_4c5b_b112_36a3_04b6_6dad);
 
@@ -115,10 +115,16 @@ pub fn test_valid_until(app: &App, s: &MicrosoftSettings) -> Result<Option<i64>,
     Ok(proof.filter(counts).map(|p| p.at + TEST_COUNTS_MS))
 }
 
-/// An emergency account that can switch Microsoft off again when nobody comes in that way: enabled, owner or
-/// administrator for good, with a second factor, and it has signed in.
+/// An emergency account that can switch Microsoft off again when nobody comes in that way.
 pub fn way_back(app: &App, auth: &Auth) -> Result<bool, Fail> {
+    Ok(ways_back(app, auth)? > 0)
+}
+
+/// How many emergency accounts there are: enabled, owner or administrator for good, with a second factor, and
+/// signed in at least once.
+pub fn ways_back(app: &App, auth: &Auth) -> Result<u32, Fail> {
     let grants = app.vault.list_grants(&Context::system("microsoft"))?;
+    let mut count = 0u32;
     for account in auth.local.list()?.iter().filter(|a| a.enabled) {
         let id = local_id(&account.id);
         let manages = grants.iter().any(|g| {
@@ -131,10 +137,10 @@ pub fn way_back(app: &App, auth: &Auth) -> Result<bool, Fail> {
             && auth.sign_in.totp().is_enrolled(&id)?
             && people::get(&app.vault, &id)?.is_some_and(|k| k.last_seen.is_some())
         {
-            return Ok(true);
+            count = count.saturating_add(1);
         }
     }
-    Ok(false)
+    Ok(count)
 }
 
 /// What has to be true before people sign in at Microsoft. `old` is on already with the same ids: then only the label

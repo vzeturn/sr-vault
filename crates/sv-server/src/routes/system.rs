@@ -207,6 +207,10 @@ fn unseal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let (ctx, set) = share_set(req)?;
     let after = app.vault.unseal_share(&ctx, &input.share)?;
     app.sync_auth(&life);
+    // The start of a sealed server closed every way.
+    if !after.sealed {
+        crate::outbound::refresh(app);
+    }
     with_set(ok(&state_of(app, &after))?, &set)
 }
 
@@ -233,7 +237,9 @@ fn seal(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         tracing::error!(%error, "a restart of the server alone can open the vault again");
     }
     app.sessions_over.store(true, Ordering::SeqCst);
+    let ways = crate::outbound::close_checks(app);
     let done = app.vault.seal(&req.ctx);
+    drop(ways);
     // A disk that hangs does not hold up the answer: the keys are gone.
     let dir = app.config.data_dir.clone();
     let (written, wait) = std::sync::mpsc::channel();

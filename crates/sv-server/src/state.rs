@@ -57,8 +57,11 @@ pub struct Hooks {
     /// Tests only: services at addresses of this machine.
     pub local_services: bool,
     /// Instead of the network of the readiness checks.
-    pub wire: Option<Arc<dyn sv_readiness::checks::Wire>>,
+    pub wire: Option<WireSource>,
 }
+
+/// Gives the network of the checks. Asked for every run.
+pub type WireSource = Arc<dyn Fn() -> Arc<dyn sv_readiness::checks::Wire> + Send + Sync>;
 
 impl Default for Hooks {
     fn default() -> Self {
