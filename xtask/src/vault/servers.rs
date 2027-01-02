@@ -57,14 +57,18 @@ fn told(h: &Host, path: &str, body: &Value) -> Res<String> {
     ))
 }
 
-/// The newest audit record of this action. The owner is signed in.
-fn newest(h: &Host, action: &str) -> Res<(String, Value)> {
+/// The details of the newest audit record of this action that has this one. The owner is signed in.
+fn newest(h: &Host, action: &str, detail: &str) -> Res<(String, Value)> {
     let path = format!("audit?action={action}");
     let (status, answer) = raw(h, "GET", &path, None, "Accept: application/json")?;
     let page: Value = serde_json::from_str(&answer).unwrap_or_default();
     let record = page["items"]
         .as_array()
-        .and_then(|all| all.iter().max_by_key(|r| r["seq"].as_u64()))
+        .and_then(|all| {
+            all.iter()
+                .filter(|r| r["details"].get(detail).is_some())
+                .max_by_key(|r| r["seq"].as_u64())
+        })
         .map(|r| r["details"].clone())
         .unwrap_or_default();
     Ok((status, record))
@@ -132,10 +136,11 @@ impl Vault {
         Ok(person)
     }
 
-    /// Why the newest sign-in was refused, as the audit tells the owner.
+    /// Why the newest refused sign-in was refused, as the audit tells the owner. The sign-in of the owner is newer, and
+    /// has no reason.
     pub fn refused_for(&self, h: &Host, action: &str) -> Res<String> {
         self.owner(h)?;
-        let (_, record) = newest(h, action)?;
+        let (_, record) = newest(h, action, "why")?;
         text(&record, "why").map(str::to_owned)
     }
 
@@ -144,7 +149,7 @@ impl Vault {
         self.owner(h)?;
         let end = Instant::now() + h.scale(120);
         loop {
-            let (status, record) = newest(h, "appliance.firewall.outbound")?;
+            let (status, record) = newest(h, "appliance.firewall.outbound", "detail")?;
             let newest = &record["detail"];
             if *newest == wanted {
                 return Ok(());

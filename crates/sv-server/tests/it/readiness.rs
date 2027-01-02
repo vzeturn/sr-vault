@@ -615,6 +615,38 @@ async fn the_background_run_takes_the_configured_targets_in_turn() {
     assert_eq!(records(), 3, "once a day");
 }
 
+/// D2: the vault asks Microsoft only when a person allowed the address in this run.
+#[tokio::test]
+async fn the_vault_never_asks_microsoft_by_itself() {
+    const SIGN_IN_HOST: &str = "login.microsoftonline.com:443";
+    let (s, mut c, reached) = start().await;
+    setting(
+        &s,
+        "microsoft",
+        &json!({ "enabled": false, "label": "", "tenant_id": "11111111-2222-4333-8444-555555555555",
+            "client_id": "66666666-7777-4888-9999-000000000000", "redirect_uri": "", "fetch_keys": false }),
+    );
+    let asked = |r: &Reached| {
+        let all = r.all();
+        all.iter().filter(|a| a.contains("microsoft")).count()
+    };
+    assert_eq!(report(&mut c).await.entered, [SIGN_IN_HOST]);
+    let body = asking(&mut c, &[]).await;
+    run(&mut c, body).await;
+    let by_a_person = asked(&reached);
+    assert!(by_a_person > 0, "a person allowed it");
+
+    for _ in 0..3 {
+        s.clock.advance(25 * 3_600_000);
+        let app = Arc::clone(s.app());
+        let run = tokio::task::spawn_blocking(move || {
+            sv_server::readiness::background_run(&app).ok().flatten()
+        });
+        ended(run.await.unwrap()).await;
+    }
+    assert_eq!(asked(&reached), by_a_person, "{:?}", reached.all());
+}
+
 #[tokio::test]
 async fn damaged_stored_results_count_as_nothing_checked() {
     let (s, mut c, _) = start().await;

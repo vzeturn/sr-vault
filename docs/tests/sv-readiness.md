@@ -87,7 +87,7 @@ Written before the code. R and B run everywhere, also without the feature `check
 | S10 | Restore drill: never, passed, passed too long ago, newest one failed | warning, ok, warning, failed |
 | S11 | Rotation services: none, ready, changed after the check, needs a check, draft | not needed, ok, warning, warning, counted as prepared |
 | S12 | Approvers: owner alone; with a second person who may manage a folder; a machine; an expired grant | few; ok; not counted; not counted |
-| S13 | Background: sealed; first time; again within 15 minutes; after 20; Microsoft within a day | nothing; configured targets only; nothing; again; not asked again |
+| S13 | Background: sealed; first time; again within 15 minutes; after 20; Microsoft configured, three days long | nothing; configured targets only; nothing; again; never asked, only in a run in which a person allowed it |
 | S14 | Record of background runs | one when the addresses change and one a day, not one every 15 minutes |
 | S15 | Stored results damaged or unreadable | counts as nothing checked |
 | S16 | Directory password, outside password, answers of other servers | in no answer, stored result or record |
@@ -106,6 +106,7 @@ Written before the code. R and B run everywhere, also without the feature `check
 | S30 | The server starts open, its list of services is damaged | no list is sent, the saved ways stay; sealed: an empty list |
 | S31 | The server stops during a run | the run ends, its ways close, the results of before stay; the next start opens the vault file at once (auto_unseal.rs) |
 | S17 | On the appliance without internet (xtask vm-test, group CONSOLE), no address allowed | TPM, UEFI and Secure Boot good; Microsoft, directory, log server and MTU never good |
+| S32 | On the appliance, directory and log server configured and allowed (xtask vm-test, group next) | both are reached and good: the service may ask for its own addresses, and the machine opens the ways |
 
 ## In the browser (crates/sv-ui)
 | # | Case | Expected |

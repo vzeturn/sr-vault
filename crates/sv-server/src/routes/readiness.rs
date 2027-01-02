@@ -76,7 +76,6 @@ fn start(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             ctx: &req.ctx,
             checks: &checks,
             targets: Some(&ask.targets),
-            without_microsoft: false,
         },
     )?;
     ok(&shown_run(&current, lang(req)))

@@ -79,6 +79,7 @@ impl Test<'_> {
             )
             .map_err(|e| format!("{e}: {says}"))?;
         }
+        self.the_environment_reaches(&vault)?;
         self.ways_out(&vault)?;
         self.a_name_moves(&vault, &servers)?;
         vault.save(&self.host, &both)?;
@@ -168,6 +169,18 @@ impl Test<'_> {
         alice.signs_in(h)?;
         self.ok("the same person signs in again when the directory has unlocked the account");
         Ok(())
+    }
+
+    /// The checks of the environment page come through the limits of the service and of the machine.
+    fn the_environment_reaches(&self, vault: &Vault) -> Res<()> {
+        let seen = vault.environment(&self.host, true)?;
+        let of = |code: &str| seen.get(code).map_or("missing", String::as_str);
+        let states = ["ldaps", "log_connection"].map(|code| format!("{code} {}", of(code)));
+        self.check(
+            of("ldaps") == "ok" && of("log_connection") == "ok",
+            "web Environment: the directory and the log server of the settings are reached and good",
+        )
+        .map_err(|e| format!("{e}: {}", states.join(", ")).into())
     }
 
     /// The name of the directory gets the address of the log server. This address is open for the port of the log server

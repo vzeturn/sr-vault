@@ -52,7 +52,8 @@ MemoryDenyWriteExecute=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# AF_NETLINK: the checks of the environment ask for the own addresses, so that no target is the vault itself.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 RemoveIPC=yes
 KeyringMode=private
 SystemCallArchitectures=native

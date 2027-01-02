@@ -10,10 +10,16 @@ use std::time::Duration;
 const RUN: &str = "readiness/run";
 
 impl Vault {
-    /// Runs every check and allows no address. Gives the state of every check as the page shows it after the run.
-    pub fn environment(&self, h: &Host) -> Res<BTreeMap<String, String>> {
+    /// Runs every check and allows every address of the settings, or none. Gives the state of every check as the page
+    /// shows it after the run.
+    pub fn environment(&self, h: &Host, allowed: bool) -> Res<BTreeMap<String, String>> {
         let (_, csrf) = session(h, self.password.expose(), self.factor.expose(), &self.step)?;
-        let ask = json!({ "checks": [], "targets": [] });
+        let targets = if allowed {
+            call(h, "readiness", None)?["entered"].take()
+        } else {
+            json!([])
+        };
+        let ask = json!({ "checks": [], "targets": targets });
         let (status, answer) = raw(h, "POST", RUN, Some(&ask), &csrf)?;
         if status != "200" {
             return Err(format!("the environment check over the web: status {status}").into());
