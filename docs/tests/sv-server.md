@@ -752,6 +752,7 @@ Tests: `tests/it/sign_in_rules.rs`. (A) is an attack.
 - CC4 (A) Who reads (owner, administrator, auditor) and who puts back (owner, administrator, fresh code); a setting of an owner is not put back by an administrator.
 - CC5 At most 1,000 records are kept, the newest.
 - CC6 (A) A record that this version cannot read is left out of the list with a line in the log, and the next change is saved and recorded. Where the file itself is damaged a change is saved without the older records, and nothing is put back.
+- CC11 (A) One damaged change that waits: the front page of an owner opens without its number and names the damage.
 - CC7 A value over 64 KiB (metadata of a provider) is kept as its SHA-256; such a record is not put back.
 - CC9 (A) No PUT below /settings goes past the record and the second person: every one is in the list, a new one too. The restore drill, the time the audit is kept and the numbers for a monitoring system wait for the second person like the others. A new token for the numbers is no setting: it is in the audit only.
 - CC10 (A) The server for the copies outside and the interval of the group check are kept and wait like the settings below /settings. The SFTP password is in no record and no answer. A new key of the vault for that server is in the audit only.
@@ -782,6 +783,10 @@ Not covered by the switch, one person is enough: the address, the network and th
 - NW3 Attack: an empty, wrong, cut or longer token, the token of an earlier change, the same token twice: refused with the same words, the
   change goes on waiting.
 - NW4 Attack: the confirmation comes over the old address: refused, the change goes on waiting.
+- NW13 Attack: the address stays and the gateway is wrong, and the confirmation comes over a connection from before the change, which still
+  works while nobody can open a new one: refused, the change goes on waiting. Over a new connection it holds.
+- NW14 A change of the network ends every open connection gently, so that the browser comes back over a new one.
+- NW15 A network with DHCP, new or as before: refused, no record, with the way over the console. The form does not offer it.
 - NW5 Everybody but an owner, and an owner without a fresh second factor: refused.
 - NW6 Another change while one waits, also one of the console: refused. The change of the console cannot be confirmed here.
 - NW7 An address in use by another machine, another network card, a value that the machine refuses, no change at all: refused, no record.
@@ -790,14 +795,16 @@ Not covered by the switch, one person is enough: the address, the network and th
 - NW10 The machine cannot use the settings: nothing waits, the token is worth nothing.
 - NW11 The token is in no record.
 - NW12 On the appliance (xtask vm-test, group CONSOLE): changed in the web, taken back without a confirmation, kept after it over the new
-  address; IPv6, allowed networks and time zone stay as they were.
+  address; the allowed networks stay as they were.
 
 ## Warnings that nobody is there to see (alarm.rs; tests/it/alarm.rs)
 Every ten minutes the server looks at the warnings of the front page, without the ones that are only for a person.
 - WA1 The certificate comes near its end and nobody signs in: the log server gets exactly one record `system.warning` with its code.
-- WA2 The next looks write nothing, also when only the number in the text changes (days, percent, times).
+- WA2 The next looks write nothing, also when only the number in the text changes (days, percent, times). One that becomes
+  critical is told once more. Machines whose names are numbers are told apart.
 - WA3 A warning that goes away and comes back within a day is not told again; after more than a day it is.
-- WA4 A sealed vault, and one whose first shares are not confirmed, writes nothing.
+- WA4 A sealed vault, one whose first shares are not confirmed, and one in a recovery (the list of what was told cannot be read, an owner
+  has to be there) write nothing.
 - WA5 The record and the list of what was told are one write: a warning is never noted as told without its record.
 - WA6 `copy_off`: a vault with confirmed shares and no copy outside says so on the front page; with one set it is gone; switched off it is back.
 

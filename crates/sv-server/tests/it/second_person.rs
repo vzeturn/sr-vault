@@ -1,10 +1,12 @@
-//! Changes that wait for a second person. Cases CC6 to CC8 and SP6 to SP12 of docs/tests/sv-server.md.
+//! Changes that wait for a second person. Cases CC6 to CC8, CC11 and SP6 to SP12 of docs/tests/sv-server.md.
 use crate::config_changes::{
     BRAND, CHANGES, SECOND, SESSION, WAITING, decide, idle, items, restore, session,
 };
 use crate::people::{Person, directory_says};
 use crate::rotation::login;
 use crate::samples::World;
+use crate::support::{OWNER, PASSWORD, Server};
+use redb::ReadableTable as _;
 use serde_json::{Value, json};
 use sv_core::{AuditEvent, Context, KvOp, SecretBytes};
 use sv_types::{Capability, Outcome, SubjectKind, SystemRole};
@@ -298,6 +300,64 @@ async fn an_unreadable_record_stops_nothing() {
     assert!(items(&w.owner, WAITING).await.is_empty());
     w.owner.post(&restore(&all[0]), &json!({})).await.is(200);
     assert_eq!(idle(&w.owner).await, 20);
+}
+
+/// Longer than any other record of these tests: the keys in the file tell nothing.
+const LONG: usize = 9_000;
+
+/// One byte of the longest record, changed while no process has the file.
+fn damage_waiting(data: &std::path::Path) {
+    let db = redb::Database::open(data.join("vault.redb")).unwrap();
+    let kv: redb::TableDefinition<&[u8], &[u8]> = redb::TableDefinition::new("kv");
+    let txn = db.begin_write().unwrap();
+    let mut table = txn.open_table(kv).unwrap();
+    let rows: Vec<_> = table
+        .iter()
+        .unwrap()
+        .map(|r| r.unwrap())
+        .map(|(k, v)| (k.value().to_vec(), v.value().to_vec()))
+        .filter(|(_, v)| v.len() > LONG)
+        .collect();
+    assert_eq!(rows.len(), 1);
+    for (key, mut row) in rows {
+        let at = row.len() / 2;
+        row[at] ^= 1;
+        table.insert(key.as_slice(), row.as_slice()).unwrap();
+    }
+    drop(table);
+    txn.commit().unwrap();
+}
+
+/// CC11: the front page opens beside a damaged change that waits, and names the damage.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_waiting_change_leaves_the_front_page() {
+    let s = Server::start().await;
+    let code = s.setup_code();
+    let shares = s.set_up().await;
+    let owner = s.enrol("local", OWNER, PASSWORD, &code).await;
+    let ctx = Context::system("test");
+    let op = KvOp::Put {
+        collection: "config_waiting".into(),
+        key: "000000000901-x".into(),
+        value: SecretBytes::new(vec![b' '; LONG]),
+        expires_at: None,
+        expected: None,
+    };
+    let event = AuditEvent::new("test", Outcome::Success);
+    s.app().vault.kv_write(&ctx, vec![op], vec![event]).unwrap();
+    let s = s.again_after(damage_waiting).await;
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    s.clock.advance(60_000);
+    let r = s.sign_in("local", OWNER, PASSWORD, &owner).await;
+    let owner = Person::from(&s.client(), &r.is(200), owner.totp.clone());
+    let seen = owner.get("/api/v1/dashboard").await.is(200).json();
+    let codes: Vec<_> = seen["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| &w["code"])
+        .collect();
+    assert!(codes.contains(&&json!("record_damaged")), "{codes:?}");
 }
 
 /// CC7: a long value is kept as its hash, and the setting is saved all the same.

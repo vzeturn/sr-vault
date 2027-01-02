@@ -27,7 +27,8 @@ How a change can go wrong is listed first; the attack cases are marked (A).
 
 ## Commit-confirm (unit, fake clock)
 - Change, confirm: stays. Change, no confirmation: returns after 120 s, not before.
-- Confirm after the deadline, with a wrong id, twice, or from the old address is refused.
+- Confirm after the deadline, with a wrong id, twice, or from the old address is refused. The IPv6 address of before is an old address
+  when the IPv4 address is new; a new IPv6 address, or any of the two when the IPv4 address stays, confirms (A; commit_tests.rs).
 - A second change while one waits is refused.
 - Helper crash in the window: goes on with the rest of the time. Crash and restart after the deadline: returns.
 - Power cut in the window (new boot id): returns at once. Clock changes do not matter (boot time is used).

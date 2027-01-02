@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use sv_core::Context;
-use sv_server::alarm::{ACTION, look};
+use sv_server::alarm::{ACTION, look, name};
+use sv_types::{Severity, Warning};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
@@ -22,6 +23,20 @@ fn told(s: &Server) -> Vec<String> {
         .audit_since(&Context::system("test"), 0, 10_000);
     let all = all.unwrap().into_iter().filter(|r| r.action == ACTION);
     all.map(|r| r.target_id.unwrap_or_default()).collect()
+}
+
+/// How severe the warnings with this code were when they were told.
+fn severities(s: &Server, code: &str) -> Vec<String> {
+    let all = s
+        .app()
+        .vault
+        .audit_since(&Context::system("test"), 0, 10_000);
+    let of = |r: sv_types::AuditRecord| r.details.get("severity").cloned().unwrap_or_default();
+    all.unwrap()
+        .into_iter()
+        .filter(|r| r.action == ACTION && r.target_id.as_deref() == Some(code))
+        .map(of)
+        .collect()
 }
 
 fn times(s: &Server, code: &str) -> usize {
@@ -115,18 +130,50 @@ async fn a_certificate_near_its_end_reaches_the_log_server_once_with_nobody_sign
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_same_warning_is_told_once_also_with_another_number_of_days() {
+async fn the_same_warning_is_told_once_and_once_more_when_it_becomes_critical() {
     let s = Server::start().await;
     s.owner().await;
     days_before_the_end(&s, 15);
     look(s.app());
     let first = told(&s);
     assert!(first.contains(&"tls_expiring".to_owned()), "{first:?}");
-    for _ in 0..30 {
+    // Up to seven days and eight hours before the end.
+    for _ in 0..23 {
         s.clock.advance(8 * HOUR);
         look(s.app());
     }
     assert_eq!(times(&s, "tls_expiring"), 1);
+    for _ in 0..15 {
+        s.clock.advance(8 * HOUR);
+        look(s.app());
+    }
+    assert_eq!(severities(&s, "tls_expiring"), ["warning", "critical"]);
+}
+
+#[test]
+fn only_the_numbers_of_the_text_are_the_same_warning() {
+    let of = |severity, message: &str| {
+        name(&Warning {
+            severity,
+            code: "machine_secret_ending".into(),
+            message: message.into(),
+        })
+    };
+    let normal = |message: &str| of(Severity::Warning, message);
+    let first = normal("The secret id of the machine 101 ends in 9 days.");
+    assert_eq!(
+        first,
+        normal("The secret id of the machine 101 ends in 8 days.")
+    );
+    assert_ne!(
+        first,
+        normal("The secret id of the machine 102 ends in 9 days.")
+    );
+    let critical = of(
+        Severity::Critical,
+        "The secret id of the machine 101 ends in 7 days.",
+    );
+    assert_ne!(first, critical);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -148,12 +195,21 @@ async fn one_that_comes_back_after_a_day_is_told_again_and_within_a_day_not() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sealed_vault_tells_nothing() {
+async fn a_sealed_vault_and_one_in_its_setup_tell_nothing() {
     let s = Server::start().await;
-    s.owner().await;
+    look(s.app());
+    let shares = s.init().await;
+    look(s.app());
+    assert!(told(&s).is_empty(), "the shares are not confirmed");
+    s.shares("/api/v1/init/confirm", &shares[..3]).await;
     s.app().vault.seal(&Context::system("test")).unwrap();
     look(s.app());
     assert!(s.app().vault.status().sealed);
+    s.shares("/api/v1/unseal", &shares[..3]).await;
+    assert!(told(&s).is_empty(), "the vault was sealed");
+    // There was something to tell.
+    look(s.app());
+    assert!(!told(&s).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

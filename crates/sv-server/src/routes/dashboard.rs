@@ -63,7 +63,11 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         .iter()
         .any(|r| matches!(r, SystemRole::Owner | SystemRole::Admin))
     {
-        let changes = crate::config_changes::waiting(app)?;
+        // The damaged record is a warning of its own, on this page.
+        let changes = match crate::config_changes::waiting(app) {
+            Err(f) if f.damaged() => Vec::new(),
+            other => other?,
+        };
         let others = changes
             .iter()
             .filter(|(w, _)| w.change.who_id != ctx.actor.id);

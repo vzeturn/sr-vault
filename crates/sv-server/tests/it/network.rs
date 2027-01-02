@@ -1,4 +1,4 @@
-//! Network settings in the browser. Cases NW1 to NW11 of docs/tests/sv-server.md.
+//! Network settings in the browser. Cases NW1 to NW11 and NW13 to NW15 of docs/tests/sv-server.md.
 use crate::people::Person;
 use crate::samples::World;
 use crate::support::Server;
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use sv_server::machine::{Machine, MachineError, Network};
 use sv_types::{NetworkSettings, SystemRole, TimeMs};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 const NETWORK: &str = "/api/v1/settings/network";
 const CONFIRM: &str = "/api/v1/settings/network/confirm";
@@ -45,7 +46,8 @@ impl Net {
     async fn applied(&self) {
         for _ in 0..100 {
             if self.waiting() {
-                return;
+                // The server notes it right after that.
+                return tokio::time::sleep(Duration::from_millis(100)).await;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -216,6 +218,72 @@ async fn without_a_confirmation_the_old_settings_are_back() {
         .await
         .is(204);
     assert_eq!(net.address().as_deref(), Some("192.0.2.30/24"));
+}
+
+/// NW13, NW14: the address stays, the gateway is wrong. Who is connected still reaches the vault, nobody else does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_from_before_the_change_proves_nothing() {
+    let (s, net, owner) = server().await;
+    let mut new = settings("192.0.2.10/24");
+    new["gateway"] = json!("192.0.2.77");
+    let r = owner.put(NETWORK, &new).await.is(200).json();
+    let right = json!({ "token": r["confirm_token"] });
+
+    // One connection with a request on its way, and one that does nothing.
+    let body = right.to_string();
+    let (first, rest) = body.split_at(10);
+    let mut old = s.client().tls(false).await.unwrap();
+    let head = format!(
+        "POST {CONFIRM} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{first}",
+        body.len()
+    );
+    old.write_all(head.as_bytes()).await.unwrap();
+    let mut idle = s.client().connect2().await;
+    idle.ready().await.unwrap();
+
+    net.applied().await;
+    old.write_all(rest.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    let _ = old.read_to_string(&mut answer).await;
+    assert!(answer.starts_with("HTTP/1.1 409 "), "{answer}");
+    assert!(answer.contains("older than the change"), "{answer}");
+    assert!(net.waiting() && net.came_to.lock().unwrap().is_empty());
+    let end = async {
+        while idle.ready().await.is_ok() && !idle.is_closed() {
+            tokio::time::sleep(Duration::from_millis(20)).await
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), end)
+        .await
+        .expect("an idle connection ends with the old network");
+
+    s.client().post(CONFIRM, &right).await.is(204);
+    assert!(!net.waiting());
+}
+
+/// NW15.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_network_with_dhcp_is_left_to_the_console() {
+    let (s, net, owner) = server().await;
+    let mut new = settings("192.0.2.20/24");
+    new["dhcp"] = json!(true);
+    for address in [json!("192.0.2.20/24"), Value::Null] {
+        new["address"] = address;
+        new["gateway"] = Value::Null;
+        let r = owner.put(NETWORK, &new).await;
+        assert!(r.text().contains("console"), "{}", r.text());
+        r.fails(400, "invalid");
+    }
+    // Also when the machine has DHCP already. A fixed address takes its place.
+    net.kept.lock().unwrap().dhcp = true;
+    new["dns"] = json!(["192.0.2.3"]);
+    owner.put(NETWORK, &new).await.fails(400, "invalid");
+    assert!(s.audit("settings.change").is_empty());
+    let token = ask(&owner, "192.0.2.20/24").await;
+    net.applied().await;
+    let right = json!({ "token": token });
+    s.client().post(CONFIRM, &right).await.is(204);
+    assert_eq!(net.address().as_deref(), Some("192.0.2.20/24"));
 }
 
 /// NW6: a change that somebody made at the console.

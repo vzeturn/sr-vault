@@ -223,6 +223,8 @@ async fn connection(
     stopped: watch::Receiver<bool>,
 ) {
     let limits = &on.app.config.limits;
+    let mut moves = on.app.network.moves();
+    let before = *moves.borrow_and_update();
     let Ok(hand) = on.app.limiter.handshake(ip) else {
         return refuse(tcp);
     };
@@ -243,6 +245,7 @@ async fn connection(
     let peer = Peer {
         ip,
         local,
+        moves: before,
         certificate,
         applications_only: on.client_certificates,
     };
@@ -275,7 +278,7 @@ async fn connection(
             .max_buf_size(limits.header_bytes)
             .max_headers(100)
             .serve_connection(io, service);
-        watch_over(&on.app, ip, conn, &activity, stopped).await;
+        watch_over(&on.app, ip, conn, &activity, stopped, moves).await;
     } else {
         let conn = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
             .timer(TokioTimer::new())
@@ -291,7 +294,7 @@ async fn connection(
             .keep_alive_interval(Duration::from_secs(20))
             .keep_alive_timeout(Duration::from_secs(10))
             .serve_connection(io, service);
-        watch_over(&on.app, ip, conn, &activity, stopped).await;
+        watch_over(&on.app, ip, conn, &activity, stopped, moves).await;
     }
 }
 
@@ -301,6 +304,7 @@ async fn watch_over<C: GracefulConnection<Error = hyper::Error>>(
     conn: C,
     activity: &Arc<Activity>,
     mut stopped: watch::Receiver<bool>,
+    mut moves: watch::Receiver<u64>,
 ) {
     let limits = &app.config.limits;
     let shortest = [
@@ -322,6 +326,8 @@ async fn watch_over<C: GracefulConnection<Error = hyper::Error>>(
                 return;
             }
             _ = stopped.wait_for(|s| *s) => break End::Gentle,
+            // Another network: only a new connection shows that people still reach the vault.
+            _ = moves.changed() => break End::Gentle,
             () = activity.alarm.notified() => break End::Misuse,
             _ = clock.tick() => {
                 if let Some(end) = activity.verdict(limits, app.limiter.connections.under_pressure()) {

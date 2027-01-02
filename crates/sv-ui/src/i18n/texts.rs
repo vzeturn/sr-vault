@@ -573,8 +573,7 @@ catalogue! {
     // Network
     net_lead: "Thay đổi chỉ được giữ khi bạn xác nhận từ địa chỉ mới trong 120 giây." | "A change is kept only if you confirm it from the new address within 120 seconds.";
     net_host: "Tên máy chủ" | "Host name";
-    net_dhcp: "Nhận địa chỉ tự động (DHCP)" | "Get the address automatically (DHCP)";
-    net_dhcp_hint: "Máy chủ nên có địa chỉ cố định, vì ứng dụng tìm đến địa chỉ này." | "A fixed address is better, because applications depend on it.";
+    net_dhcp_now: "Máy này nhận địa chỉ tự động (DHCP). Tại đây chỉ có thể đặt địa chỉ cố định. Những thay đổi khác của mạng có DHCP làm tại màn hình console của máy." | "This machine gets its address automatically (DHCP). Here you can only give it a fixed address. Anything else of a network with DHCP is set at the console of the machine.";
     net_address: "Địa chỉ IPv4 và mặt nạ" | "IPv4 address and mask";
     net_address_hint: "Ví dụ: 10.0.0.20/24." | "For example 10.0.0.20/24.";
     net_gateway: "Cổng mặc định (gateway)" | "Gateway";
@@ -592,7 +591,7 @@ catalogue! {
     net_wait_text: "Mở địa chỉ mới rồi chọn Giữ cài đặt mới." | "Open the new address and choose Keep the new settings.";
     net_wait_open: "Mở địa chỉ mới" | "Open the new address";
     net_wait_cert: "Trình duyệt có thể cảnh báo về chứng chỉ, vì chứng chỉ vừa được cấp lại cho địa chỉ mới." | "The browser may warn about the certificate, because it has just been reissued for the new address.";
-    net_wait_dhcp: "Địa chỉ mới do DHCP cấp và chưa biết ở đây. Hãy xem địa chỉ và xác nhận trên màn hình của máy chủ." | "DHCP gives the new address, so it is not known here. Read it and confirm on the server console.";
+    net_gateway_check: "Cổng mặc định cũng thay đổi. Hãy mở địa chỉ mới từ một mạng khác với mạng của máy chủ: trong cùng mạng, trang vẫn mở được dù cổng mặc định sai." | "The gateway changes as well. Open the new address from another network than the one of the server: inside the same network the page opens even with a wrong gateway.";
     net_over_title: "Đã hết thời gian" | "The time is over";
     net_over_text: "Nếu chưa ai xác nhận, máy chủ đã quay về cài đặt cũ. Nếu bạn đã xác nhận, hãy tiếp tục ở địa chỉ mới." | "If nobody confirmed, the server is back on the old settings. If you did confirm, continue at the new address.";
     net_over_back: "Quay lại cài đặt mạng" | "Back to the network settings";
