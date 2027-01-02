@@ -121,7 +121,7 @@ impl Test<'_> {
             &mut vm,
             UPDATE,
             Some("Update from medium (label SVUPDATE)"),
-            "OK",
+            "Enter> ",
         )?;
         vm.send("")?;
         vm.wait_state("ready, restart needed", 300)?;

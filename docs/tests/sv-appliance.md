@@ -140,7 +140,7 @@ How it can go wrong: state changes while the menu is open, going back half way, 
 - Every line of the installer's progress has Vietnamese words; the journal and the serial port keep the English ones.
 - Text form (serial line): the state changes while nobody types, for example the network gets its address: the menu is written again once with the new state, never when nothing changed; the five minutes for typed secrets still end (`ui/plain.rs`).
 - What the helper refuses is said in the language of the console; a sentence without a translation is shown as it came (`refused.rs`).
-- An update that is still being written is not called ready: the words say to wait and not to restart (`console.rs`).
+- An update that is still being checked or written is not called ready: the words say to wait and not to restart (`console.rs`). Nothing of an update before it is shown. An older version on the medium is refused and no screen asks for a restart (VM).
 - The server's settings say when the address comes from DHCP, so the certificate takes the address of now.
 - Done: the code is on one screen, once, with what to do next; then the screen is cleared. Shares and password are on no screen.
 - Each refusal has words that tell the next step and that nothing was changed, unknown codes included. No answer: it is not known whether it was done; do it again, only the last code counts.

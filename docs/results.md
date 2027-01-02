@@ -1,6 +1,6 @@
-# What was tried for 0.2701.10
+# What was tried for 0.2701.11
 
-On 1 and 2 January 2027, with made-up data on throw-away machines. The vault ran as a release build on one computer, its directory (Samba) and its servers in containers. Two browsers: Chrome and Firefox.
+On 1 and 2 January 2027, with made-up data on throw-away machines. The vault ran as a release build on one computer, its directory (Samba) and its servers in containers. Two browsers: Chrome and Firefox. 0.2701.11 changes only the words and the state of an update at the console, so the results of 0.2701.10 stand for the rest.
 
 ## Results
 
@@ -19,6 +19,9 @@ On 1 and 2 January 2027, with made-up data on throw-away machines. The vault ran
 | Second person for settings | Refused while two people cannot be proven; then the change waits, another person approves or refuses it; a change that is out of date is refused | Works |
 | Backup | Now, download, list | Works |
 | Copies outside | Against OpenSSH: host key, write, read back, wrong key, broken transfer | 11 of 11 cases |
+| Console | Each of the 13 commands of the menu, once, on the ISO in a virtual machine (docs/tests/xtask.md): refresh, unseal, network, clients, password, restart, power off, update, older version, version before, unlock with the recovery key, new password for the owner, new owner | Works. Found here and repaired in 0.2701.11: an update file that was refused was answered with "OK, restart" |
+| Power cut | The virtual machine is killed five times while three programs write secrets, and once while another version is written to the disk | All 1,418 secrets that the vault had acknowledged are there with their values, the audit chain is whole; the version of before starts |
+| New machine | The backup goes into a new, empty virtual machine with another TPM | The same secrets, program, owner and settings. A wrong setup code and a file without its end are refused |
 | AWS clients | docs/aws-parity.md | See there |
 | Rotation | docs/rotation.md | See there |
 
@@ -55,6 +58,7 @@ A small desktop computer (Apple M4), release build, the core without HTTP. Every
 Again with `cargo run --release -p sv-core --example many_secrets -- DIR 1000 10000`. Another disk gives other numbers.
 
 ## Not tried
+- A disk that loses what it has in its own cache when the power goes.
 - VMware ESXi, Hyper-V, Proxmox and real hardware; a real Microsoft Entra tenant; a real Windows domain controller (Samba stood in for it).
 - More than 10,000 secrets; many people at the same time; a run over days.
 - Sign-in through SAML and Microsoft in these browsers: the pages of the settings were opened, the sign-in itself ran only in the tests against stand-in providers.

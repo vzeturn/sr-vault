@@ -99,6 +99,35 @@ and the bundle of this run, or the published ISO and a bundle that the signed re
 | clock | the same machine, 7 hours ahead again | after the finish nobody gets in; "Change network" with a time server inside the test network (only for this boot the guest may reach its host) puts the clock right and the owner signs in with the same second factor |
 | clock | the same start | the test of a log server connects to the address that the owner typed: the firewall of the machine lets it through |
 
+## Every command of the console, the plug, a new machine
+
+`--only console --old-update PATH` (an update file of an older version, signed with the key that the ISO trusts; it adds the group
+to the whole run). Each row has its own check in the run.
+
+| Command in the source (`Action`) | Case |
+| --- | --- |
+| Refresh | the state comes again and is right |
+| Unseal | a wrong share is refused, the right ones open the vault |
+| Network | another address taken back: the old one answers at once; kept: the new one answers |
+| Clients | a network without this computer shuts it out, taken back and allowed it comes in again |
+| Password | after the change and a restart the old one is refused, the new one is taken |
+| Restart, PowerOff | the machine starts again with its vault closed; the machine is off |
+| Update | a medium with an older version is refused |
+| Downgrade | the plug is pulled while it is written: the version of before starts with its vault; then the whole step: the older version runs with the same vault |
+| Previous | the version of before is back with the same vault |
+| Unlock | another TPM: the partition stays locked, the recovery key opens it |
+| ResetOwner | the shares end the old password and the old session |
+| Recover | the code of the new password is lost too: the shares make a new account, which is the owner; the one of before opens nothing |
+
+- The plug is pulled five times, at another moment each time (3 to 7 seconds), while three writers keep new secrets: after each start every
+  secret that the server had acknowledged is there with its value, and the audit chain is whole. The whole machine (QEMU) is killed, so
+  nothing in it can write its memory to the disk. What the machine had sent to its disk stays in the memory of the host: a disk that
+  loses its own cache is not covered.
+- Backup after that, downloaded; a new machine with an empty disk, other firmware variables and another TPM, installed from the ISO: a wrong setup
+  code (A) and a file without its end are refused, the good file with the shares gives the same secret, program, owner and
+  settings, and every secret of the writers.
+- Unit: the list of commands is read from the source of the console; one without a check fails.
+
 Unit tests, no container:
 - Attack: the guest network of every boot is restricted unless the boot asks for the time server.
 - A wrong code that the groups send has six digits and is never the right one.

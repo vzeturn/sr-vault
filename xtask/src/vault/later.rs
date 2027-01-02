@@ -93,7 +93,7 @@ impl Vault {
     /// A vault in use, made by the calls that 0.1.0-rc.2 takes: an owner who has signed in, a secret, a program, settings.
     pub fn in_use(h: &Host, setup_code: &str) -> Res<Self> {
         let mut vault = Self::made(h, setup_code)?;
-        vault.factor = enrol(h, vault.password.expose(), setup_code, &vault.step)?;
+        vault.factor = enrol(h, OWNER, vault.password.expose(), setup_code, &vault.step)?;
         let (me, csrf) = session(
             h,
             vault.password.expose(),
@@ -268,7 +268,7 @@ impl Vault {
         if status == "200" {
             return Err("the old second factor still signs in".into());
         }
-        self.factor = enrol(h, password.expose(), enrolment_code, &self.step)?;
+        self.factor = enrol(h, OWNER, password.expose(), enrolment_code, &self.step)?;
         self.password = password;
         Ok(())
     }
