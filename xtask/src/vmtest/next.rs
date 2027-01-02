@@ -2,13 +2,15 @@
 use super::servers::Servers;
 use super::{PREVIOUS, Test};
 use crate::Res;
-use crate::vault::Vault;
+use crate::vault::{Person, Vault};
 use crate::vm::{Kind, Media};
 
 const OLD_ISO: &str = "/vm/old.iso";
 const NEW: &str = "/vm/new.img";
 const DIRECTORY: &str = "settings/ldap";
 const LOG: &str = "settings/syslog";
+/// The first step of a sign-in in the audit.
+const PASSWORD: &str = "auth.password";
 /// The ways out of the machine as the audit tells them.
 const BOTH: &str = "2 servers 10.0.2.2 port 636 10.0.2.2 port 6514";
 const BEFORE_MOVE: &str = "2 servers 10.0.2.2 port 636 10.0.2.100 port 6514";
@@ -64,6 +66,7 @@ impl Test<'_> {
         let alice = vault.new_person(&self.host, "alice", "vault.test", servers.person.expose())?;
         alice.signs_in(&self.host)?;
         self.ok("a person of the directory signs in over LDAPS with a second factor");
+        self.the_directory_refuses(&vault, &servers, &alice)?;
         self.check(
             Servers::arrived(&self.host, 0, "alice")?,
             "the audit records arrive at the log server",
@@ -117,6 +120,54 @@ impl Test<'_> {
         vault.all_kept(&self.host)?;
         self.ok("the way back to the release before opens the same vault");
         vm.power_cut()
+    }
+
+    /// The wrong password, the wrong code, an account that the directory has locked and one that it has switched off.
+    /// Who is refused learns nothing about the account; the audit has the reason.
+    fn the_directory_refuses(&self, vault: &Vault, servers: &Servers, alice: &Person) -> Res<()> {
+        let h = &self.host;
+        let wrong = Some("not the password of alice");
+        let told = alice.first_step(h, wrong)?;
+        let why = vault.refused_for(h, PASSWORD)?;
+        self.check(
+            told.starts_with("401 ") && why == "bad_credentials",
+            "a wrong password of the directory is refused, and the audit says why",
+        )
+        .map_err(|e| format!("{e}: {told}, {why}"))?;
+
+        let code = alice.wrong_code(h)?;
+        let why = vault.refused_for(h, "auth.sign_in")?;
+        self.check(
+            code.starts_with("401 ") && why == "bad_totp",
+            "a wrong second factor after the right password of the directory is refused, and the audit says why",
+        )
+        .map_err(|e| format!("{e}: {code}, {why}"))?;
+        alice.signs_in(h)?;
+
+        servers.locks_after_one(true)?;
+        alice.first_step(h, wrong)?;
+        let locked = alice.first_step(h, None)?;
+        let why = vault.refused_for(h, PASSWORD)?;
+        self.check(
+            locked == told && why == "account_locked",
+            "an account that the directory has locked is refused with the right password, with the answer of a wrong one",
+        )
+        .map_err(|e| format!("{e}: {locked}, {why}"))?;
+        servers.locks_after_one(false)?;
+        servers.account("unlock", "alice")?;
+
+        servers.account("disable", "alice")?;
+        let off = alice.first_step(h, None)?;
+        let why = vault.refused_for(h, PASSWORD)?;
+        self.check(
+            off == told && why == "account_disabled",
+            "an account that is switched off in the directory is refused with the answer of a wrong password",
+        )
+        .map_err(|e| format!("{e}: {off}, {why}"))?;
+        servers.account("enable", "alice")?;
+        alice.signs_in(h)?;
+        self.ok("the same person signs in again when the directory has unlocked the account");
+        Ok(())
     }
 
     /// The name of the directory gets the address of the log server. This address is open for the port of the log server

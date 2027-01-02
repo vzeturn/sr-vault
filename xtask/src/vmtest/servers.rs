@@ -133,6 +133,26 @@ impl Servers {
         Ok((directory, log))
     }
 
+    /// One wrong password locks a person of the directory, or none ever does.
+    pub fn locks_after_one(&self, on: bool) -> Res<()> {
+        let threshold = format!("--account-lockout-threshold={}", u8::from(on));
+        self.dc.quiet(
+            &[],
+            &[
+                "samba-tool",
+                "domain",
+                "passwordsettings",
+                "set",
+                &threshold,
+            ],
+        )
+    }
+
+    /// `step`: disable, enable or unlock.
+    pub fn account(&self, step: &str, name: &str) -> Res<()> {
+        self.dc.quiet(&[], &["samba-tool", "user", step, name])
+    }
+
     /// The second name means the other server from now on.
     pub fn moves(&self) -> Res<()> {
         self.names(&[
