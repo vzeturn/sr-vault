@@ -6,6 +6,9 @@
 SR Vault {version} is one ISO for one virtual machine. It needs no internet.
 
 ## What is new
+- **The vault checks its environment.** Machine, names, time, Microsoft, directory, certificate, log server, copies outside, rotation services and persons: each result says what was tested, what it means and how to repair it. What was not checked is never shown as good. docs/readiness.md says what it contacts and what it does not check.
+- **Network in the browser.** An owner changes the address, the gateway and the name servers under Settings. Unless somebody confirms on the new address within 120 seconds, the old settings return by themselves. DHCP is set at the console only.
+- **Warnings reach the log server** also when nobody is signed in, such as a certificate near its end, each once a day. The dashboard warns as long as no copy of the backup is stored outside the vault.
 - **The page of a secret can do everything.** Versions with their labels, use an older version again, tags, search by tag, removal with a waiting time of 7 to 30 days and taking it back, rules for machines (only these machines, these networks, this label), and a list of who has which right, also as CSV.
 - **Requests and a second person.** A person asks for a right for a limited time and another one approves it. Every change of a setting is kept with what was before, can be put back, and can wait for a second person (off at first).
 - **Copies outside.** The vault sends each backup, and once a month the signed audit records, to an SFTP server. Groups from Active Directory can be checked every few hours.
@@ -54,11 +57,11 @@ Not tested by this run: Hyper-V, VMware, Proxmox, real hardware, BIOS.
 
 ## Not in this version
 These parts are in work and switched off. The interface does not show them, and the server refuses their calls.
-- The check of the environment (readiness)
 - Updates in the browser: they are done at the console of the machine
 
 ## Known limits
 - Passwords are rotated on SQL Server, PostgreSQL, MySQL, MariaDB, Active Directory and Linux. The list of accounts that are never rotated has no page yet, only the API.
+- When the data disk is completely full, nobody can sign in until there is room. The dashboard and the log server warn from 80 % on. The way out is a new machine with a larger disk and a backup.
 - Who approves a change of a service needs the right to reveal its secret.
 - The signed audit file that is sent every month has no command of its own to check it; the manual says what is in it.
 - docs/results.md says what was tried for this version, with numbers, and what was not.
