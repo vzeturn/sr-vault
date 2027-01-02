@@ -6,6 +6,8 @@ mod network;
 mod readiness;
 mod servers;
 
+pub use servers::Person;
+
 use crate::Res;
 use crate::vm::Host;
 use serde_json::{Value, json};

@@ -23,6 +23,51 @@ impl Person {
         let me = call(h, "auth/totp", Some(&answer))?;
         text(&me, "csrf").map(drop)
     }
+
+    /// The first step, with this password or with the right one: what the caller is told.
+    pub fn first_step(&self, h: &Host, password: Option<&str>) -> Res<String> {
+        h.c.run(&["rm", "-f", "/vm/cookies"])?;
+        let mut login = self.login.clone();
+        if let Some(other) = password {
+            login["password"] = other.into();
+        }
+        told(h, "auth/ldap", &login)
+    }
+
+    /// The right password, then a code in which every digit is another one.
+    pub fn wrong_code(&self, h: &Host) -> Res<String> {
+        h.c.run(&["rm", "-f", "/vm/cookies"])?;
+        let first = call(h, "auth/ldap", Some(&self.login))?;
+        let wrong: String = next_code(h, self.factor.expose(), &self.step)?
+            .chars()
+            .map(|c| if c == '9' { '0' } else { '9' })
+            .collect();
+        let answer = json!({ "ticket": first["ticket"], "code": wrong });
+        told(h, "auth/totp", &answer)
+    }
+}
+
+/// The status and the public name of the reason: all that somebody who is refused learns.
+fn told(h: &Host, path: &str, body: &Value) -> Res<String> {
+    let (status, answer) = raw(h, "POST", path, Some(body), "Accept: application/json")?;
+    let answer: Value = serde_json::from_str(&answer).unwrap_or_default();
+    Ok(format!(
+        "{status} {}",
+        answer["code"].as_str().unwrap_or("")
+    ))
+}
+
+/// The newest audit record of this action. The owner is signed in.
+fn newest(h: &Host, action: &str) -> Res<(String, Value)> {
+    let path = format!("audit?action={action}");
+    let (status, answer) = raw(h, "GET", &path, None, "Accept: application/json")?;
+    let page: Value = serde_json::from_str(&answer).unwrap_or_default();
+    let record = page["items"]
+        .as_array()
+        .and_then(|all| all.iter().max_by_key(|r| r["seq"].as_u64()))
+        .map(|r| r["details"].clone())
+        .unwrap_or_default();
+    Ok((status, record))
 }
 
 impl Vault {
@@ -87,20 +132,21 @@ impl Vault {
         Ok(person)
     }
 
+    /// Why the newest sign-in was refused, as the audit tells the owner.
+    pub fn refused_for(&self, h: &Host, action: &str) -> Res<String> {
+        self.owner(h)?;
+        let (_, record) = newest(h, action)?;
+        text(&record, "why").map(str::to_owned)
+    }
+
     /// Waits until the newest record about the ways out of the machine says this.
     pub fn ways_are(&self, h: &Host, wanted: &str) -> Res<()> {
         self.owner(h)?;
         let end = Instant::now() + h.scale(120);
-        let path = "audit?action=appliance.firewall.outbound";
         loop {
-            let (status, answer) = raw(h, "GET", path, None, "Accept: application/json")?;
-            let page: Value = serde_json::from_str(&answer).unwrap_or_default();
-            let newest = page["items"]
-                .as_array()
-                .and_then(|all| all.iter().max_by_key(|r| r["seq"].as_u64()))
-                .map(|r| r["details"]["detail"].clone())
-                .unwrap_or_default();
-            if newest == wanted {
+            let (status, record) = newest(h, "appliance.firewall.outbound")?;
+            let newest = &record["detail"];
+            if *newest == wanted {
                 return Ok(());
             }
             if Instant::now() > end {
