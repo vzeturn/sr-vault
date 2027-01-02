@@ -214,6 +214,26 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_says_that_a_line_was_typed_and_not_before() {
+        let mut typed = ["", "no number", "7", "2"].into_iter();
+        let mut told = vec![];
+        let mut view = |pressed| {
+            told.push(pressed);
+            Some(vec![])
+        };
+        let items = ["one".to_owned(), "two".to_owned()];
+        let mut line = || {
+            typed
+                .next()
+                .map(|t| Some(t.to_owned()))
+                .ok_or(io::ErrorKind::UnexpectedEof.into())
+        };
+        let chosen = choose("Console", &mut view, &items, &mut line).unwrap();
+        assert_eq!(chosen, Some(1));
+        assert_eq!(told, [false, true, true, true]);
+    }
+
+    #[test]
     fn a_list_that_no_longer_fits_goes_without_a_key() {
         let mut left = 2;
         let mut view = |_| {

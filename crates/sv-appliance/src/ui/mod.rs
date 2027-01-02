@@ -10,6 +10,75 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+    use std::collections::VecDeque;
+
+    /// Answers from a list: a number for menus, text for inputs, "<back>" for going back, "<wait>" for nobody at the keys,
+    /// "<key>" for a key that chooses nothing.
+    pub struct Script {
+        pub answers: VecDeque<String>,
+        pub seen: Vec<String>,
+    }
+    impl Script {
+        pub fn new(a: &[&str]) -> Self {
+            Self {
+                answers: a.iter().map(ToString::to_string).collect(),
+                seen: vec![],
+            }
+        }
+        fn next(&mut self) -> io::Result<String> {
+            self.answers
+                .pop_front()
+                .ok_or(io::ErrorKind::UnexpectedEof.into())
+        }
+    }
+    impl Ui for Script {
+        fn menu_while(
+            &mut self,
+            title: &str,
+            view: &mut dyn FnMut(bool) -> Option<Vec<String>>,
+            items: &[String],
+        ) -> io::Result<Option<usize>> {
+            let mut pressed = false;
+            loop {
+                let Some(lines) = view(pressed) else {
+                    return Ok(None);
+                };
+                self.seen
+                    .push(format!("{title}|{}|{}", lines.join("|"), items.join("|")));
+                let answer = self.next()?;
+                pressed = answer == "<key>";
+                if answer != "<wait>" && !pressed {
+                    return answer.parse().map(Some).map_err(io::Error::other);
+                }
+            }
+        }
+        fn input(
+            &mut self,
+            title: &str,
+            hint: &[String],
+            start: &str,
+            _secret: bool,
+        ) -> io::Result<Option<String>> {
+            self.seen
+                .push(format!("{title}|{}|{start}", hint.join("|")));
+            let a = self.next()?;
+            Ok((a != "<back>").then_some(a))
+        }
+        fn message(&mut self, title: &str, lines: &[String]) -> io::Result<()> {
+            self.seen.push(format!("{title}|{}", lines.join("|")));
+            Ok(())
+        }
+        fn progress(&mut self, title: &str, line: &str) -> io::Result<()> {
+            self.seen.push(format!("{title}|{line}"));
+            Ok(())
+        }
+        fn end_when_idle(&mut self, _: bool) {}
+    }
+}
+
 /// How long secrets that were typed wait for the next key.
 const HELD: Duration = Duration::from_secs(300);
 
