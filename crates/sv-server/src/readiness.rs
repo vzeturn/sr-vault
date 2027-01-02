@@ -52,8 +52,6 @@ pub struct Desk {
     current: Mutex<Option<Arc<Current>>>,
     /// When the vault looks next by itself. 0: at its first turn.
     next_look: AtomicI64,
-    /// When a run of the vault itself last asked Microsoft.
-    microsoft_at: AtomicI64,
     /// The addresses of the last record of a run of the vault itself, and its time.
     recorded: Mutex<(BTreeSet<String>, i64)>,
 }
@@ -231,7 +229,10 @@ fn jobs(app: &App, allow: &dyn Fn(&str) -> bool) -> Result<Vec<Job>, Fail> {
         });
     }
     if let Some(name) = &name {
-        let own = wire(app)?.own_addresses().unwrap_or_default();
+        let own = wire(app)?.own_addresses().unwrap_or_else(|e| {
+            tracing::error!(error = %e, "the own addresses cannot be read, the name of the vault is not checked");
+            Vec::new()
+        });
         if let Some(address) = own.into_iter().find(|a| !a.is_loopback() && a.is_ipv4()) {
             out.push(Job {
                 request: Request::VaultName {
@@ -442,10 +443,8 @@ pub struct Ask<'a> {
     pub ctx: &'a Context,
     /// Empty: all.
     pub checks: &'a [Check],
-    /// None: every configured target (the run of the vault itself).
+    /// None: every configured target except Microsoft, which the vault never asks by itself (the run of the vault itself).
     pub targets: Option<&'a [String]>,
-    /// Leave the sign-in host of Microsoft alone this time.
-    pub without_microsoft: bool,
 }
 
 /// Starts a run. The record with the addresses is written before anything is contacted.
@@ -459,9 +458,9 @@ pub fn launch(app: &Arc<App>, ask: &Ask) -> Result<Arc<Current>, Fail> {
     let allowed: Option<BTreeSet<String>> = ask
         .targets
         .map(|t| t.iter().map(|t| t.trim().to_ascii_lowercase()).collect());
-    let allow = |target: &str| {
-        allowed.as_ref().is_none_or(|a| a.contains(target))
-            && !(ask.without_microsoft && target == MICROSOFT_TARGET)
+    let allow = |target: &str| match &allowed {
+        Some(a) => a.contains(target),
+        None => target != MICROSOFT_TARGET,
     };
     let stamps = stamps(app)?;
     let requests: Vec<Request> = jobs(app, &allow)?
@@ -532,8 +531,8 @@ pub fn launch(app: &Arc<App>, ask: &Ask) -> Result<Arc<Current>, Fail> {
     Ok(current)
 }
 
-/// A run of the vault itself while it is open: configured targets only, every 15 to 20 minutes, Microsoft once a
-/// day (docs/readiness.md, "In the background").
+/// A run of the vault itself while it is open: configured targets only, every 15 to 20 minutes, never Microsoft
+/// (docs/readiness.md, "In the background").
 pub fn background_run(app: &Arc<App>) -> Result<Option<Arc<Current>>, Fail> {
     let desk = &app.readiness;
     let status = app.vault.status();
@@ -551,22 +550,16 @@ pub fn background_run(app: &Arc<App>) -> Result<Option<Arc<Current>>, Fail> {
     // Set first: a run that cannot start is tried again at its next time, not every minute.
     let next = next_due(Check::LogConnection, now, random);
     desk.next_look.store(next, Ordering::Relaxed);
-    let asked = desk.microsoft_at.load(Ordering::Relaxed);
-    let microsoft = asked == 0 || now - asked >= DAY_MS;
-    let run = launch(
+    launch(
         app,
         &Ask {
             by: Caller::Background,
             ctx: &Context::system("readiness"),
             checks: &[],
             targets: None,
-            without_microsoft: !microsoft,
         },
-    )?;
-    if microsoft {
-        desk.microsoft_at.store(now, Ordering::Relaxed);
-    }
-    Ok(Some(run))
+    )
+    .map(Some)
 }
 
 /// The server stops: a run ends with it, so its ways close. What it did not reach takes no result of before away.

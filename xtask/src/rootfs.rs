@@ -328,3 +328,17 @@ pub const NEEDED: &[&str] = &[
     "etc/systemd/system/multi-user.target.wants/sv-installer.service",
     "etc/systemd/system/sysinit.target.wants/sv-firewall.service",
 ];
+
+#[cfg(test)]
+mod tests {
+    /// `if_addrs` in sv-readiness asks the kernel over netlink. Without it every check of a target is refused.
+    #[test]
+    fn the_server_may_ask_for_its_own_addresses() {
+        let unit = include_str!("../rootfs/etc/systemd/system/sr-vaultd.service");
+        let families = unit
+            .lines()
+            .find_map(|l| l.strip_prefix("RestrictAddressFamilies="))
+            .unwrap_or_default();
+        assert!(families.split(' ').any(|f| f == "AF_NETLINK"), "{families}");
+    }
+}

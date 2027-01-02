@@ -47,7 +47,7 @@ Blocking for going live: machine below the minimum, no certificate for the name,
 - Installer: the same rules for machine and network in the text screens.
 
 ## In the background
-Local and already configured targets: every 15 minutes with a random offset. Certificates and keys: daily. An alert comes after two failures in a row and once when it is well again. A failed check never switches a way in off by itself.
+Local and already configured targets: every 15 minutes with a random offset. Certificates: daily. An alert comes after two failures in a row and once when it is well again. A failed check never switches a way in off by itself.
 
 ## HTTP
 | Method and path | Purpose |
@@ -66,9 +66,9 @@ Every rule with its facts, each fact also as "not tested"; contradicting browser
 - Alerts (after two failures, once when well again), the list of changes since the last time, and a check before a setting is saved.
 
 ## As built
-- In the background: local and configured targets every 15 to 20 minutes, Microsoft once a day; certificate and machine run with the others, not only daily. The record of such a run is written when it has an address the last record did not name, and once a day.
+- In the background: local and configured targets every 15 to 20 minutes. The vault never asks Microsoft by itself (D2), only in a run in which a person allowed the address; certificate and machine run with the others, not only daily. The record of such a run is written when it has an address the last record did not name, and once a day.
 - Copies outside, restore drill, rotation services and people are read from the vault's own state when the page is read; nothing is asked a second time. Approvers are counted over the whole vault, and a grant to a group counts as one.
-- The way out is added to the machine's list for the time of one check. Sealing closes the ways of checks before the vault seals, and the start of the server sends the list again, which covers a killed vault. A check looks up no names in its turn; it uses the ones already known.
+- The way out is added to the machine's list for the time of one check. Sealing waits for no check: the ways of checks close right after the vault has sealed, and the start of the server sends the list again, which covers a killed vault. A check looks up no names in its turn; it uses the ones already known.
 - Domain controllers found only over SRV records are counted and never contacted; only configured servers are. One run takes all configured directory servers (at most 10).
 - Time: without an LDAPS server in an enabled directory and without Microsoft reachable by the vault itself, the clock cannot be compared. The page says "not tested" with what to do; this does not block going live.
 - Service account: the result of the last connection test of the directory settings, as long as the saved settings are the tested ones.

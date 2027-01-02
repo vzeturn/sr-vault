@@ -187,7 +187,7 @@ impl Test<'_> {
 
     /// The machine has a TPM of version 2.0 and no way to the internet, and nobody allowed an address.
     fn environment(&self, vault: &Vault) -> Res<()> {
-        let seen = vault.environment(&self.host)?;
+        let seen = vault.environment(&self.host, false)?;
         let is = |code: &str, state: &str| seen.get(code).is_some_and(|s| s == state);
         self.check(
             ["tpm", "firmware", "secure_boot"]
