@@ -349,7 +349,7 @@ fn r2_every_rule_can_be_reached() {
         (
             "time_no_source",
             but(
-                &[C::TimeServer],
+                &[C::TimeServer, C::DirectoryClock],
                 vec![Observation::new(
                     C::TimeServer,
                     Source::Vault,
