@@ -205,6 +205,11 @@ async fn a_second_person_approves_a_change() {
     let held = eve.put(SESSION, &session(21)).await.is(202).json();
     assert_eq!(idle(&eve).await, before);
     assert_eq!(items(&w.admin, WAITING).await.len(), 1);
+    // The number in the menu counts it for the one who may decide, not for the one who asked.
+    for (who, number) in [(&w.admin, 1), (&eve, 0)] {
+        let seen = who.get("/api/v1/dashboard").await.is(200).json();
+        assert_eq!(seen["approvals_waiting"], number);
+    }
     eve.post(&decide(&held), &yes)
         .await
         .fails(403, "own_request");

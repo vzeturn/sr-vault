@@ -25,6 +25,7 @@ pub mod grants;
 pub mod machines;
 pub mod metrics;
 pub mod microsoft;
+pub mod network;
 pub mod notices;
 mod outside;
 pub mod persons;
@@ -226,7 +227,7 @@ impl Route {
 }
 
 /// All tables. A new resource adds one line.
-fn tables() -> [&'static [Route]; 35] {
+fn tables() -> [&'static [Route]; 36] {
     [
         system::ROUTES,
         setup::ROUTES,
@@ -255,6 +256,7 @@ fn tables() -> [&'static [Route]; 35] {
         notices::ROUTES,
         metrics::ROUTES,
         settings::ROUTES,
+        network::ROUTES,
         sign_in::ROUTES,
         microsoft::ROUTES,
         tls::ROUTES,

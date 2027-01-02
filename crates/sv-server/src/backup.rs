@@ -204,6 +204,12 @@ pub fn warnings(app: &App, out: &mut Vec<Warning>) -> Result<(), Fail> {
     if !daily {
         say("backup_off", "No daily backup is made.".to_owned());
     }
+    if !crate::outside::on(app)? {
+        say(
+            "copy_off",
+            "Backups are only on this machine. When it is lost, they are lost with it.".to_owned(),
+        );
+    }
     let limit = if daily { 2 } else { 7 };
     match list(app) {
         Ok(all) => match all.first().map(|b| (app.now() - b.created_at) / DAY) {

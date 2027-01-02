@@ -58,6 +58,21 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         (out.secrets, out.expiring) = (listed.len() as u64, ending.count() as u64);
         return ok(&out);
     }
+    // Changes of settings that this person may decide; nobody decides an own one.
+    if roles
+        .iter()
+        .any(|r| matches!(r, SystemRole::Owner | SystemRole::Admin))
+    {
+        // The damaged record is a warning of its own, on this page.
+        let changes = match crate::config_changes::waiting(app) {
+            Err(f) if f.damaged() => Vec::new(),
+            other => other?,
+        };
+        let others = changes
+            .iter()
+            .filter(|(w, _)| w.change.who_id != ctx.actor.id);
+        out.approvals_waiting += others.count() as u64;
+    }
     let stats = app.vault.stats()?;
     (out.secrets, out.expiring) = (stats.secrets, stats.expiring_30d);
     // One damaged record must not take the whole page away. Without the list there is no number.
@@ -80,7 +95,7 @@ fn dashboard(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
         let all = AuditFilter::default();
         out.recent = app.vault.audit_query(ctx, &all, None, 10)?.items;
     }
-    out.warnings = warnings(app, &counts)?;
+    out.warnings = warnings(app, Some(&counts))?;
     out.chain_check = crate::controls::last_chain(app);
     // The names of machines are for those who may list them.
     if roles.iter().any(|r| *r != SystemRole::Operator) {
@@ -103,8 +118,20 @@ pub fn warn(severity: Severity, code: &str, message: impl Into<String>) -> Warni
     }
 }
 
+/// For the work of every few minutes. Alerts of the sign-in are records already, so they are not among these.
+pub fn unattended(app: &App) -> Result<Vec<Warning>, Fail> {
+    let mut out = warnings(app, None)?;
+    match app.auth()?.machines.list().map_err(Fail::from) {
+        Ok(machines) => out.extend(secret_ends(&machines, app.now())),
+        // The damaged record is a warning of its own.
+        Err(f) if f.damaged() => {}
+        Err(f) => return Err(f),
+    }
+    Ok(out)
+}
+
 /// Everything that somebody has to do something about, found again at each call.
-fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
+fn warnings(app: &App, counts: Option<&AuditCounts>) -> Result<Vec<Warning>, Fail> {
     use Severity::{Critical, Warning as Normal};
     let mut out = Vec::new();
     let status = app.vault.status();
@@ -198,7 +225,7 @@ fn warnings(app: &App, counts: &AuditCounts) -> Result<Vec<Warning>, Fail> {
         "auth.wrong_codes",
         "auth.factor_blocked",
     ];
-    let n = count(counts, |a, _| alerts.contains(&a));
+    let n = counts.map_or(0, |c| count(c, |a, _| alerts.contains(&a)));
     if n > 0 {
         out.push(warn(
             Normal,

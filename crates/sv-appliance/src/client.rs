@@ -22,9 +22,14 @@ pub struct Client {
 
 impl Client {
     pub fn connect(path: impl AsRef<Path>) -> Result<Self, ClientError> {
-        let s = UnixStream::connect(path)?;
         // A change of the network or a probe takes some seconds.
-        s.set_read_timeout(Some(Duration::from_secs(60)))?;
+        Self::connect_within(path, Duration::from_secs(60))
+    }
+
+    /// Every answer has to come within `limit`.
+    pub fn connect_within(path: impl AsRef<Path>, limit: Duration) -> Result<Self, ClientError> {
+        let s = UnixStream::connect(path)?;
+        s.set_read_timeout(Some(limit))?;
         s.set_write_timeout(Some(Duration::from_secs(10)))?;
         Ok(Self {
             stream: BufReader::new(s),

@@ -209,7 +209,11 @@ impl Commit {
                 .ipv6
                 .as_ref()
                 .map(|v| IpAddr::V6(v.address.addr()));
-            if ip.to_canonical() != IpAddr::V4(new) && Some(ip) != v6 {
+            // The IPv6 address of before says nothing about a new IPv4 address.
+            let old = &self.committed.network;
+            let old_v6 = old.ipv6.as_ref().map(|v| IpAddr::V6(v.address.addr()));
+            let proves = v6 != old_v6 || old.static_ip() == Some(new);
+            if ip.to_canonical() != IpAddr::V4(new) && !(proves && Some(ip) == v6) {
                 return Err(CommitError::WrongAddress);
             }
         }
@@ -273,3 +277,7 @@ impl Commit {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "commit_tests.rs"]
+mod tests;
