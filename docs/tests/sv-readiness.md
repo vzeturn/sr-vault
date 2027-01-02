@@ -91,6 +91,7 @@ Written before the code. R and B run everywhere, also without the feature `check
 | S14 | Record of background runs | one when the addresses change and one a day, not one every 15 minutes |
 | S15 | Stored results damaged or unreadable | counts as nothing checked |
 | S16 | Directory password, outside password, answers of other servers | in no answer, stored result or record |
+| S17 | On the appliance without internet (xtask vm-test, group CONSOLE), no address allowed | TPM, UEFI and Secure Boot good; Microsoft, directory, log server and MTU never good |
 
 ## In the browser (crates/sv-ui)
 | # | Case | Expected |

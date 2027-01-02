@@ -28,6 +28,7 @@ impl Test<'_> {
         let (mut vm, vault) = self.set_up(vm, KIND, "console", medium)?;
         self.settings_commands(&mut vm, &vault)?;
         self.network_in_the_browser(&mut vm, &vault)?;
+        self.environment(&vault)?;
         let vm = self.version_commands(vm, &vault, medium)?;
         self.switch_off(vm)?;
         self.ok("console PowerOff: the machine switches off");
@@ -182,6 +183,25 @@ impl Test<'_> {
         self.change_address(vm, "10.0.2.50/24", "")?;
         self.answer_change(vm, 1)?;
         vm.wait_state("https://10.0.2.50/", 60).map(drop)
+    }
+
+    /// The machine has a TPM of version 2.0 and no way to the internet, and nobody allowed an address.
+    fn environment(&self, vault: &Vault) -> Res<()> {
+        let seen = vault.environment(&self.host)?;
+        let is = |code: &str, state: &str| seen.get(code).is_some_and(|s| s == state);
+        self.check(
+            ["tpm", "firmware", "secure_boot"]
+                .iter()
+                .all(|c| is(c, "ok")),
+            "web Environment: the TPM, UEFI and Secure Boot are seen and good",
+        )?;
+        let untried = ["ms_keys", "ldaps", "groups", "log_connection", "mtu"];
+        self.check(
+            untried
+                .iter()
+                .all(|c| seen.contains_key(*c) && !is(c, "ok")),
+            "web Environment: what was not checked is never shown as good",
+        )
     }
 
     fn answers(&self, port: u16, seconds: u64) -> bool {
