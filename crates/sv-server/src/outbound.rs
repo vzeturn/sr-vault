@@ -27,8 +27,8 @@ use uuid::Uuid;
 const FOR_TEST: Duration = Duration::from_secs(120);
 /// The longest wait for the name servers. They are asked for all names at once.
 const NAMES: Duration = Duration::from_secs(5);
-/// A machine that did not close the ways of checks is asked again after this time.
-const AGAIN: Duration = Duration::from_secs(2);
+/// A machine that did not close the ways of checks is asked again after the first time, then ever more seldom.
+const AGAIN: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(300));
 
 /// Name or address, and port.
 pub type Server = (String, u16);
@@ -120,12 +120,14 @@ pub fn after_seal(app: &Arc<App>) {
     }
     let app = Arc::downgrade(app);
     std::thread::spawn(move || {
+        let mut pause = AGAIN.0;
         while let Some(app) = app.upgrade() {
             if checks_closed(&app) {
                 return;
             }
             drop(app);
-            std::thread::sleep(AGAIN);
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(AGAIN.1);
         }
     });
 }
