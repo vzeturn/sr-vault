@@ -35,6 +35,22 @@ fn area(a: ReadinessArea) -> L {
         .map_or(k!(ready.title), |(_, l)| *l)
 }
 
+/// The addresses to contact for one line, out of the configured ones. None: ask with the list.
+fn again_targets(about: &str, entered: Vec<String>, area: ReadinessArea) -> Option<Vec<String>> {
+    let contacts = matches!(
+        area,
+        ReadinessArea::Directory | ReadinessArea::Microsoft | ReadinessArea::LogTarget
+    );
+    let none_configured = entered.is_empty();
+    let of_line: Vec<String> = entered
+        .into_iter()
+        .filter(|t| {
+            about.contains(t.as_str()) || t.rsplit_once(':').is_some_and(|(h, _)| about.contains(h))
+        })
+        .collect();
+    (!contacts || none_configured || !of_line.is_empty()).then_some(of_line)
+}
+
 pub fn state_class(s: CheckState) -> &'static str {
     match s {
         CheckState::Ok => "result passed",
@@ -308,13 +324,13 @@ impl View {
             }
         };
         let (code, about) = (r.code.clone(), r.tested.clone());
-        let name = r.tested.clone();
+        let (name, area) = (r.tested.clone(), r.area);
         let again = match r.origin {
             ReadinessOrigin::Vault => Some(
                 view! {
                     <button type="button" class="btn small" disabled=move || self.busy()
                         aria-label=move || fill(tx().ready.again_of, &[("name", &name)])
-                        on:click=move |_| self.again(code.clone(), about.clone())>{t!(ready.again)}</button>
+                        on:click=move |_| self.again(code.clone(), about.clone(), area)>{t!(ready.again)}</button>
                 }
                 .into_any(),
             ),
@@ -354,17 +370,13 @@ impl View {
         }
     }
 
-    /// One point again. Only addresses that its line shows are allowed.
-    fn again(self, code: String, about: String) {
-        let targets = self
-            .entered()
-            .into_iter()
-            .filter(|t| {
-                about.contains(t.as_str())
-                    || t.rsplit_once(':').is_some_and(|(h, _)| about.contains(h))
-            })
-            .collect();
-        self.start(vec![code], targets);
+    /// One point again. Only addresses that its line shows are allowed; where the line shows none of them and the
+    /// point needs one, the list of all of them is shown first.
+    fn again(self, code: String, about: String, area: ReadinessArea) {
+        match again_targets(&about, self.entered(), area) {
+            Some(targets) => self.start(vec![code], targets),
+            None => self.asking.set(true),
+        }
     }
 
     /// The addresses that the server would contact.
@@ -530,4 +542,26 @@ fn report(r: &Readiness, now: i64) -> String {
 }
 fn tx_now() -> &'static crate::i18n::Texts {
     crate::i18n::texts(app().lang.get_untracked())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_without_a_configured_address_shows_the_list_first() {
+        let entered = || vec!["dc1.corp.example:636".to_owned()];
+        let directory = ReadinessArea::Directory;
+        assert_eq!(
+            again_targets("dc1.corp.example", entered(), directory),
+            Some(entered())
+        );
+        assert_eq!(again_targets("corp.example", entered(), directory), None);
+        let machine = ReadinessArea::Machine;
+        assert_eq!(again_targets("memory", entered(), machine), Some(vec![]));
+        assert_eq!(
+            again_targets("corp.example", vec![], directory),
+            Some(vec![])
+        );
+    }
 }
