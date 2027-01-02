@@ -30,6 +30,14 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "Thay đổi chưa có hiệu lực. Hãy thử lại sau vài giây.",
     ),
     (
+        "This connection is older than the change. Try again in a few seconds.",
+        "Kết nối này có từ trước khi thay đổi. Hãy thử lại sau vài giây.",
+    ),
+    (
+        "A network with DHCP is set at the console of the machine.",
+        "Mạng có DHCP được đặt tại màn hình console của máy.",
+    ),
+    (
         "The confirmation has to come over the new address. Open the link to the new address.",
         "Phải xác nhận qua địa chỉ mới. Hãy mở liên kết tới địa chỉ mới.",
     ),

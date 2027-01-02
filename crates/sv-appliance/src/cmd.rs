@@ -92,3 +92,38 @@ impl Runner for System {
         ))
     }
 }
+
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+    use std::cell::RefCell;
+
+    type Answer = Box<dyn Fn(&str) -> Option<Result<String, i32>>>;
+
+    /// Records the command lines; `answer` may give output or an exit code for one.
+    #[derive(Default)]
+    pub struct Recorder {
+        pub lines: RefCell<Vec<String>>,
+        pub answer: Option<Answer>,
+    }
+    impl Runner for Recorder {
+        fn run(
+            &self,
+            program: &'static str,
+            args: &[&str],
+            _input: Option<&[u8]>,
+        ) -> Result<String, CmdError> {
+            let line = format!("{program} {}", args.join(" "));
+            self.lines.borrow_mut().push(line.clone());
+            match self.answer.as_ref().and_then(|a| a(&line)) {
+                Some(Err(c)) => Err(CmdError {
+                    program,
+                    code: Some(c),
+                    message: "failed".into(),
+                }),
+                Some(Ok(s)) => Ok(s),
+                None => Ok(String::new()),
+            }
+        }
+    }
+}

@@ -2,7 +2,8 @@
 //! on the new address within 120 seconds: the helper of the machine counts the time and takes the old settings back.
 //!
 //! On the new address the browser has no session. The confirmation therefore carries a random token that only the person who
-//! made the change was given, and the helper compares the address on which the connection arrived.
+//! made the change was given, and the helper compares the address on which the connection arrived. The connection has to be
+//! newer than the change: with an unchanged address and a wrong gateway an open one still reaches the vault, a new one does not.
 use super::settings::{CHANGE, OWNER, READERS, changed};
 use super::{Access, NORMAL, Route};
 use crate::config_changes::second_person;
@@ -19,6 +20,7 @@ use sv_core::AuditEvent;
 use sv_types::{
     NetworkChange, NetworkConfirm, NetworkPending, NetworkSettings, NetworkState, Outcome, TimeMs,
 };
+use tokio::sync::watch;
 
 /// The answer goes out over the old address before that address goes away.
 const ANSWER_FIRST: Duration = Duration::from_secs(2);
@@ -50,18 +52,24 @@ struct Waiting {
 }
 
 #[derive(Default)]
-pub struct Slot(Mutex<Option<Waiting>>);
+pub struct Slot {
+    waiting: Mutex<Option<Waiting>>,
+    /// Counts the changes that came into use. Every connection notes the number at its start and ends when it changes.
+    moves: watch::Sender<u64>,
+}
 
 impl Slot {
     fn lock(&self) -> MutexGuard<'_, Option<Waiting>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub fn moves(&self) -> watch::Receiver<u64> {
+        self.moves.subscribe()
     }
 }
 
 fn state(app: &App, machine: &dyn Machine) -> Result<NetworkState, Fail> {
     let mut slot = app.network.lock();
-    let now = machine.network()?;
-    // Not applied yet: the helper does not know of it.
+    // Not applied yet: the helper does not know of it, or is busy with it.
     if let Some(w) = slot.as_ref().filter(|w| w.change.is_none()) {
         return Ok(NetworkState {
             current: w.old.clone(),
@@ -71,6 +79,7 @@ fn state(app: &App, machine: &dyn Machine) -> Result<NetworkState, Fail> {
             }),
         });
     }
+    let now = machine.network()?;
     let Some(confirm_before) = now.waits_until else {
         *slot = None;
         return Ok(NetworkState {
@@ -96,6 +105,12 @@ fn get(app: &Arc<App>, _: &Req) -> Result<Response, Fail> {
 
 fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
     let new: NetworkSettings = req.json()?;
+    if new.dhcp {
+        // Nobody here knows the address that comes, so nobody could confirm on it.
+        return Err(Fail::invalid_because(
+            "A network with DHCP is set at the console of the machine.",
+        ));
+    }
     let machine = app.hooks.machine.clone().ok_or(NO_MACHINE)?;
     let _one = app.changes();
     if second_person(app)? {
@@ -157,9 +172,12 @@ fn put(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
 
 /// The helper writes what came of it to its events, which become audit records.
 fn apply(app: &App, machine: &dyn Machine, new: &NetworkSettings) {
+    // Takes some seconds, without the lock. Until then the slot says that the change is not in use.
+    let result = machine.change_network(new);
     let mut slot = app.network.lock();
-    match machine.change_network(new) {
+    match result {
         Ok(id) => {
+            app.network.moves.send_modify(|n| *n += 1);
             if let Some(w) = slot.as_mut() {
                 w.change = Some(id);
             }
@@ -189,6 +207,11 @@ fn confirm(app: &Arc<App>, req: &Req) -> Result<Response, Fail> {
             "The change is not in use yet. Try again in a few seconds.",
         ));
     };
+    if req.moves != *app.network.moves.borrow() {
+        return Err(Fail::conflict_because(
+            "This connection is older than the change. Try again in a few seconds.",
+        ));
+    }
     let local = req.local.ok_or_else(Fail::internal)?;
     match machine.confirm_network(change, local) {
         Ok(()) => {}

@@ -50,6 +50,8 @@ pub struct Peer {
     pub ip: IpAddr,
     /// The address of this machine on which the connection arrived.
     pub local: Option<IpAddr>,
+    /// How many changes of the network were in use when the connection was accepted.
+    pub moves: u64,
     /// Client certificate (DER); the client has proved that it holds the key.
     pub certificate: Option<Arc<[u8]>>,
     /// Came in on the listener for applications.
@@ -84,6 +86,8 @@ pub struct Req {
     pub peer: IpAddr,
     /// The address of this machine on which the connection arrived.
     pub local: Option<IpAddr>,
+    /// How many changes of the network were in use when the connection was accepted.
+    pub moves: u64,
     pub who: Who,
     pub method: Method,
     pub uri: Uri,
@@ -114,6 +118,7 @@ impl Req {
             ip: self.ip,
             peer: self.peer,
             local: self.local,
+            moves: self.moves,
             who: self.who.clone(),
             method,
             uri: self.uri.clone(),
@@ -523,6 +528,7 @@ async fn serve(
         ip: call.ip,
         peer: call.peer.ip,
         local: call.peer.local,
+        moves: call.peer.moves,
         who: Who::Nobody,
         method: parts.method,
         uri: parts.uri,

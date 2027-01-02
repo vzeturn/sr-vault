@@ -71,7 +71,14 @@ impl Helper {
     }
 
     fn call(&self, request: &Request) -> Result<Response, MachineError> {
-        let answer = Client::connect(&self.socket).and_then(|mut c| c.call(request));
+        // A person waits for these, and the request of the browser ends after 30 seconds.
+        let limit = match request {
+            Request::Status | Request::GetConfig | Request::Confirm { .. } => 5,
+            Request::Probe { .. } => 15,
+            _ => 60,
+        };
+        let answer = Client::connect_within(&self.socket, Duration::from_secs(limit))
+            .and_then(|mut c| c.call(request));
         answer.map_err(|e| {
             let code = match &e {
                 ClientError::Refused { code, .. } => Some(*code),

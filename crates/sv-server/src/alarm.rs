@@ -18,18 +18,30 @@ const MOST: usize = 50;
 /// What was told, and when it was last there.
 type Told = BTreeMap<String, TimeMs>;
 
-/// The same warning with another number (days, percent) is the same warning.
-fn name(w: &Warning) -> String {
-    let same = |word: &str| {
-        let number = !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
-        if number {
-            "#".to_owned()
-        } else {
-            word.to_owned()
-        }
+const fn severity(w: &Warning) -> &'static str {
+    match w.severity {
+        Severity::Critical => "critical",
+        _ => "warning",
+    }
+}
+
+/// The same warning with another number (days, percent) is the same warning, until it becomes critical.
+#[must_use]
+pub fn name(w: &Warning) -> String {
+    // The name of a machine may have numbers in it ("Kiosk 1"): only what comes after the name is a number of days.
+    let (kept, text) = if w.code == dashboard::MACHINE_SECRET {
+        let at = w.message.rfind(" ends in ").unwrap_or(w.message.len());
+        w.message.split_at(at)
+    } else {
+        ("", w.message.as_str())
     };
-    let words: Vec<_> = w.message.split(' ').map(same).collect();
-    format!("{} {}", w.code, words.join(" "))
+    let mut out = format!("{} {} {kept}", severity(w), w.code);
+    for word in text.split(' ') {
+        let number = !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
+        out.push(' ');
+        out.push_str(if number { "#" } else { word });
+    }
+    out
 }
 
 fn told(app: &App) -> Result<(Told, Option<u64>), Fail> {
@@ -48,8 +60,10 @@ fn told(app: &App) -> Result<(Told, Option<u64>), Fail> {
 /// Writes one record for each warning that was not there before, in one step with the list of what was told.
 pub fn look(app: &App) {
     let s = app.vault.status();
-    // Before the end of the setup somebody is there, and every warning would be new.
-    if s.sealed || !s.initialised || !(s.shares_confirmed || s.new_shares_waiting) {
+    // Before the end of the setup somebody is there, and every warning would be new. In a recovery the list of what was told
+    // cannot be read, and an owner has to be there as well.
+    let set_up = s.initialised && (s.shares_confirmed || s.new_shares_waiting);
+    if s.sealed || s.recovery.is_some() || !set_up {
         return;
     }
     if let Err(f) = tell(app) {
@@ -73,14 +87,10 @@ fn tell(app: &App) -> Result<(), Fail> {
             more += 1;
             continue;
         }
-        let severity = match w.severity {
-            Severity::Critical => "critical",
-            _ => "warning",
-        };
         events.push(
             AuditEvent::new(ACTION, Outcome::Failure)
                 .target(&w.code, None)
-                .detail("severity", severity)
+                .detail("severity", severity(w))
                 .detail("reason", &w.message),
         );
     }
