@@ -160,6 +160,7 @@ ids!(
         StepBefore = "step_before",
         NoLogin = "no_login",
         OwnAddress = "own_address",
+        NoTimeSource = "no_time_source",
         OtherNetwork = "other_network",
         /// The report does not fit the check, or came from a source that cannot know it.
         Invalid = "invalid",

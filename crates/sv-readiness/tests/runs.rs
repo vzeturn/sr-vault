@@ -86,11 +86,17 @@ async fn t8_limits() {
     tokio::time::advance(Duration::from_secs(601)).await;
     c.plan(admin(), vec![]).await.unwrap();
 
-    let nine: Vec<String> = (10..19).map(|n| format!("10.9.0.{n}")).collect();
-    let nine: Vec<&str> = nine.iter().map(String::as_str).collect();
-    let many = |n| (0..n).map(|_| time_servers(&nine[..8])).collect::<Vec<_>>();
+    // One more than the settings hold; exactly as many as they hold pass.
+    let hosts: Vec<String> = (10..21).map(|n| format!("10.9.0.{n}")).collect();
+    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
+    assert_eq!(hosts.len(), sv_readiness::MAX_DIRECTORY_SERVERS + 1);
+    let many = |n| {
+        (0..n)
+            .map(|_| time_servers(&hosts[..8]))
+            .collect::<Vec<_>>()
+    };
     for too_many in [
-        vec![time_servers(&nine)],
+        vec![time_servers(&hosts)],
         many(6),
         (0..41).map(|_| time_servers(&[])).collect(),
     ] {

@@ -20,6 +20,9 @@ pub mod watch;
 #[cfg(feature = "checks")]
 pub mod checks;
 
+/// The most directory servers the settings hold, and the most one run takes: one number for both.
+pub const MAX_DIRECTORY_SERVERS: usize = 10;
+
 pub use browser::BrowserReport;
 pub use facts::{
     Arch, Area, CertSeen, Check, Fact, Fault, Hypervisor, Observation, Seen, Source, State, Why,

@@ -29,7 +29,7 @@ hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 if-addrs = { version = "0.16", optional = true }
 # Reads the answer of a directory with a limit on size and depth; see src/checks/ldap.rs.
 ldap-parser = { version = "0.5", optional = true }
-russh = { workspace = true, features = ["aws-lc-rs", "cipher-aes-gcm", "cipher-aes-ctr", "kex-ecdh", "kex-mlkem", "key-ecdsa"], optional = true }
+russh = { workspace = true, features = ["aws-lc-rs", "cipher-aes-gcm", "cipher-aes-ctr", "kex-ecdh", "key-ecdsa"], optional = true }
 russh-sftp = { version = "4", optional = true }
 rustix = { version = "1", features = ["fs"], optional = true }
 rustls = { workspace = true, optional = true }

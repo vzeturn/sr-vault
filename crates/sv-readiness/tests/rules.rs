@@ -347,6 +347,18 @@ fn r2_every_rule_can_be_reached() {
         ),
         ("shares_untested", but(&[C::KeyShares], vec![])),
         (
+            "time_no_source",
+            but(
+                &[C::TimeServer],
+                vec![Observation::new(
+                    C::TimeServer,
+                    Source::Vault,
+                    NOW,
+                    Seen::NotTested(Why::NoTimeSource),
+                )],
+            ),
+        ),
+        (
             "no_way_in",
             but(
                 &[C::MsTestSignIn, C::ServiceAccount],

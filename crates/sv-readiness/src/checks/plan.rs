@@ -210,7 +210,7 @@ impl Plan {
 }
 
 const MAX_JOBS: usize = 40;
-const MAX_HOSTS: usize = 8;
+const MAX_HOSTS: usize = crate::MAX_DIRECTORY_SERVERS;
 const MAX_ADDRESSES: usize = 4;
 const MAX_TEXT: usize = 256 << 10;
 /// For all names of one plan.
@@ -530,7 +530,8 @@ impl Planner {
         }
     }
 
-    /// Counts all controllers of the domain, and gives back the first ones to test.
+    /// Counts all controllers of the domain, and gives back the ones to test: those that were given. A name that
+    /// only the answer of the DNS server holds was shown to nobody, so it is counted and not contacted.
     async fn controllers(&mut self, domain: Option<String>, hosts: Vec<String>) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let mut add = |name: &str| {
@@ -558,7 +559,6 @@ impl Planner {
             Ok(mut found) => {
                 found.sort_by(|a, b| (a.priority, &a.name).cmp(&(b.priority, &b.name)));
                 found.dedup_by(|a, b| a.name == b.name);
-                found.iter().for_each(|s| add(&s.name));
                 let count = u32::try_from(found.len()).unwrap_or(u32::MAX);
                 Seen::Fact(Fact::Controllers { count })
             }
@@ -566,7 +566,6 @@ impl Planner {
         };
         let b = self.bench(Some(tls::clean(&domain)));
         self.known.push(b.saw(Check::Controllers, seen));
-        out.truncate(MAX_HOSTS);
         out
     }
 }

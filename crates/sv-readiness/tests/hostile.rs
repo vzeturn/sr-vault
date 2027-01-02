@@ -464,8 +464,16 @@ async fn directory_from_the_dns() {
         fact(&r, Check::Controllers),
         &Fact::Controllers { count: 30 }
     );
+    // What only the DNS server names was shown to nobody: counted, not contacted.
+    assert!(net.wall.opened().is_empty());
+    let shown = Request::Directory {
+        domain: Some("example.test".into()),
+        hosts: vec!["dc28.example.test".into()],
+        ca_pem: None,
+    };
+    let r = net.run(vec![shown]).await;
     let tested = |c: Check| r.observations.iter().filter(|o| o.check == c).count();
-    assert_eq!((tested(Check::Ldaps), tested(Check::StartTls)), (8, 8));
+    assert_eq!((tested(Check::Ldaps), tested(Check::StartTls)), (1, 1));
     assert_eq!(net.wall.opened(), [at("10.9.0.6:389"), at("10.9.0.6:636")]);
     for (domain, expected) in [
         ("other.test", Fault::NameNotFound),

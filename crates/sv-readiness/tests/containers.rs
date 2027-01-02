@@ -257,7 +257,7 @@ async fn c1_domain_controller() -> &'static str {
     let dns = SocketAddr::new(ip, 53);
     let ask = |ca_pem| Request::Directory {
         domain: Some("vault.test".into()),
-        hosts: vec![],
+        hosts: vec!["dc1.vault.test".into()],
         ca_pem,
     };
     let good = |r: &RunReport| {

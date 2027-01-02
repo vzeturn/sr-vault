@@ -12,6 +12,8 @@ const MINUTE: i64 = 60_000;
 pub fn next_due(check: Check, last: TimeMs, random: u32) -> TimeMs {
     use crate::facts::Area;
     let (every, spread) = match check.area() {
+        // A person's test, counted for a day: the stored proof is read again often.
+        Area::Microsoft if check == Check::MsTestSignIn => (15 * MINUTE, 5 * MINUTE),
         Area::Certificate | Area::Microsoft | Area::Machine | Area::Backup => {
             (24 * 60 * MINUTE, 60 * MINUTE)
         }

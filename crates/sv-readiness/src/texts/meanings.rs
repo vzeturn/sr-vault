@@ -89,6 +89,7 @@ pub(super) const MEANINGS: &[Text] = &[
     Text { key: "why.not_supported", vi: "Hệ thống này không cho biết giá trị đó.", en: "This system does not show the value." },
     Text { key: "why.step_before", vi: "Chưa kiểm tra được vì bước trước không đạt.", en: "Not tested, because an earlier step failed." },
     Text { key: "why.no_login", vi: "Chưa kiểm tra vì chưa có khóa đăng nhập.", en: "Not tested, because there is no key to sign in with." },
+    Text { key: "why.no_time_source", vi: "Phiên bản này không hỏi được máy chủ thời gian, và không có đồng hồ nào khác để so.", en: "This version cannot ask a time server, and there is no other clock to compare with." },
     Text { key: "why.own_address", vi: "Đây là địa chỉ hiện tại của chính kho, nên kho không tự kiểm tra được.", en: "This is the present address of the vault itself, so the vault cannot test it." },
     Text { key: "why.other_network", vi: "Địa chỉ này không thuộc mạng của kho, nên không kiểm tra được.", en: "The address is not in the network of the vault, so it cannot be tested." },
     Text { key: "why.invalid", vi: "Kết quả bị bỏ qua vì nơi gửi không thể biết điều này.", en: "The report was ignored, because its source cannot know this." },

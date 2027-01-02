@@ -24,7 +24,8 @@ use uuid::Uuid;
 const AT_ONCE: usize = 4;
 /// For one target, with all its steps.
 const LIMIT: Duration = Duration::from_secs(30);
-/// The firewall forgets a rule after this time, if the vault was killed. Longer than any job.
+/// How long an opened way is meant to last. Longer than any job. The machine itself does not forget a way: the
+/// server closes the ways of checks before it seals and when it starts.
 const RULE_LASTS: Duration = Duration::from_secs(120);
 /// Plans of people, all together, in this time.
 const PLANS: usize = 20;
@@ -58,6 +59,8 @@ pub enum Refused {
 
 struct Shared {
     config: CheckerConfig,
+    /// Of `config`; replaced when the names of the machine are asked elsewhere.
+    wire: Mutex<Arc<dyn Wire>>,
     busy: AtomicBool,
     plans: Mutex<VecDeque<Instant>>,
 }
@@ -117,15 +120,26 @@ impl Drop for Place {
 impl Checker {
     pub fn new(config: CheckerConfig) -> Self {
         Self(Arc::new(Shared {
+            wire: Mutex::new(config.wire.clone()),
             config,
             busy: AtomicBool::new(false),
             plans: Mutex::default(),
         }))
     }
 
+    /// For the runs from now on, with the same limits as before: the DNS settings of the machine can change.
+    pub fn set_wire(&self, wire: Arc<dyn Wire>) {
+        *self.0.wire.lock().unwrap_or_else(PoisonError::into_inner) = wire;
+    }
+
+    fn wire(&self) -> Arc<dyn Wire> {
+        let wire = self.0.wire.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(&wire)
+    }
+
     fn policy(&self) -> Option<TargetPolicy> {
         let c = &self.0.config;
-        match c.wire.own_addresses() {
+        match self.wire().own_addresses() {
             Ok(own) if !own.is_empty() => {
                 Some(TargetPolicy::new(own.into_iter().chain(c.own.clone())))
             }
@@ -153,7 +167,7 @@ impl Checker {
             plans.push_back(Instant::now());
         }
         let c = &self.0.config;
-        plan::make(c.wire.clone(), c.source, self.policy(), by, requests)
+        plan::make(self.wire(), c.source, self.policy(), by, requests)
             .await
             .map_err(|_| Refused::TooManyTargets)
     }
@@ -175,7 +189,14 @@ impl Checker {
             observations: plan.known,
             ..RunReport::default()
         });
-        tokio::spawn(run_all(place, self.policy(), plan.jobs, send, stopped));
+        tokio::spawn(run_all(
+            place,
+            self.wire(),
+            self.policy(),
+            plan.jobs,
+            send,
+            stopped,
+        ));
         Ok(Run { id, report, stop })
     }
 }
@@ -184,6 +205,7 @@ type Done = (Vec<Observation>, Option<Vec<SocketAddr>>);
 
 async fn run_all(
     place: Place,
+    wire: Arc<dyn Wire>,
     policy: Option<TargetPolicy>,
     jobs: Vec<Job>,
     report: watch::Sender<RunReport>,
@@ -193,10 +215,11 @@ async fn run_all(
     let mut running: JoinSet<Done> = JoinSet::new();
     for job in jobs {
         let (shared, places) = (place.0.clone(), places.clone());
+        let wire = wire.clone();
         let (policy, stopped) = (policy.clone(), stopped.clone());
         running.spawn(async move {
             let _place = places.acquire_owned().await;
-            supervise(&shared.config, policy, job, stopped).await
+            supervise(&shared.config, wire, policy, job, stopped).await
         });
     }
     while let Some(done) = running.join_next().await {
@@ -219,6 +242,7 @@ async fn cancelled(stopped: &mut watch::Receiver<bool>) {
 /// Nobody aborts this task, so its last lines are always reached.
 async fn supervise(
     c: &CheckerConfig,
+    wire: Arc<dyn Wire>,
     policy: Option<TargetPolicy>,
     job: Job,
     mut stopped: watch::Receiver<bool>,
@@ -232,7 +256,7 @@ async fn supervise(
         Work::Neighbour(_) => e.host.to_string(),
         _ => e.host.with_port(e.to.first().map_or(0, SocketAddr::port)),
     });
-    let b = Bench::new(c.wire.clone(), c.source, target);
+    let b = Bench::new(wire, c.source, target);
     let gone = |b: &Bench| {
         let seen = checks.iter().map(|c| b.not_tested(*c, Why::Cancelled));
         seen.collect::<Vec<_>>()

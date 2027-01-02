@@ -40,11 +40,14 @@ impl Default for Limits {
     }
 }
 
+/// How long a passed test sign-in with Microsoft counts: for the server and for the results.
+pub const MS_TEST_COUNTS_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// After this time a result is outdated: about four missed runs of the background.
 pub const fn max_age_ms(check: Check) -> i64 {
     match check.area() {
         Area::Microsoft | Area::Certificate => match check {
-            Check::MsTestSignIn => 30 * DAY,
+            Check::MsTestSignIn => MS_TEST_COUNTS_MS,
             _ => 7 * DAY,
         },
         Area::Machine | Area::Backup => 3 * DAY,

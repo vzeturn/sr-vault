@@ -1,6 +1,6 @@
 //! What the rules look at: the valid facts, combined over several servers and several browsers.
 use crate::Values;
-use crate::facts::{Check, Fact, Fault, Hypervisor, Observation, Seen, Source};
+use crate::facts::{Check, Fact, Fault, Hypervisor, Observation, Seen, Source, Why};
 use crate::results::{Limits, newest, seconds, valid_now};
 use sv_types::TimeMs;
 
@@ -73,6 +73,12 @@ impl<'a> View<'a> {
     }
 
     /// Browsers never decide this one.
+    pub fn no_time_source(&self) -> bool {
+        let none = Seen::NotTested(Why::NoTimeSource);
+        self.of(Check::TimeServer)
+            .any(|o| o.from != Source::Browser && o.seen == none)
+    }
+
     pub fn time(&self) -> Verdict {
         let from_vault = |check| {
             self.of(check)
