@@ -18,7 +18,7 @@ use sv_types::{MicrosoftSettings, SubjectKind, SystemRole};
 use uuid::Uuid;
 
 /// A passed test counts this long for switching on.
-const TEST_COUNTS_MS: i64 = 24 * 3_600_000;
+pub const TEST_COUNTS_MS: i64 = 24 * 3_600_000;
 /// Home of every personal Microsoft account: like "consumers", it is nobody's company.
 const PERSONAL_ACCOUNTS: Uuid = Uuid::from_u128(0x9188_040d_6c67_4c5b_b112_36a3_04b6_6dad);
 

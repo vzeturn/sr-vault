@@ -14,7 +14,6 @@ use crate::ui::{
 use crate::{browser, k, t};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use std::collections::BTreeSet;
 use sv_types::*;
 
 const AREAS: [(ReadinessArea, L); 10] = [
@@ -76,40 +75,6 @@ fn is_open(r: &ReadinessResult) -> bool {
 }
 fn blocks(r: &ReadinessResult) -> bool {
     r.blocking && !matches!(r.state, CheckState::Ok | CheckState::NotNeeded)
-}
-
-/// "host:port" of the addresses that an administrator entered in the settings.
-fn targets(
-    ldap: Option<&LdapSettings>,
-    ntp: Option<&NtpSettings>,
-    log: Option<&SyslogSettings>,
-) -> Vec<String> {
-    let mut out = BTreeSet::new();
-    for url in ldap.iter().flat_map(|l| &l.urls) {
-        let (host, port) = match (url.strip_prefix("ldaps://"), url.strip_prefix("ldap://")) {
-            (Some(h), _) => (h, 636),
-            (_, Some(h)) => (h, 389),
-            _ => continue,
-        };
-        let host = host.split('/').next().unwrap_or_default();
-        let has_port = host.rsplit_once(':').is_some_and(|(h, p)| {
-            p.parse::<u16>().is_ok() && (!h.contains(':') || h.ends_with(']'))
-        });
-        out.insert(if has_port {
-            host.to_owned()
-        } else {
-            format!("{host}:{port}")
-        });
-    }
-    out.extend(
-        ntp.iter()
-            .flat_map(|n| &n.servers)
-            .map(|s| format!("{s}:123")),
-    );
-    if let Some(l) = log.filter(|l| l.enabled && !l.host.is_empty()) {
-        out.insert(format!("{}:{}", l.host, l.port));
-    }
-    out.into_iter().collect()
 }
 
 /// The tab that shows the settings of a recommendation.
@@ -391,33 +356,29 @@ impl View {
 
     /// One point again. Only addresses that its line shows are allowed.
     fn again(self, code: String, about: String) {
-        spawn_local(async move {
-            let targets = entered()
-                .await
-                .into_iter()
-                .filter(|t| {
-                    about.contains(t.as_str())
-                        || t.rsplit_once(':').is_some_and(|(h, _)| about.contains(h))
-                })
-                .collect();
-            if !self.run.is_disposed() {
-                self.start(vec![code], targets);
-            }
-        });
+        let targets = self
+            .entered()
+            .into_iter()
+            .filter(|t| {
+                about.contains(t.as_str())
+                    || t.rsplit_once(':').is_some_and(|(h, _)| about.contains(h))
+            })
+            .collect();
+        self.start(vec![code], targets);
+    }
+
+    /// The addresses that the server would contact.
+    fn entered(self) -> Vec<String> {
+        self.data.ready().map(|r| r.entered).unwrap_or_default()
     }
 
     fn ask(self) -> impl IntoView {
-        let list = RwSignal::new(None::<Vec<(String, bool)>>);
-        spawn_local(async move {
-            let found = entered().await.into_iter().map(|t| (t, true)).collect();
-            list.try_set(Some(found));
-        });
+        let found: Vec<(String, bool)> = self.entered().into_iter().map(|t| (t, true)).collect();
+        let list = RwSignal::new(found);
         let close = Callback::new(move |()| self.asking.set(false));
         let send = move |e: leptos::ev::SubmitEvent| {
             e.prevent_default();
-            let Some(l) = list.get_untracked() else {
-                return;
-            };
+            let l = list.get_untracked();
             self.asking.set(false);
             self.start(
                 vec![],
@@ -434,15 +395,14 @@ impl View {
             view! {
                 <form on:submit=send>
                     {move || match list.get() {
-                        None => crate::ui::skeleton().into_any(),
-                        Some(l) if l.is_empty() => view! { <p>{t!(ready.run_no_targets)}</p> }.into_any(),
-                        Some(l) => view! {
+                        l if l.is_empty() => view! { <p>{t!(ready.run_no_targets)}</p> }.into_any(),
+                        l => view! {
                             <p>{t!(ready.run_text)}</p>
                             <fieldset class="targets"><legend class="sr-only">{t!(ready.run_title)}</legend>
                                 {l.into_iter().enumerate().map(|(i, (name, on))| view! {
                                     <label class="pill"><input type="checkbox" checked=on on:change=move |e| {
                                         let on = event_target_checked(&e);
-                                        list.update_untracked(|l| if let Some(x) = l.as_mut().and_then(|l| l.get_mut(i)) { x.1 = on });
+                                        list.update_untracked(|l| if let Some(x) = l.get_mut(i) { x.1 = on });
                                     } /><span class="mono breaks">{name}</span></label>
                                 }).collect_view()}
                             </fieldset>
@@ -460,13 +420,6 @@ impl View {
 
 fn blocks_tag(on: bool) -> impl IntoView {
     on.then(|| view! { " "{tag("ink", k!(ready.blocking))} })
-}
-
-async fn entered() -> Vec<String> {
-    let ldap = api::get::<LdapSettings>("/settings/ldap").await.ok();
-    let ntp = api::get::<NtpSettings>("/settings/ntp").await.ok();
-    let log = api::get::<SyslogSettings>("/settings/syslog").await.ok();
-    targets(ldap.as_ref(), ntp.as_ref(), log.as_ref())
 }
 
 fn card(r: Recommendation) -> impl IntoView {

@@ -76,6 +76,8 @@ dto!(
         may_go_live: bool,
         /// The run that is under way.
         run: Option<Id>,
+        /// The addresses that a run may contact, "host:port", as the settings name them.
+        entered: Vec<String>,
     }
 );
 dto!(

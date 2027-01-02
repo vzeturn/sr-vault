@@ -24,6 +24,7 @@ mod outside;
 mod pages;
 mod people;
 mod pg_bench;
+mod readiness;
 mod retention;
 mod reviews;
 mod rights;

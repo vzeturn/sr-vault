@@ -20,6 +20,7 @@ use sv_auth::ldap::host_and_port;
 use sv_types::LdapMode;
 use sv_types::admin::JwtTrust;
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 /// How long the servers of a test stay reachable: the test ends in this time, and nobody has saved them.
 const FOR_TEST: Duration = Duration::from_secs(120);
@@ -34,6 +35,8 @@ struct State {
     /// What each name meant last. A name server that is silent for a moment closes no way.
     known: BTreeMap<String, Vec<IpAddr>>,
     tested: Option<(Instant, Vec<Server>)>,
+    /// One way for each running check of the environment, until its time.
+    checks: BTreeMap<Uuid, (Instant, SocketAddr)>,
 }
 
 /// Held for a whole turn, so the list that arrives last is the one of the newest settings.
@@ -67,8 +70,28 @@ struct Instance {
 /// After a change and every minute. A machine that does not do it is asked again a minute later.
 pub fn refresh(app: &App) {
     if let Some(m) = &app.hooks.machine {
-        turn(app, m.as_ref(), &mut app.ways_out.lock());
+        turn(app, m.as_ref(), &mut app.ways_out.lock(), true);
     }
+}
+
+/// The way for one check of the environment: this address only, for `lasts` at most. False: it is not open.
+pub fn for_check(app: &App, id: Uuid, to: SocketAddr, lasts: Duration) -> bool {
+    let Some(m) = &app.hooks.machine else {
+        return true;
+    };
+    let mut state = app.ways_out.lock();
+    state.checks.insert(id, (Instant::now() + lasts, to));
+    turn(app, m.as_ref(), &mut state, false)
+}
+
+/// The check is over. False: the machine did not take the way away; the next turn tries again.
+pub fn after_check(app: &App, id: Uuid) -> bool {
+    let Some(m) = &app.hooks.machine else {
+        return true;
+    };
+    let mut state = app.ways_out.lock();
+    state.checks.remove(&id);
+    turn(app, m.as_ref(), &mut state, false)
 }
 
 /// Before a test: these servers too, for a short time. The servers of the test before are no longer needed.
@@ -76,7 +99,7 @@ pub fn for_test(app: &App, servers: Vec<Server>) {
     if let Some(m) = &app.hooks.machine {
         let mut state = app.ways_out.lock();
         state.tested = Some((Instant::now() + FOR_TEST, servers));
-        turn(app, m.as_ref(), &mut state);
+        turn(app, m.as_ref(), &mut state, true);
     }
 }
 
@@ -85,21 +108,44 @@ pub fn of_directory(urls: &[String]) -> Vec<Server> {
     urls.iter().filter_map(|u| host_and_port(u)).collect()
 }
 
-fn turn(app: &App, machine: &dyn Machine, state: &mut State) {
+/// True: the machine has the list of now, with every running check in it. `fresh`: all names are asked again; else
+/// only those with no known address, so that the turn for a check answers at once.
+fn turn(app: &App, machine: &dyn Machine, state: &mut State, fresh: bool) -> bool {
     // Sealed: what is open stays.
     let Some(mut servers) = saved(app) else {
-        return;
+        return false;
     };
+    let now = Instant::now();
+    state.checks.retain(|_, (until, _)| *until > now);
     if state.tested.as_ref().is_some_and(|t| t.0 <= Instant::now()) {
         state.tested = None;
     }
     // The saved ones come first: a test cannot push them out.
     servers.extend(state.tested.iter().flat_map(|t| t.1.clone()));
-    let found = wait(look_up(&servers));
-    let list = addresses(&servers, found, &mut state.known);
+    let mut asked = servers.clone();
+    if !fresh {
+        asked.retain(|s| !state.known.contains_key(&s.0));
+    }
+    let found = wait(look_up(&asked));
+    let mut list = addresses(&servers, found, &mut state.known);
+    // After the saved ones, so that a check can never push one of them out.
+    let mut all_in = true;
+    for (_, at) in state.checks.values() {
+        let at = SocketAddr::new(at.ip().to_canonical(), at.port());
+        if list.contains(&at) {
+            continue;
+        }
+        if Outbound::server(at.ip(), at.port()).is_some() && list.len() < MAX_SERVERS {
+            list.push(at);
+        } else {
+            all_in = false;
+        }
+    }
     if let Err(e) = machine.let_out(&list) {
         tracing::error!(error = ?e, "the machine did not open the ways to the servers of the settings");
+        return false;
     }
+    all_in
 }
 
 fn saved(app: &App) -> Option<Vec<Server>> {

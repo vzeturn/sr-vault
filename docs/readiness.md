@@ -59,3 +59,13 @@ Local and already configured targets: every 15 minutes with a random offset. Cer
 
 ## Test cases
 Every rule with its facts, each fact also as "not tested"; contradicting browser results; browser result that lies; a target that answers slowly, never, with a huge answer or a wrong certificate; an address inside the vault itself, link-local or metadata addresses as a target; ordinary user starts a check; two runs at once; outbound rule closed after an aborted check; results without secrets; state change alert only once.
+
+## Not built yet
+- Checks in the installer's text screens.
+- Machine and network checks of the installer (CPU, disk, gateway, address in use, MTU) and NTP servers: the running vault has no source for them, so they stay "not tested". The same holds for free space on the backup target.
+- Alerts (after two failures, once when well again), the list of changes since the last time, and a check before a setting is saved.
+
+## As built
+- In the background: local and configured targets every 15 to 20 minutes, Microsoft once a day; certificate and machine run with the others, not only daily. The record of such a run is written when it has an address the last record did not name, and once a day.
+- Copies outside, restore drill, rotation services and people are read from the vault's own state when the page is read; nothing is asked a second time. Approvers are counted over the whole vault, and a grant to a group counts as one.
+- The way out is added to the machine's list for the time of one check. A vault that is killed or sealed during a check keeps that list until its next turn after start or unseal.
