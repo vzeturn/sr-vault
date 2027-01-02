@@ -79,7 +79,7 @@ impl Test<'_> {
     }
 
     /// The menu line, up to the first share.
-    fn open_reset(&self, vm: &mut Vm<'_>) -> Res<()> {
+    pub(super) fn open_reset(&self, vm: &mut Vm<'_>) -> Res<()> {
         let screen = vm.state()?;
         let number = number_of(RESET, &screen).ok_or("no owner reset in the menu")?;
         vm.send(&number.to_string())?;
@@ -87,7 +87,7 @@ impl Test<'_> {
     }
 
     /// The name and the password twice.
-    fn type_person(vm: &mut Vm<'_>, name: &str, password: &str) -> Res<()> {
+    pub(super) fn type_person(vm: &mut Vm<'_>, name: &str, password: &str) -> Res<()> {
         for value in [name, password, password] {
             vm.answer("Owner", value)?;
         }

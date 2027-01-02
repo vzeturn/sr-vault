@@ -1,5 +1,6 @@
 //! The real server in the machine: set up over its API as the browser does it, later opened again with the same shares.
 //! All values are made up here and die with the machine.
+mod kept;
 mod later;
 mod servers;
 
@@ -183,12 +184,18 @@ fn wanted(v: &Value, name: &str, value: bool) -> Res<()> {
 }
 
 /// The first sign-in of the owner: the password, then a new second factor, which takes the setup code.
-fn enrol(h: &Host, password: &str, setup_code: &str, step: &Cell<u64>) -> Res<SecretText> {
+fn enrol(
+    h: &Host,
+    name: &str,
+    password: &str,
+    setup_code: &str,
+    step: &Cell<u64>,
+) -> Res<SecretText> {
     h.c.run(&["rm", "-f", "/vm/cookies"])?;
     let first = call(
         h,
         "auth/local",
-        Some(&json!({ "username": OWNER, "password": password })),
+        Some(&json!({ "username": name, "password": password })),
     )?;
     let ticket = json!({ "ticket": first["ticket"], "enrol_code": setup_code });
     let begun = call(h, "auth/totp/enrol", Some(&ticket))?;
@@ -309,7 +316,7 @@ impl Vault {
     /// The second factor of the owner and the restart that step 4 asks for.
     pub fn second_factor(&mut self, h: &Host, setup_code: &str) -> Res<()> {
         progress(h, &["shares"], Some("second_factor"))?;
-        self.factor = enrol(h, self.password.expose(), setup_code, &self.step)?;
+        self.factor = enrol(h, OWNER, self.password.expose(), setup_code, &self.step)?;
         progress(h, &["shares", "second_factor"], Some("reopened"))?;
         let (answer_status, answer) = raw(h, "GET", "secrets", None, "Accept: application/json")?;
         if answer_status != "409" || !answer.contains("\"setup_not_finished\"") {

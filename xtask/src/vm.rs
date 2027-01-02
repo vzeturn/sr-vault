@@ -563,8 +563,14 @@ impl Vm<'_> {
         self.expect("#> ", 60)?;
         self.send(&number.to_string())
     }
-    /// The state lines of the console, made new.
+    /// The state lines of the console, made new. A list that changed is drawn again by itself, so what came before the key
+    /// is left out: it can be older than the change that the caller waits for.
     pub fn state(&mut self) -> Res<String> {
+        self.seen = self
+            .text
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
         self.send("")?;
         self.expect("=== Console ===", 60)?;
         self.expect("#> ", 60)

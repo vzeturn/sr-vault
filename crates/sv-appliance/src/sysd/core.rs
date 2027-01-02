@@ -547,6 +547,8 @@ impl<R: Runner> Core<R> {
                 }
                 self.busy = true;
                 self.other_usable = false;
+                // What an earlier update said is not about this one.
+                self.set_update(UpdateState::None);
                 self.event(
                     "update.start",
                     by,

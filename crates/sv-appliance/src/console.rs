@@ -541,10 +541,12 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
     match with_login(ui, b, l, &request)? {
         None => Ok(()),
         Some(Ok(_)) => {
-            let words = if matches!(a, A::Update | A::Downgrade | A::Previous) {
-                ready_words(status(b).ok().map(|s| s.update).as_ref(), l)
-            } else {
-                vec!["OK".to_owned()]
+            let words = match a {
+                A::Update | A::Downgrade => {
+                    update_words(status(b).ok().map(|s| s.update).as_ref(), l)
+                }
+                A::Previous => previous_words(l),
+                _ => vec!["OK".to_owned()],
             };
             ui.message(&name, &words)
         }
@@ -552,26 +554,35 @@ fn act(ui: &mut dyn Ui, b: &mut dyn Backend, l: Lang, s: &Status, a: Action) -> 
     }
 }
 
-/// After an update: the helper answers as soon as it starts to write, so the state says what is true.
-fn ready_words(update: Option<&UpdateState>, l: Lang) -> Vec<String> {
+/// After "Update": the helper answers before it has looked at the file, so only the state says what is true. Where it says
+/// nothing yet, the file can still be refused.
+fn update_words(update: Option<&UpdateState>, l: Lang) -> Vec<String> {
+    let wait = |first: String| {
+        vec![
+            first,
+            l.t(
+                "Việc này mất vài phút. CHƯA khởi động lại.",
+                "This takes some minutes. Do NOT restart yet.",
+            )
+            .into(),
+            l.t(
+                "Đợi dòng \"sẵn sàng, cần khởi động lại\" ở màn hình chính, rồi chọn \"Khởi động lại\".",
+                "Wait for the line \"ready, restart needed\" on the main screen, then choose \"Restart\".",
+            )
+            .into(),
+            l.t(
+                "Nếu tệp bị từ chối, lý do hiện ở dòng đó.",
+                "If the file is refused, that line says why.",
+            )
+            .into(),
+        ]
+    };
     let mut o = match update {
         Some(UpdateState::Writing { version }) => {
-            return vec![
-                format!(
-                    "{} {version}.",
-                    l.t("Đang ghi vào ổ đĩa bản", "Writing to the disk: version")
-                ),
-                l.t(
-                    "Việc này mất vài phút. CHƯA khởi động lại.",
-                    "This takes some minutes. Do NOT restart yet.",
-                )
-                .into(),
-                l.t(
-                    "Đợi dòng \"sẵn sàng, cần khởi động lại\" ở màn hình chính, rồi chọn \"Khởi động lại\".",
-                    "Wait for the line \"ready, restart needed\" on the main screen, then choose \"Restart\".",
-                )
-                .into(),
-            ];
+            return wait(format!(
+                "{} {version}.",
+                l.t("Đang ghi vào ổ đĩa bản", "Writing to the disk: version")
+            ));
         }
         Some(UpdateState::Failed { message }) => {
             return vec![format!(
@@ -587,7 +598,15 @@ fn ready_words(update: Option<&UpdateState>, l: Lang) -> Vec<String> {
                 "Checked and written: version"
             )
         )],
-        _ => vec!["OK".to_owned()],
+        _ => {
+            return wait(
+                l.t(
+                    "Đang kiểm tra tệp cập nhật.",
+                    "The update file is being checked.",
+                )
+                .into(),
+            );
+        }
     };
     o.push(
         l.t(
@@ -596,14 +615,28 @@ fn ready_words(update: Option<&UpdateState>, l: Lang) -> Vec<String> {
         )
         .into(),
     );
-    o.push(
+    o.push(then_open(l));
+    o
+}
+
+/// The machine restarts by itself into the version before.
+fn previous_words(l: Lang) -> Vec<String> {
+    vec![
         l.t(
-            "Sau đó mở kho bằng các mảnh khóa, nếu kho không tự mở.",
-            "Then open the vault with the key shares, unless it opens by itself.",
+            "OK. Máy tự khởi động lại ngay bằng phiên bản trước.",
+            "OK. The machine restarts now with the version before.",
         )
         .into(),
-    );
-    o
+        then_open(l),
+    ]
+}
+
+fn then_open(l: Lang) -> String {
+    l.t(
+        "Sau đó mở kho bằng các mảnh khóa, nếu kho không tự mở.",
+        "Then open the vault with the key shares, unless it opens by itself.",
+    )
+    .into()
 }
 
 /// A sealed vault cannot say whether its setup is finished, and somebody may wait for the code just here.
@@ -730,16 +763,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_update_that_is_still_being_written_never_asks_for_a_restart() {
+    fn only_an_update_that_is_written_asks_for_a_restart() {
         let version = "1.0".to_owned();
-        let now = ready_words(
+        let now = update_words(
             Some(&UpdateState::Writing {
                 version: version.clone(),
             }),
             Lang::En,
         );
         assert!(now[0].contains("Writing") && now[1].contains("Do NOT restart"));
-        let done = ready_words(Some(&UpdateState::Ready { version }), Lang::En);
+        for state in [None, Some(&UpdateState::None)] {
+            let now = update_words(state, Lang::En);
+            assert!(now[0].contains("being checked") && now[1].contains("Do NOT restart"));
+        }
+        let done = update_words(Some(&UpdateState::Ready { version }), Lang::En);
         assert!(done[0].contains("Checked and written") && done[1].contains("Restart"));
     }
 }

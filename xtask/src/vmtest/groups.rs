@@ -204,11 +204,49 @@ pub const NEXT: Group = Group {
 };
 
 /// The groups of one run. A group comes after the one whose state it needs. `old`: the ISO of the release before is there.
-pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
+/// Every command of the console, the plug pulled during writes, a restore into a new machine. It needs an older update.
+pub const CONSOLE: Group = Group {
+    name: "console",
+    after: None,
+    checks: &[
+        "console: unattended installation from the ISO",
+        "console: start from the disk, data open, no failed service, settings applied",
+        "HTTPS answers on the address of the machine",
+        "the server gives the browser interface, not the placeholder",
+        "the vault is set up in six steps with the setup code from the console",
+        "the console shows the setup code until the finish, and none after it, and the old code is refused",
+        "console Refresh:",
+        "console Unseal:",
+        "console Network, taken back:",
+        "console Network, kept:",
+        "console Clients:",
+        "console Restart:",
+        "console Password:",
+        "console Update:",
+        "power cut while the other version is written:",
+        "console Downgrade:",
+        "console Previous:",
+        "console PowerOff:",
+        "the plug is pulled 5 times while three writers keep secrets: every acknowledged one is there",
+        "the owner makes a backup and downloads it",
+        "console Unlock: with another TPM the data partition stays locked",
+        "console Unlock: with another TPM the recovery key opens it",
+        "console ResetOwner:",
+        "console Recover:",
+        "restored: unattended installation from the ISO",
+        "restored: start from the disk, data open, no failed service, settings applied",
+        "a new machine with an empty disk and another TPM takes the backup with its shares",
+        "the restored vault has every acknowledged secret with its value, and the audit chain is whole",
+        "the console of the restored machine shows the open vault and no setup code",
+    ],
+};
+
+pub fn wanted(only: Option<&str>, old: bool, old_update: bool) -> Res<Vec<&'static Group>> {
     Ok(match only {
         None => {
             let mut all = vec![&UEFI, &NETWORK, &ATTACK, &BIOS, &VMWARE, &RESET, &CLOCK];
             all.extend(old.then_some(&UPGRADE));
+            all.extend(old_update.then_some(&CONSOLE));
             all
         }
         Some("upgrade") if old => vec![&UPGRADE],
@@ -222,9 +260,12 @@ pub fn wanted(only: Option<&str>, old: bool) -> Res<Vec<&'static Group>> {
         Some("short") => vec![&SHORT],
         Some("reset") => vec![&RESET],
         Some("clock") => vec![&CLOCK],
+        Some("console") if old_update => vec![&CONSOLE],
+        Some("console") => return Err("--only console needs --old-update PATH".into()),
         Some(_) => {
             return Err(
-                "--only needs uefi, vmware, bios, short, reset, clock, upgrade or next".into(),
+                "--only needs uefi, vmware, bios, short, reset, clock, console, upgrade or next"
+                    .into(),
             );
         }
     })

@@ -1,6 +1,7 @@
 //! Installs from the ISO in virtual machines without internet and checks what the console says.
 mod attack;
 mod clock;
+mod console;
 mod groups;
 mod network;
 mod next;
@@ -65,6 +66,8 @@ struct Run {
     versions: [String; 3],
     /// The ISO of the release before and the update from it to the version under test, for the group `upgrade`.
     old_iso: Option<PathBuf>,
+    /// An update to an older version, for the group `console`.
+    old_update: Option<PathBuf>,
     new_update: PathBuf,
     /// Disk, firmware variables and TPM of the machine after the good update.
     state: PathBuf,
@@ -90,8 +93,9 @@ pub fn run(args: &[String]) -> Res<()> {
         .position(|a| a == "--only")
         .map(|i| args.get(i + 1).map_or("", String::as_str));
     let old_iso = path_argument(args, "--old-iso")?;
+    let old_update = path_argument(args, "--old-update")?;
     let given = path_argument(args, "--new-update")?;
-    let wanted = groups::wanted(only, old_iso.is_some())?;
+    let wanted = groups::wanted(only, old_iso.is_some(), old_update.is_some())?;
     let jobs = groups::jobs_argument(args)?;
     if !args.iter().any(|a| a == "--reuse") {
         let b = Builder::new()?;
@@ -120,6 +124,7 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     let run = Run {
         old_iso,
+        old_update,
         new_update,
         state: out.join("state.tar"),
         out,
@@ -233,6 +238,7 @@ impl Test<'_> {
             "short" => self.short(),
             "reset" => self.reset(),
             "clock" => self.clock(),
+            "console" => self.console(),
             "upgrade" => {
                 let old = self.run.old_iso.as_ref().ok_or("no --old-iso")?;
                 self.host.c.copy_in(old, "/vm/old.iso")?;
@@ -434,7 +440,7 @@ impl Test<'_> {
             &mut vm,
             UPDATE,
             Some("Update from medium (label SVUPDATE)"),
-            "OK",
+            "Enter> ",
         )?;
         vm.send("")?;
         vm.wait_state("ready, restart needed", 300)?;
@@ -488,7 +494,7 @@ impl Test<'_> {
             &mut vm,
             UPDATE,
             Some("Update from medium (label SVUPDATE)"),
-            "OK",
+            "Enter> ",
         )?;
         vm.send("")?;
         vm.wait_state("ready, restart needed", 300)?;

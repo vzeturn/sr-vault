@@ -123,7 +123,7 @@ For an installation without questions see "Unattended installation" in the docum
 The makers cannot recover any of them. A snapshot of the virtual machine is not a backup: keep backups of the vault, and protect snapshots and copies of the disk like the vault itself.
 
 ## 7. Changes after the installation
-- **Update.** At the console only, from a medium: a CD image or a disk with the volume label `SVUPDATE` that holds the update bundle under the name `update.svu`. Attach it to the virtual machine, then choose "Update from medium (label SVUPDATE)" and give the console password. The console says which version was written. Choose "Restart", then open the vault with the key shares (unless it opens by itself). The data stays. If the setup was not finished, the setup code shows at the console once the vault is open. "Go back to the previous version" returns to the version before; from this version it no longer works once a machine with an end date or a signed token exists, see [machines without a password](machines-without-a-password.md). Uploading an update in the browser is not included in this version.
+- **Update.** At the console only, from a medium: a CD image or a disk with the volume label `SVUPDATE` that holds the update bundle under the name `update.svu`. Attach it to the virtual machine, then choose "Update from medium (label SVUPDATE)" and give the console password. Wait until the main screen says "ready, restart needed" behind the version; if the file is refused, the reason stands there. Then choose "Restart" and open the vault with the key shares (unless it opens by itself). The data stays. If the setup was not finished, the setup code shows at the console once the vault is open. "Go back to the previous version" returns to the version before; from this version it no longer works once a machine with an end date or a signed token exists, see [machines without a password](machines-without-a-password.md). Uploading an update in the browser is not included in this version.
 - **Network.** At the console only: "Change network" and "Change allowed networks". Changing the network in the browser is not included in this version.
 - **The server clock is wrong after the setup.** A 6-digit code is then refused. At the console, choose "Change network", fill in "Time servers (NTP)" with the IP address of a time server, and choose "Keep the change". Without a time server the clock comes from the machine that runs the virtual machine: set the clock of that machine, then restart the virtual machine.
 - **Blocking an address in the firewall** is not included in this version. Who can connect is set by the allowed networks.
@@ -248,8 +248,8 @@ Nhà phát triển không khôi phục được thứ nào trong số này. Snap
 ## 7. Thay đổi sau khi cài đặt
 - **Cập nhật.** Chỉ làm tại console, từ một đĩa CD ảo hoặc ổ đĩa có nhãn `SVUPDATE`, trong đó có gói cập nhật tên là `update.svu`.
   1. Gắn đĩa đó vào máy ảo.
-  2. Tại console, chọn "Cập nhật từ đĩa (nhãn SVUPDATE)", đọc phần giải thích, chọn "Có" rồi nhập mật khẩu console. Console báo đã ghi xong phiên bản nào.
-  3. Chọn "Khởi động lại".
+  2. Tại console, chọn "Cập nhật từ đĩa (nhãn SVUPDATE)", đọc phần giải thích, chọn "Có" rồi nhập mật khẩu console.
+  3. Đợi màn hình chính hiện "sẵn sàng, cần khởi động lại" cạnh số phiên bản. Nếu tệp bị từ chối, lý do hiện ở đó. Sau đó chọn "Khởi động lại".
   4. Mở trang của kho và nhập các mảnh khóa để mở kho (không cần nếu kho tự mở). Dữ liệu vẫn giữ nguyên. Nếu trước đó cài đặt chưa xong, mã thiết lập hiện ở console sau khi kho mở.
 
   "Quay về phiên bản trước" đưa máy về phiên bản trước lần cập nhật. Từ phiên bản này, không quay về được nữa khi đã có máy đặt ngày hết hạn hoặc dùng mã đã ký: xem [machines-without-a-password.md](machines-without-a-password.md), và sao lưu trước khi cập nhật. Phiên bản này chưa cập nhật được từ trình duyệt.
